@@ -55,6 +55,7 @@ private:
     FString Capture;
     int32 SampleFrames = 0;
     bool bCaptured = false;
+    bool bTestRoute = false;
     bool bConnected = false;
     bool bPairTest = false;
     int32 Pilots = 0;

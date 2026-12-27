@@ -829,7 +829,7 @@ void AFlightSector::CheckUpgrade()
     if (Waiting)
     {
         if (Waiting == 14)
-            for (const FKey& Name : {EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Five, EKeys::Tab, EKeys::SpaceBar, EKeys::R, EKeys::P, EKeys::N})
+            for (const FKey& Name : {EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Five, EKeys::Tab, EKeys::SpaceBar, EKeys::W, EKeys::R, EKeys::P, EKeys::N})
                 Key(Name, false);
         --Waiting;
         return;
@@ -883,9 +883,38 @@ void AFlightSector::CheckUpgrade()
         break;
     }
     case 9:
-        Key(EKeys::N);
-        Next(EKeys::P);
+    {
+        // Check the actual pilot input path before flying home. A missing
+        // cancellation fails immediately, even if the ship later arrives.
+        const bool bActive = Pilot->Drive.Navigator.enabled();
+        if (bActive != (RouteTest == 1 || RouteTest == 3 || RouteTest == 5))
+        {
+            UE_LOG(LogFlightTrial, Error, TEXT("Unexpected route state at cancellation step %d"), RouteTest);
+            JourneyTick = 3601;
+            return;
+        }
+        switch (RouteTest)
+        {
+        case 0:
+        case 2:
+        case 3:
+        case 4: Key(EKeys::P); break;
+        case 1: Key(EKeys::W); break;
+        case 5: Key(EKeys::N); break;
+        default:
+            if (!Pilot->HasWaypoint())
+            {
+                Key(EKeys::N);
+                Next(EKeys::P);
+                return;
+            }
+            Key(EKeys::N);
+            break;
+        }
+        ++RouteTest;
+        Waiting = 14;
         break;
+    }
     case 10:
         if (Pilot->Drive.Navigator.status() == DorbitFlight::FlightAutopilot::Status::Arrived &&
             Pilot->SpeedMetres() < .1 && !Ship.locked) Next(EKeys::Enter);
