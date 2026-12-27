@@ -396,6 +396,7 @@ void AFlightPilot::Fly(DorbitFlight::Input Command, float Seconds)
             if (Combat.View.respawn && Sector.IsValid()) Sector->SetTargetVisible(true);
             Combat = {};
             Action = Request = Transaction = 0;
+            PayoutUntil = 0.;
             bStation = false;
         }
         else if (!FFlightLink::IsWingman()) PresentCombat(Link->Encounter());
@@ -432,6 +433,15 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
     const auto Old = Combat.View;
     Combat.View = View;
     if (View.handled != Old.handled) MessageUntil = FPlatformTime::Seconds() + 3.;
+    const bool bAbandoned = Action == uint32(DorbitFlight::StationAction::AbandonHunt) &&
+        View.handled == Request && View.result == uint32(DorbitFlight::StationResult::Ok);
+    if (Old.hunt.run && !View.hunt.run && !bAbandoned &&
+        (Old.hunt.progress == Old.hunt.required || View.kills > Old.kills))
+    {
+        HuntReceipt = FString::Printf(TEXT("Sentinel hunt paid    +%u CR    +%u RP"), Old.hunt.reward,
+            View.points > Old.points ? View.points - Old.points : 0u);
+        PayoutUntil = FPlatformTime::Seconds() + 5.;
+    }
     if (Action && (View.handled >= Request || View.life != Old.life)) Action = 0;
     if (View.life != Old.life)
     {
@@ -763,6 +773,8 @@ void AFlightHUD::DrawHUD()
                 Fight.hunt.progress == Fight.hunt.required ? TEXT("    Wallet full") : TEXT("")),
                 Left, Pilot->bStation ? 460.f : 162.f, Ice, LabelFont);
         }
+        if (FPlatformTime::Seconds() < Pilot->PayoutUntil)
+            Label(Pilot->HuntReceipt, Left, Pilot->bStation ? 492.f : 194.f, Ice, KeyFont);
         if (Pilot->Action || (Fight.handled && FPlatformTime::Seconds() < Pilot->MessageUntil))
         {
             using DorbitFlight::StationResult;

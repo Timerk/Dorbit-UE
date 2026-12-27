@@ -85,7 +85,8 @@ private:
     uint32 Action = 0, Request = 0, Transaction = 0;
     bool bSaveError = false, bTrial = false;
     bool bStation = false;
-    double MessageUntil = 0.;
+    double MessageUntil = 0., PayoutUntil = 0.;
+    FString HuntReceipt;
     void StationInput(APlayerController& PC);
     FVector2D PendingLook = FVector2D::ZeroVector;
     FVector2D Cursor = FVector2D::ZeroVector;

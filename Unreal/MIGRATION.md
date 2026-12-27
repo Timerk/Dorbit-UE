@@ -116,6 +116,10 @@ These are station repairs only. Repair robots and their equipment are pending.
 The opening Sentinel offer mirrors `hunting_contracts.gd` including
 shared kills, saved terms, abandonment and delayed payout. Version 1
 trial profiles load without rewriting them. The next save uses version 2.
+Back up each trial profile before upgrading. Older builds reject a v2
+profile and pause the guest without overwriting it. To downgrade, restore
+the matching v1 backup after closing the new build.
+
 Only one enemy type is active. The other offers, three simultaneous hunts
 and the research tree still need the wider roster and catalog.
 

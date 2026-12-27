@@ -462,6 +462,17 @@ void retreatAndRescue()
     fight.advance();
     REQUIRE(fight.enemy.hull == 4000);
 
+    Fight pending;
+    pending.bind(0, 1);
+    auto& debtor = pending.pilots[0];
+    debtor.credits = ProfileLimit - 4499;
+    debtor.hunt = {1, 2, 2, 4500, 2};
+    debtor.hull = 1;
+    pending.advance();
+    REQUIRE(debtor.respawn && !debtor.hunt.run && debtor.credits == ProfileLimit - 9 && debtor.points == 2);
+    pending.advance(180);
+    REQUIRE(!debtor.respawn && debtor.credits == ProfileLimit - 9 && debtor.points == 2);
+
     Fight rescue;
     rescue.bind(0, 1);
     auto& pilot = rescue.pilots[0];

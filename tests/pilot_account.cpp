@@ -113,6 +113,9 @@ int main()
         service.wait = 0;
         assert(service.request(repair, berth, damaged, 0) && service.result == expected);
     };
+    damaged.respawn = 1;
+    request(StationResult::Dead);
+    damaged.respawn = 0;
     request(StationResult::OutOfService);
     damaged.shieldDelay = 60;
     berth.docked = 1;
@@ -131,6 +134,27 @@ int main()
     PilotAccount restored;
     assert(restored.open(file, ProfileKind::Server) && restored.profile.credits == 17992);
     assert(!repairCost(116000, 40) && repairCost(1000, 3) == 3 && repairCost(1, 200) == 15);
+    assert(std::remove(file.c_str()) == 0);
+    // A repair fee creates enough room for a pending contract payout.
+    // Save the debit and reward together, then reload and retry the request.
+    StationProfile pending;
+    pending.credits = ProfileLimit - 4499;
+    pending.hunt = {1, 2, 2, 4500, 2};
+    pending.revision = 1;
+    ProfileFile storage{file.c_str(), ProfileKind::Server};
+    assert(storage.create(pending) == StationResult::Ok);
+    service = {};
+    assert(service.open(file, ProfileKind::Server));
+    service.equip(damaged);
+    damaged.hull = 58000;
+    repair.transaction = 2;
+    request(StationResult::Ok);
+    assert(!damaged.hunt.run && damaged.points == 2 && damaged.credits == ProfileLimit - 7);
+    service = {};
+    assert(service.open(file, ProfileKind::Server));
+    service.equip(damaged);
+    request(StationResult::Duplicate);
+    assert(!damaged.hunt.run && damaged.points == 2 && damaged.credits == ProfileLimit - 7);
     assert(std::remove(file.c_str()) == 0);
     std::puts("Pilot upgrade, hunt and reconnect passed");
 }
