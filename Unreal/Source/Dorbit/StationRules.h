@@ -69,8 +69,14 @@ enum class StationResult
 {
     Ok, Duplicate, OutOfSequence, Invalid, Dead, OutOfService, Empty, WalletFull,
     InsufficientCredits, AmmoFull, NoStoredLaser, SlotsFull,
-    Busy, Missing, Corrupt, WrongKind, Stale, IoError, DurabilityUnknown
+    Busy, Missing, Corrupt, WrongKind, Stale, IoError, DurabilityUnknown, Docked
 };
+
+inline std::uint32_t repairCost(double hull, std::uint32_t balance)
+{
+    const double missing = std::fmax(0., 116000. - hull);
+    return std::uint32_t(std::fmin(balance, std::ceil(missing / 116000. * 14.4)));
+}
 
 // Stage on a copy when persistence is required. Only successful actions consume
 // a sequence. Like station_desk.gd, trading requires life, fitting needs service.

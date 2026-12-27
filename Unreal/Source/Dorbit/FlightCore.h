@@ -22,6 +22,8 @@ struct Vector
 
 // Map One local coordinates are centimetres from the starter berth.
 constexpr Vector Outpost01{4500., -3800., -800.}, OuterPatrolGate{94500., 0., 12000.};
+constexpr Vector MapOneOrigin{4500., 0., 0.};
+constexpr double MapOneRadius = 400000.;
 constexpr double OutpostRadius = 12000., GateRadius = 7500.;
 
 inline bool protectedOnMapOne(Vector point)
@@ -37,8 +39,8 @@ constexpr float PitchLimit = float(1.48 / Radians);
 constexpr float TurnLimit = 48.f; // 720 degrees/s plus 50 ms banked allowance.
 
 // Fixed records for the two little-endian x86-64 targets. TCP may split any record.
-constexpr std::uint32_t Version = 0x04425244;
-constexpr std::uint32_t Dock = 5, Launch = 6;
+constexpr std::uint32_t Version = 0x05425244;
+constexpr std::uint32_t Dock = 5, Launch = 6, Repair = 7;
 struct Input
 {
     std::uint32_t version = Version, sequence = 1;
@@ -53,7 +55,7 @@ struct Input
 
     bool valid() const
     {
-        return version == Version && action <= Launch && (!action || request) && sequence && forward >= -1 && forward <= 1 && right >= -1 && right <= 1 &&
+        return version == Version && action <= Repair && (!action || request) && sequence && forward >= -1 && forward <= 1 && right >= -1 && right <= 1 &&
             up >= -1 && up <= 1 && boost <= 1 && fire <= 1 && cruise <= 1 && evade <= 1 &&
             std::abs(yaw) <= 180.f && std::abs(pitch) <= PitchLimit;
     }

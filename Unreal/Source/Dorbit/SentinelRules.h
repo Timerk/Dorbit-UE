@@ -49,6 +49,7 @@ struct SentinelPilot
     std::uint32_t id = 0, life = 0;
     double shield = 1000, hull = 116000;
     int respawn = 0, reload = 0, shieldDelay = 0;
+    int exposure = 0; // Continuous ticks outside the sector, authority only.
     int lasers = 4, rounds = 100, multiplier = 2; // Trial fitting, four Tern I and Pulse II.
     Volley volley = Volley::Idle;
     std::uint32_t shots = 0, kills = 0, credits = 0;
@@ -104,6 +105,7 @@ public:
             if (!pilot.id) continue;
             if (pilot.respawn)
             {
+                pilot.exposure = 0;
                 if (!--pilot.respawn)
                 {
                     // Its position is still the wreck until Encounter moves it to the berth.
@@ -117,6 +119,16 @@ public:
             }
             if (pilot.reload) --pilot.reload;
             recover(pilot.shield, 1000, pilot.shieldDelay);
+            // sector.gd integrates a linear rate over this tick, starting
+            // at 1% of max hull per second and adding 0.5% each second.
+            if (inputs[i].docked || (inputs[i].position - MapOneOrigin).squared() <= MapOneRadius * MapOneRadius)
+                pilot.exposure = 0;
+            else
+            {
+                const double midpoint = (pilot.exposure + .5) * TickSeconds;
+                ++pilot.exposure;
+                hit(i, 116000. * (.01 + .005 * midpoint) * TickSeconds);
+            }
         }
 
         if (enemy.respawn)

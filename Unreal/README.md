@@ -138,6 +138,7 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Orbit the Waymark for a closer look | C, then C or right mouse to return |
 | Cycle a navigation marker through nine destinations, then clear it | N |
 | Dock at Outpost 01 or launch | Enter |
+| Request repairs while undocked at Outpost 01 | R. Costs up to 15 CR, capped by the available balance. |
 | Open or close services | B or I. Esc closes. |
 | Sell cargo, buy a Tern I laser, fit it, buy 100 Pulse I rounds | 1, 2, 3, 4 in services |
 | Close the standalone window | Alt+F4 |
@@ -200,8 +201,11 @@ checks range, arc, charge, cover and life before firing.
 Two pilots can focus the same contact. Connected contributors split 1,500 CR
 and the nearest living pilot with space can take the shared cargo. The guard
 respawns after 12 seconds. The other four ships still patrol as scenery.
-This build has no map travel or radiation damage. The 4 km boundary warning
-remains visible.
+The 4 km boundary is spherical. Radiation starts at 1% of maximum hull
+per second and increases by 0.5 percentage points each second. Returning
+inside resets exposure. Rescue takes three seconds and costs up to 10 CR.
+R restores hull, shield and energy while undocked within 120 m of Outpost 01,
+at 8 m/s or less and five seconds after the last hit. Map travel is pending.
 
 ## First setup
 

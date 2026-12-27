@@ -68,10 +68,10 @@ class FlightPackageTest(unittest.TestCase):
             trial.require_package()
 
 
-VERSION = 0x04425244
+VERSION = 0x05425244
 INPUT = struct.Struct("<IIbbbBffII")
 SHIP = struct.Struct("<I10f9I")
-ENCOUNTER = struct.Struct("<13f22I")
+ENCOUNTER = struct.Struct("<13f23I")
 
 
 ENDPOINT = os.getenv("DORBIT_TEST_ENDPOINT")
@@ -298,6 +298,19 @@ class FlightServerTest(unittest.TestCase):
             for _ in range(5):
                 self.read(peer)
             self.assertEqual((self.fight[17], self.fight[30], self.fight[32], self.fight[34]), (8000, 1, 1, 1))
+
+    def test_repair_needs_undocked_ship_and_debits_once(self):
+        with self.connect() as peer:
+            for i, (action, life, expected) in enumerate(((5, 0, 0), (7, 1, 19), (6, 1, 0),
+                                                          (7, 2, 0), (7, 2, 1)), 1):
+                peer.sendall(self.command(peer, VERSION, i, 0, 0, 0, 0, 0, 0, 0, 0,
+                                          action=action, request=i, life=life, transaction=1))
+                for _ in range(5):
+                    self.read(peer)
+                self.assertEqual(self.fight[34], expected)
+                self.assertEqual(self.fight[17], 18000)  # No fee at full hull.
+                self.assertEqual(self.fight[32], int(i >= 4))
+                self.assertEqual(self.fight[35], 0)
 
     def test_disconnect_after_purchase_and_persistent_fit(self):
         key = os.urandom(16)

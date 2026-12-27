@@ -246,6 +246,7 @@ void AFlightPilot::StationInput(APlayerController& PC)
     if (PC.WasInputKeyJustPressed(EKeys::Escape)) bStation = false;
     if (Action || Combat.View.rescue) return;
     if (PC.WasInputKeyJustPressed(EKeys::Enter)) Action = Drive.Ship.docked ? Launch : Dock;
+    else if (PC.WasInputKeyJustPressed(EKeys::R)) Action = Repair;
     else if (bStation)
     {
         if (PC.WasInputKeyJustPressed(EKeys::One)) Action = uint32(StationAction::SellAll);
@@ -648,10 +649,11 @@ void AFlightHUD::DrawHUD()
     RightHint(TEXT("N"), TEXT("Waypoint"));
 
     const FVector Origin = Pilot->GetActorLocation();
-    const double Outside = FVector::Distance(Origin, AFlightSector::MapPoint(FVector::ZeroVector)) - 400000.;
+    const double Outside = FVector::Distance(Origin, AFlightSector::MapPoint(FVector::ZeroVector)) - DorbitFlight::MapOneRadius;
     if (Outside > 0.)
     {
-        Label(FString::Printf(TEXT("RADIATION    /    Return to sector    +%s"), *FlightRange(Outside)),
+        Label(FString::Printf(TEXT("RADIATION %.1f s    /    Return to sector    +%s"),
+            Pilot->Combat.View.exposure * DorbitFlight::TickSeconds, *FlightRange(Outside)),
             W * .5f, 46, FLinearColor(1.f, .31f, .12f), KeyFont, .5f);
     }
 
@@ -736,7 +738,8 @@ void AFlightHUD::DrawHUD()
     if (!Pilot->bTrial || Pilot->Link)
     {
         Label(Drive.Ship.docked ? TEXT("Docked   /   Enter to launch   /   B for services") :
-            TEXT("Enter to dock   /   B for services"), Left, 102, White, KeyFont);
+            FString::Printf(TEXT("Enter to dock   /   B for services   /   R repair %u CR"),
+                DorbitFlight::repairCost(Fight.pilotHull, Fight.credits)), Left, 102, White, KeyFont);
         if (Pilot->bStation)
         {
             const float X = Left, Y = 166.f;
@@ -761,6 +764,7 @@ void AFlightHUD::DrawHUD()
             case StationResult::NoStoredLaser: Message = TEXT("No laser in storage"); break;
             case StationResult::SlotsFull: Message = TEXT("No open laser slot"); break;
             case StationResult::InsufficientCredits: Message = TEXT("Insufficient credits"); break;
+            case StationResult::Docked: Message = TEXT("Launch before requesting repairs"); break;
             case StationResult::Empty: Message = TEXT("Cargo hold empty"); break;
             case StationResult::WalletFull: Message = TEXT("Credit limit reached"); break;
             case StationResult::AmmoFull: Message = TEXT("Ammunition limit reached"); break;

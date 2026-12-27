@@ -79,6 +79,30 @@ struct PilotAccount
             return true;
         }
         wait = 6;
+        if (input.action == Repair)
+        {
+            if (visit.docked) result = StationResult::Docked;
+            else if (!visit.canService(ship)) result = StationResult::OutOfService;
+            else if (!input.transaction || input.transaction > ProfileLimit) result = StationResult::Invalid;
+            else if (input.transaction <= profile.revision) result = StationResult::Duplicate;
+            else if (input.transaction != profile.revision + 1) result = StationResult::OutOfSequence;
+            else
+            {
+                auto next = profile;
+                next.credits -= repairCost(pilot.hull, next.credits);
+                ++next.revision;
+                if (!save(next)) return false;
+                pilot.credits = profile.credits;
+                pilot.hull = 116000.;
+                pilot.shield = 1000.;
+                pilot.reload = pilot.shieldDelay = pilot.exposure = 0;
+                ship.energy = 100;
+                ship.boost = ship.cruising = ship.braking = ship.locked = ship.burst = ship.cooldown = 0;
+                ship.vx = ship.vy = ship.vz = 0;
+                result = StationResult::Ok;
+            }
+            return true;
+        }
         if (input.action == Dock || input.action == Launch)
         {
             if (!(input.action == Dock ? visit.canDock(ship) : visit.canLaunch()))
