@@ -93,3 +93,7 @@ Exports/
 !/docs/**/*.jpg
 !/docs/**/*.jpeg
 !/docs/**/*.webp
+
+# Private standalone flight authority state
+*.profile
+*.profile.tmp.*

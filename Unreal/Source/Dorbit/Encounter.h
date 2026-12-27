@@ -52,6 +52,7 @@ struct EncounterView
     Volley volley = Volley::Idle;
     LancePhase phase = LancePhase::Idle;
     int warning = 0, incoming = 0, lasers = 4;
+    std::uint32_t stored = 0, sale = 0, revision = 0, handled = 0, result = 0;
 };
 
 inline EncounterView observe(const SentinelRules& fight, int slot)
@@ -96,7 +97,7 @@ struct Snapshot
     Ship ships[Capacity]{};
     EncounterView encounter{};
 };
-static_assert(sizeof(Input) == 40 && sizeof(Ship) == 76 && sizeof(EncounterView) == 120 && sizeof(Snapshot) == 892);
+static_assert(sizeof(Input) == 68 && sizeof(Ship) == 80 && sizeof(EncounterView) == 140 && sizeof(Snapshot) == 952);
 
 struct Encounter
 {
@@ -111,7 +112,7 @@ struct Encounter
         if (!fight.enemy.respawn)
         {
             phase += .37 * TickSeconds;
-            fight.enemy.position = {(gallery ? 7150. : 20000.) + 850. * std::sin(phase), -1150. + 1300. * std::sin(phase * .72),
+            fight.enemy.position = {(gallery ? 7150. : 23500.) + 850. * std::sin(phase), -1150. + 1300. * std::sin(phase * .72),
                 300. + 580. * std::sin(phase * 1.67)};
         }
         SentinelInput actions[Capacity]{};
@@ -122,8 +123,8 @@ struct Encounter
             const auto& input = commands[i];
             simulate(ship, input, field);
             actions[i] = {ship.id, ship.position(), rotate(ship, {1, 0, 0}),
-                input.fire != 0, input.encounter, input.life, false, ship.cruising || ship.braking,
-                !gallery && (ship.position() - Vector{4500, -3800, -800}).squared() <= 7500. * 7500.};
+                input.fire && !ship.docked, input.encounter, input.life, ship.docked != 0, ship.cruising || ship.braking,
+                !gallery && protectedOnMapOne(ship.position())};
         }
         fight.step(actions, [field](Vector a, Vector b) { return clearSegment(field, a, b); });
         for (int i = 0; i < Capacity; ++i)

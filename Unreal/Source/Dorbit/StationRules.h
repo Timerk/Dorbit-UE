@@ -1,0 +1,318 @@
+#pragma once
+
+// Map One authority rules. Only progression survives a reconnect. The caller
+// owns identity, one writer per profile, the current ship life and the drop.
+#include "FlightCore.h"
+#include "Cargo.h"
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#ifdef _WIN32
+#if __has_include("Windows/WindowsHWrapper.h")
+#include "Windows/WindowsHWrapper.h"
+#else
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+#else
+#include <cerrno>
+#include <cstdlib>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
+namespace DorbitFlight
+{
+constexpr std::uint32_t TernPrice = 10000, PulseBatch = 100, PulsePrice = 10;
+
+struct StationProfile
+{
+    std::uint32_t credits = 0, ammo = 10000, owned = 1, fitted = 1, revision = 0;
+    Cargo cargo{};
+
+    bool valid() const
+    {
+        // The starter laser is free. Every additional purchase and fitting
+        // must account for at least one successful transaction apiece.
+        return credits <= ProfileLimit && ammo <= ProfileLimit && revision <= ProfileLimit &&
+            fitted >= 1 && fitted <= WaymarkSlots && fitted <= owned &&
+            std::uint64_t(owned) + fitted <= revision + 2 &&
+            cargoUnits(cargo) <= WaymarkHold;
+    }
+};
+
+struct StationVisit
+{
+    bool docked = true, alive = true;
+    double secondsSinceHit = 5.;
+
+    bool canLaunch() const { return docked && alive; }
+
+    bool canService(const Ship& ship) const
+    {
+        const Vector position{ship.x, ship.y, ship.z}, velocity{ship.vx, ship.vy, ship.vz};
+        return alive && (position - Outpost01).squared() <= OutpostRadius * OutpostRadius &&
+            velocity.squared() <= 800. * 800. && secondsSinceHit >= 5.;
+    }
+
+    bool canDock(const Ship& ship) const { return !docked && canService(ship); }
+};
+
+enum class StationAction : std::uint32_t { SellAll = 1, BuyTern, FitTern, BuyPulse };
+enum class StationResult
+{
+    Ok, Duplicate, OutOfSequence, Invalid, Dead, OutOfService, Empty, WalletFull,
+    InsufficientCredits, AmmoFull, NoStoredLaser, SlotsFull,
+    Busy, Missing, Corrupt, WrongKind, Stale, IoError, DurabilityUnknown
+};
+
+// Stage on a copy when persistence is required. Only successful actions consume
+// a sequence. Like station_desk.gd, trading requires life, fitting needs service.
+inline StationResult applyStation(StationProfile& profile, const StationVisit& visit,
+    const Ship& ship, StationAction action, std::uint32_t sequence)
+{
+    using Result = StationResult;
+    if (!profile.valid() || sequence == 0) return Result::Invalid;
+    if (sequence <= profile.revision) return Result::Duplicate;
+    if (sequence != profile.revision + 1 || sequence > ProfileLimit) return Result::OutOfSequence;
+    if (!visit.alive) return Result::Dead;
+    switch (action)
+    {
+    case StationAction::SellAll:
+    {
+        const auto value = cargoValue(profile.cargo);
+        if (!value) return Result::Empty;
+        if (value > ProfileLimit - profile.credits) return Result::WalletFull;
+        profile.credits += std::uint32_t(value);
+        profile.cargo = {};
+        break;
+    }
+    case StationAction::BuyTern:
+        if (profile.credits < TernPrice) return Result::InsufficientCredits;
+        profile.credits -= TernPrice;
+        ++profile.owned;
+        break;
+    case StationAction::FitTern:
+        if (!visit.canService(ship)) return Result::OutOfService;
+        if (profile.fitted == WaymarkSlots) return Result::SlotsFull;
+        if (profile.fitted == profile.owned) return Result::NoStoredLaser;
+        ++profile.fitted;
+        break;
+    case StationAction::BuyPulse:
+        if (profile.credits < PulsePrice) return Result::InsufficientCredits;
+        if (profile.ammo > ProfileLimit - PulseBatch) return Result::AmmoFull;
+        profile.credits -= PulsePrice;
+        profile.ammo += PulseBatch;
+        break;
+    default:
+        return Result::Invalid;
+    }
+    profile.revision = sequence;
+    return Result::Ok;
+}
+
+enum class ProfileKind : std::uint32_t { Offline = 1, Server = 2 };
+
+namespace StationStorage
+{
+// Fixed little-endian records on both x86-64 targets. FNV-1a detects accidental
+// damage. This is a private authority file, never a client-supplied credential.
+struct Record
+{
+    std::uint32_t magic = 0x50524244, version = 1; // DBRP
+    ProfileKind kind;
+    StationProfile profile;
+    std::uint32_t checksum = 0;
+
+    std::uint32_t digest() const
+    {
+        auto bytes = reinterpret_cast<const unsigned char*>(this);
+        std::uint32_t hash = 2166136261u;
+        for (size_t i = 0; i < sizeof(Record) - sizeof(checksum); ++i)
+            hash = (hash ^ bytes[i]) * 16777619u;
+        return hash;
+    }
+};
+static_assert(sizeof(StationProfile) == 40 && sizeof(Record) == 56);
+
+using Result = StationResult;
+#ifdef _WIN32
+inline std::wstring widePath(const char* path)
+{
+    const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, nullptr, 0);
+    if (!size) return {};
+    std::wstring wide(size, L'\0');
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide.data(), size)) return {};
+    wide.pop_back();
+    return wide;
+}
+
+// An indexer can temporarily hold the profile without delete sharing.
+// Bound retries to 14 ms and never replace a file we could not validate.
+template<class Attempt>
+inline bool retrySharing(Attempt attempt)
+{
+    for (int i = 0; ; ++i)
+    {
+        if (attempt()) return true;
+        const DWORD error = GetLastError();
+        if (i == 3 || (error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED)) return false;
+        ::Sleep(2u << i);
+    }
+}
+
+inline Result readRecord(const char* path, Record& record)
+{
+    const auto wide = widePath(path);
+    if (wide.empty()) return Result::IoError;
+    HANDLE file = INVALID_HANDLE_VALUE;
+    if (!retrySharing([&]()
+    {
+        file = CreateFileW(wide.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        return file != INVALID_HANDLE_VALUE;
+    })) return GetLastError() == ERROR_FILE_NOT_FOUND ? Result::Missing : Result::IoError;
+    DWORD count = 0;
+    unsigned char data[sizeof(record) + 1];
+    const bool ok = ReadFile(file, data, sizeof(data), &count, nullptr) != 0;
+    CloseHandle(file);
+    if (!ok) return Result::IoError;
+    if (count != sizeof(record)) return Result::Corrupt;
+    std::memcpy(&record, data, sizeof(record));
+    return Result::Ok;
+}
+
+inline Result publish(const char* path, const Record& record, bool replace)
+{
+    const auto wide = widePath(path);
+    if (wide.empty()) return Result::IoError;
+    const auto temp = wide + L".tmp." + std::to_wstring(GetCurrentProcessId()) +
+        L"." + std::to_wstring(GetTickCount64());
+    HANDLE file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return Result::IoError;
+    DWORD count = 0;
+    const bool written = WriteFile(file, &record, sizeof(record), &count, nullptr) &&
+        count == sizeof(record) && FlushFileBuffers(file);
+    if (CloseHandle(file) && written && retrySharing([&]()
+    {
+        return MoveFileExW(temp.c_str(), wide.c_str(),
+            MOVEFILE_WRITE_THROUGH | (replace ? MOVEFILE_REPLACE_EXISTING : 0)) != 0;
+    })) return Result::Ok;
+    DeleteFileW(temp.c_str());
+    return Result::IoError;
+}
+#else
+inline Result readRecord(const char* path, Record& record)
+{
+    FILE* file = std::fopen(path, "rb");
+    if (!file) return errno == ENOENT ? Result::Missing : Result::IoError;
+    const bool exact = std::fread(&record, 1, sizeof(record), file) == sizeof(record) &&
+        std::fgetc(file) == EOF;
+    const bool error = std::ferror(file) != 0;
+    if (std::fclose(file) != 0 || error) return Result::IoError;
+    return exact ? Result::Ok : Result::Corrupt;
+}
+
+inline Result publish(const char* path, const Record& record, bool replace)
+{
+    std::string temp(path);
+    const auto slash = temp.rfind('/');
+    const auto parent = slash == std::string::npos ? "." : temp.substr(0, slash + 1);
+    const int directory = open(parent.c_str(), O_RDONLY | O_DIRECTORY);
+    if (directory < 0) return Result::IoError;
+    temp += ".tmp.XXXXXX";
+    const int file = mkstemp(temp.data());
+    Result result = Result::IoError;
+    if (file >= 0)
+    {
+        const bool written = write(file, &record, sizeof(record)) == ssize_t(sizeof(record)) &&
+            fsync(file) == 0;
+        const bool closed = close(file) == 0;
+        const bool published = written && closed && (replace ?
+            std::rename(temp.c_str(), path) == 0 : link(temp.c_str(), path) == 0);
+        if (!published || !replace) unlink(temp.c_str());
+        if (published) result = fsync(directory) == 0 ? Result::Ok : Result::DurabilityUnknown;
+    }
+    close(directory);
+    return result;
+}
+#endif
+}
+
+// Supply a distinct trusted UTF-8 path per pilot and kind, in an existing
+// private directory. No implicit creation, fallback, migration or reset.
+struct ProfileFile
+{
+    const char* path;
+    ProfileKind kind;
+
+    StationResult load(StationProfile& profile) const
+    {
+        using Result = StationResult;
+        if (!path || !*path || (kind != ProfileKind::Offline && kind != ProfileKind::Server))
+            return Result::Invalid;
+        StationStorage::Record record{};
+        const auto result = StationStorage::readRecord(path, record);
+        if (result != Result::Ok) return result;
+        if (record.magic != StationStorage::Record{}.magic || record.version != 1 ||
+            record.checksum != record.digest() || !record.profile.valid() ||
+            (record.kind != ProfileKind::Offline && record.kind != ProfileKind::Server))
+            return Result::Corrupt;
+        if (record.kind != kind) return Result::WrongKind;
+        profile = record.profile;
+        return Result::Ok;
+    }
+
+    StationResult create(const StationProfile& initial) const
+    {
+        StationProfile existing;
+        const auto result = load(existing);
+        if (result == StationResult::Ok) return StationResult::Stale;
+        if (result != StationResult::Missing) return result;
+        return save(initial, false);
+    }
+
+    // Stage combat and pickup changes on a copy too. If directory sync fails
+    // after publication, keep memory consistent and suspend further writes.
+    StationResult commit(StationProfile& current, const StationProfile& next) const
+    {
+        using Result = StationResult;
+        StationProfile disk;
+        const auto read = load(disk);
+        if (read != Result::Ok) return read;
+        if (std::memcmp(&disk, &current, sizeof(disk)) != 0) return Result::Stale;
+        if (next.revision < current.revision || next.revision > current.revision + 1 ||
+            (next.revision == current.revision &&
+                (next.owned != current.owned || next.fitted != current.fitted))) return Result::Invalid;
+        const auto result = save(next, true);
+        if (result == Result::Ok || result == Result::DurabilityUnknown) current = next;
+        return result;
+    }
+
+    StationResult transact(StationProfile& current, const StationVisit& visit, const Ship& ship,
+        StationAction action, std::uint32_t sequence) const
+    {
+        auto next = current;
+        const auto result = applyStation(next, visit, ship, action, sequence);
+        return result == StationResult::Ok ? commit(current, next) : result;
+    }
+
+private:
+    StationResult save(const StationProfile& profile, bool replace) const
+    {
+        if (!profile.valid()) return StationResult::Invalid;
+        StationStorage::Record record{};
+        record.kind = kind;
+        record.profile = profile;
+        record.checksum = record.digest();
+        return StationStorage::publish(path, record, replace);
+    }
+};
+}

@@ -1,10 +1,12 @@
 """Map conversion and wire-level tests for a disposable Dorbit flight server."""
 import json
+import math
 import os
 from pathlib import Path
 import socket
 import struct
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -66,15 +68,10 @@ class FlightPackageTest(unittest.TestCase):
             trial.require_package()
 
 
-VERSION = 0x03425244
+VERSION = 0x04425244
 INPUT = struct.Struct("<IIbbbBffII")
-SHIP = struct.Struct("<I10f8I")
-ENCOUNTER = struct.Struct("<13f17I")
-
-
-def command(*args, fire=0, encounter=0, life=0):
-    return INPUT.pack(*args) + struct.pack("<III", fire, encounter, life)
-
+SHIP = struct.Struct("<I10f9I")
+ENCOUNTER = struct.Struct("<13f22I")
 
 
 ENDPOINT = os.getenv("DORBIT_TEST_ENDPOINT")
@@ -82,10 +79,18 @@ ENDPOINT = os.getenv("DORBIT_TEST_ENDPOINT")
 
 @unittest.skipUnless(ENDPOINT, "Set DORBIT_TEST_ENDPOINT to an empty development server's IPv4:port")
 class FlightServerTest(unittest.TestCase):
-    def connect(self):
+    def setUp(self):
+        self.keys = {}
+
+    def command(self, peer, *args, fire=0, encounter=0, life=0, action=0, request=0, transaction=0):
+        return INPUT.pack(*args) + struct.pack("<III16sIII", fire, encounter, life, self.keys[peer],
+                                               action, request, transaction)
+
+    def connect(self, key=None):
         host, port = ENDPOINT.split(":")
         peer = socket.create_connection((host, int(port)), timeout=4)
         self.addCleanup(peer.close)
+        self.keys[peer] = key or os.urandom(16)
         return peer
 
     def read(self, peer):
@@ -104,20 +109,20 @@ class FlightServerTest(unittest.TestCase):
 
     def test_bad_commands_close_only_the_sender(self):
         good = self.connect()
-        good.sendall(command(VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
+        good.sendall(self.command(good, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
         owner, _ = self.read(good)
         for bad in ((0, 0, 0, 0, 0, 0, 0), (VERSION, 2, 0, 0, 0, 0, 0),
                     (VERSION, 0, 0, 0, 1, float("nan"), 0)):
             with self.connect() as peer:
-                peer.sendall(command(bad[0], 1, *bad[1:], 0, 0))
+                peer.sendall(self.command(peer, bad[0], 1, *bad[1:], 0, 0))
                 self.assertEqual(peer.recv(1), b"")
             self.assertEqual(self.read(good)[0], owner)
 
     def test_fragmented_input_motion_timeout_and_disconnect(self):
         first, second = self.connect(), self.connect()
-        sample = command(VERSION, 1, 1, 0, 0, 1, 0, 0, 0, 0)
+        sample = self.command(first, VERSION, 1, 1, 0, 0, 1, 0, 0, 0, 0)
         first.sendall(sample[:7])
-        second.sendall(command(VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
+        second.sendall(self.command(second, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
         observer, ships = self.read(second)
         self.assertEqual(set(ships), {observer})
         first.sendall(sample[7:])
@@ -143,7 +148,7 @@ class FlightServerTest(unittest.TestCase):
     def test_turn_budget_sequence_and_rejoin(self):
         for attempt in range(2):
             with self.connect() as peer:
-                peer.sendall(command(VERSION, 1, 1, 0, 0, 0, 160, 60, 0, 1))
+                peer.sendall(self.command(peer, VERSION, 1, 1, 0, 0, 0, 160, 60, 0, 1))
                 pilot, ships = self.read(peer)
                 if attempt:
                     self.assertNotEqual(pilot, previous)
@@ -153,7 +158,7 @@ class FlightServerTest(unittest.TestCase):
                 self.assertLessEqual(state[3] ** 2 + state[4] ** 2, 72.01 ** 2)
                 self.assertIn(state[14], (148, 149, 150))
                 self.assertLess(state[8], 76)
-                peer.sendall(command(VERSION, 1, 1, 0, 0, 0, 160, 60, 0, 1))
+                peer.sendall(self.command(peer, VERSION, 1, 1, 0, 0, 0, 160, 60, 0, 1))
                 for _ in range(12):
                     if not peer.recv(4096):
                         break
@@ -162,7 +167,7 @@ class FlightServerTest(unittest.TestCase):
 
     def test_batched_inputs_are_consumed_at_most_once_per_tick(self):
         peer = self.connect()
-        peer.sendall(b"".join(command(VERSION, i, 1, 0, 0, 1, 0, 0, 0, 0) for i in range(1, 13)))
+        peer.sendall(b"".join(self.command(peer, VERSION, i, 1, 0, 0, 1, 0, 0, 0, 0) for i in range(1, 13)))
         for _ in range(4):
             pilot, ships = self.read(peer)
             self.assertAlmostEqual(ships[pilot][5], self.ack * 4000 / 60, places=2)
@@ -171,7 +176,7 @@ class FlightServerTest(unittest.TestCase):
     def test_cruise_into_launch_corridor_station_box(self):
         peer = self.connect()
         for sequence in range(1, 202, 3):
-            peer.sendall(b"".join(command(VERSION, i, 1, 0, 0, 0, 0, 0, 1, 0)
+            peer.sendall(b"".join(self.command(peer, VERSION, i, 1, 0, 0, 0, 0, 0, 1, 0)
                                   for i in range(sequence, sequence + 3)))
             pilot, ships = self.read(peer)
         self.assertAlmostEqual(ships[pilot][0], 30828.9, places=1)
@@ -180,24 +185,33 @@ class FlightServerTest(unittest.TestCase):
     def test_two_pilots_share_one_kill(self):
         pilots = [self.connect(), self.connect()]
         for peer in pilots:
-            peer.sendall(command(VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
+            peer.sendall(self.command(peer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
             self.read(peer)
         encounter = self.fight[13]
         # A stale toggle cannot hit or spend ammunition on a different life.
         for peer in pilots:
-            peer.sendall(command(VERSION, 2, 0, 0, 0, 0, 0, 0, 0, 0, fire=1, encounter=encounter + 1))
+            peer.sendall(self.command(peer, VERSION, 2, 0, 0, 0, 0, 0, 0, 0, 0, fire=1, encounter=encounter + 1))
             self.read(peer)
             self.assertEqual(self.fight[15], 0)
-        # Leave the 75 m station-protection radius before firing.
-        for sequence in range(3, 273, 3):
+        # Leave the 120 m station-protection radius before firing.
+        # Equip the second Tern at launch, then attack with two Pulse I lasers per pilot.
+        for action in (2, 3):
             for peer in pilots:
-                peer.sendall(b"".join(command(VERSION, i, int(i < 213), 0, 0, 0, 0, 0, 0, 0)
+                peer.sendall(self.command(peer, VERSION, action + 1, 0, 0, 0, 0, 0, 0, 0, 0,
+                                          action=action, request=action-1, transaction=action-1))
+            for peer in pilots:
+                for _ in range(6):
+                    self.read(peer)
+                self.assertEqual(self.fight[32], action-1)
+        for sequence in range(5, 275, 3):
+            for peer in pilots:
+                peer.sendall(b"".join(self.command(peer, VERSION, i, int(i < 259), 0, 0, 0, 0, 0, 0, 0)
                                       for i in range(sequence, sequence + 3)))
                 self.read(peer)
-        for sequence in range(273, 513, 3):
+        for sequence in range(275, 1085, 3):
             views = []
             for peer in pilots:
-                peer.sendall(b"".join(command(VERSION, i, 0, 0, 0, 0, 0, 0, 0, 0, fire=1, encounter=encounter)
+                peer.sendall(b"".join(self.command(peer, VERSION, i, 0, 0, 0, 0, 0, 0, 0, 0, fire=1, encounter=encounter)
                                       for i in range(sequence, sequence + 3)))
                 self.read(peer)
                 views.append(self.fight)
@@ -206,11 +220,112 @@ class FlightServerTest(unittest.TestCase):
         self.assertTrue(any(v[12] < 116000 for v in views))
         for v in views:
             self.assertEqual(v[10], 0)
-            self.assertEqual(v[16:18], (1, 750))
-            self.assertEqual(v[21], 100 - 4 * v[15])
+            self.assertEqual(v[16:18], (1, 8750))
+            self.assertEqual(v[21], 10000 - 2 * v[15])
             self.assertGreater(v[24], 0)
-        self.assertEqual(sum(v[15] for v in views), 12)
+        self.assertEqual(sum(v[15] for v in views), 47)
         for _ in range(6):
             for peer in pilots:
                 self.read(peer)
-                self.assertEqual(self.fight[16:18], (1, 750))
+                self.assertEqual(self.fight[16:18], (1, 8750))
+
+        # Only one pilot flies to the shared box. Reload its exact value after
+        # reconnect, dock, sell and replay the sale without a second payout.
+        peer = pilots[0]
+        key = self.keys[peer]
+        drop = views[0][3:6]
+        units = views[0][24]
+        owner, ships = self.read(peer)
+        for i in range(sequence + 3, sequence + 363, 3):
+            dx, dy, dz = (a - b for a, b in zip(drop, ships[owner][:3]))
+            yaw = math.degrees(math.atan2(dy, dx))
+            pitch = max(-80, min(80, math.degrees(math.atan2(dz, math.hypot(dx, dy)))))
+            peer.sendall(b"".join(self.command(peer, VERSION, j, 1, 0, 0, 0, yaw, pitch, 0, 0)
+                                  for j in range(i, i + 3)))
+            _, ships = self.read(peer)
+            if self.fight[23]:
+                break
+        self.assertEqual(self.fight[23:25], (units, 0))
+        sale = self.fight[31]
+        self.assertGreaterEqual(sale, 700)
+        peer.shutdown(socket.SHUT_WR)
+        while peer.recv(4096):
+            pass
+        with self.connect(key) as resumed:
+            resumed.sendall(self.command(resumed, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0, action=5, request=1))
+            for _ in range(5):
+                pilot, ships = self.read(resumed)
+            self.assertEqual(ships[pilot][-1], 1)
+            self.assertEqual((self.fight[23], self.fight[31], self.fight[21]), (units, sale, views[0][21]))
+            for i in (2, 3):
+                resumed.sendall(self.command(resumed, VERSION, i, 0, 0, 0, 0, 0, 0, 0, 0,
+                                             action=1, request=i, transaction=3, life=1))
+                for _ in range(5):
+                    self.read(resumed)
+                self.assertEqual((self.fight[17], self.fight[23], self.fight[32]), (8750 + sale, 0, 3))
+                self.assertEqual(self.fight[34], i - 2)  # Ok, then Duplicate
+
+    def test_profile_requires_one_nonzero_stable_key(self):
+        owner = self.connect()
+        owner.sendall(self.command(owner, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
+        pilot, _ = self.read(owner)
+        for key in (bytes(16), self.keys[owner]):
+            with self.connect(key) as other:
+                other.sendall(self.command(other, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
+                self.assertEqual(other.recv(1), b"")
+            self.assertEqual(self.read(owner)[0], pilot)
+        self.keys[owner] = os.urandom(16)
+        owner.sendall(self.command(owner, VERSION, 2, 0, 0, 0, 0, 0, 0, 0, 0))
+        for _ in range(12):
+            if not owner.recv(4096):
+                break
+        else:
+            self.fail("Changing identity during a session did not close the socket")
+
+    def test_purchase_committed_before_lost_reply(self):
+        key = os.urandom(16)
+        with self.connect(key) as peer:
+            peer.sendall(self.command(peer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0, action=2, request=1, transaction=1))
+            time.sleep(.3)  # Let the server commit. Discard its reply without interpreting it.
+            peer.shutdown(socket.SHUT_WR)
+            while peer.recv(4096):
+                pass
+        with self.connect(key) as peer:
+            peer.sendall(self.command(peer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
+            self.read(peer)
+            self.assertEqual((self.fight[17], self.fight[30], self.fight[32]), (8000, 1, 1))
+            peer.sendall(self.command(peer, VERSION, 2, 0, 0, 0, 0, 0, 0, 0, 0, action=2, request=1, transaction=1))
+            for _ in range(5):
+                self.read(peer)
+            self.assertEqual((self.fight[17], self.fight[30], self.fight[32], self.fight[34]), (8000, 1, 1, 1))
+
+    def test_disconnect_after_purchase_and_persistent_fit(self):
+        key = os.urandom(16)
+        with self.connect(key) as peer:
+            peer.sendall(self.command(peer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0, action=5, request=1))
+            pilot, ships = self.read(peer)
+            self.assertEqual(ships[pilot][-1], 1)
+            for _ in range(4):
+                self.read(peer)
+            peer.sendall(self.command(peer, VERSION, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+                                      action=2, request=2, transaction=1, life=1))
+            # Discard the reply. A close before the tick may cancel the operation.
+            peer.shutdown(socket.SHUT_WR)
+            while peer.recv(4096):
+                pass
+        with self.connect(key) as peer:
+            for i, action, transaction in ((1, 2, 1), (2, 2, 1), (3, 3, 2)):
+                peer.sendall(self.command(peer, VERSION, i, 0, 0, 0, 0, 0, 0, 0, 0, action=action,
+                                          request=i, transaction=transaction))
+                for _ in range(5):
+                    self.read(peer)
+                self.assertEqual(self.fight[17], 8000)
+                self.assertEqual(self.fight[32], transaction)
+            self.assertEqual(self.fight[29], 2)
+            peer.shutdown(socket.SHUT_WR)
+            while peer.recv(4096):
+                pass
+        with self.connect(key) as peer:
+            peer.sendall(self.command(peer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
+            self.read(peer)
+            self.assertEqual((self.fight[17], self.fight[29], self.fight[32]), (8000, 2, 2))

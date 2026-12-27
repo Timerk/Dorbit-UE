@@ -55,8 +55,10 @@ chmod +x DorbitServer
 The default listener is `127.0.0.1:7777`. For an isolated VM, bind its
 private interface with `--bind` and forward a local TCP port to the guest.
 Use `--port` to select a different listening port. Keep this on an isolated
-test network. Sessions have no authentication, encryption or persistent
-identities. Stop the server with Ctrl+C.
+test network. Private test identities are bearer keys, with no encryption or account
+authentication. The server stores one file per key under `profiles/` in its
+working directory. Use `--profiles PATH` for a dedicated writable directory.
+Keep one authority per directory. Never expose this test server publicly. Stop the server with Ctrl+C.
 
 ### Connect two pilots
 
@@ -85,7 +87,7 @@ address. Each PC renders its own view.
 The first two pilots launch side by side. Check the pilot number and online
 count in the HUD. Move with WASD, Q/E, Shift, V, X and the right mouse button.
 Reset and tour jumps are disabled while connected. A lost connection triggers a retry after one second. Rejoining starts a fresh
-flight at launch with a new pilot number. The camera keeps your heading,
+flight at launch with a new pilot number and the same saved inventory. The camera keeps your heading,
 while pending flight commands are discarded.
 
 For automated checks, start with an empty server. The first command below
@@ -93,8 +95,9 @@ selects the endpoint for the wire tests. They cover fragmented commands,
 sequence validation, steering limits, stopping after input loss and reconnects. The pair test
 runs the same player and headless wingman on private desktops. It deliberately disconnects the player once, rejoins, captures
 the formation from the player's camera, checks that both clients observe
-both ships travel at least 15 metres, then samples the player's frame rate
-for ten seconds. Logs and `Formation.png` go under `Unreal/Saved/Pair-*`.
+both ships travel at least 15 metres, then checks both pilots buy and fit a second laser, defeat a Sentinel
+together and each receive 750 CR. It measures the player frame rate during
+approach and combat. Use only a disposable server for this check. Logs and `Formation.png` go under `Unreal/Saved/Pair-*`.
 
 ```powershell
 $env:DORBIT_TEST_ENDPOINT = '127.0.0.1:7777'
@@ -108,7 +111,7 @@ through each other. On the first run, graphics pipeline compilation can
 slow startup or delay shutdown. The client predicts its own movement, replays up to two seconds of
 unacknowledged input after correction and smooths the model and camera over
 120 ms. Corrections above 10 m snap. Remote ships ease toward positions projected up to 50 ms ahead. The
-protocol requires matching builds. The encounter and drops reset on server shutdown. Progress is session-only. The server
+protocol requires matching builds. The encounter and uncollected boxes reset on server shutdown. Saved inventory persists. The server
 does not read or write Godot accounts or saves.
 
 ## Play through the editor
@@ -134,11 +137,48 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Hide or restore the HUD | H |
 | Orbit the Waymark for a closer look | C, then C or right mouse to return |
 | Cycle a navigation marker through nine destinations, then clear it | N |
-| Jump to the docks, hunting lane, frigate wreck, M2 gate or Aegis Array | 1, 2, 3, 4, 5 |
-| Return to the launch pad and reset combat and navigation | R |
+| Dock at Outpost 01 or launch | Enter |
+| Open or close services | B or I. Esc closes. |
+| Sell cargo, buy a Tern I laser, fit it, buy 100 Pulse I rounds | 1, 2, 3, 4 in services |
 | Close the standalone window | Alt+F4 |
 
+## Keep an upgrade
+
+Fresh test pilots get one Tern I, 10,000 Pulse I rounds and an **18,000 CR
+test balance**. Godot normally starts at zero. This advance lets a pilot
+equip a second laser and earn a third in one hunt while Scouts are pending.
+
+1. Press Enter to dock. Press 2 to buy a laser, then 3 to fit it. Wait for
+   each confirmation. Press Enter to launch.
+2. Follow the hunt below. After pickup return to Outpost 01. Use N for its
+   bearing. Dock within 120 m at 8 m/s or less, five seconds after the last hit.
+3. Press 1 to sell the cargo, then 2 and 3 to buy and fit the next laser.
+   Enter launches your upgraded Waymark. B and I also allow trading away
+   from the station. Fitting still requires station service conditions.
+
+The packaged game stores progress under `%LOCALAPPDATA%/DorbitUE/` on
+Windows. Editor sessions use `Unreal/Saved/DorbitUE/`. In either location
+`Offline/guest.profile` is the guest and `Connections/` contains one private
+key per server. Keep that key to resume. Never distribute it. The local pair
+launcher provides separate user directories under `Unreal/Saved/LocalPair/`.
+Automated checks use isolated test profiles. A corrupt file does not create
+a fresh balance. A silent network loss can hold a key for 15 seconds before
+the old session expires.
+
+Guest ammo-only changes are grouped for up to 60 simulation ticks. A crash
+can restore that last second of rounds. Normal exit, station actions, cargo
+and credit changes flush immediately. The Linux authority commits combat
+changes before broadcasting. Each pilot's disconnect log reports mean and
+worst save times. Use a private test server with low-latency local storage.
+A slow drive can stall the entire simulation.
+To start a new pilot, close the game and move the old profile or key to a
+private backup. Neither client nor server opens Godot data.
+
 ## Tour
+
+Pass `-DorbitTour` to the standalone game to use the original unsaved
+four-laser Pulse II gallery. R resets this mode. Number keys are tour
+stops here. Normal play reserves these keys for station services.
 
 Press **H** for an unobstructed view. Each number places the ship at a new viewpoint with the drive stopped. You can fly away from any stop, orbit the ship with **C**, or follow a waypoint with the HUD on.
 
@@ -150,19 +190,18 @@ Press **H** for an unobstructed view. Each number places the ship at a new viewp
 
 ## Hunt the opening Sentinel
 
-From launch hold W for about 3.5 seconds, then let go. Leave the 75 m
+From launch hold W for about 4.25 seconds, then let go. Leave the 120 m
 protected area around Outpost 01 and press **Tab** and **Space**. Solid cover stops both
 lasers and the incoming lance. When the warning changes to **LANCE LOCKED**,
 tap **X** to dodge or change your course. Collect the cargo by flying within
-12 m of the wreck. The first test fitting has four Tern I lasers and 100 Pulse II
-rounds. A volley spends four rounds only when it can hit. The damage,
-ammunition, rescue timer, kill shares and pickup all run on the authority.
+12 m of the wreck. An accepted volley spends one round per fitted laser. The authority
+checks range, arc, charge, cover and life before firing.
 
 Two pilots can focus the same contact. Connected contributors split 1,500 CR
 and the nearest living pilot with space can take the shared cargo. The guard
 respawns after 12 seconds. The other four ships still patrol as scenery.
-This build has no station services, saving, map travel or radiation damage.
-The 4 km boundary warning remains visible.
+This build has no map travel or radiation damage. The 4 km boundary warning
+remains visible.
 
 ## First setup
 
@@ -194,7 +233,9 @@ importer. Allow time for shader compilation. The importer overwrites
 `Unreal/Content/Trial/`. Keep manual work elsewhere. Run `build` separately
 after C++ changes.
 
-The check command runs Unreal automation tests and a bounded game on a private Windows desktop. It checks 24 rock collisions, two kills, boost, braking, camera and HUD controls, a respawn, reset and five tour arrivals. It checks the dimensions and freshness of eighteen 1920 × 1080 captures under `Unreal/Saved`. The flight test simulates the keyboard controls. Mouse handling and frame pacing need a hands-on playtest.
+The packaged check also runs an automated guest hunt, sale, upgrade,
+relaunch and process restart in the temporary package copy. It uses a
+dedicated automation save. The check command runs Unreal automation tests and a bounded game on a private Windows desktop. It checks 24 rock collisions, two kills, boost, braking, camera and HUD controls, a respawn, reset and five tour arrivals. It checks the dimensions and freshness of eighteen 1920 × 1080 captures under `Unreal/Saved`. The flight test simulates the keyboard controls. Mouse handling and frame pacing need a hands-on playtest.
 
 Compare `Impact.png`, `ShieldBreak.png`, `HullHit.png`, `Destruction.png` and `Debris.png` with the [Godot combat gallery](https://github.com/Timerk/Dorbit/tree/1496c2231f27255b2346acabbf2507b4fe5345a4/docs/combat-vfx). The five additional `Close*.png` captures show the second encounter at close range with the HUD hidden. The two laser banks converge on one hit. Hexagonal cells lift off the last shield layer, then hits on the hull throw hot sparks. The explosion throws fin, wedge and keel fragments generated by Godot's `DestructionVfx.hull_fragment`. The prototype does not split the original hull into sections.
 

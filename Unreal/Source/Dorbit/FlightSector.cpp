@@ -271,6 +271,10 @@ void AFlightSector::BeginPlay()
 {
     Super::BeginPlay();
     bTest = FParse::Param(FCommandLine::Get(), TEXT("DorbitSmoke"));
+    FString Server;
+    const bool bOffline = !FParse::Value(FCommandLine::Get(), TEXT("FlightServer="), Server);
+    bJourney = bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitJourney"));
+    bReturning = bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitReturn"));
     BuildStation();
     BuildField();
     BuildDust();
@@ -611,6 +615,7 @@ void AFlightSector::Tick(float DeltaSeconds)
         SkySurface->SetVectorParameterValue(TEXT("MoonOffset"), DirectionColor(FVector(4600,855,1250) + Offset));
     }
     if (bTest) RunSmokeTest();
+    else if (bJourney || bReturning) CheckUpgrade();
 }
 
 void AFlightSector::RunSmokeTest()
@@ -779,5 +784,109 @@ void AFlightSector::RunSmokeTest()
             UE_LOG(LogFlightTrial, Error, TEXT("Trial failed at step %d"), SmokeStep);
         }
         UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, true);
+    }
+}
+
+// Private-desktop packaged check using a separate automation profile. Drive
+// the same keys as a player. Only the view direction is scripted directly.
+void AFlightSector::CheckUpgrade()
+{
+    auto* PC = GetWorld()->GetFirstPlayerController();
+    auto* Pilot = PC ? Cast<AFlightPilot>(PC->GetPawn()) : nullptr;
+    if (!Pilot || ++JourneyTick < 60) return;
+    const auto& View = Pilot->Combat.View;
+    const auto& Ship = Pilot->Drive.Ship;
+    auto Key = [&](FKey Name, bool bDown = true)
+    {
+        PC->InputKey(FInputKeyEventArgs::CreateSimulated(Name, bDown ? IE_Pressed : IE_Released, bDown ? 1.f : 0.f));
+    };
+    auto Next = [&](FKey Name)
+    {
+        Key(Name);
+        Waiting = 14;
+        ++SmokeStep;
+    };
+    const bool bDone = bReturning ? View.lasers == 3 && View.revision == 5 && View.rounds == 9906 &&
+        View.credits >= 200 && View.cargo == 0 : SmokeStep == 13 && !Ship.docked && View.lasers == 3;
+    if (bDone || Pilot->bSaveError || JourneyTick > 3600 || (bReturning && JourneyTick > 120))
+    {
+        if (bDone && !Pilot->bSaveError)
+        {
+            UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_UPGRADE_OK returning=%d credits=%u rounds=%d revision=%u"),
+                int32(bReturning), View.credits, View.rounds, View.revision);
+        }
+        else
+        {
+            UE_LOG(LogFlightTrial, Error, TEXT("Upgrade failed step=%d pos=%.0f %.0f %.0f credits=%u rounds=%d cargo=%d hull=%.0f response=%u"),
+                SmokeStep, Ship.x, Ship.y, Ship.z, View.credits, View.rounds, View.cargo, View.pilotHull, View.result);
+        }
+        UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, true);
+        return;
+    }
+    if (bReturning) return;
+    if (Waiting)
+    {
+        if (Waiting == 14)
+            for (const FKey& Name : {EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Tab, EKeys::SpaceBar})
+                Key(Name, false);
+        --Waiting;
+        return;
+    }
+    switch (SmokeStep)
+    {
+    case 0: Next(EKeys::Enter); break;
+    case 1: if (Ship.docked) Next(EKeys::Two); break;
+    case 2: if (View.stored) Next(EKeys::Three); break;
+    case 3: if (View.lasers == 2) Next(EKeys::Enter); break;
+    case 4:
+        if (!Ship.docked) { Key(EKeys::W); ++SmokeStep; }
+        break;
+    case 5:
+        if (Ship.x > 15300) { Key(EKeys::W, false); ++SmokeStep; }
+        break;
+    case 6:
+        if (Pilot->SpeedMetres() < 1.f) { Key(EKeys::Tab); Next(EKeys::SpaceBar); }
+        break;
+    case 7:
+        if (bEvading)
+        {
+            Key(EKeys::X, false);
+            Key(EKeys::A, false);
+            Key(EKeys::D, false);
+            bEvading = false;
+        }
+        if (View.phase == DorbitFlight::LancePhase::Locked && !Ship.cooldown)
+        {
+            Key(Ship.y > 0 ? EKeys::A : EKeys::D);
+            Key(EKeys::X);
+            bEvading = true;
+        }
+        if (View.kills == 1 && View.loot) ++SmokeStep;
+        break;
+    case 8:
+    {
+        const FVector Delta = FVector(View.drop.x, View.drop.y, View.drop.z) - Pilot->GetActorLocation();
+        Pilot->SetActorRotation(Delta.Rotation());
+        const double Speed = Pilot->SpeedMetres();
+        const bool bAccelerate = !View.cargo && Delta.Size() > 600. + Speed * Speed * 100. / 120.;
+        if (PC->IsInputKeyDown(EKeys::W) != bAccelerate) Key(EKeys::W, bAccelerate);
+        if (View.cargo && Speed < .1) ++SmokeStep;
+        break;
+    }
+    case 9:
+    {
+        const FVector Delta = -Pilot->GetActorLocation();
+        Pilot->SetActorRotation(Delta.Rotation());
+        const bool bReturn = Delta.Size() > 14000.;
+        if (PC->IsInputKeyDown(EKeys::W) != bReturn) Key(EKeys::W, bReturn);
+        if (!bReturn && Pilot->SpeedMetres() < .1 && !Ship.locked) Next(EKeys::Enter);
+        break;
+    }
+    case 10: if (Ship.docked) Next(EKeys::One); break;
+    case 11: if (!View.cargo) Next(EKeys::Two); break;
+    case 12: if (View.stored) Next(EKeys::Three); break;
+    case 13:
+        if (Ship.docked && View.lasers == 3) Key(EKeys::Enter);
+        break;
     }
 }

@@ -6,6 +6,7 @@
 #include "Encounter.h"
 #include "FlightPilot.generated.h"
 
+namespace DorbitFlight { struct PilotAccount; }
 class AFlightSector;
 class FFlightLink;
 class UFont;
@@ -70,6 +71,7 @@ public:
 
 private:
     friend class AFlightHUD;
+    friend class AFlightSector;
     TSharedPtr<FFlightLink> Link;
 
     UPROPERTY()
@@ -79,6 +81,12 @@ private:
     FWaymarkDrive Drive;
     FSentinelCombat Combat;
     TUniquePtr<DorbitFlight::Encounter> Solo;
+    TSharedPtr<DorbitFlight::PilotAccount> Guest;
+    uint32 Action = 0, Request = 0, Transaction = 0;
+    bool bSaveError = false, bTrial = false;
+    bool bStation = false;
+    double MessageUntil = 0.;
+    void StationInput(APlayerController& PC);
     FVector2D PendingLook = FVector2D::ZeroVector;
     FVector2D Cursor = FVector2D::ZeroVector;
     float VerticalFov = 65.f;

@@ -58,6 +58,9 @@ private:
     void ScatterShield(float Age);
     void ClearCombatFX();
     void RunSmokeTest();
+    void CheckUpgrade();
+    bool bJourney = false, bReturning = false, bEvading = false;
+    int32 JourneyTick = 0, Waiting = 0;
 
     // Components are owned by this actor for the life of the map.
     struct FFreightRun

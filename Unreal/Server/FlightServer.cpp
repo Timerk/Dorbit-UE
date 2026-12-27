@@ -1,6 +1,7 @@
 // Map One flight authority for private development sessions on Linux x86-64.
 #include "../Source/Dorbit/FlightPrediction.h"
-#include "../Source/Dorbit/Encounter.h"
+#include "../Source/Dorbit/PilotAccount.h"
+#include <sys/stat.h>
 #include <arpa/inet.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
@@ -10,12 +11,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <chrono>
 
 namespace
 {
 using namespace DorbitFlight;
 constexpr int TicksPerSecond = 60;
 constexpr int TickNs = 1000000000 / TicksPerSecond;
+const char* directory = "profiles";
 Collider world[1024]{};
 int count = 0;
 
@@ -34,6 +37,9 @@ bool loadWorld(const char* path)
     return ok;
 }
 
+struct Pilot;
+bool join(Pilot& pilot, const Input& input);
+
 struct Pilot
 {
     int socket = -1;
@@ -44,11 +50,32 @@ struct Pilot
     int idle = 0;
     bool joined = false;
     Ship ship{};
+    PilotAccount account;
+    std::uint32_t token[4]{};
     Snapshot output{};
     std::size_t sent = sizeof(Snapshot);
 
+    long long totalMicros = 0, slowestMicros = 0;
+    unsigned commits = 0;
+
+    bool settle(const SentinelPilot& state)
+    {
+        if (account.profile.ammo == std::uint32_t(state.rounds) && account.profile.credits == state.credits &&
+            account.profile.cargo == state.cargo) return true;
+        using namespace std::chrono;
+        const auto start = steady_clock::now();
+        if (!account.settle(state)) return false;
+        const long long elapsed = duration_cast<microseconds>(steady_clock::now() - start).count();
+        ++commits;
+        totalMicros += elapsed;
+        if (elapsed > slowestMicros) slowestMicros = elapsed;
+        return true;
+    }
+
     void leave()
     {
+        if (commits) std::printf("Pilot %u combat saves %u mean %lld us max %lld us\n",
+            id, commits, totalMicros / commits, slowestMicros);
         std::printf("Pilot %u left\n", id);
         close(socket);
         *this = Pilot{};
@@ -66,6 +93,8 @@ struct Pilot
             filled += n;
             if (filled != sizeof(Input)) continue;
             if (!inputs.receive(partial)) return false;
+            if (!joined && !join(*this, partial)) return false;
+            if (std::memcmp(token, partial.profile, sizeof(token))) return false;
             joined = true;
             idle = 0;
             filled = 0;
@@ -95,6 +124,22 @@ struct Pilot
 Encounter battle;
 Pilot pilots[Capacity];
 std::uint32_t nextId = 1;
+
+bool join(Pilot& pilot, const Input& input)
+{
+    const auto* key = input.profile;
+    if (!(key[0] | key[1] | key[2] | key[3])) return false;
+    for (const auto& peer : pilots)
+        if (peer.joined && !std::memcmp(peer.token, key, sizeof(peer.token))) return false;
+    char filename[64];
+    std::snprintf(filename, sizeof(filename), "/%08x%08x%08x%08x.profile", key[0], key[1], key[2], key[3]);
+    if (!pilot.account.open(std::string(directory) + filename, ProfileKind::Server)) return false;
+    std::memcpy(pilot.token, key, sizeof(pilot.token));
+    const auto index = int(&pilot - pilots);
+    battle.fight.bind(index, pilot.id);
+    pilot.account.equip(battle.fight.pilots[index]);
+    return true;
+}
 
 void acceptPilot(int listener)
 {
@@ -132,19 +177,33 @@ void tick(int listener)
         else if (pilot.joined)
         {
             commands[i] = pilot.inputs.consume(pilot.ship);
-            snapshot.ships[i] = pilot.ship;
+            if (!pilot.account.request(commands[i], pilot.ship, battle.fight.pilots[i], i))
+                pilot.leave();
+            else snapshot.ships[i] = pilot.ship;
         }
     }
     battle.advance(snapshot.ships, commands, {world, count});
     for (int i = 0; i < Capacity; ++i)
-        if (pilots[i].joined) pilots[i].ship = snapshot.ships[i];
+    {
+        if (!pilots[i].joined) continue;
+        // Never publish a debit, pickup or reward before it reaches disk.
+        if (!pilots[i].settle(battle.fight.pilots[i]))
+        {
+            std::fprintf(stderr, "Cannot commit pilot %u, stopping before snapshot publication\n", pilots[i].id);
+            std::exit(1);
+        }
+        pilots[i].ship = snapshot.ships[i];
+    }
     static int frame = 0;
     if (++frame % 3) return;
     frame = 0;
     for (int i = 0; i < Capacity; ++i)
     {
         auto& pilot = pilots[i];
-        if (pilot.joined && !pilot.publish(snapshot, observe(battle.fight, i))) pilot.leave();
+        if (!pilot.joined) continue;
+        auto view = observe(battle.fight, i);
+        pilot.account.describe(view);
+        if (!pilot.publish(snapshot, view)) pilot.leave();
     }
 }
 }
@@ -158,6 +217,7 @@ int main(int argc, char** argv)
     {
         if (i + 1 == argc) return 2;
         if (!std::strcmp(argv[i], "--bind")) host = argv[i+1];
+        else if (!std::strcmp(argv[i], "--profiles")) directory = argv[i+1];
         else if (!std::strcmp(argv[i], "--map")) map = argv[i+1];
         else if (!std::strcmp(argv[i], "--port"))
         {
@@ -170,6 +230,12 @@ int main(int argc, char** argv)
     if (!loadWorld(map))
     {
         std::fprintf(stderr, "Missing or invalid Map One collision file %s\n", map);
+        return 1;
+    }
+    struct stat status{};
+    if ((mkdir(directory, 0700) && errno != EEXIST) || stat(directory, &status) || !S_ISDIR(status.st_mode))
+    {
+        std::perror("Cannot open server profiles");
         return 1;
     }
     battle.fight.seed(std::uint32_t(std::time(nullptr)));

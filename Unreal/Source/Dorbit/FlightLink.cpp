@@ -9,9 +9,36 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFlightLink, Log, All);
 
+FString FFlightLink::ProfileRoot(bool bAutomation)
+{
+    // Never ship a packaged build's real users or their resume keys with the game.
+    FString Override;
+    if (bAutomation || !FPlatformProperties::RequiresCookedData() ||
+        FParse::Value(FCommandLine::Get(), TEXT("UserDir="), Override))
+        return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("DorbitUE"));
+    return FPaths::Combine(FPlatformProcess::UserSettingsDir(), TEXT("DorbitUE"));
+}
+
 FFlightLink::FFlightLink(const FString& InEndpoint) : Endpoint(InEndpoint)
 {
+    // Separate local tokens for each private server. Never send the guest profile.
+    FString Name = Endpoint.Replace(TEXT(":"), TEXT("-"));
+    if (Name.Contains(TEXT("/")) || Name.Contains(TEXT("\\"))) return;
     bPairTest = FParse::Param(FCommandLine::Get(), TEXT("DorbitPairTest"));
+    const FString Root = ProfileRoot(bPairTest) / TEXT("Connections");
+    const FString Path = Root / (Name + TEXT(".key"));
+    FString Value;
+    if (FPaths::FileExists(Path))
+    {
+        if (!FFileHelper::LoadFileToString(Value, *Path) || !FGuid::Parse(Value, Profile)) Profile.Invalidate();
+    }
+    else
+    {
+        Profile = FGuid::NewGuid();
+        if (!IFileManager::Get().MakeDirectory(*Root, true) ||
+            !FFileHelper::SaveStringToFile(Profile.ToString(), *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM,
+                &IFileManager::Get(), FILEWRITE_NoReplaceExisting)) Profile.Invalidate();
+    }
     if (bPairTest)
     {
         FParse::Value(FCommandLine::Get(), TEXT("PairCapture="), Capture);
@@ -105,6 +132,7 @@ void FFlightLink::Disconnect(bool bPlanned)
 
 FString FFlightLink::Status() const
 {
+    if (!Profile.IsValid()) return TEXT("Cannot open server profile key");
     if (!WarmupFrames && !Socket) return TEXT("Disconnected    /    Retrying connection");
     if (!World.owner) return TEXT("Connecting to flight server");
     return FString::Printf(TEXT("Flight test    /    Pilot %u    /    %d online"), World.owner, Pilots);
@@ -184,6 +212,7 @@ bool FFlightLink::Exchange(double Now, DorbitFlight::Field Field)
 void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWaymarkDrive& Drive,
     DorbitFlight::Input Command, DorbitFlight::Field Field, float Seconds)
 {
+    if (!Profile.IsValid()) return;
     if (WarmupFrames > 0 && --WarmupFrames > 0) return;
     const double Now = FPlatformTime::Seconds();
     if (!PairStarted) PairStarted = Now;
@@ -193,14 +222,40 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
         Connect();
         if (!Socket) return;
     }
-    if (bPairTest && !PairPassed && Now - PairStarted > 90.)
+    if (bPairTest && !FightPassed && Now - PairStarted > 90.)
     {
-        UE_LOG(LogFlightLink, Error, TEXT("Timed out waiting for two moving pilots"));
+        UE_LOG(LogFlightLink, Error, TEXT("Timed out waiting for two pilots to finish their hunt"));
         FPlatformMisc::RequestExit(false);
         return;
     }
-    if (bPairTest) Command.forward = bCaptured && Pilots == 2;
     if (IsWingman()) Command = Follow(World);
+    if (bPairTest && World.owner)
+    {
+        const auto& Fight = World.encounter;
+        // A private check starts with fresh test IDs. Buy and fit a second laser
+        // through the normal command path before leaving station protection.
+        if (Fight.revision == 1 && !BoughtAt) BoughtAt = Now;
+        if (Fight.revision == 0 || (Fight.revision == 1 && Now - BoughtAt > .25))
+        {
+            Command.action = Fight.revision == 0 ? 2 : 3;
+            Command.request = Fight.handled + 1;
+            Command.transaction = Fight.revision + 1;
+        }
+        if (!IsWingman()) Command.forward = bCaptured && Pilots == 2 && Fight.revision == 2 && Owner.ship.x < 15300;
+        if (Owner.ship.x >= 16000 && Fight.revision == 2 && !Fight.kills)
+        {
+            Command.fire = 1;
+            Command.encounter = Fight.encounter;
+        }
+        if (Fight.kills == 1 && Fight.credits == 8750 && Fight.share == 750 &&
+            Fight.shots && Fight.rounds == 10000 - 2 * int(Fight.shots) && !FightPassed)
+        {
+            FightPassed = Now;
+            UE_LOG(LogFlightLink, Display, TEXT("DORBIT_HUNT_OK pilot=%u share=%d shots=%u rounds=%d"),
+                World.owner, Fight.share, Fight.shots, Fight.rounds);
+        }
+    }
+    FMemory::Memcpy(Command.profile, &Profile, sizeof(Command.profile));
     if (bConnected)
     {
         for (int32 Step = Drive.Steps(Seconds); Step > 0; --Step)
@@ -268,7 +323,7 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
         }
         if (auto* Remote = View.Mesh.Get())
         {
-            Remote->SetVisibility(!Ship.rescue);
+            Remote->SetVisibility(!Ship.rescue && !Ship.docked);
             Remote->SetWorldLocationAndRotation(View.Life != Ship.life ? Target :
                 FMath::VInterpTo(Remote->GetComponentLocation(), Target, Seconds, 16.f),
                 FRotator(Ship.pitch, Ship.yaw, 0.));
@@ -298,11 +353,11 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
         UE_LOG(LogFlightLink, Display, TEXT("DORBIT_PAIR_OK pilot=%u pilots=%d ack=%u previous=%u"), World.owner, Pilots, World.ack, PreviousPilot);
         PairPassed = Now;
     }
-    if (PairPassed && IsWingman() && Now - PairPassed >= 15.) FPlatformMisc::RequestExit(false);
+    if (FightPassed && IsWingman() && Now - FightPassed >= 3.) FPlatformMisc::RequestExit(false);
     if (PairPassed && !IsWingman())
     {
         ++SampleFrames;
-        if (Now - PairPassed >= 10.)
+        if (Now - PairPassed >= 10. && FightPassed)
         {
             UE_LOG(LogFlightLink, Display, TEXT("DORBIT_PAIR_FPS %.1f"), (SampleFrames - 1) / (Now - PairPassed));
             FPlatformMisc::RequestExit(false);

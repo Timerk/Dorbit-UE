@@ -16,6 +16,7 @@ class FFlightLink
 public:
     explicit FFlightLink(const FString& Endpoint);
     static bool IsWingman();
+    static FString ProfileRoot(bool bAutomation);
     static DorbitFlight::Input Follow(const DorbitFlight::Snapshot& State);
     void Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWaymarkDrive& Drive,
         DorbitFlight::Input Command, DorbitFlight::Field Field, float Seconds);
@@ -37,6 +38,7 @@ private:
     };
     FShipView Views[DorbitFlight::Capacity];
     FString Endpoint;
+    FGuid Profile;
     int32 WarmupFrames = 3;
     FUniqueSocket Socket;
     TArray<uint8> Outgoing;
@@ -48,7 +50,7 @@ private:
     double ConnectedAt = 0;
     double RetryAt = 0;
     uint32 PreviousPilot = 0;
-    double PairStarted = 0;
+    double PairStarted = 0, BoughtAt = 0, FightPassed = 0;
     double PairPassed = 0;
     FString Capture;
     int32 SampleFrames = 0;
