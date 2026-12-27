@@ -47,7 +47,10 @@ void encounterGates()
     input.fire = input.encounter = 1;
     scene.advance(ships, commands, {});
     REQUIRE(pilot.volley == Volley::Protection && pilot.rounds == 100);
-    ships[0].x = 12000;
+    ships[0].x = 13500;
+    scene.advance(ships, commands, {});
+    REQUIRE(pilot.volley == Volley::Protection && pilot.rounds == 100);
+    ships[0].x = 16800;
     ships[0].vx = 28100;
     ships[0].cruising = 1;
     scene.advance(ships, commands, {});

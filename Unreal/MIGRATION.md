@@ -81,11 +81,28 @@ encounter. The flight test uses the prototype four-laser Pulse II fitting.
 The two-pilot wire test checks shared health, stale fire, ammo debits and a
 single credit split. Portable C++ tests cover telegraphs, lateral evasion,
 cover, death, rescue, cargo priority and box expiry. The opening guard uses
-a short patrol 200 m ahead of launch and engages contributors. The 75 m
-station shield protects pilots in both directions. The original automated
+a short patrol 235 m ahead of launch and engages contributors. Station
+protection extends 120 m and the M2 gate protects pilots within 75 m.
+Both prevent outgoing and incoming attacks. The original automated
 gallery uses the prototype launch-pad location without protection. Random homes, full
 pursuit and retreat AI, the other four combatants, rockets and the wider
 reward systems remain open.
+
+### Step 4, first saved upgrade
+
+Use [the station walkthrough](README.md#keep-an-upgrade) to test this
+slice. Guests and connected pilots have separate typed profiles. Credits,
+fitted and stored Tern I lasers, Pulse I ammo, five cargo quantities and the
+last accepted station transaction survive a restart. Combat state and unclaimed
+loot are temporary. Each profile is replaced atomically. A crash between
+writes to different pilots can leave a partial group payout. A transactional
+multi-pilot ledger and account recovery are still required before live use.
+
+The private trial advances 18,000 CR on a fresh profile to make the two-laser
+hunt and third laser purchase possible before the Scout roster is playable.
+The original four-laser captures use a disposable gallery. This is a new UE
+format. Godot schema 8 import, extra equipment, repairs and preflight menus
+remain open. Temporary server keys are for isolated test networks only.
 
 ### First comparison cases
 
@@ -98,7 +115,7 @@ differences remain.
 | Hold thrust and boost after depletion | Boost resumes on step 5 at 60 steps/s, starting that step with 1.2 energy | Matches the four idle ticks and resumes on step 5 |
 | Fire four fitted lasers with only three rounds | No volley, no charge | Rejected without a debit |
 | Stay on course during a Sentinel attack | The pilot can take damage, evade or use solid cover | Return fire, lance warnings and cover use the authority |
-| Return to the docks with a reward | Sell cargo, fit equipment and retain progress | Docks are scenery and there is no save |
+| Return to the docks with a reward | Sell cargo, fit equipment and retain progress | Enter docks, services sell and fit, and progress persists |
 
 To reproduce the boost check, start at 48 energy, apply two seconds of
 forward boost to reach zero, then keep holding both inputs in 1/60 s steps.
@@ -118,7 +135,7 @@ possible so balance values have one source during the transition.
 | --- | --- | --- |
 | Survive a hunt | All ships and enemies, drive and navigation, rockets, shields, radiation, death, rescue and repairs | `alien_attacks_test.gd`, `ammo_test.gd`, `network_combat_test.gd` |
 | Develop a pilot | Shipyard, fitting, contracts, trade, refining, boosts, Foundry, research and offline wingmen | `equipment_test.gd`, `player_trading_test.gd`, `skylab_test.gd`, `offline_wingman_test.gd` |
-| Explore the network | Four maps, travel, shared world state, gate arenas and reconnecting away from home | `connected_maps_test.gd`, `galaxy_gates_test.gd` |
+| Explore the network | Five connected maps including M5 Last Light, travel, shared world state, gate arenas and reconnecting away from home | `connected_maps_test.gd`, `galaxy_gates_test.gd` |
 | Finish the story | Onboarding, Reclamation, Roll Call, Last Light, all 64 campaign missions, choices, radio and returning pilots | `first_flight_test.gd`, `campaign_test.gd`, `story_test.gd`, `story_radio_test.gd` |
 | Play a full session with friends | Account access, menus, HUD, controls, settings, audio, feedback and recovery from network disruption | `dedicated_server_test.gd`, `reconciliation_test.gd`, `degraded_network_playthrough.gd` |
 

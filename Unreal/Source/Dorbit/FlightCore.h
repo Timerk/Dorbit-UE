@@ -20,6 +20,16 @@ struct Vector
     }
 };
 
+// Map One local coordinates are centimetres from the starter berth.
+constexpr Vector Outpost01{4500., -3800., -800.}, OuterPatrolGate{94500., 0., 12000.};
+constexpr double OutpostRadius = 12000., GateRadius = 7500.;
+
+inline bool protectedOnMapOne(Vector point)
+{
+    return (point - Outpost01).squared() <= OutpostRadius * OutpostRadius ||
+        (point - OuterPatrolGate).squared() <= GateRadius * GateRadius;
+}
+
 constexpr int Capacity = 10;
 constexpr double TickSeconds = 1. / 60.;
 constexpr double Radians = 3.141592653589793 / 180.;
@@ -27,7 +37,8 @@ constexpr float PitchLimit = float(1.48 / Radians);
 constexpr float TurnLimit = 48.f; // 720 degrees/s plus 50 ms banked allowance.
 
 // Fixed records for the two little-endian x86-64 targets. TCP may split any record.
-constexpr std::uint32_t Version = 0x03425244;
+constexpr std::uint32_t Version = 0x04425244;
+constexpr std::uint32_t Dock = 5, Launch = 6;
 struct Input
 {
     std::uint32_t version = Version, sequence = 1;
@@ -37,9 +48,12 @@ struct Input
     std::uint32_t cruise = 0, evade = 0;
     std::uint32_t fire = 0, encounter = 0, life = 0;
 
+    std::uint32_t profile[4]{}; // Private test session token, never included in a snapshot.
+    std::uint32_t action = 0, request = 0, transaction = 0;
+
     bool valid() const
     {
-        return version == Version && sequence && forward >= -1 && forward <= 1 && right >= -1 && right <= 1 &&
+        return version == Version && action <= Launch && (!action || request) && sequence && forward >= -1 && forward <= 1 && right >= -1 && right <= 1 &&
             up >= -1 && up <= 1 && boost <= 1 && fire <= 1 && cruise <= 1 && evade <= 1 &&
             std::abs(yaw) <= 180.f && std::abs(pitch) <= PitchLimit;
     }
@@ -52,7 +66,7 @@ struct Ship
     float vx = 0, vy = 0, vz = 0, energy = 100, budget = TurnLimit;
     std::uint32_t boost = 0, cruising = 0, braking = 0, burst = 0, cooldown = 0;
 
-    std::uint32_t life = 0, locked = 0, rescue = 0;
+    std::uint32_t life = 0, locked = 0, rescue = 0, docked = 0;
 
     Vector position() const { return {x, y, z}; }
     Vector velocity() const { return {vx, vy, vz}; }
@@ -109,6 +123,12 @@ inline Vector rotate(const Ship& ship, Vector local)
 inline void simulate(Ship& ship, const Input& input, Field field)
 {
     if (ship.rescue || input.life != ship.life) return;
+    if (ship.docked)
+    {
+        if (ship.locked) --ship.locked;
+        if (ship.cooldown) --ship.cooldown;
+        return;
+    }
     if (ship.locked) --ship.locked;
     ship.budget = std::fmin(TurnLimit, ship.budget + 12.f);
     const Vector turn = Vector{std::remainder(input.yaw - ship.yaw, 360.), input.pitch - ship.pitch, 0.}.limited(ship.budget);

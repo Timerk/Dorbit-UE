@@ -190,12 +190,19 @@ bool FSentinelCombatTest::RunTest(const FString& Parameters)
     Field Map{Shapes.GetData(), Shapes.Num()};
     Ship Ships[Capacity]{};
     Ships[0].id = 1;
+    TestTrue(TEXT("Station edge inclusive"), protectedOnMapOne(Outpost01 + Vector{12000, 0, 0}) &&
+        !protectedOnMapOne(Outpost01 + Vector{12001, 0, 0}));
+    TestTrue(TEXT("Gate edge inclusive"), protectedOnMapOne(OuterPatrolGate + Vector{7500, 0, 0}) &&
+        !protectedOnMapOne(OuterPatrolGate + Vector{7501, 0, 0}));
     Ships[0].x = 13500;
     Input Inputs[Capacity]{};
     auto& Fire = Inputs[0];
     Fire.fire = Fire.encounter = 1;
     Battle.fight.bind(0, 1, 4, 3);
     auto& Pilot = Battle.fight.pilots[0];
+    Battle.advance(Ships, Inputs, Map);
+    TestTrue(TEXT("Outpost protects beyond gate radius"), Pilot.volley == Volley::Protection && !Pilot.shots);
+    Ships[0].x = 16800;
     Battle.advance(Ships, Inputs, Map);
     TestTrue(TEXT("Incomplete volley costs nothing"), Pilot.rounds == 3 && !Pilot.shots && Pilot.volley == Volley::Ammo);
     Pilot.rounds = 100;

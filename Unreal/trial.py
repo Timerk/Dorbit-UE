@@ -247,12 +247,27 @@ def check_package():
                         "-DorbitSmoke", "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60",
                         f"-abslog={log}"], cwd=root, check=True, timeout=600)
         check_flight(checked_log(log), root / "Dorbit/Saved", started)
+        saved = None
+        for returning, mode in enumerate(("DorbitJourney", "DorbitReturn")):
+            log = SAVED / f"{mode}-{time.time_ns()}.log"
+            print("Packaged upgrade log", log, flush=True)
+            subprocess.run([sys.executable, REPO / "tools/background.py", root / "Dorbit.exe",
+                            "-unattended", "-NoSound", "-NoSplash", "-NoCrashDialog", "-RenderOffscreen",
+                            "-" + mode, "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60",
+                            f"-abslog={log}"], cwd=root, check=True, timeout=600)
+            receipt = re.search(rf"DORBIT_UPGRADE_OK returning={returning} credits=(\d+) rounds=(\d+) revision=(\d+)",
+                                checked_log(log))
+            if not receipt or receipt.groups()[1:] != ("9906", "5"):
+                sys.exit(f"Upgrade did not complete. See {log}")
+            if saved is not None and saved != receipt.groups():
+                sys.exit(f"Guest balance, ammo or loadout changed across restart. See {log}")
+            saved = receipt.groups()
 
 
 def pair_command(endpoint, session, wingman, testing):
     name = "Wingman" if wingman else "Player"
     args = [WINDOWS / "Dorbit/Binaries/Win64/Dorbit.exe", "Dorbit", "-NoSplash", "-Multiprocess",
-            f"-FlightServer={endpoint}", f"-UserDir={session / name}", f"-abslog={session / (name + '.log')}"]
+            f"-FlightServer={endpoint}", f"-UserDir={(session if testing else SAVED / 'LocalPair') / name}", f"-abslog={session / (name + '.log')}"]
     if testing or wingman:
         args = [sys.executable, REPO / "tools/background.py", *args, "-unattended", "-NoSound", "-NoCrashDialog"]
     if testing:
@@ -304,13 +319,15 @@ def fly_pair(endpoint, testing):
         result = re.search(r"DORBIT_PAIR_OK pilot=(\d+) pilots=2\b", content)
         if not result:
             raise RuntimeError(f"No two-pilot movement confirmation in {log}")
+        if f"DORBIT_HUNT_OK pilot={result[1]} share=750 " not in content:
+            raise RuntimeError(f"No cooperative kill confirmation in {log}")
         pilots.append(result[1])
         fps = re.search(r"DORBIT_PAIR_FPS ([\d.]+)", content)
         if fps:
-            print("Player FPS over ten seconds", fps[1])
+            print("Player FPS during approach and combat", fps[1])
     if len(set(pilots)) != 2:
         sys.exit("The clients reported the same pilot ID")
-    print("Both clients observed both Waymarks moving", *pilots)
+    print("Both clients observed movement and a shared Sentinel kill", *pilots)
 
 
 def main():

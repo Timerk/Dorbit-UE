@@ -19,3 +19,9 @@ class GameRulesTest(unittest.TestCase):
 
     def test_sentinel(self):
         self.run_rules("sentinel_rules")
+
+    def test_station(self):
+        self.run_rules("station_rules")
+
+    def test_account(self):
+        self.run_rules("pilot_account")

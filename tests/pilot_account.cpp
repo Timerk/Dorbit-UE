@@ -1,0 +1,98 @@
+#include "../Unreal/Source/Dorbit/PilotAccount.h"
+#include <cassert>
+#include <cstdio>
+
+using namespace DorbitFlight;
+
+int main()
+{
+    const std::string file = "temporary-server.profile";
+    PilotAccount account;
+    assert(account.open(file, ProfileKind::Server));
+    Encounter scene;
+    scene.fight.bind(0, 1);
+    auto& pilot = scene.fight.pilots[0];
+    account.equip(pilot);
+    Ship ship{1};
+    Input input;
+    input.action = Dock;
+    input.request = 1;
+    assert(account.request(input, ship, pilot, 0) && ship.docked);
+    input.life = ship.life;
+    input.action = static_cast<unsigned>(StationAction::BuyTern);
+    input.request = 2;
+    input.transaction = 1;
+    account.wait = 0;
+    assert(account.request(input, ship, pilot, 0));
+    // Lost reply and a fresh connection after the authority has exited.
+    PilotAccount resumed;
+    assert(resumed.open(file, ProfileKind::Server));
+    assert(resumed.request(input, ship, pilot, 0) && resumed.result == StationResult::Duplicate);
+    assert(resumed.profile.credits == 8000 && resumed.profile.owned == 2);
+    input.action = static_cast<unsigned>(StationAction::FitTern);
+    input.request = 3;
+    input.transaction = 2;
+    resumed.wait = 0;
+    assert(resumed.request(input, ship, pilot, 0) && pilot.lasers == 2);
+    input.action = Launch;
+    input.request = 4;
+    resumed.wait = 0;
+    assert(resumed.request(input, ship, pilot, 0) && !ship.docked);
+    Ship ships[Capacity]{ship};
+    ships[0].x = 16800;
+    Input actions[Capacity]{};
+    auto& attacker = actions[0];
+    attacker.life = ship.life;
+    attacker.encounter = attacker.fire = 1;
+    for (int tick = 0; tick < 1400 && !pilot.kills; ++tick)
+    {
+        attacker.evade = scene.fight.enemy.phase == LancePhase::Locked;
+        attacker.right = ships[0].y > 0 ? -1 : 1;
+        if (!attacker.evade) attacker.right = 0;
+        scene.advance(ships, actions, {});
+        assert(resumed.settle(pilot));
+    }
+    assert(pilot.kills == 1 && pilot.credits == 9500);
+    const auto drop = scene.fight.boxes[0].position;
+    ships[0].x = float(drop.x);
+    ships[0].y = float(drop.y);
+    ships[0].z = float(drop.z);
+    ships[0].vy = 0;
+    attacker = {};
+    attacker.life = ship.life;
+    for (int i = 0; i < 12; ++i) scene.advance(ships, actions, {});
+    assert(cargoUnits(pilot.cargo) >= 23 && resumed.settle(pilot));
+    PilotAccount returned;
+    assert(returned.open(file, ProfileKind::Server));
+    assert(returned.profile.fitted == 2 && returned.profile.ammo == 9906 && returned.profile.cargo == pilot.cargo);
+    PilotAccount guest;
+    assert(!guest.open(file, ProfileKind::Offline));
+    assert(std::remove(file.c_str()) == 0);
+    // Ammo-only changes are coalesced offline. Purchases, rewards and
+    // normal shutdown must never restore rounds spent since the last flush.
+    PilotAccount offline;
+    assert(offline.open(file, ProfileKind::Offline));
+    SentinelPilot local;
+    offline.equip(local);
+    local.rounds -= 2;
+    for (int i = 0; i < 59; ++i) assert(offline.settle(local));
+    assert(offline.profile.ammo == 10000);
+    assert(offline.settle(local) && offline.profile.ammo == 9998);
+    local.rounds -= 2;
+    assert(offline.settle(local));
+    Ship player{1};
+    Input buy;
+    buy.action = static_cast<unsigned>(StationAction::BuyPulse);
+    buy.transaction = buy.request = 1;
+    assert(offline.request(buy, player, local, 0) && local.rounds == 10096);
+    --local.rounds;
+    local.credits += 750;
+    assert(offline.settle(local) && offline.profile.ammo == 10095);
+    --local.rounds;
+    assert(offline.settle(local) && offline.settle(local, true));
+    PilotAccount restart;
+    assert(restart.open(file, ProfileKind::Offline));
+    assert(restart.profile.ammo == 10094 && restart.profile.credits == 18740);
+    assert(std::remove(file.c_str()) == 0);
+    std::puts("Pilot upgrade, hunt and reconnect passed");
+}
