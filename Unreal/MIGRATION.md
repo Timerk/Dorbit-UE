@@ -63,8 +63,18 @@ headless wingman and checks that both clients observe both ships moving
 more than 15 metres.
 The server loaded 166 collision shapes. This verifies a local connection
 and basic flight. A clean second Windows PC, internet latency and a
-ten-pilot session still need testing. For step 2, compare the boost case
-below, test delayed inputs and exercise reconnection before adding rewards.
+ten-pilot session still need testing.
+
+**Step 2, movement.** At Godot [8f50b76e](https://github.com/Timerk/Dorbit/tree/8f50b76e)
+the Waymark uses a shared 60 Hz drive, including V, X, combined yaw/pitch
+limits, braking and the one-energy boost threshold. All three simulations
+(guest, prediction and server) use the same Map One collider list. The
+Replay test delays corrections by a round trip, omits snapshots and stalls
+input delivery. The packaged pair check disconnects and rejoins before
+checking both ships. TCP delivers ordered records, so the loss test models
+retransmission delay. It does not measure internet performance or reproduce
+Godot's datagram protocol. Account recovery, autopilot, fitted speed changes
+and combat lockouts remain separate work.
 
 ### First comparison cases
 
@@ -74,7 +84,7 @@ differences remain.
 
 | Case | Expected Godot behavior | Unreal trial |
 | --- | --- | --- |
-| Hold thrust and boost after depletion | Boost resumes on step 5 at 60 steps/s, starting that step with 1.2 energy | The drive waits for 15 energy and stays off for at least 50 steps |
+| Hold thrust and boost after depletion | Boost resumes on step 5 at 60 steps/s, starting that step with 1.2 energy | Matches the four idle ticks and resumes on step 5 |
 | Fire four fitted lasers with only three rounds | No volley, no charge | Ammunition is unlimited |
 | Stay on course during a Sentinel attack | The pilot can take damage, evade or use solid cover | The Sentinel takes fire but cannot shoot back |
 | Return to the docks with a reward | Sell cargo, fit equipment and retain progress | Docks are scenery and there is no save |

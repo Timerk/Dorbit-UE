@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "FlightCore.h"
+#include "FlightPrediction.h"
 #include "SocketSubsystem.h"
 #include "Sockets.h"
 
@@ -9,7 +9,7 @@ class AFlightPilot;
 class UStaticMeshComponent;
 struct FWaymarkDrive;
 
-// Private flight sessions only. All positions, velocities and energy come from the server.
+// Private flight sessions only. The owner predicts between authoritative corrections.
 class FFlightLink
 {
 public:
@@ -17,14 +17,15 @@ public:
     static bool IsWingman();
     static DorbitFlight::Input Follow(const DorbitFlight::Snapshot& State);
     void Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWaymarkDrive& Drive,
-        FVector Axes, const FRotator& Facing, bool bShift, float Seconds);
+        DorbitFlight::Input Command, DorbitFlight::Field Field, float Seconds);
     FString Status() const;
+    bool Ready() const { return World.owner != 0; }
 
 private:
     void Connect();
-    bool Exchange(const DorbitFlight::Input& Command, double Now);
-    bool AcceptSnapshot();
-    void Disconnect();
+    bool Exchange(double Now, DorbitFlight::Field Field);
+    bool AcceptSnapshot(DorbitFlight::Field Field);
+    void Disconnect(bool bPlanned = false);
     struct FShipView
     {
         TWeakObjectPtr<UStaticMeshComponent> Mesh;
@@ -35,13 +36,16 @@ private:
     FString Endpoint;
     int32 WarmupFrames = 3;
     FUniqueSocket Socket;
-    DorbitFlight::Input Pending{};
+    TArray<uint8> Outgoing;
+    DorbitFlight::Prediction Owner;
     DorbitFlight::Snapshot Incoming{}, World{};
     int32 Received = 0;
-    int32 Sent = sizeof(Pending);
+    uint32 SentThrough = 0;
     double LastPacket = 0;
     double ConnectedAt = 0;
-    double NextSend = 0;
+    double RetryAt = 0;
+    uint32 PreviousPilot = 0;
+    double PairStarted = 0;
     double PairPassed = 0;
     FString Capture;
     int32 SampleFrames = 0;

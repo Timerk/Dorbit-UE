@@ -66,9 +66,9 @@ class FlightPackageTest(unittest.TestCase):
             trial.require_package()
 
 
-VERSION = 0x01425244
-INPUT = struct.Struct("<IbbbBff")
-SHIP = struct.Struct("<I9fII")
+VERSION = 0x02425244
+INPUT = struct.Struct("<IIbbbBffII")
+SHIP = struct.Struct("<I10f5I")
 ENDPOINT = os.getenv("DORBIT_TEST_ENDPOINT")
 
 
@@ -82,43 +82,45 @@ class FlightServerTest(unittest.TestCase):
 
     def read(self, peer):
         packet = bytearray()
-        length = 8 + SHIP.size * 10
+        length = 12 + SHIP.size * 10
         while len(packet) < length:
             part = peer.recv(length - len(packet))
             self.assertTrue(part, "Connection closed early")
             packet.extend(part)
-        version, owner = struct.unpack_from("<II", packet)
+        version, owner, self.ack = struct.unpack_from("<III", packet)
         self.assertEqual(version, VERSION)
-        ships = {record[0]: record[1:] for record in SHIP.iter_unpack(packet[8:]) if record[0]}
+        ships = {record[0]: record[1:] for record in SHIP.iter_unpack(packet[12:]) if record[0]}
         self.assertIn(owner, ships)
         return owner, ships
 
     def test_bad_commands_close_only_the_sender(self):
         good = self.connect()
-        good.sendall(INPUT.pack(VERSION, 0, 0, 0, 0, 0, 0))
+        good.sendall(INPUT.pack(VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
         owner, _ = self.read(good)
         for bad in ((0, 0, 0, 0, 0, 0, 0), (VERSION, 2, 0, 0, 0, 0, 0),
                     (VERSION, 0, 0, 0, 1, float("nan"), 0)):
             with self.connect() as peer:
-                peer.sendall(INPUT.pack(*bad))
+                peer.sendall(INPUT.pack(bad[0], 1, *bad[1:], 0, 0))
                 self.assertEqual(peer.recv(1), b"")
             self.assertEqual(self.read(good)[0], owner)
 
     def test_fragmented_input_motion_timeout_and_disconnect(self):
         first, second = self.connect(), self.connect()
-        command = INPUT.pack(VERSION, 1, 0, 0, 1, 0, 0)
+        command = INPUT.pack(VERSION, 1, 1, 0, 0, 1, 0, 0, 0, 0)
         first.sendall(command[:7])
-        second.sendall(INPUT.pack(VERSION, 0, 0, 0, 0, 0, 0))
+        second.sendall(INPUT.pack(VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
         observer, ships = self.read(second)
         self.assertEqual(set(ships), {observer})
         first.sendall(command[7:])
         pilot, ships = self.read(first)
         self.assertNotEqual(pilot, observer)
         self.assertEqual(set(ships), {pilot, observer})
-        self.assertAlmostEqual(ships[pilot][5], 200, places=2)
-        self.assertAlmostEqual(ships[pilot][8], 98.6, places=3)
+        self.assertEqual(self.ack, 1)
+        ticks = round(ships[pilot][5] * 60 / 4000)
+        self.assertIn(ticks, (1, 2, 3))
+        self.assertAlmostEqual(ships[pilot][8], 100 - ticks * 28 / 60, places=3)
         start = ships[pilot][0]
-        for _ in range(18):
+        for _ in range(26):
             _, ships = self.read(second)
         self.assertGreater(ships[pilot][0], start)
         self.assertEqual(ships[pilot][5], 0)
@@ -128,3 +130,40 @@ class FlightServerTest(unittest.TestCase):
             if pilot not in ships:
                 break
         self.assertEqual(set(ships), {observer})
+
+    def test_turn_budget_sequence_and_rejoin(self):
+        for attempt in range(2):
+            with self.connect() as peer:
+                peer.sendall(INPUT.pack(VERSION, 1, 1, 0, 0, 0, 160, 60, 0, 1))
+                pilot, ships = self.read(peer)
+                if attempt:
+                    self.assertNotEqual(pilot, previous)
+                previous = pilot
+                state = ships[pilot]
+                self.assertEqual(self.ack, 1)
+                self.assertLessEqual(state[3] ** 2 + state[4] ** 2, 72.01 ** 2)
+                self.assertIn(state[-1], (148, 149, 150))
+                self.assertLess(state[8], 76)
+                peer.sendall(INPUT.pack(VERSION, 1, 1, 0, 0, 0, 160, 60, 0, 1))
+                for _ in range(12):
+                    if not peer.recv(4096):
+                        break
+                else:
+                    self.fail("Duplicate input did not close the session")
+
+    def test_batched_inputs_are_consumed_at_most_once_per_tick(self):
+        peer = self.connect()
+        peer.sendall(b"".join(INPUT.pack(VERSION, i, 1, 0, 0, 1, 0, 0, 0, 0) for i in range(1, 13)))
+        for _ in range(4):
+            pilot, ships = self.read(peer)
+            self.assertAlmostEqual(ships[pilot][5], self.ack * 4000 / 60, places=2)
+        self.assertGreaterEqual(self.ack, 10)
+
+    def test_cruise_into_launch_corridor_station_box(self):
+        peer = self.connect()
+        for sequence in range(1, 202, 3):
+            peer.sendall(b"".join(INPUT.pack(VERSION, i, 1, 0, 0, 0, 0, 0, 1, 0)
+                                  for i in range(sequence, sequence + 3)))
+            pilot, ships = self.read(peer)
+        self.assertAlmostEqual(ships[pilot][0], 30828.9, places=1)
+        self.assertAlmostEqual(ships[pilot][5], 0, places=2)
