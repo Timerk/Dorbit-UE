@@ -216,6 +216,17 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
     if (WarmupFrames > 0 && --WarmupFrames > 0) return;
     const double Now = FPlatformTime::Seconds();
     if (!PairStarted) PairStarted = Now;
+    if (bTestRoute && PreviousPilot)
+    {
+        if (Drive.Navigator.enabled() || !Pilot.GetActorRotation().Equals(FRotator(8., 37., 0.), .01))
+        {
+            UE_LOG(LogFlightLink, Error, TEXT("Link loss retained guidance or reset the camera"));
+            FPlatformMisc::RequestExit(false);
+            return;
+        }
+        bTestRoute = false;
+        Pilot.SetActorRotation(FRotator::ZeroRotator);
+    }
     if (!Socket)
     {
         if (Now < RetryAt) return;
@@ -284,7 +295,23 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
     if (!World.owner) return;
     if (bPairTest && !IsWingman() && !PreviousPilot)
     {
-        // Exercise a real socket teardown and rejoin before measuring formation.
+        // Lose the real socket on a guided frame with a non-default view.
+        if (!bTestRoute)
+        {
+            Drive.Ship = Owner.ship;
+            Drive.Destination = 1;
+            Drive.Target = DorbitFlight::OuterPatrolGate;
+            Drive.Navigator.start(Owner.ship, 1, false);
+            Pilot.SetActorRotation(FRotator(8., 37., 0.));
+            bTestRoute = true;
+            return;
+        }
+        if (!Drive.Navigator.enabled())
+        {
+            UE_LOG(LogFlightLink, Error, TEXT("Missing guidance before planned disconnect"));
+            FPlatformMisc::RequestExit(false);
+            return;
+        }
         PreviousPilot = World.owner;
         Disconnect(true);
         Drive = {};

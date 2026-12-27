@@ -25,6 +25,7 @@ bool FFlightNavigationTest::RunTest(const FString& Parameters)
     Drive.Navigator.start(Server, 0, true);
     Drive.Destination = 0;
     Drive.Target = Outpost01;
+    bool bSawThrust = false;
     for (int I = 0; I < 1200 && Drive.Navigator.enabled(); ++I)
     {
         Input Command;
@@ -34,14 +35,25 @@ bool FFlightNavigationTest::RunTest(const FString& Parameters)
         Drive.Guide(Command, Owner.ship, Map);
         const auto Sample = Owner.predict(Command, Map);
         if (!Sample.valid() || Sample.profile[1] != 92 || Sample.life != 2 || Sample.encounter != 27)
+        {
+            AddError(FString::Printf(TEXT("Invalid navigation sample at tick %d"), I));
             return false;
+        }
+        bSawThrust |= Drive.GuidedPower > 0;
         simulate(Server, Sample, Map);
-        if (I % 3 == 2 && !Owner.reconcile(Server, Sample.sequence, Map)) return false;
+        if (I % 3 == 2 && !Owner.reconcile(Server, Sample.sequence, Map))
+        {
+            AddError(FString::Printf(TEXT("Route reconciliation failed at tick %d"), I));
+            return false;
+        }
     }
+    TestTrue(TEXT("Guidance powers the engines"), bSawThrust);
     TestTrue(TEXT("Autopilot reaches a safe station approach"),
         Drive.Navigator.status() == FlightAutopilot::Status::Arrived &&
         (Server.position() - Outpost01).squared() <= 5101. * 5101. && Server.velocity().squared() < 100. * 100.);
     TestTrue(TEXT("The authority reproduced the predicted route"), !(Owner.ship.position() - Server.position()).squared());
+    Drive.CancelRoute();
+    TestEqual(TEXT("Cancelling resets the engines"), Drive.GuidedPower, 0.f);
     return true;
 }
 

@@ -24,6 +24,12 @@ struct FWaymarkDrive
 
     FVector StepDelta = FVector::ZeroVector;
     DorbitFlight::FlightAutopilot Navigator;
+    float GuidedPower = 0.f;
+    void CancelRoute()
+    {
+        Navigator.cancel();
+        GuidedPower = 0.f;
+    }
     int32 Destination = INDEX_NONE;
     DorbitFlight::Vector Target{};
 
@@ -40,6 +46,7 @@ struct FWaymarkDrive
         Command.pitch = Step.pitch;
         Command.boost = Command.evade = 0;
         Command.cruise = Step.cruise;
+        GuidedPower = Step.forward || Step.right || Step.up ? 1.f : 0.f;
     }
 
     void BufferEvade(bool bPressed, bool bReady)

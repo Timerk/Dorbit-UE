@@ -324,7 +324,7 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
     }
     if (PC.WasInputKeyJustPressed(EKeys::N))
     {
-        Drive.Navigator.cancel();
+        Drive.CancelRoute();
         if (++Waypoint == int32(UE_ARRAY_COUNT(Waypoints))) Waypoint = INDEX_NONE;
     }
     const bool bTab = PC.WasInputKeyJustPressed(EKeys::Tab);
@@ -372,10 +372,10 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
         PC.IsInputKeyDown(EKeys::X) || PC.WasInputKeyJustPressed(EKeys::Escape);
     const bool bAvailable = !bManual && !bStation && !Drive.Ship.docked && !Combat.View.rescue &&
         !Action && !bSaveError && (!Link || Link->Ready());
-    if (!bAvailable) Drive.Navigator.cancel();
+    if (!bAvailable) Drive.CancelRoute();
     else if (PC.WasInputKeyJustPressed(EKeys::P))
     {
-        if (Drive.Navigator.enabled()) Drive.Navigator.cancel();
+        if (Drive.Navigator.enabled()) Drive.CancelRoute();
         else
         {
             if (Waypoint == INDEX_NONE) Waypoint = 0;
@@ -390,14 +390,14 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
     }
     const bool bGuided = Drive.Navigator.enabled();
     Fly(Command, Seconds);
-    if (bGuided) SetActorRotation(FRotator(Drive.Ship.pitch, Drive.Ship.yaw, 0.));
+    if (bGuided && (!Link || Link->Ready())) SetActorRotation(FRotator(Drive.Ship.pitch, Drive.Ship.yaw, 0.));
     const double Bank = FMath::FInterpTo(HullMesh->GetRelativeRotation().Roll, Input.Y * FMath::RadiansToDegrees(0.23), Seconds, 5.0);
     HullMesh->SetRelativeRotation(FRotator(0, 0, Bank));
     VerticalFov = FMath::FInterpTo(VerticalFov, (Drive.Ship.boost || Drive.Ship.cruising) ? 73.f : 65.f, Seconds, 3.f);
     HullMesh->SetWorldLocation(GetActorLocation() + Drive.Presentation());
     if (Sector.IsValid())
     {
-        Sector->SetDrive(HullMesh->GetComponentTransform(), Input.Size(), Drive.Ship.boost != 0);
+        Sector->SetDrive(HullMesh->GetComponentTransform(), bGuided ? Drive.GuidedPower : Input.Size(), Drive.Ship.boost != 0);
     }
 }
 
