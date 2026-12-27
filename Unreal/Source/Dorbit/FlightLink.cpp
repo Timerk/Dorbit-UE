@@ -222,9 +222,9 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
         Connect();
         if (!Socket) return;
     }
-    if (bPairTest && !FightPassed && Now - PairStarted > 90.)
+    if (bPairTest && (!FightPassed || !IsWingman()) && Now - PairStarted > 90.)
     {
-        UE_LOG(LogFlightLink, Error, TEXT("Timed out waiting for two pilots to finish their hunt"));
+        UE_LOG(LogFlightLink, Error, TEXT("Timed out waiting for the hunt and return to station"));
         FPlatformMisc::RequestExit(false);
         return;
     }
@@ -241,7 +241,7 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
             Command.request = Fight.handled + 1;
             Command.transaction = Fight.revision + 1;
         }
-        if (!IsWingman()) Command.forward = bCaptured && Pilots == 2 && Fight.revision == 2 && Owner.ship.x < 15300;
+        if (!IsWingman()) Command.forward = !FightPassed && bCaptured && Pilots == 2 && Fight.revision == 2 && Owner.ship.x < 15300;
         if (Owner.ship.x >= 16000 && Fight.revision == 2 && !Fight.kills)
         {
             Command.fire = 1;
@@ -251,6 +251,12 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
             Fight.shots && Fight.rounds == 10000 - 2 * int(Fight.shots) && !FightPassed)
         {
             FightPassed = Now;
+            if (!IsWingman())
+            {
+                Drive.Destination = 0;
+                Drive.Target = DorbitFlight::Outpost01;
+                Drive.Navigator.start(Owner.ship, 0, true);
+            }
             UE_LOG(LogFlightLink, Display, TEXT("DORBIT_HUNT_OK pilot=%u share=%d shots=%u rounds=%d"),
                 World.owner, Fight.share, Fight.shots, Fight.rounds);
         }
@@ -261,6 +267,7 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
         for (int32 Step = Drive.Steps(Seconds); Step > 0; --Step)
         {
             Command.evade = Drive.ConsumeEvade();
+            Drive.Guide(Command, Owner.ship, Field);
             const auto Before = Owner.ship.position() + Owner.offset;
             const auto Sample = Owner.predict(Command, Field);
             const auto Delta = Owner.ship.position() + Owner.offset - Before;
@@ -357,8 +364,17 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
     if (PairPassed && !IsWingman())
     {
         ++SampleFrames;
-        if (Now - PairPassed >= 10. && FightPassed)
+        if (Now - PairPassed >= 10. && FightPassed &&
+            Drive.Navigator.status() == DorbitFlight::FlightAutopilot::Status::Arrived)
         {
+            // Confirm the server saw the return, not just the predicted owner.
+            for (const auto& Ship : World.ships)
+            {
+                if (Ship.id != World.owner) continue;
+                if ((Ship.position() - DorbitFlight::Outpost01).squared() > 5200. * 5200. ||
+                    Ship.velocity().squared() >= 100. * 100.) return;
+                UE_LOG(LogFlightLink, Display, TEXT("DORBIT_RETURN_OK pilot=%u"), Ship.id);
+            }
             UE_LOG(LogFlightLink, Display, TEXT("DORBIT_PAIR_FPS %.1f"), (SampleFrames - 1) / (Now - PairPassed));
             FPlatformMisc::RequestExit(false);
         }

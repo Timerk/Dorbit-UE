@@ -73,7 +73,7 @@ Replay test delays corrections by a round trip, omits snapshots and stalls
 input delivery. The packaged pair check disconnects and rejoins before
 checking both ships. TCP delivers ordered records, so the loss test models
 retransmission delay. It does not measure internet performance or reproduce
-Godot's datagram protocol. Account recovery, autopilot, and fitted speed changes
+Godot's datagram protocol. Account recovery and fitted speed changes
 remain separate work.
 
 **Step 3, opening fight.** The guest and Linux authority share the Sentinel
@@ -122,6 +122,15 @@ the matching v1 backup after closing the new build.
 
 Only one enemy type is active. The other offers, three simultaneous hunts
 and the research tree still need the wider roster and catalog.
+
+### Map One navigation
+
+P follows the current N marker through standard flight commands. The
+planner uses the 166 colliders, a 5.2 m clearance, 64 work units and a
+1.5 ms planning budget per step. The current controls have digital axes,
+so the pilot turns before applying thrust and brakes with short inputs.
+Godot can also apply fractional thrust. Moving contacts, story-specific
+arrival radii, gate traversal and route selection from the journal remain open.
 
 ### First comparison cases
 

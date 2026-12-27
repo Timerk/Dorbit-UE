@@ -5,6 +5,46 @@
 #include "FlightLink.h"
 #include "Misc/AutomationTest.h"
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFlightNavigationTest, "Dorbit.Flight.Navigation",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
+    EAutomationTestFlags::CommandletContext | EAutomationTestFlags::ProductFilter)
+
+bool FFlightNavigationTest::RunTest(const FString& Parameters)
+{
+    using namespace DorbitFlight;
+    const auto Shapes = FWaymarkDrive::LoadField();
+    const Field Map{Shapes.GetData(), Shapes.Num()};
+    FWaymarkDrive Drive;
+    Ship Server{7};
+    Server.x = 23500;
+    Server.y = -1150;
+    Server.z = 300;
+    Server.life = 2;
+    Prediction Owner;
+    Owner.reconcile(Server, 0, Map);
+    Drive.Navigator.start(Server, 0, true);
+    Drive.Destination = 0;
+    Drive.Target = Outpost01;
+    for (int I = 0; I < 1200 && Drive.Navigator.enabled(); ++I)
+    {
+        Input Command;
+        Command.life = Server.life;
+        Command.encounter = 27;
+        Command.profile[1] = 92;
+        Drive.Guide(Command, Owner.ship, Map);
+        const auto Sample = Owner.predict(Command, Map);
+        if (!Sample.valid() || Sample.profile[1] != 92 || Sample.life != 2 || Sample.encounter != 27)
+            return false;
+        simulate(Server, Sample, Map);
+        if (I % 3 == 2 && !Owner.reconcile(Server, Sample.sequence, Map)) return false;
+    }
+    TestTrue(TEXT("Autopilot reaches a safe station approach"),
+        Drive.Navigator.status() == FlightAutopilot::Status::Arrived &&
+        (Server.position() - Outpost01).squared() <= 5101. * 5101. && Server.velocity().squared() < 100. * 100.);
+    TestTrue(TEXT("The authority reproduced the predicted route"), !(Owner.ship.position() - Server.position()).squared());
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFlightWingmanTest, "Dorbit.Flight.Wingman",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
     EAutomationTestFlags::CommandletContext | EAutomationTestFlags::ProductFilter)

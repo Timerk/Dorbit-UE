@@ -324,6 +324,7 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
     }
     if (PC.WasInputKeyJustPressed(EKeys::N))
     {
+        Drive.Navigator.cancel();
         if (++Waypoint == int32(UE_ARRAY_COUNT(Waypoints))) Waypoint = INDEX_NONE;
     }
     const bool bTab = PC.WasInputKeyJustPressed(EKeys::Tab);
@@ -367,7 +368,29 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
         Command.boost = Command.cruise = 0;
         Drive.EvadeRequest = 0;
     }
+    const bool bManual = !Axes.IsNearlyZero() || bDrag || Command.boost || PC.IsInputKeyDown(EKeys::V) ||
+        PC.IsInputKeyDown(EKeys::X) || PC.WasInputKeyJustPressed(EKeys::Escape);
+    const bool bAvailable = !bManual && !bStation && !Drive.Ship.docked && !Combat.View.rescue &&
+        !Action && !bSaveError && (!Link || Link->Ready());
+    if (!bAvailable) Drive.Navigator.cancel();
+    else if (PC.WasInputKeyJustPressed(EKeys::P))
+    {
+        if (Drive.Navigator.enabled()) Drive.Navigator.cancel();
+        else
+        {
+            if (Waypoint == INDEX_NONE) Waypoint = 0;
+            const auto Stop = AFlightSector::MapPoint(Waypoints[Waypoint].GodotMetres);
+            Drive.Destination = Waypoint;
+            Drive.Target = {Stop.X, Stop.Y, Stop.Z};
+            Drive.EvadeRequest = 0;
+            Drive.Navigator.start(Drive.Ship, Waypoint, Waypoint == 0);
+            PendingLook = FVector2D::ZeroVector;
+            bInspect = false;
+        }
+    }
+    const bool bGuided = Drive.Navigator.enabled();
     Fly(Command, Seconds);
+    if (bGuided) SetActorRotation(FRotator(Drive.Ship.pitch, Drive.Ship.yaw, 0.));
     const double Bank = FMath::FInterpTo(HullMesh->GetRelativeRotation().Roll, Input.Y * FMath::RadiansToDegrees(0.23), Seconds, 5.0);
     HullMesh->SetRelativeRotation(FRotator(0, 0, Bank));
     VerticalFov = FMath::FInterpTo(VerticalFov, (Drive.Ship.boost || Drive.Ship.cruising) ? 73.f : 65.f, Seconds, 3.f);
@@ -405,6 +428,7 @@ void AFlightPilot::Fly(DorbitFlight::Input Command, float Seconds)
     for (int32 Step = Drive.Steps(Seconds); Step > 0; --Step)
     {
         Command.evade = Drive.ConsumeEvade();
+        Drive.Guide(Command, Drive.Ship, Field);
         const FVector Before = Drive.Position();
         DorbitFlight::Ship Ships[DorbitFlight::Capacity]{Drive.Ship};
         DorbitFlight::Input Inputs[DorbitFlight::Capacity]{Command};
@@ -659,6 +683,7 @@ void AFlightHUD::DrawHUD()
     RightHint(TEXT("C"), TEXT("Orbit"));
     if (!Pilot->Link && Pilot->bTrial) RightHint(TEXT("1\u20135"), TEXT("Tour"));
     RightHint(TEXT("N"), TEXT("Waypoint"));
+    RightHint(TEXT("P"), Drive.Navigator.enabled() ? TEXT("Cancel route") : TEXT("Autopilot"));
 
     const FVector Origin = Pilot->GetActorLocation();
     const double Outside = FVector::Distance(Origin, AFlightSector::MapPoint(FVector::ZeroVector)) - DorbitFlight::MapOneRadius;
@@ -705,6 +730,19 @@ void AFlightHUD::DrawHUD()
     if (bNavigating)
     {
         const FMapOneWaypoint& Stop = Waypoints[Pilot->Waypoint];
+        using RouteStatus = DorbitFlight::FlightAutopilot::Status;
+        const TCHAR* Status = nullptr;
+        switch (Drive.Navigator.status())
+        {
+        case RouteStatus::Planning: Status = TEXT("Planning route"); break;
+        case RouteStatus::Flying: Status = TEXT("Autopilot"); break;
+        case RouteStatus::Detour: Status = TEXT("Autopilot   /   Detour"); break;
+        case RouteStatus::Blocked: Status = TEXT("Route blocked   /   Take manual control"); break;
+        case RouteStatus::TargetLost: Status = TEXT("Destination lost"); break;
+        case RouteStatus::Arrived: Status = TEXT("Arrived"); break;
+        default: break;
+        }
+        if (Status) Label(Status, W * .5f, Base - 34, Ice, KeyFont, .5f);
         const FVector Point = AFlightSector::MapPoint(Stop.GodotMetres);
         const FString Range = FlightRange(FVector::Distance(Origin, Point));
         Label(Stop.Name, W * .5f - 10, Base, Ice, KeyFont, 1.f);

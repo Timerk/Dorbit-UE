@@ -809,7 +809,7 @@ void AFlightSector::CheckUpgrade()
     const bool bDone = View.lasers == 3 && View.revision == 7 && View.rounds == 9906 &&
         View.hunt.run == 3 && View.hunt.progress == 1 &&
         View.credits >= 185 && View.cargo == 0 && !Ship.docked &&
-        (bReturning || (SmokeStep == 15 && View.pilotHull == 116000 && View.pilotShield == 1000));
+        (bReturning || (SmokeStep == 16 && View.pilotHull == 116000 && View.pilotShield == 1000));
     if (bDone || Pilot->bSaveError || JourneyTick > 3600 || (bReturning && JourneyTick > 120))
     {
         if (bDone && !Pilot->bSaveError)
@@ -829,7 +829,7 @@ void AFlightSector::CheckUpgrade()
     if (Waiting)
     {
         if (Waiting == 14)
-            for (const FKey& Name : {EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Five, EKeys::Tab, EKeys::SpaceBar, EKeys::R})
+            for (const FKey& Name : {EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Five, EKeys::Tab, EKeys::SpaceBar, EKeys::R, EKeys::P, EKeys::N})
                 Key(Name, false);
         --Waiting;
         return;
@@ -883,21 +883,20 @@ void AFlightSector::CheckUpgrade()
         break;
     }
     case 9:
-    {
-        const FVector Delta = -Pilot->GetActorLocation();
-        Pilot->SetActorRotation(Delta.Rotation());
-        const bool bReturn = Delta.Size() > 14000.;
-        if (PC->IsInputKeyDown(EKeys::W) != bReturn) Key(EKeys::W, bReturn);
-        if (!bReturn && Pilot->SpeedMetres() < .1 && !Ship.locked) Next(EKeys::Enter);
+        Key(EKeys::N);
+        Next(EKeys::P);
         break;
-    }
-    case 10: if (Ship.docked) Next(EKeys::One); break;
-    case 11: if (!View.cargo) Next(EKeys::Two); break;
-    case 12: if (View.stored) Next(EKeys::Three); break;
-    case 13:
+    case 10:
+        if (Pilot->Drive.Navigator.status() == DorbitFlight::FlightAutopilot::Status::Arrived &&
+            Pilot->SpeedMetres() < .1 && !Ship.locked) Next(EKeys::Enter);
+        break;
+    case 11: if (Ship.docked) Next(EKeys::One); break;
+    case 12: if (!View.cargo) Next(EKeys::Two); break;
+    case 13: if (View.stored) Next(EKeys::Three); break;
+    case 14:
         if (Ship.docked && View.lasers == 3) Next(EKeys::Enter);
         break;
-    case 14:
+    case 15:
         if (!Ship.docked && View.pilotHull < 116000) Next(EKeys::R);
         break;
     }

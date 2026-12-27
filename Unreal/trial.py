@@ -321,13 +321,15 @@ def fly_pair(endpoint, testing):
             raise RuntimeError(f"No two-pilot movement confirmation in {log}")
         if f"DORBIT_HUNT_OK pilot={result[1]} share=750 " not in content:
             raise RuntimeError(f"No cooperative kill confirmation in {log}")
+        if role == "Player" and f"DORBIT_RETURN_OK pilot={result[1]}" not in content:
+            raise RuntimeError(f"No authoritative autopilot arrival in {log}")
         pilots.append(result[1])
         fps = re.search(r"DORBIT_PAIR_FPS ([\d.]+)", content)
         if fps:
-            print("Player FPS during approach and combat", fps[1])
+            print("Player FPS during approach, combat and return", fps[1])
     if len(set(pilots)) != 2:
         sys.exit("The clients reported the same pilot ID")
-    print("Both clients observed movement and a shared Sentinel kill", *pilots)
+    print("Both clients observed the hunt and the player returned to station", *pilots)
 
 
 def main():
