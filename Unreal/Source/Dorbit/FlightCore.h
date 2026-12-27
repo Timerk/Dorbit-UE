@@ -27,7 +27,7 @@ constexpr float PitchLimit = float(1.48 / Radians);
 constexpr float TurnLimit = 48.f; // 720 degrees/s plus 50 ms banked allowance.
 
 // Fixed records for the two little-endian x86-64 targets. TCP may split any record.
-constexpr std::uint32_t Version = 0x02425244;
+constexpr std::uint32_t Version = 0x03425244;
 struct Input
 {
     std::uint32_t version = Version, sequence = 1;
@@ -35,11 +35,12 @@ struct Input
     std::uint8_t boost = 0;
     float yaw = 0, pitch = 0;
     std::uint32_t cruise = 0, evade = 0;
+    std::uint32_t fire = 0, encounter = 0, life = 0;
 
     bool valid() const
     {
         return version == Version && sequence && forward >= -1 && forward <= 1 && right >= -1 && right <= 1 &&
-            up >= -1 && up <= 1 && boost <= 1 && cruise <= 1 && evade <= 1 &&
+            up >= -1 && up <= 1 && boost <= 1 && fire <= 1 && cruise <= 1 && evade <= 1 &&
             std::abs(yaw) <= 180.f && std::abs(pitch) <= PitchLimit;
     }
 };
@@ -51,16 +52,11 @@ struct Ship
     float vx = 0, vy = 0, vz = 0, energy = 100, budget = TurnLimit;
     std::uint32_t boost = 0, cruising = 0, braking = 0, burst = 0, cooldown = 0;
 
+    std::uint32_t life = 0, locked = 0, rescue = 0;
+
     Vector position() const { return {x, y, z}; }
     Vector velocity() const { return {vx, vy, vz}; }
 };
-
-struct Snapshot
-{
-    std::uint32_t version = Version, owner = 0, ack = 0;
-    Ship ships[Capacity]{};
-};
-static_assert(sizeof(Input) == 28 && sizeof(Ship) == 64 && sizeof(Snapshot) == 652);
 
 struct Collider
 {
@@ -112,6 +108,8 @@ inline Vector rotate(const Ship& ship, Vector local)
 // One Pilot.simulate_input tick, including all state needed to rewind and replay it.
 inline void simulate(Ship& ship, const Input& input, Field field)
 {
+    if (ship.rescue || input.life != ship.life) return;
+    if (ship.locked) --ship.locked;
     ship.budget = std::fmin(TurnLimit, ship.budget + 12.f);
     const Vector turn = Vector{std::remainder(input.yaw - ship.yaw, 360.), input.pitch - ship.pitch, 0.}.limited(ship.budget);
     ship.budget = float(std::fmax(0., ship.budget - std::sqrt(turn.squared())));
@@ -132,7 +130,7 @@ inline void simulate(Ship& ship, const Input& input, Field field)
         ship.cooldown = 150;
     }
     const bool driving = ship.cruising || ship.braking;
-    ship.cruising = input.cruise && !input.boost && axes.squared() > .01;
+    ship.cruising = input.cruise && !ship.locked && !input.fire && !input.boost && axes.squared() > .01;
     ship.braking = driving && !ship.cruising && velocity.squared() > 4101. * 4101.;
     ship.boost = input.boost && !ship.braking && axes.squared() > .01 && ship.energy > 1.f;
     ship.energy = float(std::fmax(0., std::fmin(100., ship.energy + (ship.boost ? -28. : 18.) * TickSeconds)));

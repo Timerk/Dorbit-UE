@@ -38,6 +38,7 @@ DorbitFlight::Input FFlightLink::Follow(const DorbitFlight::Snapshot& State)
     }
     DorbitFlight::Input Command;
     if (!Self || !Leader) return Command;
+    Command.life = Self->life;
     Command.pitch = Leader->pitch;
     Command.yaw = Leader->yaw;
     const FRotator Facing(Command.pitch, Command.yaw, 0.);
@@ -113,6 +114,15 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
 {
     if (Incoming.version != DorbitFlight::Version || !Incoming.owner ||
         (World.owner && Incoming.owner != World.owner)) return false;
+    const auto& Fight = Incoming.encounter;
+    auto Finite = [](DorbitFlight::Point P)
+    {
+        return FMath::IsFinite(P.x) && FMath::IsFinite(P.y) && FMath::IsFinite(P.z);
+    };
+    if (!Finite(Fight.target) || !Finite(Fight.bolt) || !Finite(Fight.drop) ||
+        !FMath::IsFinite(Fight.hull) || !FMath::IsFinite(Fight.shield) ||
+        !FMath::IsFinite(Fight.pilotHull) || !FMath::IsFinite(Fight.pilotShield) ||
+        Fight.respawn < 0 || Fight.respawn > 720 || Fight.rescue < 0 || Fight.rescue > 180) return false;
     const DorbitFlight::Ship* Self = nullptr;
     Pilots = 0;
     for (const auto& Ship : Incoming.ships)
@@ -132,7 +142,7 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
             Self = &Ship;
         }
     }
-    if (!Self || Incoming.ack > SentThrough || !Owner.reconcile(*Self, Incoming.ack, Field)) return false;
+    if (!Self || Self->life != Fight.life || Incoming.ack > SentThrough || !Owner.reconcile(*Self, Incoming.ack, Field)) return false;
     if (!World.owner) UE_LOG(LogFlightLink, Display, TEXT("Joined as pilot %u"), Incoming.owner);
     World = Incoming;
     return true;
@@ -235,6 +245,7 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
         if (!Ship.id) continue;
         if (Ship.id == World.owner)
         {
+            if (Drive.Ship.life != Owner.ship.life) Drive.StepDelta = {};
             Drive.Ship = Owner.ship;
             Drive.VisualOffset = FVector(Owner.offset.x, Owner.offset.y, Owner.offset.z);
             Pilot.SetActorLocation(Drive.Position());
@@ -257,8 +268,11 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
         }
         if (auto* Remote = View.Mesh.Get())
         {
-            Remote->SetWorldLocationAndRotation(FMath::VInterpTo(Remote->GetComponentLocation(), Target, Seconds, 16.f),
+            Remote->SetVisibility(!Ship.rescue);
+            Remote->SetWorldLocationAndRotation(View.Life != Ship.life ? Target :
+                FMath::VInterpTo(Remote->GetComponentLocation(), Target, Seconds, 16.f),
                 FRotator(Ship.pitch, Ship.yaw, 0.));
+            View.Life = Ship.life;
             if (bPairTest && Remote->IsRegistered() && Remote->GetStaticMesh())
             {
                 const FVector Position = Remote->GetComponentLocation();

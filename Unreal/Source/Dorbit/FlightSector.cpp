@@ -297,6 +297,11 @@ FVector AFlightSector::TargetPosition() const
     return Enemy ? Enemy->GetComponentLocation() : FVector(7150, -1150, 300);
 }
 
+void AFlightSector::MoveTarget(const FVector& Position)
+{
+    if (Enemy) Enemy->SetWorldLocation(Position);
+}
+
 void AFlightSector::SetTargetVisible(bool bVisible)
 {
     if (Enemy) Enemy->SetVisibility(bVisible);
@@ -383,9 +388,10 @@ void AFlightSector::ClearCombatFX()
     Fragments.Reset();
 }
 
-void AFlightSector::FireLaser(const FVector& Start, const FVector& End, EFlightImpact Impact)
+void AFlightSector::FireLaser(const FVector& Start, const FVector& End, EFlightImpact Impact, bool bLocalShot)
 {
     ClearCombatFX();
+    bShowBeams = bLocalShot;
     ImpactNormal = (Start - End).GetSafeNormal();
     bShieldBreak = Impact == EFlightImpact::ShieldBreak;
     bShieldStrike = bShieldBreak || Impact == EFlightImpact::Shield;
@@ -501,14 +507,14 @@ void AFlightSector::UpdateCombatFX(float Age)
     const FVector Contact = bDetonating ? BurstCenter : TargetPosition() + ImpactNormal * (bAtShield ? 465. : 260.);
     Flash->SetWorldLocation(Contact);
     Flash->SetIntensity(FlashPower * FMath::Exp(-Age * (bDetonating ? 8.f : 17.f)));
-    MuzzleLight->SetIntensity(930.f * FMath::Exp(-Age * 26.f));
+    MuzzleLight->SetIntensity(bShowBeams ? 930.f * FMath::Exp(-Age * 26.f) : 0.f);
     auto SetAge = [](UStaticMeshComponent* Effect, float T)
     {
         Effect->SetVisibility(T >= 0.f && T < 1.f);
         if (Effect->IsVisible())
             CastChecked<UMaterialInstanceDynamic>(Effect->GetMaterial(0))->SetScalarParameterValue(TEXT("Age"), T);
     };
-    for (auto& Beam : Beams) SetAge(Beam, Age / .18f);
+    for (auto& Beam : Beams) SetAge(Beam, bShowBeams ? Age / .18f : 1.f);
     if (bShieldStrike)
     {
         Shield->SetWorldLocation(TargetPosition());
@@ -592,9 +598,7 @@ void AFlightSector::Tick(float DeltaSeconds)
         Spinning[I]->AddLocalRotation(FRotator(Rate * .56, Rate, Rate * .3));
     }
     const double Phase = TimeInFlight * .37;
-    const FVector Location(7150 + 850 * FMath::Sin(Phase), -1150 + 1300 * FMath::Sin(Phase * .72),
-                           300 + 580 * FMath::Sin(Phase * 1.67));
-    Enemy->SetWorldLocationAndRotation(Location, FRotator(3 * FMath::Sin(Phase), 180 + 18 * FMath::Sin(Phase), -9 * FMath::Cos(Phase)));
+    Enemy->SetWorldRotation(FRotator(3 * FMath::Sin(Phase), 180 + 18 * FMath::Sin(Phase), -9 * FMath::Cos(Phase)));
     if (PulseAge < 3.f) UpdateCombatFX(PulseAge + DeltaSeconds);
     APlayerController* PC = GetWorld()->GetFirstPlayerController();
     if (SkySurface && PC && PC->PlayerCameraManager)

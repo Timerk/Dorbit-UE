@@ -184,39 +184,33 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSentinelCombatTest, "Dorbit.Flight.Sentinel",
 
 bool FSentinelCombatTest::RunTest(const FString& Parameters)
 {
-    FSentinelCombat Combat;
-    const FVector Ahead = FVector::ForwardVector;
-    const FVector Edge = Ahead * 31000.0;
-    Combat.bSelected = true;
-    TestFalse(TEXT("Selection alone cannot fire"), Combat.Step(0.f, Edge, Ahead, true));
-    Combat.bAuto = true;
-    TestFalse(TEXT("One cm beyond range"), Combat.Step(0.f, Edge + Ahead, Ahead, true));
-    TestFalse(TEXT("Outside forward arc"), Combat.Step(0.f, Edge, FVector::RightVector, true));
-    TestFalse(TEXT("Occluded"), Combat.Step(0.f, Edge, Ahead, false));
-    TestFalse(TEXT("Do not fire inside the shield"), Combat.Step(0.f, Ahead * 500., Ahead, true));
-    TestEqual(TEXT("Blocked shots deal no damage"), Combat.Shield, Combat.MaxShield);
-    TestTrue(TEXT("Exactly 310 metres is in range"), Combat.Step(0.f, Edge, Ahead, true));
-    TestFalse(TEXT("Wait for reload"), Combat.Step(0.40f, Edge, Ahead, true));
-    TestEqual(TEXT("Shield takes first hit"), Combat.Shield, 1480.f);
-    TestTrue(TEXT("Normal shield contact"), Combat.Impact() == EFlightImpact::Shield);
-    TestEqual(TEXT("Shield protects hull"), Combat.Hull, Combat.MaxHull);
-    for (int32 Frame = 0; Frame < 100; ++Frame) Combat.Step(0.01f, Edge, Ahead, true);
-    TestEqual(TEXT("Fourth shot depletes shield"), Combat.Shield, 0.f);
-    TestTrue(TEXT("One shield break"), Combat.Impact() == EFlightImpact::ShieldBreak);
-    TestEqual(TEXT("Excess damage reaches hull"), Combat.Hull, 3920.f);
-    for (int32 Frame = 0; Frame < 350; ++Frame)
-    {
-        if (Combat.Step(0.01f, Edge, Ahead, true))
-            TestTrue(TEXT("Hull hits until the killing volley"),
-                Combat.Impact() == (Combat.Kills ? EFlightImpact::Destruction : EFlightImpact::Hull));
-    }
-    TestEqual(TEXT("One kill after twelve volleys"), Combat.Kills, 1);
-    TestFalse(TEXT("Death clears lock and fire"), Combat.bAuto || Combat.bSelected);
-    TestTrue(TEXT("Target remains hidden before respawn"), Combat.Respawn > 11.f);
-    Combat.Step(12.f, Edge, Ahead, true);
-    TestEqual(TEXT("Restored hull"), Combat.Hull, Combat.MaxHull);
-    TestEqual(TEXT("Restored shield"), Combat.Shield, Combat.MaxShield);
-    TestFalse(TEXT("No automatic retarget"), Combat.Step(1.f, Edge, Ahead, true));
+    using namespace DorbitFlight;
+    Encounter Battle;
+    const auto Shapes = FWaymarkDrive::LoadField();
+    Field Map{Shapes.GetData(), Shapes.Num()};
+    Ship Ships[Capacity]{};
+    Ships[0].id = 1;
+    Ships[0].x = 13500;
+    Input Inputs[Capacity]{};
+    auto& Fire = Inputs[0];
+    Fire.fire = Fire.encounter = 1;
+    Battle.fight.bind(0, 1, 4, 3);
+    auto& Pilot = Battle.fight.pilots[0];
+    Battle.advance(Ships, Inputs, Map);
+    TestTrue(TEXT("Incomplete volley costs nothing"), Pilot.rounds == 3 && !Pilot.shots && Pilot.volley == Volley::Ammo);
+    Pilot.rounds = 100;
+    for (int I = 0; I < 300; ++I) Battle.advance(Ships, Inputs, Map);
+    TestTrue(TEXT("Twelve charged volleys"), Pilot.rounds == 52 && Pilot.shots == 12);
+    TestTrue(TEXT("One reward"), Pilot.kills == 1 && Pilot.credits == 1500 && Battle.fight.enemy.respawn);
+    TestTrue(TEXT("Took return fire"), Pilot.hull < 116000 && Pilot.hull > 0);
+    const auto Drop = Battle.fight.boxes[0].position;
+    Ships[0].x = float(Drop.x);
+    Ships[0].y = float(Drop.y);
+    Ships[0].z = float(Drop.z);
+    for (int I = 0; I < 740; ++I) Battle.advance(Ships, Inputs, Map);
+    TestTrue(TEXT("Pickup and stale fire after respawn"), cargoUnits(Pilot.cargo) >= 23 &&
+        Pilot.shots == 12 && Battle.fight.enemy.hull == 4000);
+    TestFalse(TEXT("Station wall blocks lasers"), clearSegment(Map, {}, {40000, 0, 0}));
     return true;
 }
 #endif

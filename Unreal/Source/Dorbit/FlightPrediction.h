@@ -39,6 +39,7 @@ struct InputBuffer
         else if (++starved > 30)
         {
             last = Input{};
+            last.life = ship.life;
             last.yaw = ship.yaw;
             last.pitch = ship.pitch;
         }
@@ -86,7 +87,7 @@ struct Prediction
             --size;
         }
         const Vector previous = ship.position();
-        const bool joining = !ship.id;
+        const bool joining = !ship.id || ship.life != authority.life;
         ship = authority;
         for (int i = 0; i < size; ++i) simulate(ship, pending[(first + i) % History], field);
         offset = offset + previous - ship.position();

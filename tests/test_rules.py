@@ -1,0 +1,21 @@
+"""Run the portable game-rule suites on Linux with no engine installation."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+@unittest.skipUnless(sys.platform == "linux", "Native Linux C++17 rule tests")
+class GameRulesTest(unittest.TestCase):
+    def run_rules(self, name):
+        source = Path(__file__).resolve().with_name(name + ".cpp")
+        with tempfile.TemporaryDirectory() as work:
+            exe = Path(work) / name
+            subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-O2",
+                            "-fno-exceptions", "-fno-rtti", source, "-o", exe],
+                           cwd=work, check=True, timeout=90)
+            subprocess.run([exe], cwd=work, check=True, timeout=30)
+
+    def test_sentinel(self):
+        self.run_rules("sentinel_rules")

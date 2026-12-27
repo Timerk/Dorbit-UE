@@ -33,8 +33,9 @@ public:
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaSeconds) override;
     FVector TargetPosition() const;
+    void MoveTarget(const FVector& Position);
     void SetTargetVisible(bool bVisible);
-    void FireLaser(const FVector& Start, const FVector& End, EFlightImpact Impact);
+    void FireLaser(const FVector& Start, const FVector& End, EFlightImpact Impact, bool bLocalShot);
     void TrackLaser(const FVector& Start, const FVector& HullRight);
     void SetDrive(const FTransform& HullTransform, float Power, bool bBoost);
     static FVector MapPoint(const FVector& GodotMetres);
@@ -136,6 +137,7 @@ private:
 
     float TimeInFlight = 0.f;
     float PulseAge = 3.f;
+    bool bShowBeams = false;
     bool bShieldStrike = false;
     bool bShieldBreak = false;
     bool bDetonating = false;

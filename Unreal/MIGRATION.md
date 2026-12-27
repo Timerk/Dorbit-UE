@@ -73,8 +73,19 @@ Replay test delays corrections by a round trip, omits snapshots and stalls
 input delivery. The packaged pair check disconnects and rejoins before
 checking both ships. TCP delivers ordered records, so the loss test models
 retransmission delay. It does not measure internet performance or reproduce
-Godot's datagram protocol. Account recovery, autopilot, fitted speed changes
-and combat lockouts remain separate work.
+Godot's datagram protocol. Account recovery, autopilot, and fitted speed changes
+remain separate work.
+
+**Step 3, opening fight.** The guest and Linux authority share the Sentinel
+encounter. The flight test uses the prototype four-laser Pulse II fitting.
+The two-pilot wire test checks shared health, stale fire, ammo debits and a
+single credit split. Portable C++ tests cover telegraphs, lateral evasion,
+cover, death, rescue, cargo priority and box expiry. The opening guard uses
+a short patrol 200 m ahead of launch and engages contributors. The 75 m
+station shield protects pilots in both directions. The original automated
+gallery uses the prototype launch-pad location without protection. Random homes, full
+pursuit and retreat AI, the other four combatants, rockets and the wider
+reward systems remain open.
 
 ### First comparison cases
 
@@ -85,8 +96,8 @@ differences remain.
 | Case | Expected Godot behavior | Unreal trial |
 | --- | --- | --- |
 | Hold thrust and boost after depletion | Boost resumes on step 5 at 60 steps/s, starting that step with 1.2 energy | Matches the four idle ticks and resumes on step 5 |
-| Fire four fitted lasers with only three rounds | No volley, no charge | Ammunition is unlimited |
-| Stay on course during a Sentinel attack | The pilot can take damage, evade or use solid cover | The Sentinel takes fire but cannot shoot back |
+| Fire four fitted lasers with only three rounds | No volley, no charge | Rejected without a debit |
+| Stay on course during a Sentinel attack | The pilot can take damage, evade or use solid cover | Return fire, lance warnings and cover use the authority |
 | Return to the docks with a reward | Sell cargo, fit equipment and retain progress | Docks are scenery and there is no save |
 
 To reproduce the boost check, start at 48 energy, apply two seconds of
