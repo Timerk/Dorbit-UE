@@ -74,8 +74,7 @@ Replay test delays corrections by a round trip, omits snapshots and stalls
 input delivery. The packaged pair check disconnects and rejoins before
 checking both ships. TCP delivers ordered records, so the loss test models
 retransmission delay. It does not measure internet performance or reproduce
-Godot's datagram protocol. Account recovery and fitted speed changes
-remain separate work.
+Godot's datagram protocol. Account recovery remains separate work.
 
 **Step 3, opening fight.** The guest and Linux authority share the Sentinel
 encounter. The flight test uses the prototype four-laser Pulse II fitting.
@@ -172,6 +171,21 @@ slots remain open. Keep the two endpoints on the same build.
 The same Godot build and the portable C++ rules agreed on point spending,
 material costs and cumulative bonuses across all 55 skill levels. All 65
 reset counters matched for price, refunded points and the next counter.
+
+### Waymark generators
+
+Protocol v12 adds fitted speed to movement prediction and reconciliation.
+Only the owner receives the inventory and six generator slots. Profiles
+write v7 and read v1 through v6. Engineering and resource boosts remain open.
+
+A headless comparison of the original thrust code at 8f50b76e and the C++
+simulation covered 720 ticks each at 33, 41, 43, 51, 78 and 93 m/s. All
+4,320 boost, drive, braking and evade states matched. The largest velocity
+component difference was below 0.00065 m/s. This compared free flight at
+fixed facing. Map One autopilot tests separately check routes and stops.
+Sentinel aim uses the marked pilot's fitted speed and actual boost state.
+Tests cover steady crossings at 93 and 135 m/s and changes of course after
+lock. Three accelerating and turning courses match the Godot drift function.
 
 ### First comparison cases
 

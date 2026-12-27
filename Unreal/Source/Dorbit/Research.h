@@ -66,7 +66,6 @@ struct Research
     }
     std::uint32_t hold() const { return WaymarkHold * (100 + bonus(Skill::Compression)) / 100; }
     double hull() const { return 116000. + bonus(Skill::Plating) + bonus(Skill::Armor); }
-    double shield() const { return 1000. + 10. * bonus(Skill::Capacitors); }
     std::uint32_t price() const { return resets >= 15 ? ProfileLimit : 100000u << resets; }
 
     ResearchResult learn(std::size_t i, std::uint32_t& points, FoundryStock& stock)

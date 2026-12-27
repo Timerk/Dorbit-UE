@@ -147,7 +147,7 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
     {
         return FMath::IsFinite(P.x) && FMath::IsFinite(P.y) && FMath::IsFinite(P.z);
     };
-    if (!Fight.kit.valid(Fight.revision) || Fight.repairing > 1 ||
+    if (!Fight.generators.valid(Fight.revision) || !Fight.kit.valid(Fight.revision) || Fight.repairing > 1 ||
         !Fight.skills.valid() || !Fight.foundry.valid() || !Finite(Fight.projectile) || Fight.inFlight > 20 || Fight.loaded > Fight.capacity || Fight.capacity > 5 ||
         !Finite(Fight.target) || !Finite(Fight.bolt) || !Finite(Fight.drop) ||
         !FMath::IsFinite(Fight.hull) || !FMath::IsFinite(Fight.shield) ||
@@ -164,11 +164,11 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
         ++Pilots;
         if (!FMath::IsFinite(Ship.budget) || Ship.budget < 0 || Ship.budget > DorbitFlight::TurnLimit ||
             FMath::Abs(Ship.pitch) > DorbitFlight::PitchLimit || FMath::Abs(Ship.yaw) > 180.f ||
-            Ship.energy < 0 || Ship.energy > 100 || Ship.boost > 1 || Ship.cruising > 1 || Ship.braking > 1 ||
+            Ship.speed < 3300 || Ship.speed > 9300 || Ship.energy < 0 || Ship.energy > 100 || Ship.boost > 1 || Ship.cruising > 1 || Ship.braking > 1 ||
             Ship.burst > 18 || Ship.cooldown > 150 || Ship.velocity().squared() > 40000. * 40000.) return false;
         if (Ship.id == Incoming.owner)
         {
-            if (Self) return false;
+            if (Self || Ship.speed != uint32(Fight.generators.stats().speed * 100.)) return false;
             Self = &Ship;
         }
     }

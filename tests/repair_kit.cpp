@@ -67,8 +67,14 @@ int main()
     ship.x = ship.vx = 0;
     send(A::FitMenderII, R::OutOfService);
     for (int i = 0; i < 300; ++i) tick();
+    send(A::FitMenderII, R::SlotOccupied);
+    send(A::StoreMender);
     send(A::FitMenderII);
+    ship.x = 55000;
+    press(Repair, R::RobotStarted);
+    ship.x = 0;
     send(A::FitWatchdog);
+    assert(!pilot.requested);
     assert(pilot.kit.automatic() && pilot.kit.seconds(0) == 120.);
     ship.x = 55000;
     ship.locked = 300;

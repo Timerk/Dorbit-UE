@@ -173,10 +173,11 @@ struct Trip
     bool cruise = false, detour = false;
 };
 
-Trip fly(Field field, Vector start, Vector target, bool station = false, int ticks = 3200)
+Trip fly(Field field, Vector start, Vector target, bool station = false, int ticks = 3200, std::uint32_t speed = 4100)
 {
     FlightAutopilot assist;
     Ship ship = at(start);
+    ship.speed = speed;
     Trip result;
     assist.start(ship, 1, station);
     for (int tick = 0; tick < ticks && assist.enabled(); ++tick)
@@ -245,6 +246,13 @@ void mapOne(const char* path)
         {135500., -128000., 34000.}, {-17500., -273000., 54000.},
         {-226500., -137000., -69000.}, {-200500., 151000., 88000.}};
     for (Vector marker : markers) fly(field, {}, marker);
+    for (auto speed : {3300u, 4300u, 9300u})
+    {
+        fly(field, {}, OuterPatrolGate, false, 4800, speed);
+        fly(field, {}, aegis, false, 4800, speed);
+        for (Vector marker : markers) fly(field, {}, marker, false, 4800, speed);
+        fly(field, {55000., 0., 0.}, Outpost01, true, 4800, speed);
+    }
 
     const Vector approaches[] = {{0., 0., 27000.}, {0., 0., -14000.}, {55000., 0., 0.}, {-30000., 0., -9500.}};
     for (Vector offset : approaches)

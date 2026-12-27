@@ -813,7 +813,7 @@ void AFlightSector::CheckUpgrade()
         (bReturning || (View.rounds == 10000 - 2 * int(View.shots) && View.hits + View.missed == 1)) &&
         View.hunt.run == 3 && View.hunt.progress == 1 &&
         View.credits >= 85 && View.cargo == 0 && !Ship.docked &&
-        (bReturning || (SmokeStep == 24 && View.result == uint32(DorbitFlight::StationResult::InsufficientCredits) && View.pilotHull == 116000 && View.pilotShield == 1000));
+        (bReturning || (SmokeStep == 26 && View.result == uint32(DorbitFlight::StationResult::EmptySlot) && View.pilotHull == 116000 && View.pilotShield == 1000));
     if (bDone || Pilot->bSaveError || JourneyTick > 3600 || (bReturning && JourneyTick > 120))
     {
         if (bDone && !Pilot->bSaveError)
@@ -987,6 +987,12 @@ void AFlightSector::CheckUpgrade()
         break;
     case 23:
         if (Pilot->Panel == EServicePanel::Extras) Next(EKeys::One);
+        break;
+    case 24:
+        if (View.result == uint32(DorbitFlight::StationResult::InsufficientCredits)) Next(EKeys::Tab);
+        break;
+    case 25:
+        if (Pilot->Panel == EServicePanel::Generators) Next(EKeys::Three);
         break;
     }
 }

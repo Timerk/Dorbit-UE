@@ -53,12 +53,14 @@ struct PilotAccount
         pilot.rockets.ammo = profile.arms.rockets;
         pilot.rockets.equip(profile.arms.capacity());
         pilot.skills = profile.skills;
+        pilot.generators = profile.generators.stats(profile.skills.bonus(Skill::Capacitors),
+            profile.skills.bonus(Skill::Harmonics));
         if (spawn || pilot.kit.model != profile.kit.model) pilot.requested = pilot.repairing = false;
         pilot.kit = profile.kit;
         pilot.rockets.accuracyBonus = .01 * pilot.skills.bonus(Skill::Guidance);
         pilot.rockets.damageBonus = .01 * pilot.skills.bonus(Skill::Warheads);
         pilot.hull = spawn ? pilot.skills.hull() : std::fmin(pilot.hull, pilot.skills.hull());
-        pilot.shield = spawn ? pilot.skills.shield() : std::fmin(pilot.shield, pilot.skills.shield());
+        pilot.shield = spawn ? pilot.generators.shield : std::fmin(pilot.shield, pilot.generators.shield);
     }
 
     StationProfile checkpoint() const
@@ -161,7 +163,7 @@ struct PilotAccount
                 equip(pilot);
                 pilot.requested = pilot.repairing = false;
                 pilot.hull = pilot.skills.hull();
-                pilot.shield = pilot.skills.shield();
+                pilot.shield = pilot.generators.shield;
                 pilot.reload = pilot.shieldDelay = pilot.exposure = 0;
                 pilot.rockets.unload();
                 ship.energy = 100;
@@ -204,7 +206,11 @@ struct PilotAccount
         result = applyStation(next, visit, ship, static_cast<StationAction>(input.action), input.transaction,
             input.batches, production.lastUtc);
         if (result != StationResult::Ok) return true;
+        const bool changedFitting = next.fitted != profile.fitted || next.arms.fitted != profile.arms.fitted ||
+            next.kit.model != profile.kit.model || next.kit.controller != profile.kit.controller ||
+            next.generators.slots != profile.generators.slots;
         if (!save(next)) return false;
+        if (changedFitting) pilot.requested = pilot.repairing = false;
         equip(pilot);
         return true;
     }
@@ -216,6 +222,7 @@ struct PilotAccount
         view.foundry = production;
         view.skills = profile.skills;
         view.kit = profile.kit;
+        view.generators = profile.generators;
         view.sale = static_cast<std::uint32_t>(cargoValue(profile.cargo));
         view.revision = profile.revision;
         view.handled = handled;

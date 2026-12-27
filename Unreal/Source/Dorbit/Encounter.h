@@ -68,6 +68,7 @@ struct EncounterView
     Research skills{};
     RepairKit kit{};
     std::uint32_t repairing = 0;
+    Generators generators{};
 };
 
 inline EncounterView observe(const SentinelRules& fight, int slot)
@@ -131,7 +132,7 @@ struct Snapshot
     Ship ships[Capacity]{};
     EncounterView encounter{};
 };
-static_assert(sizeof(Input) == 84 && sizeof(Ship) == 80 && sizeof(EncounterView) == 468 && sizeof(Snapshot) == 1280);
+static_assert(sizeof(Input) == 84 && sizeof(Ship) == 84 && sizeof(EncounterView) == 548 && sizeof(Snapshot) == 1400);
 
 struct Encounter
 {
@@ -155,10 +156,12 @@ struct Encounter
             auto& ship = ships[i];
             if (!ship.id) continue;
             const auto& input = commands[i];
+            ship.speed = std::uint32_t(fight.pilots[i].generators.speed * 100.);
             simulate(ship, input, field);
             actions[i] = {ship.id, ship.position(), rotate(ship, {1, 0, 0}),
                 input.fire && !ship.docked, input.encounter, input.life, ship.docked != 0, ship.cruising || ship.braking,
-                !gallery && protectedOnMapOne(ship.position()), input.pulse, input.weapon, input.press};
+                !gallery && protectedOnMapOne(ship.position()), input.pulse, input.weapon, input.press,
+                ship.velocity(), ship.boost != 0};
         }
         fight.step(actions, [field](Vector a, Vector b) { return clearSegment(field, a, b); });
         for (int i = 0; i < Capacity; ++i)
@@ -170,6 +173,7 @@ struct Encounter
             {
                 ship = Ship{ship.id};
                 ship.life = pilot.life;
+                ship.speed = std::uint32_t(pilot.generators.speed * 100.);
                 ship.y = i % 2 * 480.f;
                 ship.z = i / 2 * 800.f;
             }

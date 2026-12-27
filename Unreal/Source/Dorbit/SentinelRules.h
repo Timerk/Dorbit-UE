@@ -5,6 +5,7 @@
 #include "Armory.h"
 #include "Research.h"
 #include "RepairKit.h"
+#include "Generators.h"
 #include <algorithm>
 #include <array>
 #include <random>
@@ -23,6 +24,8 @@ struct SentinelInput
     std::uint32_t encounter = 0, life = 0;
     bool docked = false, driving = false, protectedZone = false;
     std::uint32_t pulse = 0, weapon = 0, press = 0;
+    Vector velocity{}; // Authoritative movement after simulate(), in cm/s.
+    bool boosting = false;
     bool safe() const { return docked || protectedZone; }
 };
 
@@ -66,6 +69,7 @@ struct SentinelPilot
     RocketWeapons rockets{};
     Research skills{};
     RepairKit kit{};
+    GeneratorStats generators = Generators{}.stats();
     bool requested = false, repairing = false;
 
     void repairTick(bool docked, bool firing, bool locked)
@@ -141,13 +145,13 @@ public:
                     pilot.rockets.unload();
                     ++pilot.life;
                     pilot.hull = pilot.skills.hull();
-                    pilot.shield = pilot.skills.shield();
+                    pilot.shield = pilot.generators.shield;
                     pilot.reload = pilot.shieldDelay = 0;
                 }
                 continue;
             }
             if (pilot.reload) --pilot.reload;
-            recover(pilot.shield, pilot.skills.shield(), pilot.shieldDelay);
+            recover(pilot.shield, pilot.generators.shield, pilot.shieldDelay, pilot.generators.regenBonus);
             // sector.gd integrates a linear rate over this tick, starting
             // at 1% of max hull per second and adding 0.5% each second.
             if (inputs[i].docked || (inputs[i].position - MapOneOrigin).squared() <= MapOneRadius * MapOneRadius)
@@ -204,7 +208,7 @@ private:
     int enemyDelay = 0;
     int memory = 0, rest = 0;
     std::uint32_t lastAttacker = 0;
-    Vector previous{};
+    Vector course{}, bend{};
 
     void dropBox()
     {
@@ -288,10 +292,10 @@ private:
         }
     }
 
-    static void recover(double& shield, double full, int& delay)
+    static void recover(double& shield, double full, int& delay, double bonus = 0.)
     {
         if (delay) --delay;
-        else shield = std::fmin(full, shield + full / 720.);
+        else shield = std::fmin(full, shield + full / 720. * (1. + bonus));
     }
 
     static void damage(double& shield, double& hull, int& delay, double amount, double fraction)
@@ -455,7 +459,7 @@ private:
     void hit(int slot, double amount)
     {
         auto& pilot = pilots[slot];
-        damage(pilot.shield, pilot.hull, pilot.shieldDelay, amount, .4 + .01 * pilot.skills.bonus(Skill::Harmonics));
+        damage(pilot.shield, pilot.hull, pilot.shieldDelay, amount, pilot.generators.absorption);
         if (!pilot.hull)
         {
             pilot.respawn = 180;
@@ -499,15 +503,33 @@ private:
         }
     }
 
-    void aim(Vector position)
+    // alien_attacks.gd drift: continue the observed turn for at most a
+    // quarter circle and extrapolate a change of pace for half a second.
+    Vector drift(double seconds, double top) const
     {
-        // Iteratively lead steady flight through the lock and time of flight.
-        const Vector velocity = ((position - previous) * 60.).limited(8300.);
-        previous = position;
-        const Vector offset = position - enemy.position;
+        const auto heading = course.limited(top);
+        const double speed = std::sqrt(heading.squared());
+        if (speed < 1200.) return (heading + bend * .5).limited(top) * seconds;
+        const auto along = heading * (1. / speed);
+        const auto turn = bend - along * bend.dot(along);
+        const double pace = clamp(speed + bend.dot(along) * .5, top);
+        const double sideways = std::sqrt(turn.squared());
+        const double angle = std::fmin(1.5707963267948966, sideways / speed * seconds);
+        if (angle < .05) return along * (pace * seconds);
+        const auto arc = along * std::sin(angle) + turn * ((1. - std::cos(angle)) / sideways);
+        return arc * (pace * seconds / angle);
+    }
+
+    void aim(const SentinelInput& marked, const GeneratorStats& fitted)
+    {
+        const auto acceleration = ((marked.velocity - course) * 60.).limited(4500.);
+        bend = bend + (acceleration - bend) * (1. - std::exp(-TickSeconds / .2));
+        course = marked.velocity;
+        const double top = 100. * (marked.boosting ? fitted.boost : fitted.speed);
+        const Vector offset = marked.position - enemy.position;
         Vector meeting = offset;
         for (int i = 0; i < 6; ++i)
-            meeting = offset + velocity * (.4 + std::fmin(46500., std::sqrt(meeting.squared())) / 34000.);
+            meeting = offset + drift(.4 + std::fmin(46500., std::sqrt(meeting.squared())) / 34000., top);
         const double length = std::sqrt(meeting.squared());
         if (length > 0.) enemy.direction = meeting * (1. / length);
         if (!--enemy.phaseTicks)
@@ -526,7 +548,7 @@ private:
         {
             for (int i = 0; i < Capacity; ++i)
                 if (pilots[i].id == enemy.target && !pilots[i].respawn && !inputs[i].safe())
-                    return aim(inputs[i].position);
+                    return aim(inputs[i], pilots[i].generators);
             // Do not transfer a departed pilot's warning to someone else.
             enemy.phase = LancePhase::Recovery;
             enemy.phaseTicks = 36;
@@ -562,7 +584,8 @@ private:
             {
                 enemy.phase = LancePhase::WindUp;
                 enemy.phaseTicks = 60;
-                previous = position;
+                course = inputs[chosen].velocity;
+                bend = {};
                 enemy.direction = (position - enemy.position) * (1. / distance);
                 return;
             }

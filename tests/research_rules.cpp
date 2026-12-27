@@ -38,7 +38,7 @@ void learning()
     }
     REQUIRE(skills.learn(8, points, ore) == R::Full && skills.spent() == 30 && points == 14);
     REQUIRE(ore[3] == 9100 && ore[4] == 9100 && ore[6] == 9010 && ore[7] == 9958);
-    REQUIRE(skills.hull() == 216000 && skills.shield() == 1250 && skills.hold() == 500);
+    REQUIRE(skills.hull() == 216000 && Generators{}.stats(skills.bonus(Skill::Capacitors)).shield == 1250 && skills.hold() == 500);
     REQUIRE(skills.bonus(Skill::Harmonics) == 12 && skills.bonus(Skill::Repairs) == 30);
     std::uint32_t wallet = 99999;
     REQUIRE(skills.reset(points, wallet, {}) == R::Expensive);
