@@ -196,8 +196,6 @@ class FlightServerTest(unittest.TestCase):
         self.assertAlmostEqual(ships[pilot][5], 0, places=2)
 
     def test_ten_pilots_move_with_private_inventories(self):
-        # Let the previous test's closing sockets leave the authority slots.
-        time.sleep(.1)
         peers = [self.connect() for _ in range(10)]
         ids = set()
         for index, peer in enumerate(peers):
@@ -220,6 +218,14 @@ class FlightServerTest(unittest.TestCase):
                 if sequence >= 80:
                     self.assertEqual(set(ships), ids)
                     self.assertTrue(all(state[0] > 500 for state in ships.values()))
+
+        # The listener accepts before consuming each tick's disconnects.
+        # Wait for the authority to release every slot before another join.
+        for peer in peers:
+            peer.shutdown(socket.SHUT_WR)
+        for peer in peers:
+            while peer.recv(4096):
+                pass
 
     def test_two_pilots_share_one_kill(self):
         pilots = [self.connect(), self.connect()]
