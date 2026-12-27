@@ -4,6 +4,7 @@
 #include "Cargo.h"
 #include "Armory.h"
 #include "Research.h"
+#include "RepairKit.h"
 #include <algorithm>
 #include <array>
 #include <random>
@@ -64,6 +65,21 @@ struct SentinelPilot
     std::array<std::uint32_t, 3> pulse{};
     RocketWeapons rockets{};
     Research skills{};
+    RepairKit kit{};
+    bool requested = false, repairing = false;
+
+    void repairTick(bool docked, bool firing, bool locked)
+    {
+        if (docked || firing || locked || respawn || !kit.model || hull >= skills.hull())
+        {
+            requested = repairing = false;
+            return;
+        }
+        repairing = requested || kit.automatic();
+        if (!repairing) return;
+        hull = std::fmin(skills.hull(), hull + TickSeconds * skills.hull() / kit.seconds(skills.bonus(Skill::Repairs)));
+        if (hull == skills.hull()) requested = repairing = false;
+    }
     std::uint32_t handledPress = 0, hits = 0, missed = 0;
     RocketResult rocketResult = RocketResult::Idle;
     bool launched = false;

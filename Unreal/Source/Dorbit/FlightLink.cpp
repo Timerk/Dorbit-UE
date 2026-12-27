@@ -147,7 +147,8 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
     {
         return FMath::IsFinite(P.x) && FMath::IsFinite(P.y) && FMath::IsFinite(P.z);
     };
-    if (!Fight.skills.valid() || !Fight.foundry.valid() || !Finite(Fight.projectile) || Fight.inFlight > 20 || Fight.loaded > Fight.capacity || Fight.capacity > 5 ||
+    if (!Fight.kit.valid(Fight.revision) || Fight.repairing > 1 ||
+        !Fight.skills.valid() || !Fight.foundry.valid() || !Finite(Fight.projectile) || Fight.inFlight > 20 || Fight.loaded > Fight.capacity || Fight.capacity > 5 ||
         !Finite(Fight.target) || !Finite(Fight.bolt) || !Finite(Fight.drop) ||
         !FMath::IsFinite(Fight.hull) || !FMath::IsFinite(Fight.shield) ||
         !FMath::IsFinite(Fight.pilotHull) || !FMath::IsFinite(Fight.pilotShield) ||

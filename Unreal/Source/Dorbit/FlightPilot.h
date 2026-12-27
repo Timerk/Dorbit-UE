@@ -65,7 +65,7 @@ struct FWaymarkDrive
 
 enum class EFlightImpact { Shield, ShieldBreak, Hull, Destruction };
 
-enum class EServicePanel : uint8 { Services, Armory, Foundry, Research };
+enum class EServicePanel : uint8 { Services, Armory, Foundry, Research, Extras };
 
 struct FSentinelCombat
 {

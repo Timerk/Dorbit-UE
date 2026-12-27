@@ -1,5 +1,5 @@
 // Standalone C++17 smoke test. Run in a writable build directory.
-#include "../Unreal/Source/Dorbit/StationRules.h"
+#include "../Unreal/Source/Dorbit/PilotAccount.h"
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -209,7 +209,7 @@ void migrate(const ProfileFile& file)
     REQUIRE(!profile.points && !profile.hunt.run && profile.fitted == 2 && cargoUnits(profile.cargo) == 26);
     REQUIRE(fs::file_size(file.path) == 56);
     REQUIRE(file.transact(profile, {}, {}, Action::AcceptHunt, 3) == Result::Ok);
-    REQUIRE(fs::file_size(file.path) == 300);
+    REQUIRE(fs::file_size(file.path) == 324);
     REQUIRE(profile.arms.rockets == StarterRockets);
     REQUIRE(file.load(profile) == Result::Ok && profile.hunt.run == 3 && profile.hunt.required == 2);
     ++fields[5];
@@ -241,6 +241,15 @@ void migrate(const ProfileFile& file)
     out.close();
     REQUIRE(out.good() && file.load(profile) == Result::Ok);
     REQUIRE(!profile.foundry.started() && profile.arms.pulse[1] == 100 && profile.hunt.progress == 1);
+    PilotAccount legacy;
+    REQUIRE(legacy.open(file.path, file.kind));
+    SentinelPilot pilot;
+    legacy.equip(pilot, true);
+    Ship ship{1};
+    REQUIRE(legacy.request({}, ship, pilot, 0, 800));
+    REQUIRE(file.load(profile) == Result::Ok && profile.foundry.lastUtc == 800);
+    REQUIRE(profile.revision == 5 && profile.hunt.progress == 1 && profile.arms.pulse[1] == 100);
+    REQUIRE(fs::file_size(file.path) == sizeof(StationStorage::Record));
     earlier.version = 4;
     REQUIRE(earlier.profile.foundry.advance(800));
     earlier.profile.foundry.stock[3] = 50;
@@ -255,6 +264,43 @@ void migrate(const ProfileFile& file)
     REQUIRE(file.transact(profile, {}, {}, Action::Learn, 6) == Result::Ok);
     REQUIRE(file.load(profile) == Result::Ok && profile.points == 16 && profile.skills.hull() == 121000.);
     REQUIRE(!profile.foundry.stock[3] && !profile.foundry.stock[4] && profile.hunt.progress == 1);
+
+    earlier.version = 5;
+    earlier.profile = profile;
+    const auto v5Sum = StationStorage::digestBytes(bytes, 296);
+    out.open(fs::u8path(file.path), std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bytes), 296);
+    out.write(reinterpret_cast<const char*>(&v5Sum), sizeof(v5Sum));
+    out.close();
+    REQUIRE(out.good() && file.load(profile) == Result::Ok);
+    REQUIRE(!profile.kit.model && profile.kit.enabled && profile.skills.hull() == 121000.);
+    REQUIRE(profile.revision == 6 && profile.points == 16);
+}
+
+void productionOrders()
+{
+    StationProfile profile;
+    profile.credits = 10000;
+    auto order = [&](Action action, std::uint32_t module)
+    {
+        const auto choice = Action(std::uint32_t(action) + module);
+        REQUIRE(applyStation(profile, {}, {}, choice, profile.revision + 1, 1, 600) == Result::Ok);
+    };
+    auto& lab = profile.foundry;
+    order(Action::Build, 0);
+    REQUIRE(lab.finish[0] == 720 && profile.credits == 9500);
+    order(Action::CancelBuild, 0);
+    REQUIRE(!lab.finish[0] && lab.level[0] == 1 && profile.credits == 9500);
+    order(Action::Instant, 0);
+    REQUIRE(lab.level[0] == 2 && profile.credits == 8500);
+    order(Action::Build, 11);
+    order(Action::Rush, 11);
+    REQUIRE(!lab.finish[11] && lab.level[11] == 2 && profile.credits == 7500);
+    REQUIRE(lab.stock[0] == 1080);
+    order(Action::Disable, 11);
+    REQUIRE(!lab.enabled[11]);
+    order(Action::Enable, 11);
+    REQUIRE(lab.enabled[11] && profile.revision == 7);
 }
 
 void contracts()
@@ -313,6 +359,7 @@ int main()
 {
     gates();
     economy();
+    productionOrders();
     contracts();
     const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
     const auto dir = "station-test-" + std::to_string(unique);
