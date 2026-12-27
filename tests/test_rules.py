@@ -15,7 +15,13 @@ class GameRulesTest(unittest.TestCase):
             subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-O2",
                             "-fno-exceptions", "-fno-rtti", source, "-o", exe],
                            cwd=work, check=True, timeout=90)
-            subprocess.run([exe], cwd=work, check=True, timeout=30)
+            args = [exe]
+            if name == "flight_autopilot":
+                args.append(source.parents[1] / "Unreal/Server/map1.colliders")
+            subprocess.run(args, cwd=work, check=True, timeout=30)
+
+    def test_autopilot(self):
+        self.run_rules("flight_autopilot")
 
     def test_sentinel(self):
         self.run_rules("sentinel_rules")

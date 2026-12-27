@@ -4,6 +4,7 @@
 #include "GameFramework/HUD.h"
 #include "GameFramework/Pawn.h"
 #include "Encounter.h"
+#include "FlightAutopilot.h"
 #include "FlightPilot.generated.h"
 
 namespace DorbitFlight { struct PilotAccount; }
@@ -22,6 +23,24 @@ struct FWaymarkDrive
     int32 EvadeRequest = 0;
 
     FVector StepDelta = FVector::ZeroVector;
+    DorbitFlight::FlightAutopilot Navigator;
+    int32 Destination = INDEX_NONE;
+    DorbitFlight::Vector Target{};
+
+    // Both guest and network prediction generate a fresh command per physics
+    // step. Reconciliation replays the concrete samples, never the planner.
+    void Guide(DorbitFlight::Input& Command, const DorbitFlight::Ship& Source, DorbitFlight::Field Field)
+    {
+        if (!Navigator.enabled()) return;
+        const auto Step = Navigator.command(Source, Field, Destination, Target, Command.fire != 0);
+        Command.forward = Step.forward;
+        Command.right = Step.right;
+        Command.up = Step.up;
+        Command.yaw = Step.yaw;
+        Command.pitch = Step.pitch;
+        Command.boost = Command.evade = 0;
+        Command.cruise = Step.cruise;
+    }
 
     void BufferEvade(bool bPressed, bool bReady)
     {
@@ -85,7 +104,8 @@ private:
     uint32 Action = 0, Request = 0, Transaction = 0;
     bool bSaveError = false, bTrial = false;
     bool bStation = false;
-    double MessageUntil = 0.;
+    double MessageUntil = 0., PayoutUntil = 0.;
+    FString HuntReceipt;
     void StationInput(APlayerController& PC);
     FVector2D PendingLook = FVector2D::ZeroVector;
     FVector2D Cursor = FVector2D::ZeroVector;

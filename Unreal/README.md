@@ -96,8 +96,9 @@ sequence validation, steering limits, stopping after input loss and reconnects. 
 runs the same player and headless wingman on private desktops. It deliberately disconnects the player once, rejoins, captures
 the formation from the player's camera, checks that both clients observe
 both ships travel at least 15 metres, then checks both pilots buy and fit a second laser, defeat a Sentinel
-together and each receive 750 CR. It measures the player frame rate during
-approach and combat. Use only a disposable server for this check. Logs and `Formation.png` go under `Unreal/Saved/Pair-*`.
+together and each receive 750 CR. The player then returns by autopilot.
+The check verifies the server saw a stopped ship at the station and measures
+the player frame rate during approach, combat and return. Use only a disposable server for this check. Logs and `Formation.png` go under `Unreal/Saved/Pair-*`.
 
 ```powershell
 $env:DORBIT_TEST_ENDPOINT = '127.0.0.1:7777'
@@ -137,6 +138,7 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Hide or restore the HUD | H |
 | Orbit the Waymark for a closer look | C, then C or right mouse to return |
 | Cycle a navigation marker through nine destinations, then clear it | N |
+| Follow the marker or cancel autopilot | P. With no marker, P selects Outpost 01. |
 | Dock at Outpost 01 or launch | Enter |
 | Request repairs while undocked at Outpost 01 | R. Costs up to 15 CR, capped by the available balance. |
 | Open or close services | B or I. Esc closes. |
@@ -175,6 +177,17 @@ worst save times. Use a private test server with low-latency local storage.
 A slow drive can stall the entire simulation.
 To start a new pilot, close the game and move the old profile or key to a
 private backup. Neither client nor server opens Godot data.
+
+## Fly to a marker
+
+Choose a marker with N and press P to engage. Autopilot plots around the
+station and rocks, brakes at corners and uses cruise on long clear legs.
+It aims to stop within 50 m of Outpost 01 or 20 m of another marker. Use
+manual thrust, steering, boost, evade, cruise, Esc or P to take control.
+Changing markers and opening services also cancel the route. If the HUD
+reports a blocked route, steer clear of nearby solids before trying again.
+Only ordinary flight commands go to the server. Arrival does not dock,
+jump through a gate or spend credits.
 
 ## Sentinel contract
 

@@ -92,7 +92,8 @@ struct PilotAccount
         wait = 6;
         if (input.action == Repair)
         {
-            if (visit.docked) result = StationResult::Docked;
+            if (!visit.alive) result = StationResult::Dead;
+            else if (visit.docked) result = StationResult::Docked;
             else if (!visit.canService(ship)) result = StationResult::OutOfService;
             else if (!input.transaction || input.transaction > ProfileLimit) result = StationResult::Invalid;
             else if (input.transaction <= profile.revision) result = StationResult::Duplicate;
