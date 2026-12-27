@@ -138,7 +138,7 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Cycle Pulse I through IV | T |
 | Fire a Kite at the selected contact or change its type | F to fire, K to cycle |
 | Load a Rook launcher or fire the loaded salvo | G, then G again. O cycles Rook S and H. U unloads. |
-| Cycle services, armory and Foundry | Tab while services are open |
+| Cycle services, armory, Foundry and research | Tab while services are open |
 | Hide or restore the HUD | H |
 | Orbit the Waymark for a closer look | C, then C or right mouse to return |
 | Cycle a navigation marker through nine destinations, then clear it | N |
@@ -225,6 +225,22 @@ fee, 4 to toggle power or 5 to cancel a build. **Cancelling forfeits the
 materials and credits.** Production settles on UTC minutes, including
 time away. When reconnecting after a long break, let production catch up
 before buying an upgrade. Only the guest or server clock sets the time.
+
+## Pilot research
+
+Open services with B, press Tab three times, then use Up and Down to
+select one of eleven skills. Press 1 to learn the next level. Earn research
+points by finishing a Sentinel contract. Each level spends one point and
+the indicated Foundry materials. Turn off the Sunsteel Refinery while
+saving the first 50 Emberglass and 50 Jadesteel. Turn it back on for
+later levels, which also require Sunsteel and Violetite.
+
+Finish all five levels of a skill to unlock the next one in that column.
+A pilot can spend 30 points at once. **Shift + 2** resets the whole tree
+and returns the points. The first reset costs 100,000 CR and the price
+doubles up to the wallet cap. Materials stay spent. Sell excess cargo
+before resetting Cargo Compression. Field Repairs affects repair robots,
+which are still pending.
 
 ## Sentinel contract
 

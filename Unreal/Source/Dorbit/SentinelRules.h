@@ -3,6 +3,7 @@
 #include "FlightCore.h"
 #include "Cargo.h"
 #include "Armory.h"
+#include "Research.h"
 #include <algorithm>
 #include <array>
 #include <random>
@@ -62,6 +63,7 @@ struct SentinelPilot
     bool contributed = false;
     std::array<std::uint32_t, 3> pulse{};
     RocketWeapons rockets{};
+    Research skills{};
     std::uint32_t handledPress = 0, hits = 0, missed = 0;
     RocketResult rocketResult = RocketResult::Idle;
     bool launched = false;
@@ -122,14 +124,14 @@ public:
                     inputs[i].protectedZone = true;
                     pilot.rockets.unload();
                     ++pilot.life;
-                    pilot.hull = 116000;
-                    pilot.shield = 1000;
+                    pilot.hull = pilot.skills.hull();
+                    pilot.shield = pilot.skills.shield();
                     pilot.reload = pilot.shieldDelay = 0;
                 }
                 continue;
             }
             if (pilot.reload) --pilot.reload;
-            recover(pilot.shield, 1000, pilot.shieldDelay);
+            recover(pilot.shield, pilot.skills.shield(), pilot.shieldDelay);
             // sector.gd integrates a linear rate over this tick, starting
             // at 1% of max hull per second and adding 0.5% each second.
             if (inputs[i].docked || (inputs[i].position - MapOneOrigin).squared() <= MapOneRadius * MapOneRadius)
@@ -138,7 +140,7 @@ public:
             {
                 const double midpoint = (pilot.exposure + .5) * TickSeconds;
                 ++pilot.exposure;
-                hit(i, 116000. * (.01 + .005 * midpoint) * TickSeconds);
+                hit(i, pilot.skills.hull() * (.01 + .005 * midpoint) * TickSeconds);
             }
         }
 
@@ -166,7 +168,8 @@ public:
             else pilot.rounds -= pilot.lasers;
             pilot.reload = 26; // ceil(0.42 s * 60), as in Godot's fixed step.
             ++pilot.shots;
-            strike(pilot, double(TernDamage) * (type ? int(type + 1) : pilot.multiplier) * pilot.lasers);
+            strike(pilot, double(TernDamage) * (type ? int(type + 1) : pilot.multiplier) *
+                pilot.lasers * (1. + .01 * pilot.skills.bonus(Skill::Targeting)));
         }
         if (enemy.respawn) return;
         const int chosen = nearest(inputs);
@@ -214,7 +217,7 @@ private:
             for (int i = 0; i < Capacity; ++i)
             {
                 auto& pilot = pilots[i];
-                if (!pilot.id || pilot.respawn || inputs[i].docked || cargoUnits(pilot.cargo) >= WaymarkHold)
+                if (!pilot.id || pilot.respawn || inputs[i].docked || cargoUnits(pilot.cargo) >= pilot.skills.hold())
                     continue;
                 const double distance = (inputs[i].position - box.position).squared();
                 if (distance < best || (distance == best && (!first || pilot.id < first->id)))
@@ -224,7 +227,22 @@ private:
                 }
             }
             if (!first) return;
-            collectCargo(first->cargo, box.cargo);
+            const auto before = first->cargo;
+            const auto capacity = first->skills.hold();
+            collectCargo(first->cargo, box.cargo, capacity);
+            const auto bonus = first->skills.bonus(Skill::Salvage);
+            if (!bonus) continue;
+            // Bonus ore belongs to the recipient and never drains the shared box.
+            auto room = capacity - std::uint32_t(cargoUnits(first->cargo));
+            for (std::size_t i = before.size(); i-- > 0 && room;)
+            {
+                const auto scaled = (first->cargo[i] - before[i]) * bonus;
+                if (!scaled) continue;
+                const auto extra = scaled / 100 + (double(random()) / 4294967296. < double(scaled % 100) / 100.);
+                const auto taken = (std::min)(extra, room);
+                first->cargo[i] += taken;
+                room -= taken;
+            }
         }
         box = {};
     }
@@ -408,6 +426,7 @@ private:
                 if (other.id < pilot.id) ++rank;
             }
             pilot.share = 1500 / count + (rank < 1500 % count);
+            pilot.share += int(std::uint32_t(pilot.share) * pilot.skills.bonus(Skill::Bounty) / 100);
             const auto share = static_cast<std::uint32_t>(pilot.share);
             pilot.credits = pilot.credits > ProfileLimit - share ? ProfileLimit : pilot.credits + share;
             ++pilot.kills;
@@ -420,7 +439,7 @@ private:
     void hit(int slot, double amount)
     {
         auto& pilot = pilots[slot];
-        damage(pilot.shield, pilot.hull, pilot.shieldDelay, amount, .4);
+        damage(pilot.shield, pilot.hull, pilot.shieldDelay, amount, .4 + .01 * pilot.skills.bonus(Skill::Harmonics));
         if (!pilot.hull)
         {
             pilot.respawn = 180;

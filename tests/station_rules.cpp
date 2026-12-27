@@ -209,7 +209,7 @@ void migrate(const ProfileFile& file)
     REQUIRE(!profile.points && !profile.hunt.run && profile.fitted == 2 && cargoUnits(profile.cargo) == 26);
     REQUIRE(fs::file_size(file.path) == 56);
     REQUIRE(file.transact(profile, {}, {}, Action::AcceptHunt, 3) == Result::Ok);
-    REQUIRE(fs::file_size(file.path) == 288);
+    REQUIRE(fs::file_size(file.path) == 300);
     REQUIRE(profile.arms.rockets == StarterRockets);
     REQUIRE(file.load(profile) == Result::Ok && profile.hunt.run == 3 && profile.hunt.required == 2);
     ++fields[5];
@@ -241,6 +241,20 @@ void migrate(const ProfileFile& file)
     out.close();
     REQUIRE(out.good() && file.load(profile) == Result::Ok);
     REQUIRE(!profile.foundry.started() && profile.arms.pulse[1] == 100 && profile.hunt.progress == 1);
+    earlier.version = 4;
+    REQUIRE(earlier.profile.foundry.advance(800));
+    earlier.profile.foundry.stock[3] = 50;
+    earlier.profile.foundry.stock[4] = 50;
+    const auto v4Sum = StationStorage::digestBytes(bytes, 284);
+    out.open(fs::u8path(file.path), std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bytes), 284);
+    out.write(reinterpret_cast<const char*>(&v4Sum), sizeof(v4Sum));
+    out.close();
+    REQUIRE(out.good() && file.load(profile) == Result::Ok);
+    REQUIRE(profile.points == 17 && !profile.skills.spent() && profile.foundry.lastUtc == 800);
+    REQUIRE(file.transact(profile, {}, {}, Action::Learn, 6) == Result::Ok);
+    REQUIRE(file.load(profile) == Result::Ok && profile.points == 16 && profile.skills.hull() == 121000.);
+    REQUIRE(!profile.foundry.stock[3] && !profile.foundry.stock[4] && profile.hunt.progress == 1);
 }
 
 void contracts()

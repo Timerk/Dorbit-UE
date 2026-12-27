@@ -23,6 +23,9 @@ class GameRulesTest(unittest.TestCase):
     def test_autopilot(self):
         self.run_rules("flight_autopilot")
 
+    def test_research(self):
+        self.run_rules("research_rules")
+
     def test_foundry(self):
         self.run_rules("foundry_rules")
 

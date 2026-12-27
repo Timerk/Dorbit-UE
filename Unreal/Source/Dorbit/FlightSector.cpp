@@ -2,6 +2,7 @@
 
 #include "FlightPilot.h"
 #include "FlightLink.h"
+#include "StationRules.h"
 #if WITH_EDITOR
 #include "AssetCompilingManager.h"
 #include "ContentStreaming.h"
@@ -812,7 +813,7 @@ void AFlightSector::CheckUpgrade()
         (bReturning || (View.rounds == 10000 - 2 * int(View.shots) && View.hits + View.missed == 1)) &&
         View.hunt.run == 3 && View.hunt.progress == 1 &&
         View.credits >= 85 && View.cargo == 0 && !Ship.docked &&
-        (bReturning || (SmokeStep == 20 && View.pilotHull == 116000 && View.pilotShield == 1000));
+        (bReturning || (SmokeStep == 22 && View.result == uint32(DorbitFlight::StationResult::NeedPoint) && View.pilotHull == 116000 && View.pilotShield == 1000));
     if (bDone || Pilot->bSaveError || JourneyTick > 3600 || (bReturning && JourneyTick > 120))
     {
         if (bDone && !Pilot->bSaveError)
@@ -967,13 +968,19 @@ void AFlightSector::CheckUpgrade()
         }
         break;
     case 17:
-        if (Pilot->bArmory) Next(EKeys::One);
+        if (Pilot->Panel == EServicePanel::Armory) Next(EKeys::One);
         break;
     case 18:
         if (View.revision == 8) { Key(EKeys::Down); Next(EKeys::Tab); }
         break;
     case 19:
-        if (Pilot->bFoundry && Pilot->ModuleIndex == 1) Next(EKeys::Four);
+        if (Pilot->Panel == EServicePanel::Foundry && Pilot->ModuleIndex == 1) Next(EKeys::Four);
+        break;
+    case 20:
+        if (View.revision == 9) Next(EKeys::Tab);
+        break;
+    case 21:
+        if (Pilot->Panel == EServicePanel::Research) Next(EKeys::One);
         break;
     }
 }

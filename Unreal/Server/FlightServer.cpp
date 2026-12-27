@@ -136,7 +136,7 @@ bool join(Pilot& pilot, const Input& input)
     std::memcpy(pilot.token, key, sizeof(pilot.token));
     const auto index = int(&pilot - pilots);
     battle.fight.bind(index, pilot.id);
-    pilot.account.equip(battle.fight.pilots[index]);
+    pilot.account.equip(battle.fight.pilots[index], true);
     return true;
 }
 

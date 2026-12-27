@@ -119,8 +119,8 @@ shared kills, saved terms, abandonment and delayed payout. Hunts were
 introduced in v2 of the trial profile. Back up profiles before upgrading.
 To downgrade, restore a matching backup after closing the newer build.
 
-Only one enemy type is active. The other offers, three simultaneous hunts
-and the research tree still need the wider roster and catalog.
+Only one enemy type is active. Other offers and three simultaneous hunts
+still need the wider roster.
 
 ### Map One navigation
 
@@ -138,8 +138,8 @@ Protocol v8 supports batches and explicit launcher unloading.
 The authority resolves salvos and tracks kills, supplies and cooldowns.
 The HUD shows the newest projectile. The v3 trial profile reads v1 and
 v2 records and initializes the original 100 starter Kite I rounds. Reverting
-to an older build requires restoring a matching profile backup. Research
-and resource modifiers, launcher visuals and alternate targets are pending.
+to an older build requires restoring a matching profile backup. Resource
+modifiers, launcher visuals and alternate targets are pending.
 
 ### Foundry production
 
@@ -148,8 +148,8 @@ power, refinery priorities and catch-up at UTC boundaries. One tick processes
 up to 64 production intervals per pilot, with a shortcut for stable inventories.
 The v4 profile reads v1 through v3 and checkpoints production with purchases
 and other inventory writes. Back up profiles before upgrading. The private
-protocol is v9 and requires both endpoints to update. Robotic collectors,
-shipments, research spending and forecasts are still pending.
+protocol introduced this in v9. Robotic collectors, shipments and
+forecasts are still pending.
 
 A headless Godot 4.7.2 comparison at 8f50b76e matched all 360
 inventory, power use and tie-break snapshots. The probes started at
@@ -157,6 +157,19 @@ Unix second 6007 and covered levels 1 through 20, partial minutes,
 disabled plants and scarce ore. Four examples are pinned in
 [the standalone suite](../tests/foundry_rules.cpp). This comparison
 excludes collector robots, shipments and user-interface output.
+
+### Research
+
+Protocol v10 adds the research panel and eleven five-level skills. Pilot
+records now use v5 and load v1 through v4. The authority spends a point
+and the required Foundry stock together and applies the bonuses to combat,
+cargo capacity, collection and kill payouts. Learning new capacity leaves
+current hull and shield charge unchanged. Repair robots and their Field
+Repairs multiplier remain pending. Keep the two endpoints on the same build.
+
+The same Godot build and the portable C++ rules agreed on point spending,
+material costs and cumulative bonuses across all 55 skill levels. All 65
+reset counters matched for price, refunded points and the next counter.
 
 ### First comparison cases
 

@@ -146,7 +146,7 @@ void AFlightPilot::ResetFlight()
         Solo->gallery = FParse::Param(FCommandLine::Get(), TEXT("DorbitSmoke")) ||
             FParse::Param(FCommandLine::Get(), TEXT("DorbitTour"));
         Solo->fight.bind(0, 1);
-        if (Guest) Guest->equip(Solo->fight.pilots[0]);
+        if (Guest) Guest->equip(Solo->fight.pilots[0], true);
         Combat.View = DorbitFlight::observe(Solo->fight, 0);
         if (Guest) Guest->describe(Combat.View);
     }
@@ -241,7 +241,7 @@ void AFlightPilot::StationInput(APlayerController& PC)
     if (PC.WasInputKeyJustPressed(EKeys::B) || PC.WasInputKeyJustPressed(EKeys::I))
     {
         bStation = !bStation;
-        bArmory = bFoundry = false;
+        Panel = EServicePanel::Services;
         Combat.bAuto = false;
     }
     if (PC.WasInputKeyJustPressed(EKeys::Escape)) bStation = false;
@@ -265,13 +265,20 @@ void AFlightPilot::StationInput(APlayerController& PC)
     }
     if (bStation && PC.WasInputKeyJustPressed(EKeys::Tab))
     {
-        const bool bNext = !bArmory && !bFoundry;
-        bFoundry = bArmory;
-        bArmory = bNext;
+        Panel = EServicePanel((uint8(Panel) + 1) % 4);
     }
     if (PC.WasInputKeyJustPressed(EKeys::Enter)) Action = Drive.Ship.docked ? Launch : Dock;
     else if (PC.WasInputKeyJustPressed(EKeys::R)) Action = Repair;
-    else if (bStation && bFoundry)
+    else if (bStation && Panel == EServicePanel::Research)
+    {
+        if (PC.WasInputKeyJustPressed(EKeys::Up)) SkillIndex = (SkillIndex + 10) % 11;
+        if (PC.WasInputKeyJustPressed(EKeys::Down)) SkillIndex = (SkillIndex + 1) % 11;
+        if (PC.WasInputKeyJustPressed(EKeys::One)) Action = uint32(StationAction::Learn) + SkillIndex;
+        if (PC.WasInputKeyJustPressed(EKeys::Two) &&
+            (PC.IsInputKeyDown(EKeys::LeftShift) || PC.IsInputKeyDown(EKeys::RightShift)))
+            Action = uint32(StationAction::ResetSkills);
+    }
+    else if (bStation && Panel == EServicePanel::Foundry)
     {
         if (PC.WasInputKeyJustPressed(EKeys::Up)) ModuleIndex = (ModuleIndex + 11) % 12;
         if (PC.WasInputKeyJustPressed(EKeys::Down)) ModuleIndex = (ModuleIndex + 1) % 12;
@@ -282,7 +289,7 @@ void AFlightPilot::StationInput(APlayerController& PC)
             StationAction::Disable : StationAction::Enable) + ModuleIndex;
         if (PC.WasInputKeyJustPressed(EKeys::Five)) Action = uint32(StationAction::CancelBuild) + ModuleIndex;
     }
-    else if (bStation && bArmory)
+    else if (bStation && Panel == EServicePanel::Armory)
     {
         int32 Count = int32(Batches);
         if (PC.WasInputKeyJustPressed(EKeys::Up)) ++Count;
@@ -323,7 +330,7 @@ void AFlightPilot::StationInput(APlayerController& PC)
     }
     if (!Action) return;
     Combat.bAuto = false;
-    OrderedBatches = bStation && bArmory ? Batches : 1;
+    OrderedBatches = bStation && Panel == EServicePanel::Armory ? Batches : 1;
     Request = Combat.View.handled + 1;
     Transaction = Combat.View.revision + 1;
 }
@@ -543,7 +550,7 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
     if (View.life != Old.life)
     {
         bStation = Drive.Ship.docked != 0;
-        bArmory = bFoundry = false;
+        Panel = EServicePanel::Services;
         Drive.EvadeRequest = 0;
     }
     if (View.respawn || View.rescue || View.life != Old.life)
@@ -855,8 +862,8 @@ void AFlightHUD::DrawHUD()
     const auto& Fight = Combat.View;
     Label(FString::Printf(TEXT("Hull %.0f     Shield %.0f     Rounds %d"), Fight.pilotHull,
         Fight.pilotShield, Pilot->Pulse ? int32(Fight.pulse[Pilot->Pulse - 1]) : Fight.rounds), Left, 44, White, KeyFont);
-    Label(FString::Printf(TEXT("%u CR     Cargo %d / 400     Lasers %d"), Fight.credits, Fight.cargo,
-        Fight.lasers), Left, 72, Ice, LabelFont);
+    Label(FString::Printf(TEXT("%u CR     Cargo %d / %u     Lasers %d"), Fight.credits, Fight.cargo,
+        Fight.skills.hold(), Fight.lasers), Left, 72, Ice, LabelFont);
     if (Pilot->bSaveError)
     {
         Label(TEXT("Guest save unavailable   /   Flight paused"), W * .5f, 130, Amber, KeyFont, .5f);
@@ -866,12 +873,47 @@ void AFlightHUD::DrawHUD()
     {
         Label(Drive.Ship.docked ? TEXT("Docked   /   Enter to launch   /   B for services") :
             FString::Printf(TEXT("Enter to dock   /   B for services   /   R repair %u CR"),
-                DorbitFlight::repairCost(Fight.pilotHull, Fight.credits)), Left, 102, White, KeyFont);
+                DorbitFlight::repairCost(Fight.pilotHull, Fight.credits, Fight.skills.hull())), Left, 102, White, KeyFont);
         static const TCHAR* const Tiers[] = {TEXT("I"), TEXT("II"), TEXT("III"), TEXT("IV")};
         const TCHAR* const RookName = Pilot->Rook == 4 ? TEXT("S") : TEXT("H");
         const auto Loaded = Fight.launcherType == Pilot->Rook ? Fight.loaded : 0u;
         const auto Available = Fight.rockets[Pilot->Rook] - FMath::Min(Loaded, Fight.rockets[Pilot->Rook]);
-        if (Pilot->bStation && Pilot->bFoundry)
+        if (Pilot->bStation && Pilot->Panel == EServicePanel::Research)
+        {
+            const auto& Tree = Fight.skills;
+            const auto Index = Pilot->SkillIndex;
+            const auto& Spec = DorbitFlight::SkillCatalog[Index];
+            const uint32 Level = Tree.levels[Index];
+            const float X = Left, Y = 166.f;
+            DrawRect(Ink, (X - 18) * Scale, (Y - 24) * Scale, 1250 * Scale, 276 * Scale);
+            Label(FString::Printf(TEXT("RESEARCH    /    %u RP available    /    %u of 30 spent    /    Up or Down to select    /    Tab for services"),
+                Fight.points, Tree.spent()), X, Y, Ice, KeyFont);
+            for (uint32 I = 0; I < 11; ++I)
+            {
+                const auto& Entry = DorbitFlight::SkillCatalog[I];
+                const uint32 Row = I < 5 ? I : I < 8 ? I - 5 : I - 8;
+                const uint32 Column = I < 5 ? 0 : I < 8 ? 1 : 2;
+                const float ColumnX = X + Column * 380.f;
+                if (!Row)
+                    Label(Column == 0 ? TEXT("Defense") : Column == 1 ? TEXT("Economy") : TEXT("Offense"),
+                        ColumnX, Y + 30, Ice, LabelFont);
+                Label(FString::Printf(TEXT("%s %s    %u/5"), I == Index ? TEXT(">") : TEXT(" "),
+                    UTF8_TO_TCHAR(Entry.name), uint32(Tree.levels[I])), ColumnX, Y + 53.f + Row * 22.f,
+                    I == Index ? Amber : White, LabelFont);
+            }
+            const auto& Stock = Fight.foundry.stock;
+            if (Level < 5)
+            {
+                const auto Cost = DorbitFlight::ResearchCosts[Level];
+                Label(FString::Printf(TEXT("1    Next total +%u %s     /     1 RP     Emberglass %u/%u    Jadesteel %u/%u    Sunsteel %u/%u    Violetite %u/%u"),
+                    Spec.values[Level+1], UTF8_TO_TCHAR(Spec.effect), Stock[3], Cost.alloy, Stock[4], Cost.alloy,
+                    Stock[6], Cost.sun, Stock[7], Cost.violet), X, Y + 176.f, Ice, LabelFont);
+            }
+            else Label(FString::Printf(TEXT("Complete    +%u %s"), Spec.values[Level], UTF8_TO_TCHAR(Spec.effect)), X, Y + 176.f, Ice, LabelFont);
+            Label(FString::Printf(TEXT("Shift + 2    Reset all skills for %u CR    /    Points refunded, materials spent"), Tree.price()),
+                X, Y + 210.f, Muted, LabelFont);
+        }
+        else if (Pilot->bStation && Pilot->Panel == EServicePanel::Foundry)
         {
             const auto& Lab = Fight.foundry;
             const auto Grid = Lab.power();
@@ -880,7 +922,7 @@ void AFlightHUD::DrawHUD()
             const auto Cost = Lab.cost(Index);
             const float X = Left, Y = 166.f;
             DrawRect(Ink, (X - 18) * Scale, (Y - 24) * Scale, 1330 * Scale, 276 * Scale);
-            Label(FString::Printf(TEXT("FOUNDRY    /    Power %u of %u    /    Demand %u    /    Up or Down to select    /    Tab for services"),
+            Label(FString::Printf(TEXT("FOUNDRY    /    Power %u of %u    /    Demand %u    /    Up or Down to select    /    Tab for research"),
                 Grid.used, Grid.capacity, Grid.demand), X, Y, Ice, KeyFont);
             for (uint32 I = 0; I < 12; ++I)
             {
@@ -905,7 +947,7 @@ void AFlightHUD::DrawHUD()
             else Label(TEXT("No further upgrades"), X, Y + 180.f, Muted, LabelFont);
             Label(TEXT("4    Toggle power     /     B    Close"), X, Y + 212.f, Muted, LabelFont);
         }
-        else if (Pilot->bStation && Pilot->bArmory)
+        else if (Pilot->bStation && Pilot->Panel == EServicePanel::Armory)
         {
             const float X = Left, Y = 166.f;
             const uint32 Batches = Pilot->Batches;
@@ -998,6 +1040,13 @@ void AFlightHUD::DrawHUD()
             case StationResult::SlotsFull: Message = TEXT("No open laser slot"); break;
             case StationResult::InsufficientCredits: Message = TEXT("Insufficient credits"); break;
             case StationResult::CatchingUp: Message = TEXT("Foundry catching up, try again shortly"); break;
+            case StationResult::SkillMax: Message = TEXT("Skill complete"); break;
+            case StationResult::SkillLocked: Message = TEXT("Complete the preceding skill first"); break;
+            case StationResult::ResearchCap: Message = TEXT("30 levels spent. Reset to specialize differently."); break;
+            case StationResult::NeedPoint: Message = TEXT("Complete a hunt to earn research points"); break;
+            case StationResult::NeedStock: Message = TEXT("Insufficient Foundry materials"); break;
+            case StationResult::NoSkills: Message = TEXT("Nothing researched yet"); break;
+            case StationResult::HoldFull: Message = TEXT("Sell excess cargo before resetting"); break;
             case StationResult::FixedModule: Message = TEXT("Fixed module"); break;
             case StationResult::Building: Message = TEXT("Upgrade in progress"); break;
             case StationResult::MaxLevel: Message = TEXT("Maximum module level"); break;
