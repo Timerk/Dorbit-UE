@@ -183,6 +183,9 @@ simulation covered 720 ticks each at 33, 41, 43, 51, 78 and 93 m/s. All
 4,320 boost, drive, braking and evade states matched. The largest velocity
 component difference was below 0.00065 m/s. This compared free flight at
 fixed facing. Map One autopilot tests separately check routes and stops.
+Sentinel aim uses the marked pilot's fitted speed and actual boost state.
+Tests cover steady crossings at 93 and 135 m/s and changes of course after
+lock. Three accelerating and turning courses match the Godot drift function.
 
 ### First comparison cases
 

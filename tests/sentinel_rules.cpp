@@ -245,6 +245,7 @@ void lance()
     fight.advance();
     REQUIRE(fight.enemy.phase == LancePhase::WindUp && fight.enemy.phaseTicks == 60);
     Fight crossing = fight;
+    crossing.input[0].velocity.y = 4100.;
     for (int i = 0; i < 120; ++i)
     {
         crossing.input[0].position.y += 4100. / 60.;
@@ -254,6 +255,7 @@ void lance()
     fight.advance(60);
     REQUIRE(fight.enemy.phase == LancePhase::Locked && fight.enemy.phaseTicks == 24);
     Fight dodge = fight;
+    dodge.input[0].velocity.y = 4100.;
     for (int i = 0; i < 60; ++i)
     {
         dodge.input[0].position.y += 4100. / 60.;
@@ -273,6 +275,77 @@ void lance()
     Fight far(24700);
     far.advance(45);
     REQUIRE(far.enemy.phase == LancePhase::WindUp && !far.enemy.shots);
+}
+
+void fittedLead()
+{
+    for (bool boost : {false, true})
+    {
+        Fight crossing(22000);
+        auto& sample = crossing.input[0];
+        auto& pilot = crossing.pilots[0];
+        crossing.bind(0, sample.id);
+        Generators fast;
+        fast.slots.fill(Generators::VectorVI);
+        fast.owned[Generators::VectorVI] = 6;
+        pilot.generators = fast.stats();
+        pilot.shield = 0.;
+        sample.boosting = boost;
+        sample.velocity.y = boost ? 13500. : 9300.;
+        sample.position.y -= sample.velocity.y;
+        crossing.enemy.lanceCooldown = 1;
+        crossing.advance();
+        REQUIRE(crossing.enemy.phase == LancePhase::WindUp);
+        sample.fire = false;
+        for (int i = 0; i < 60; ++i)
+        {
+            sample.position.y += sample.velocity.y / 60.;
+            crossing.advance();
+        }
+        REQUIRE(crossing.enemy.phase == LancePhase::Locked);
+        Fight dodge = crossing;
+        const auto locked = crossing.enemy.direction;
+        dodge.input[0].velocity.y *= -1.;
+        for (int i = 0; i < 80; ++i)
+        {
+            sample.position.y += sample.velocity.y / 60.;
+            dodge.input[0].position.y += dodge.input[0].velocity.y / 60.;
+            crossing.advance();
+            dodge.advance();
+        }
+        REQUIRE(crossing.enemy.launches == 1 && crossing.enemy.direction.y == locked.y);
+        REQUIRE(pilot.hull + pilot.shield == 116000. - 25000. - 5000. * crossing.enemy.shots);
+        REQUIRE(dodge.pilots[0].hull + dodge.pilots[0].shield == 116000. - 5000. * dodge.enemy.shots);
+    }
+}
+
+void turningLead()
+{
+    // Same 60-tick courses as the headless Godot tracking probe. The
+    // target remains 220 m ahead at lock, so the angles isolate drift.
+    for (int kind = 0; kind < 3; ++kind)
+    {
+        Fight crossing(22000);
+        auto& sample = crossing.input[0];
+        crossing.enemy.lanceCooldown = 1;
+        crossing.advance();
+        sample.fire = false;
+        for (int i = 1; i <= 60; ++i)
+        {
+            sample.velocity = kind == 0 ? Vector{0., i * 10., 0.} :
+                (kind == 1 ? Vector{0., i * 50., 0.} :
+                 Vector{0., 3000. * std::cos(i * .02), 3000. * std::sin(i * .02)});
+            crossing.advance();
+        }
+        REQUIRE(crossing.enemy.phase == LancePhase::Locked);
+        const auto direction = crossing.enemy.direction;
+        const Vector expected[] = {
+            {-.999086976, .042723112, 0.},
+            {-.981056571, .193721533, 0.},
+            {-.988450468, -.034012593, .147678077}
+        };
+        REQUIRE((direction - expected[kind]).squared() < 1.e-10);
+    }
 }
 
 void weapons()
@@ -598,6 +671,8 @@ int main()
     volleyGates();
     openingFight();
     lance();
+    fittedLead();
+    turningLead();
     weapons();
     impactLifecycle();
     huntPayout();

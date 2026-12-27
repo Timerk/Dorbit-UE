@@ -160,7 +160,8 @@ struct Encounter
             simulate(ship, input, field);
             actions[i] = {ship.id, ship.position(), rotate(ship, {1, 0, 0}),
                 input.fire && !ship.docked, input.encounter, input.life, ship.docked != 0, ship.cruising || ship.braking,
-                !gallery && protectedOnMapOne(ship.position()), input.pulse, input.weapon, input.press};
+                !gallery && protectedOnMapOne(ship.position()), input.pulse, input.weapon, input.press,
+                ship.velocity(), ship.boost != 0};
         }
         fight.step(actions, [field](Vector a, Vector b) { return clearSegment(field, a, b); });
         for (int i = 0; i < Capacity; ++i)

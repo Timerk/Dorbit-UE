@@ -757,7 +757,8 @@ void AFlightHUD::DrawHUD()
     const float SpeedWidth = Label(FString::Printf(TEXT("%02.0f"), Pilot->SpeedMetres()), Left, Base - 44, White, SpeedFont);
     Label(TEXT("m/s"), Left + SpeedWidth + 6, Base - 37, Muted, LabelFont);
     Label(Drive.Ship.cruising ? TEXT("CRUISE") : Drive.Ship.boost ? TEXT("BOOSTING") : TEXT("WAYMARK"), Left + 273, Base - 54, Ice, KeyFont, 1.f);
-    const int32 LitTicks = FMath::RoundToInt(21.f * Pilot->SpeedMetres() / 83.f);
+    const float TopSpeed = .01f * Drive.Ship.speed + (Drive.Ship.cruising ? 240.f : 42.f);
+    const int32 LitTicks = FMath::RoundToInt(21.f * Pilot->SpeedMetres() / TopSpeed);
     for (int32 Mark = 0; Mark <= 20; ++Mark)
     {
         const float X = Left + 113 + Mark * 8;
