@@ -92,6 +92,73 @@ void combat()
     REQUIRE(cargoUnits(pilot.cargo) == 500 && cargoUnits(fight.boxes[0].cargo) == 9);
 }
 
+void defense()
+{
+    PilotAccount account;
+    SentinelRules fight;
+    fight.bind(0, 1);
+    auto& pilot = fight.pilots[0];
+    account.profile.skills.levels = {5, 5, 5, 5, 5};
+    account.equip(pilot, true);
+    SentinelInput sample[Capacity]{};
+    sample[0].id = 1;
+    sample[0].position = {410000, 0, 0};
+    auto step = [&]() { fight.step(sample, [](Vector, Vector) { return true; }); };
+    step();
+    const double damage = 216000. * (.01 + .005 / 120.) / 60.;
+    REQUIRE(std::abs(pilot.hull - (216000. - .48 * damage)) < .0001);
+    REQUIRE(std::abs(pilot.shield - (1250. - .52 * damage)) < .0001);
+    sample[0].position = {};
+    for (int i = 0; i < 380; ++i) step();
+    REQUIRE(pilot.shield == 1250.);
+    sample[0].position = {410000, 0, 0};
+    pilot.hull = 1;
+    step();
+    REQUIRE(pilot.respawn == 180 && !pilot.hull);
+    for (int i = 0; i < 180; ++i) step();
+    REQUIRE(!pilot.respawn && pilot.hull == 216000. && pilot.shield == 1250.);
+}
+
+void durableReset()
+{
+    const char* path = "temporary-research.profile";
+    StationProfile initial;
+    initial.skills.levels[5] = 1;
+    initial.credits = 200000;
+    initial.points = 3;
+    initial.cargo[0] = 401;
+    ProfileFile file{path, ProfileKind::Server};
+    REQUIRE(file.create(initial) == StationResult::Ok);
+    PilotAccount account;
+    SentinelPilot pilot;
+    Ship ship{1};
+    REQUIRE(account.open(path, ProfileKind::Server));
+    account.equip(pilot, true);
+    Input action;
+    action.action = std::uint32_t(StationAction::ResetSkills);
+    action.request = action.transaction = 1;
+    REQUIRE(account.request(action, ship, pilot, 0, 600));
+    REQUIRE(account.result == StationResult::HoldFull && pilot.credits == 200000);
+    StationProfile disk;
+    REQUIRE(file.load(disk) == StationResult::Ok && !disk.revision && disk.skills.spent() == 1);
+    account.wait = 0;
+    action.action = std::uint32_t(StationAction::SellAll);
+    ++action.request;
+    REQUIRE(account.request(action, ship, pilot, 0, 600) && account.result == StationResult::Ok);
+    account.wait = 0;
+    action.action = std::uint32_t(StationAction::ResetSkills);
+    ++action.request;
+    ++action.transaction;
+    REQUIRE(account.request(action, ship, pilot, 0, 600) && account.result == StationResult::Ok);
+    PilotAccount reopened;
+    REQUIRE(reopened.open(path, ProfileKind::Server));
+    reopened.equip(pilot, true);
+    REQUIRE(reopened.request(action, ship, pilot, 0, 600) && reopened.result == StationResult::Duplicate);
+    REQUIRE(file.load(disk) == StationResult::Ok && disk.revision == 2 && disk.credits == 104010);
+    REQUIRE(disk.points == 4 && !disk.skills.spent() && disk.skills.resets == 1);
+    REQUIRE(std::remove(path) == 0);
+}
+
 void training()
 {
     PilotAccount authority;
@@ -130,5 +197,7 @@ int main()
 {
     learning();
     combat();
+    defense();
+    durableReset();
     training();
 }

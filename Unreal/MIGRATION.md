@@ -110,7 +110,7 @@ remain open. Temporary server keys are for isolated test networks only.
 The guest and server apply radiation after movement, using the Godot sector
 origin. Tests cover six directions, increasing damage, a return inside,
 rescue and repair costs. Press R to repair while undocked near Outpost 01.
-These are station repairs only. Repair robots and their equipment are pending.
+Field repair uses a separate robot beyond the station radius.
 
 ### First hunting contract
 
@@ -164,8 +164,10 @@ Protocol v10 adds the research panel and eleven five-level skills. Pilot
 records now use v5 and load v1 through v4. The authority spends a point
 and the required Foundry stock together and applies the bonuses to combat,
 cargo capacity, collection and kill payouts. Learning new capacity leaves
-current hull and shield charge unchanged. Repair robots and their Field
-Repairs multiplier remain pending. Keep the two endpoints on the same build.
+current hull and shield charge unchanged. Protocol v11 adds Mender I and II and
+Watchdog with Field Repairs bonuses. Profiles write v6 and read v1 through
+v5. The HUD reports active repair. Robot models, other extras and expanded
+slots remain open. Keep the two endpoints on the same build.
 
 The same Godot build and the portable C++ rules agreed on point spending,
 material costs and cumulative bonuses across all 55 skill levels. All 65

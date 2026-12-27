@@ -53,6 +53,8 @@ struct PilotAccount
         pilot.rockets.ammo = profile.arms.rockets;
         pilot.rockets.equip(profile.arms.capacity());
         pilot.skills = profile.skills;
+        if (spawn || pilot.kit.model != profile.kit.model) pilot.requested = pilot.repairing = false;
+        pilot.kit = profile.kit;
         pilot.rockets.accuracyBonus = .01 * pilot.skills.bonus(Skill::Guidance);
         pilot.rockets.damageBonus = .01 * pilot.skills.bonus(Skill::Warheads);
         pilot.hull = spawn ? pilot.skills.hull() : std::fmin(pilot.hull, pilot.skills.hull());
@@ -135,6 +137,16 @@ struct PilotAccount
         {
             if (!visit.alive) result = StationResult::Dead;
             else if (visit.docked) result = StationResult::Docked;
+            else if (pilot.kit.model && (ship.position() - Outpost01).squared() > OutpostRadius * OutpostRadius)
+            {
+                if (pilot.hull >= pilot.skills.hull()) result = StationResult::Repaired;
+                else if (ship.locked || pilot.shieldDelay > 60 || input.fire) result = StationResult::CombatLock;
+                else
+                {
+                    pilot.requested = !pilot.requested;
+                    result = pilot.requested ? StationResult::RobotStarted : StationResult::RobotStopped;
+                }
+            }
             else if (!visit.canService(ship)) result = StationResult::OutOfService;
             else if (!input.transaction || input.transaction > ProfileLimit) result = StationResult::Invalid;
             else if (input.transaction <= profile.revision) result = StationResult::Duplicate;
@@ -147,6 +159,7 @@ struct PilotAccount
                 ++next.revision;
                 if (!save(next)) return false;
                 equip(pilot);
+                pilot.requested = pilot.repairing = false;
                 pilot.hull = pilot.skills.hull();
                 pilot.shield = pilot.skills.shield();
                 pilot.reload = pilot.shieldDelay = pilot.exposure = 0;
@@ -176,11 +189,13 @@ struct PilotAccount
             ship.cooldown = cooldown;
             ship.locked = locked;
             ship.life = ++pilot.life;
+            pilot.requested = pilot.repairing = false;
             pilot.contributed = false;
             result = StationResult::Ok;
             return true;
         }
-        if (input.action >= std::uint32_t(StationAction::Build) && production.lastUtc < utc)
+        if (input.action >= std::uint32_t(StationAction::Build) &&
+            input.action <= std::uint32_t(StationAction::ResetSkills) && production.lastUtc < utc)
         {
             result = StationResult::CatchingUp;
             return true;
@@ -200,6 +215,7 @@ struct PilotAccount
         view.racks = profile.arms.owned;
         view.foundry = production;
         view.skills = profile.skills;
+        view.kit = profile.kit;
         view.sale = static_cast<std::uint32_t>(cargoValue(profile.cargo));
         view.revision = profile.revision;
         view.handled = handled;

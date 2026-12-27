@@ -68,10 +68,10 @@ class FlightPackageTest(unittest.TestCase):
             trial.require_package()
 
 
-VERSION = 0x0A425244
+VERSION = 0x0B425244
 INPUT = struct.Struct("<IIbbbBffII")
 SHIP = struct.Struct("<I10f9I")
-ENCOUNTER = struct.Struct("<13f51I3f33I24BI12B")
+ENCOUNTER = struct.Struct("<13f51I3f33I24BI12B7I")
 
 
 ENDPOINT = os.getenv("DORBIT_TEST_ENDPOINT")
@@ -453,8 +453,31 @@ class FlightServerTest(unittest.TestCase):
                 for _ in range(5):
                     self.read(peer)
                 self.assertEqual((self.fight[17], self.fight[32], self.fight[34]), (18000, 0, result))
-                self.assertEqual(self.fight[125:], (0,) * 12)
+                self.assertEqual(self.fight[125:137], (0,) * 12)
                 self.assertEqual(self.fight[41], 0)
+
+    def test_mender_and_storage_survive_reconnect(self):
+        key = os.urandom(16)
+        with self.connect(key) as peer:
+            for i, action, revision, result in [(1, 106, 1, 0), (2, 109, 2, 0), (3, 106, 1, 1)]:
+                peer.sendall(self.command(peer, VERSION, i, 0, 0, 0, 0, 0, 0, 0, 0,
+                                          action=action, request=i, transaction=revision))
+                for _ in range(5):
+                    self.read(peer)
+                self.assertEqual((self.fight[17], self.fight[34]), (8000, result))
+            peer.shutdown(socket.SHUT_WR)
+            while peer.recv(4096):
+                pass
+        with self.connect(key) as peer:
+            peer.sendall(self.command(peer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
+            self.read(peer)
+            self.assertEqual(self.fight[137:], (1, 0, 0, 1, 0, 1, 0))
+            peer.sendall(self.command(peer, VERSION, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+                                      action=112, request=1, transaction=3))
+            for _ in range(5):
+                self.read(peer)
+            self.assertEqual(self.fight[137:], (1, 0, 0, 0, 0, 1, 0))
+            self.assertEqual((self.fight[17], self.fight[32]), (8000, 3))
 
     def test_disconnect_after_purchase_and_persistent_fit(self):
         key = os.urandom(16)

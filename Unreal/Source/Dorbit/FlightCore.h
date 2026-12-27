@@ -39,7 +39,7 @@ constexpr float PitchLimit = float(1.48 / Radians);
 constexpr float TurnLimit = 48.f; // 720 degrees/s plus 50 ms banked allowance.
 
 // Fixed records for the two little-endian x86-64 targets. TCP may split any record.
-constexpr std::uint32_t Version = 0x0A425244;
+constexpr std::uint32_t Version = 0x0B425244;
 constexpr std::uint32_t Dock = 5, Launch = 6, Repair = 7;
 enum class StationAction : std::uint32_t
 {
@@ -48,7 +48,9 @@ enum class StationAction : std::uint32_t
     BuyRookS, BuyRookH, BuyRackI, BuyRackII, FitRackI, FitRackII,
     // Each factory command has one contiguous range of twelve module IDs.
     Build = 22, Instant = 34, Rush = 46, CancelBuild = 58, Enable = 70, Disable = 82, LastModule = 93,
-    Learn = 94, ResetSkills = 105
+    Learn = 94, ResetSkills = 105,
+    BuyMenderI, BuyMenderII, BuyWatchdog, FitMenderI, FitMenderII, FitWatchdog,
+    StoreMender, StoreWatchdog, EnableWatchdog, DisableWatchdog
 };
 struct Input
 {
@@ -66,7 +68,7 @@ struct Input
 
     bool valid() const
     {
-        return version == Version && action <= std::uint32_t(StationAction::ResetSkills) && (!action || request) &&
+        return version == Version && action <= std::uint32_t(StationAction::DisableWatchdog) && (!action || request) &&
             batches >= 1 && batches <= 10000 && pulse < 4 && weapon <= 9 && (!weapon || (press && !action)) &&
             sequence && forward >= -1 && forward <= 1 && right >= -1 && right <= 1 &&
             up >= -1 && up <= 1 && boost <= 1 && fire <= 1 && cruise <= 1 && evade <= 1 &&

@@ -265,10 +265,25 @@ void AFlightPilot::StationInput(APlayerController& PC)
     }
     if (bStation && PC.WasInputKeyJustPressed(EKeys::Tab))
     {
-        Panel = EServicePanel((uint8(Panel) + 1) % 4);
+        Panel = EServicePanel((uint8(Panel) + 1) % 5);
     }
     if (PC.WasInputKeyJustPressed(EKeys::Enter)) Action = Drive.Ship.docked ? Launch : Dock;
     else if (PC.WasInputKeyJustPressed(EKeys::R)) Action = Repair;
+    else if (bStation && Panel == EServicePanel::Extras)
+    {
+        const auto& Kit = Combat.View.kit;
+        const bool bConfirm = PC.IsInputKeyDown(EKeys::LeftShift) || PC.IsInputKeyDown(EKeys::RightShift);
+        if (PC.WasInputKeyJustPressed(EKeys::One) && (bConfirm || !Kit.owned[0])) Action = uint32(StationAction::BuyMenderI);
+        if (PC.WasInputKeyJustPressed(EKeys::Two) && (bConfirm || !Kit.owned[1])) Action = uint32(StationAction::BuyMenderII);
+        if (PC.WasInputKeyJustPressed(EKeys::Three) && (bConfirm || !Kit.owned[2])) Action = uint32(StationAction::BuyWatchdog);
+        if (PC.WasInputKeyJustPressed(EKeys::Four)) Action = uint32(StationAction::FitMenderI);
+        if (PC.WasInputKeyJustPressed(EKeys::Five)) Action = uint32(StationAction::FitMenderII);
+        if (PC.WasInputKeyJustPressed(EKeys::Six)) Action = uint32(StationAction::FitWatchdog);
+        if (PC.WasInputKeyJustPressed(EKeys::Seven)) Action = uint32(StationAction::StoreMender);
+        if (PC.WasInputKeyJustPressed(EKeys::Eight)) Action = uint32(StationAction::StoreWatchdog);
+        if (PC.WasInputKeyJustPressed(EKeys::Nine))
+            Action = uint32(Kit.enabled ? StationAction::DisableWatchdog : StationAction::EnableWatchdog);
+    }
     else if (bStation && Panel == EServicePanel::Research)
     {
         if (PC.WasInputKeyJustPressed(EKeys::Up)) SkillIndex = (SkillIndex + 10) % 11;
@@ -871,14 +886,39 @@ void AFlightHUD::DrawHUD()
     }
     if (!Pilot->bTrial || Pilot->Link)
     {
+        const bool bAway = (Drive.Ship.position() - DorbitFlight::Outpost01).squared() >
+            DorbitFlight::OutpostRadius * DorbitFlight::OutpostRadius;
         Label(Drive.Ship.docked ? TEXT("Docked   /   Enter to launch   /   B for services") :
+            Fight.repairing ? (Fight.kit.automatic() ? TEXT("Watchdog repairing hull   /   B for services") :
+                TEXT("Mender repairing hull   /   R to stop outside Outpost 01")) :
+            bAway ? (Fight.kit.model ? TEXT("R for Mender   /   B for services") : TEXT("B for services   /   Return to Outpost 01 for repairs")) :
             FString::Printf(TEXT("Enter to dock   /   B for services   /   R repair %u CR"),
                 DorbitFlight::repairCost(Fight.pilotHull, Fight.credits, Fight.skills.hull())), Left, 102, White, KeyFont);
         static const TCHAR* const Tiers[] = {TEXT("I"), TEXT("II"), TEXT("III"), TEXT("IV")};
         const TCHAR* const RookName = Pilot->Rook == 4 ? TEXT("S") : TEXT("H");
         const auto Loaded = Fight.launcherType == Pilot->Rook ? Fight.loaded : 0u;
         const auto Available = Fight.rockets[Pilot->Rook] - FMath::Min(Loaded, Fight.rockets[Pilot->Rook]);
-        if (Pilot->bStation && Pilot->Panel == EServicePanel::Research)
+        if (Pilot->bStation && Pilot->Panel == EServicePanel::Extras)
+        {
+            const auto& Kit = Fight.kit;
+            const float X = Left, Y = 166.f;
+            DrawRect(Ink, (X - 18) * Scale, (Y - 24) * Scale, 1160 * Scale, 276 * Scale);
+            Label(TEXT("EXTRAS    /    Hold Shift to buy duplicates    /    Tab for services"), X, Y, Ice, KeyFont);
+            const TCHAR* Names[] = {TEXT("Mender I"), TEXT("Mender II"), TEXT("Watchdog")};
+            for (uint32 I = 0; I < 3; ++I)
+            {
+                const bool bFitted = I < 2 ? Kit.model == I + 1 : Kit.controller != 0;
+                Label(FString::Printf(TEXT("%u  Buy %s    %u CR    /    %u owned    /    %u  Fit    %s"),
+                    I + 1, Names[I], Kit.Price[I], Kit.owned[I], I + 4, bFitted ? TEXT("FITTED") : TEXT("")),
+                    X, Y + 40 + I * 30, bFitted ? Ice : White, LabelFont);
+            }
+            Label(FString::Printf(TEXT("7  Store robot    /    8  Store Watchdog    /    9  Automation   %s"),
+                !Kit.controller ? TEXT("unfitted") : Kit.enabled ? TEXT("on") : TEXT("off")), X, Y + 144, Ice, LabelFont);
+            Label(TEXT("R beyond 120 m starts or stops repair. Firing and damage interrupt it."), X, Y + 178, White, LabelFont);
+            Label(FString::Printf(TEXT("Watchdog needs a Mender. Full repair with current fitting    %.1f s"),
+                Kit.seconds(Fight.skills.bonus(DorbitFlight::Skill::Repairs))), X, Y + 210, Muted, LabelFont);
+        }
+        else if (Pilot->bStation && Pilot->Panel == EServicePanel::Research)
         {
             const auto& Tree = Fight.skills;
             const auto Index = Pilot->SkillIndex;
@@ -886,7 +926,7 @@ void AFlightHUD::DrawHUD()
             const uint32 Level = Tree.levels[Index];
             const float X = Left, Y = 166.f;
             DrawRect(Ink, (X - 18) * Scale, (Y - 24) * Scale, 1250 * Scale, 276 * Scale);
-            Label(FString::Printf(TEXT("RESEARCH    /    %u RP available    /    %u of 30 spent    /    Up or Down to select    /    Tab for services"),
+            Label(FString::Printf(TEXT("RESEARCH    /    %u RP available    /    %u of 30 spent    /    Up or Down to select    /    Tab for extras"),
                 Fight.points, Tree.spent()), X, Y, Ice, KeyFont);
             for (uint32 I = 0; I < 11; ++I)
             {
@@ -1046,6 +1086,12 @@ void AFlightHUD::DrawHUD()
             case StationResult::NeedPoint: Message = TEXT("Complete a hunt to earn research points"); break;
             case StationResult::NeedStock: Message = TEXT("Insufficient Foundry materials"); break;
             case StationResult::NoSkills: Message = TEXT("Nothing researched yet"); break;
+            case StationResult::MissingExtra: Message = TEXT("Equipment unavailable. Check your fitting."); break;
+            case StationResult::ExtraFitted: Message = TEXT("Already fitted"); break;
+            case StationResult::RobotStarted: Message = TEXT("Manual repair requested"); break;
+            case StationResult::RobotStopped: Message = TEXT("Manual repair stopped"); break;
+            case StationResult::Repaired: Message = TEXT("Hull is already repaired"); break;
+            case StationResult::CombatLock: Message = TEXT("Wait five seconds outside combat"); break;
             case StationResult::HoldFull: Message = TEXT("Sell excess cargo before resetting"); break;
             case StationResult::FixedModule: Message = TEXT("Fixed module"); break;
             case StationResult::Building: Message = TEXT("Upgrade in progress"); break;

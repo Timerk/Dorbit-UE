@@ -66,6 +66,8 @@ struct EncounterView
     Point projectile;
     Foundry foundry{};
     Research skills{};
+    RepairKit kit{};
+    std::uint32_t repairing = 0;
 };
 
 inline EncounterView observe(const SentinelRules& fight, int slot)
@@ -78,6 +80,7 @@ inline EncounterView observe(const SentinelRules& fight, int slot)
     view.hull = float(enemy.hull);
     view.pilotShield = float(self.shield);
     view.pilotHull = float(self.hull);
+    view.repairing = self.repairing;
     view.encounter = enemy.life;
     view.life = self.life;
     view.shots = self.shots;
@@ -128,7 +131,7 @@ struct Snapshot
     Ship ships[Capacity]{};
     EncounterView encounter{};
 };
-static_assert(sizeof(Input) == 84 && sizeof(Ship) == 80 && sizeof(EncounterView) == 440 && sizeof(Snapshot) == 1252);
+static_assert(sizeof(Input) == 84 && sizeof(Ship) == 80 && sizeof(EncounterView) == 468 && sizeof(Snapshot) == 1280);
 
 struct Encounter
 {
@@ -162,7 +165,7 @@ struct Encounter
         {
             auto& ship = ships[i];
             if (!ship.id) continue;
-            const auto& pilot = fight.pilots[i];
+            auto& pilot = fight.pilots[i];
             if (ship.life != pilot.life)
             {
                 ship = Ship{ship.id};
@@ -171,6 +174,8 @@ struct Encounter
                 ship.z = i / 2 * 800.f;
             }
             if (pilot.volley == Volley::Fired || pilot.launched || pilot.shieldDelay == 360) ship.locked = 300;
+            // Resolve hits and launches first so a tick of damage can never heal.
+            pilot.repairTick(ship.docked != 0, commands[i].fire != 0, ship.locked != 0);
             ship.rescue = pilot.respawn;
             if (ship.rescue) ship.vx = ship.vy = ship.vz = 0;
         }

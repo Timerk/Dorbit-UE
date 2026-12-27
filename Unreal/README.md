@@ -138,7 +138,7 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Cycle Pulse I through IV | T |
 | Fire a Kite at the selected contact or change its type | F to fire, K to cycle |
 | Load a Rook launcher or fire the loaded salvo | G, then G again. O cycles Rook S and H. U unloads. |
-| Cycle services, armory, Foundry and research | Tab while services are open |
+| Cycle services, armory, Foundry, research and extras | Tab while services are open |
 | Hide or restore the HUD | H |
 | Orbit the Waymark for a closer look | C, then C or right mouse to return |
 | Cycle a navigation marker through nine destinations, then clear it | N |
@@ -239,8 +239,21 @@ Finish all five levels of a skill to unlock the next one in that column.
 A pilot can spend 30 points at once. **Shift + 2** resets the whole tree
 and returns the points. The first reset costs 100,000 CR and the price
 doubles up to the wallet cap. Materials stay spent. Sell excess cargo
-before resetting Cargo Compression. Field Repairs affects repair robots,
-which are still pending.
+before resetting Cargo Compression. Field Repairs speeds up a fitted Mender.
+
+## Repair robots
+
+Open B and press Tab four times for Extras. Buy Mender I (10,000 CR),
+Mender II (64,000 CR) or Watchdog (1,000,000 CR) with **1-3**. Hold Shift
+to buy a duplicate. At Outpost 01, **4-6** fit one robot and a controller.
+Fitting another robot stores the previous one. **7** and **8** put them
+back in storage. **9** toggles a fitted Watchdog even in flight.
+
+Beyond 120 m from Outpost 01, press **R** to start or stop hull repair.
+Keep moving if necessary. Firing or taking damage interrupts repair.
+Wait five seconds after an attack or hit. Watchdog restarts a fitted
+Mender automatically. A full hull takes 165 or 120 seconds before bonuses.
+Station repair still applies near the outpost.
 
 ## Sentinel contract
 
@@ -248,7 +261,7 @@ Open services with B and press 5 to accept. Contribute to two Sentinel
 kills for an automatic 4,500 CR and 2 research points on top of the normal
 kill rewards. The HUD shows progress. A full wallet delays the reward until
 there is room. Press 6 in services to abandon the current run without a fee.
-Progress and rewards survive rejoining. Spending research points is pending.
+Progress and rewards survive rejoining. Spend points in [pilot research](#pilot-research).
 
 ## Tour
 
