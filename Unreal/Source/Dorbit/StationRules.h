@@ -35,6 +35,8 @@ struct StationProfile
 {
     std::uint32_t credits = 0, ammo = 10000, owned = 1, fitted = 1, revision = 0;
     Cargo cargo{};
+    SentinelHunt hunt{};
+    std::uint32_t points = 0;
 
     bool valid() const
     {
@@ -43,7 +45,7 @@ struct StationProfile
         return credits <= ProfileLimit && ammo <= ProfileLimit && revision <= ProfileLimit &&
             fitted >= 1 && fitted <= WaymarkSlots && fitted <= owned &&
             std::uint64_t(owned) + fitted <= revision + 2 &&
-            cargoUnits(cargo) <= WaymarkHold;
+            cargoUnits(cargo) <= WaymarkHold && hunt.valid(revision) && points <= 1000000;
     }
 };
 
@@ -64,12 +66,11 @@ struct StationVisit
     bool canDock(const Ship& ship) const { return !docked && canService(ship); }
 };
 
-enum class StationAction : std::uint32_t { SellAll = 1, BuyTern, FitTern, BuyPulse };
 enum class StationResult
 {
     Ok, Duplicate, OutOfSequence, Invalid, Dead, OutOfService, Empty, WalletFull,
     InsufficientCredits, AmmoFull, NoStoredLaser, SlotsFull,
-    Busy, Missing, Corrupt, WrongKind, Stale, IoError, DurabilityUnknown, Docked
+    Busy, Missing, Corrupt, WrongKind, Stale, IoError, DurabilityUnknown, Docked, HuntActive, NoHunt
 };
 
 inline std::uint32_t repairCost(double hull, std::uint32_t balance)
@@ -116,9 +117,20 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         profile.credits -= PulsePrice;
         profile.ammo += PulseBatch;
         break;
+    case StationAction::AcceptHunt:
+        if (profile.hunt.run) return Result::HuntActive;
+        profile.hunt = {sequence, 0, 2, 4500, 2};
+        break;
+    case StationAction::AbandonHunt:
+        // Exactly the next revision is required above, so a delayed abandon
+        // cannot clear another run accepted in a later revision.
+        if (!profile.hunt.run) return Result::NoHunt;
+        profile.hunt = {};
+        break;
     default:
         return Result::Invalid;
     }
+    profile.hunt.settle(profile.credits, profile.points);
     profile.revision = sequence;
     return Result::Ok;
 }
@@ -129,9 +141,16 @@ namespace StationStorage
 {
 // Fixed little-endian records on both x86-64 targets. FNV-1a detects accidental
 // damage. This is a private authority file, never a client-supplied credential.
+inline std::uint32_t digestBytes(const unsigned char* bytes, size_t count)
+{
+    std::uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < count; ++i) hash = (hash ^ bytes[i]) * 16777619u;
+    return hash;
+}
+
 struct Record
 {
-    std::uint32_t magic = 0x50524244, version = 1; // DBRP
+    std::uint32_t magic = 0x50524244, version = 2; // DBRP
     ProfileKind kind;
     StationProfile profile;
     std::uint32_t checksum = 0;
@@ -139,15 +158,33 @@ struct Record
     std::uint32_t digest() const
     {
         auto bytes = reinterpret_cast<const unsigned char*>(this);
-        std::uint32_t hash = 2166136261u;
-        for (size_t i = 0; i < sizeof(Record) - sizeof(checksum); ++i)
-            hash = (hash ^ bytes[i]) * 16777619u;
-        return hash;
+        return digestBytes(bytes, sizeof(Record) - sizeof(checksum));
     }
 };
-static_assert(sizeof(StationProfile) == 40 && sizeof(Record) == 56);
+static_assert(sizeof(StationProfile) == 64 && sizeof(Record) == 80);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, hunt) == 52);
 
 using Result = StationResult;
+// Version 1 ends after cargo. Verify its original digest before extending
+// the record in memory. Publish v2 only on the next legitimate save.
+inline Result decode(const unsigned char* data, size_t count, Record& record)
+{
+    if (count == sizeof(Record))
+    {
+        std::memcpy(&record, data, count);
+        return Result::Ok;
+    }
+    if (count != 56) return Result::Corrupt;
+    std::uint32_t checksum;
+    std::memcpy(&checksum, data + 52, sizeof(checksum));
+    if (checksum != digestBytes(data, 52)) return Result::Corrupt;
+    record = {};
+    std::memcpy(reinterpret_cast<unsigned char*>(&record), data, 52);
+    if (record.version != 1) return Result::Corrupt;
+    record.version = 2;
+    record.checksum = record.digest();
+    return Result::Ok;
+}
 #ifdef _WIN32
 inline std::wstring widePath(const char* path)
 {
@@ -189,9 +226,7 @@ inline Result readRecord(const char* path, Record& record)
     const bool ok = ReadFile(file, data, sizeof(data), &count, nullptr) != 0;
     CloseHandle(file);
     if (!ok) return Result::IoError;
-    if (count != sizeof(record)) return Result::Corrupt;
-    std::memcpy(&record, data, sizeof(record));
-    return Result::Ok;
+    return decode(data, count, record);
 }
 
 inline Result publish(const char* path, const Record& record, bool replace)
@@ -219,11 +254,11 @@ inline Result readRecord(const char* path, Record& record)
 {
     FILE* file = std::fopen(path, "rb");
     if (!file) return errno == ENOENT ? Result::Missing : Result::IoError;
-    const bool exact = std::fread(&record, 1, sizeof(record), file) == sizeof(record) &&
-        std::fgetc(file) == EOF;
+    unsigned char data[sizeof(record) + 1];
+    const auto count = std::fread(data, 1, sizeof(data), file);
     const bool error = std::ferror(file) != 0;
     if (std::fclose(file) != 0 || error) return Result::IoError;
-    return exact ? Result::Ok : Result::Corrupt;
+    return decode(data, count, record);
 }
 
 inline Result publish(const char* path, const Record& record, bool replace)
@@ -267,7 +302,7 @@ struct ProfileFile
         StationStorage::Record record{};
         const auto result = StationStorage::readRecord(path, record);
         if (result != Result::Ok) return result;
-        if (record.magic != StationStorage::Record{}.magic || record.version != 1 ||
+        if (record.magic != StationStorage::Record{}.magic || record.version != 2 ||
             record.checksum != record.digest() || !record.profile.valid() ||
             (record.kind != ProfileKind::Offline && record.kind != ProfileKind::Server))
             return Result::Corrupt;

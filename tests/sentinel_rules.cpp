@@ -275,6 +275,26 @@ void lance()
     REQUIRE(far.enemy.phase == LancePhase::WindUp && !far.enemy.shots);
 }
 
+void huntPayout()
+{
+    Fight fight;
+    for (int i = 0; i < 3; ++i)
+    {
+        fight.bind(i, i + 1);
+        fight.pilots[i].hunt = {3, 0, 2, 4500, 2};
+        fight.input[i] = fight.input[0];
+        fight.input[i].id = i + 1;
+    }
+    fight.input[2].fire = false;
+    fight.pilots[1].hunt.progress = 1;
+    fight.advance(155);
+    REQUIRE(fight.pilots[0].credits == 750 && fight.pilots[0].hunt.progress == 1);
+    REQUIRE(fight.pilots[1].credits == 5250 && !fight.pilots[1].hunt.run && fight.pilots[1].points == 2);
+    REQUIRE(!fight.pilots[2].credits && !fight.pilots[2].hunt.progress && !fight.pilots[2].points);
+    fight.advance(60);
+    REQUIRE(fight.pilots[1].credits == 5250 && fight.pilots[1].points == 2);
+}
+
 void sharesAndPickup()
 {
     Fight fight;
@@ -465,6 +485,7 @@ int main()
     volleyGates();
     openingFight();
     lance();
+    huntPayout();
     sharesAndPickup();
     sharedBoxes();
     rollsAndCapacity();

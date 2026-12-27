@@ -141,6 +141,7 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Request repairs while undocked at Outpost 01 | R. Costs up to 15 CR, capped by the available balance. |
 | Open or close services | B or I. Esc closes. |
 | Sell cargo, buy a Tern I laser, fit it, buy 100 Pulse I rounds | 1, 2, 3, 4 in services |
+| Accept or abandon the Sentinel hunt | 5 or 6 in services |
 | Close the standalone window | Alt+F4 |
 
 ## Keep an upgrade
@@ -174,6 +175,14 @@ worst save times. Use a private test server with low-latency local storage.
 A slow drive can stall the entire simulation.
 To start a new pilot, close the game and move the old profile or key to a
 private backup. Neither client nor server opens Godot data.
+
+## Sentinel contract
+
+Open services with B and press 5 to accept. Contribute to two Sentinel
+kills for an automatic 4,500 CR and 2 research points on top of the normal
+kill rewards. The HUD shows progress. A full wallet delays the reward until
+there is room. Press 6 in services to abandon the current run without a fee.
+Progress and rewards survive rejoining. Spending research points is pending.
 
 ## Tour
 

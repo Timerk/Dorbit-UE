@@ -170,6 +170,51 @@ void journey(const ProfileFile& file)
     REQUIRE(file.load(current) == Result::Ok && current.revision == 3);
 }
 
+void migrate(const ProfileFile& file)
+{
+    // Exact 56-byte v1 fixture, kept separate from Record to catch layout changes.
+    std::uint32_t fields[] = {0x50524244, 1, std::uint32_t(file.kind),
+        8200, 9910, 2, 2, 2, 10, 7, 5, 2, 2, 0};
+    fields[13] = StationStorage::digestBytes(reinterpret_cast<const unsigned char*>(fields), 52);
+    auto write = [&]()
+    {
+        std::ofstream out(fs::u8path(file.path), std::ios::binary);
+        out.write(reinterpret_cast<const char*>(fields), sizeof(fields));
+        out.close();
+        REQUIRE(out.good());
+    };
+    write();
+    StationProfile profile;
+    REQUIRE(file.load(profile) == Result::Ok && profile.credits == 8200 && profile.ammo == 9910);
+    REQUIRE(!profile.points && !profile.hunt.run && profile.fitted == 2 && cargoUnits(profile.cargo) == 26);
+    REQUIRE(fs::file_size(file.path) == 56);
+    REQUIRE(file.transact(profile, {}, {}, Action::AcceptHunt, 3) == Result::Ok);
+    REQUIRE(fs::file_size(file.path) == 80);
+    REQUIRE(file.load(profile) == Result::Ok && profile.hunt.run == 3 && profile.hunt.required == 2);
+    ++fields[5];
+    write();
+    REQUIRE(file.load(profile) == Result::Corrupt && profile.hunt.run == 3);
+}
+
+void contracts()
+{
+    StationProfile profile;
+    auto apply = [&](Action action) { return applyStation(profile, {}, {}, action, profile.revision + 1); };
+    REQUIRE(apply(Action::AcceptHunt) == Result::Ok && profile.hunt.run == 1);
+    REQUIRE(apply(Action::AcceptHunt) == Result::HuntActive);
+    REQUIRE(apply(Action::AbandonHunt) == Result::Ok && !profile.hunt.run && !profile.credits);
+    REQUIRE(apply(Action::AbandonHunt) == Result::NoHunt);
+    REQUIRE(apply(Action::AcceptHunt) == Result::Ok && profile.hunt.run == 3);
+    REQUIRE(applyStation(profile, {}, {}, Action::AbandonHunt, 2) == Result::Duplicate && profile.hunt.run == 3);
+    profile.hunt.progress = 2;
+    profile.credits = ProfileLimit;
+    profile.points = 999999;
+    REQUIRE(apply(Action::BuyPulse) == Result::Ok && profile.hunt.run == 3);
+    REQUIRE(apply(Action::BuyTern) == Result::Ok && !profile.hunt.run);
+    REQUIRE(profile.credits == ProfileLimit - 5510 && profile.points == 1000000);
+    REQUIRE(apply(Action::BuyPulse) == Result::Ok && profile.credits == ProfileLimit - 5520);
+}
+
 void corruption(const ProfileFile& file)
 {
     StationStorage::Record data{};
@@ -207,12 +252,14 @@ int main()
 {
     gates();
     economy();
+    contracts();
     const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
     const auto dir = "station-test-" + std::to_string(unique);
     REQUIRE(fs::create_directory(dir));
     const auto offline = dir + "/guest-\xc3\xa9.profile", server = dir + "/server.profile";
     journey({offline.c_str(), ProfileKind::Offline});
     journey({server.c_str(), ProfileKind::Server});
+    migrate({server.c_str(), ProfileKind::Server});
     corruption({server.c_str(), ProfileKind::Server});
     StationProfile guest;
     REQUIRE((ProfileFile{offline.c_str(), ProfileKind::Offline}.load(guest) == Result::Ok));

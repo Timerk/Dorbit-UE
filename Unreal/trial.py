@@ -257,7 +257,7 @@ def check_package():
                             f"-abslog={log}"], cwd=root, check=True, timeout=600)
             receipt = re.search(rf"DORBIT_UPGRADE_OK returning={returning} credits=(\d+) rounds=(\d+) revision=(\d+)",
                                 checked_log(log))
-            if not receipt or receipt.groups()[1:] != ("9906", "6"):
+            if not receipt or receipt.groups()[1:] != ("9906", "7"):
                 sys.exit(f"Upgrade did not complete. See {log}")
             if saved is not None and saved != receipt.groups():
                 sys.exit(f"Guest balance, ammo or loadout changed across restart. See {log}")
