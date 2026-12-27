@@ -265,10 +265,23 @@ void AFlightPilot::StationInput(APlayerController& PC)
     }
     if (bStation && PC.WasInputKeyJustPressed(EKeys::Tab))
     {
-        Panel = EServicePanel((uint8(Panel) + 1) % 5);
+        Panel = EServicePanel((uint8(Panel) + 1) % 6);
     }
     if (PC.WasInputKeyJustPressed(EKeys::Enter)) Action = Drive.Ship.docked ? Launch : Dock;
     else if (PC.WasInputKeyJustPressed(EKeys::R)) Action = Repair;
+    else if (bStation && Panel == EServicePanel::Generators)
+    {
+        if (PC.WasInputKeyJustPressed(EKeys::Up)) GeneratorIndex = (GeneratorIndex + 13) % 14;
+        if (PC.WasInputKeyJustPressed(EKeys::Down)) GeneratorIndex = (GeneratorIndex + 1) % 14;
+        if (PC.WasInputKeyJustPressed(EKeys::Left)) SlotIndex = (SlotIndex + 5) % 6;
+        if (PC.WasInputKeyJustPressed(EKeys::Right)) SlotIndex = (SlotIndex + 1) % 6;
+        if (PC.WasInputKeyJustPressed(EKeys::One))
+            Action = uint32(StationAction::BuyGenerator) + GeneratorIndex;
+        if (PC.WasInputKeyJustPressed(EKeys::Two))
+            Action = uint32(StationAction::FitGenerator) + SlotIndex * 14 + GeneratorIndex;
+        if (PC.WasInputKeyJustPressed(EKeys::Three))
+            Action = uint32(StationAction::StoreGenerator) + SlotIndex;
+    }
     else if (bStation && Panel == EServicePanel::Extras)
     {
         const auto& Kit = Combat.View.kit;
@@ -889,8 +902,10 @@ void AFlightHUD::DrawHUD()
         const bool bAway = (Drive.Ship.position() - DorbitFlight::Outpost01).squared() >
             DorbitFlight::OutpostRadius * DorbitFlight::OutpostRadius;
         Label(Drive.Ship.docked ? TEXT("Docked   /   Enter to launch   /   B for services") :
-            Fight.repairing ? (Fight.kit.automatic() ? TEXT("Watchdog repairing hull   /   B for services") :
+            bAway && Fight.repairing ? (Fight.kit.automatic() ? TEXT("Watchdog repairing hull   /   B for services") :
                 TEXT("Mender repairing hull   /   R to stop outside Outpost 01")) :
+            bAway && Fight.kit.model && Fight.pilotHull >= Fight.skills.hull() ? TEXT("Hull full   /   B for services") :
+            bAway && Fight.kit.model && Drive.Ship.locked ? TEXT("Mender waiting for combat to end   /   B for services") :
             bAway ? (Fight.kit.model ? TEXT("R for Mender   /   B for services") : TEXT("B for services   /   Return to Outpost 01 for repairs")) :
             FString::Printf(TEXT("Enter to dock   /   B for services   /   R repair %u CR"),
                 DorbitFlight::repairCost(Fight.pilotHull, Fight.credits, Fight.skills.hull())), Left, 102, White, KeyFont);
@@ -898,12 +913,45 @@ void AFlightHUD::DrawHUD()
         const TCHAR* const RookName = Pilot->Rook == 4 ? TEXT("S") : TEXT("H");
         const auto Loaded = Fight.launcherType == Pilot->Rook ? Fight.loaded : 0u;
         const auto Available = Fight.rockets[Pilot->Rook] - FMath::Min(Loaded, Fight.rockets[Pilot->Rook]);
-        if (Pilot->bStation && Pilot->Panel == EServicePanel::Extras)
+        if (Pilot->bStation && Pilot->Panel == EServicePanel::Generators)
+        {
+            const auto& Gear = Fight.generators;
+            const auto Stats = Gear.stats(Fight.skills.bonus(DorbitFlight::Skill::Capacitors),
+                Fight.skills.bonus(DorbitFlight::Skill::Harmonics));
+            const auto& Catalog = DorbitFlight::GeneratorCatalog;
+            const float X = Left, Y = 166.f;
+            DrawRect(Ink, (X - 18) * Scale, (Y - 24) * Scale, 1230 * Scale, 340 * Scale);
+            Label(TEXT("GENERATORS    /    Up or Down for model    /    Left or Right for slot    /    Tab for services"),
+                X, Y, Ice, KeyFont);
+            for (uint32 I = 0; I < 14; ++I)
+            {
+                const auto& Spec = Catalog[I];
+                const FString Price = Spec.price ? FString::Printf(TEXT("%u CR"), Spec.price) :
+                    (I == DorbitFlight::Generators::Ion ? TEXT("Starter") : TEXT("Gate reward"));
+                Label(FString::Printf(TEXT("%s %s    %s    /    %u stored"), I == Pilot->GeneratorIndex ? TEXT(">") : TEXT(" "),
+                    UTF8_TO_TCHAR(Spec.name), *Price, Gear.stored(I)), X + (I / 7) * 395.f,
+                    Y + 40 + (I % 7) * 24.f, I == Pilot->GeneratorIndex ? Amber : White, LabelFont);
+            }
+            for (uint32 I = 0; I < 6; ++I)
+            {
+                const auto Model = Gear.slots[I];
+                const FString Name = Model == DorbitFlight::Generators::Empty ? TEXT("Empty") : UTF8_TO_TCHAR(Catalog[Model].name);
+                Label(FString::Printf(TEXT("%s Slot %u    %s"), I == Pilot->SlotIndex ? TEXT(">") : TEXT(" "), I + 1, *Name),
+                    X + 840.f, Y + 40 + I * 24.f, I == Pilot->SlotIndex ? Amber : White, LabelFont);
+            }
+            const auto& Item = Catalog[Pilot->GeneratorIndex];
+            Label(FString::Printf(TEXT("Selected    +%.0f m/s    +%.0f shield    %.0f%% absorption    +%.2f%% regeneration"),
+                Item.speed, Item.shield, 100. * Item.absorption, 100. * Item.regenBonus), X, Y + 220, Ice, LabelFont);
+            Label(FString::Printf(TEXT("Fitted    %.0f m/s    %.0f boosted    %.0f shield    %.1f%% absorption    %.1f shield/s"),
+                Stats.speed, Stats.boost, Stats.shield, 100. * Stats.absorption, Stats.regenPerSecond()), X, Y + 246, White, LabelFont);
+            Label(TEXT("1  Buy one    /    2  Fit stored unit in empty slot    /    3  Move to storage"), X, Y + 280, Ice, KeyFont);
+        }
+        else if (Pilot->bStation && Pilot->Panel == EServicePanel::Extras)
         {
             const auto& Kit = Fight.kit;
             const float X = Left, Y = 166.f;
             DrawRect(Ink, (X - 18) * Scale, (Y - 24) * Scale, 1160 * Scale, 276 * Scale);
-            Label(TEXT("EXTRAS    /    Hold Shift to buy duplicates    /    Tab for services"), X, Y, Ice, KeyFont);
+            Label(TEXT("EXTRAS    /    Hold Shift to buy duplicates    /    Tab for generators"), X, Y, Ice, KeyFont);
             const TCHAR* Names[] = {TEXT("Mender I"), TEXT("Mender II"), TEXT("Watchdog")};
             for (uint32 I = 0; I < 3; ++I)
             {
@@ -915,8 +963,9 @@ void AFlightHUD::DrawHUD()
             Label(FString::Printf(TEXT("7  Store robot    /    8  Store Watchdog    /    9  Automation   %s"),
                 !Kit.controller ? TEXT("unfitted") : Kit.enabled ? TEXT("on") : TEXT("off")), X, Y + 144, Ice, LabelFont);
             Label(TEXT("R beyond 120 m starts or stops repair. Firing and damage interrupt it."), X, Y + 178, White, LabelFont);
-            Label(FString::Printf(TEXT("Watchdog needs a Mender. Full repair with current fitting    %.1f s"),
-                Kit.seconds(Fight.skills.bonus(DorbitFlight::Skill::Repairs))), X, Y + 210, Muted, LabelFont);
+            Label(Kit.model ? FString::Printf(TEXT("Full repair with current fitting    %.1f s"),
+                Kit.seconds(Fight.skills.bonus(DorbitFlight::Skill::Repairs))) : TEXT("Fit a Mender to repair. Watchdog needs a robot."),
+                X, Y + 210, Muted, LabelFont);
         }
         else if (Pilot->bStation && Pilot->Panel == EServicePanel::Research)
         {
@@ -1086,6 +1135,10 @@ void AFlightHUD::DrawHUD()
             case StationResult::NeedPoint: Message = TEXT("Complete a hunt to earn research points"); break;
             case StationResult::NeedStock: Message = TEXT("Insufficient Foundry materials"); break;
             case StationResult::NoSkills: Message = TEXT("Nothing researched yet"); break;
+            case StationResult::UnavailableGenerator: Message = TEXT("Unavailable in the shop"); break;
+            case StationResult::SlotOccupied: Message = TEXT("Store the installed item first"); break;
+            case StationResult::NoGenerator: Message = TEXT("None of this model in storage"); break;
+            case StationResult::EmptySlot: Message = TEXT("That slot is empty"); break;
             case StationResult::MissingExtra: Message = TEXT("Equipment unavailable. Check your fitting."); break;
             case StationResult::ExtraFitted: Message = TEXT("Already fitted"); break;
             case StationResult::RobotStarted: Message = TEXT("Manual repair requested"); break;

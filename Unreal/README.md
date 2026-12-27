@@ -103,6 +103,10 @@ the player frame rate during approach, combat and return. Use only a disposable 
 ```powershell
 $env:DORBIT_TEST_ENDPOINT = '127.0.0.1:7777'
 py -3.12 -m unittest discover -s tests -p test_unreal_server.py
+# Optional longer flight to the radiation boundary and back
+$env:DORBIT_TEST_LONG = '1'
+py -3.12 -m unittest discover -s tests -p test_unreal_server.py -k test_repair_after_radiation
+Remove-Item Env:DORBIT_TEST_LONG
 py -3.12 Unreal/trial.py check-pair --endpoint $env:DORBIT_TEST_ENDPOINT
 ```
 
@@ -138,13 +142,13 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Cycle Pulse I through IV | T |
 | Fire a Kite at the selected contact or change its type | F to fire, K to cycle |
 | Load a Rook launcher or fire the loaded salvo | G, then G again. O cycles Rook S and H. U unloads. |
-| Cycle services, armory, Foundry, research and extras | Tab while services are open |
+| Cycle services, armory, Foundry, research, extras and generators | Tab while services are open |
 | Hide or restore the HUD | H |
 | Orbit the Waymark for a closer look | C, then C or right mouse to return |
 | Cycle a navigation marker through nine destinations, then clear it | N |
 | Follow the marker or cancel autopilot | P. With no marker, P selects Outpost 01. |
 | Dock at Outpost 01 or launch | Enter |
-| Request repairs while undocked at Outpost 01 | R. Costs up to 15 CR, capped by the available balance. |
+| Repair while undocked | R. Outpost service costs up to 15 CR. Beyond 120 m, start or stop a fitted Mender. |
 | Open or close services | B or I. Esc closes. |
 | Sell cargo, buy a Tern I laser, fit it, buy 100 Pulse I rounds | 1, 2, 3, 4 in services |
 | Accept or abandon the Sentinel hunt | 5 or 6 in services |
@@ -246,14 +250,27 @@ before resetting Cargo Compression. Field Repairs speeds up a fitted Mender.
 Open B and press Tab four times for Extras. Buy Mender I (10,000 CR),
 Mender II (64,000 CR) or Watchdog (1,000,000 CR) with **1-3**. Hold Shift
 to buy a duplicate. At Outpost 01, **4-6** fit one robot and a controller.
-Fitting another robot stores the previous one. **7** and **8** put them
-back in storage. **9** toggles a fitted Watchdog even in flight.
+Store the existing robot before fitting another. **7** stores the robot
+and **8** stores the controller. **9** toggles a fitted Watchdog even in flight.
 
 Beyond 120 m from Outpost 01, press **R** to start or stop hull repair.
 Keep moving if necessary. Firing or taking damage interrupts repair.
 Wait five seconds after an attack or hit. Watchdog restarts a fitted
 Mender automatically. A full hull takes 165 or 120 seconds before bonuses.
 Station repair still applies near the outpost.
+
+## Generators
+
+Open B, then press Tab five times. Use Up and Down to select a model
+and Left and Right to select one of the Waymark's six slots. Press **1**
+to buy one, **2** to fit a stored unit into an empty slot at Outpost 01,
+and **3** to return the selected slot to storage. The Ion is starter gear.
+Ward IV requires a future gate reward.
+
+Vector engines change normal, boost, drive and evade speeds. Ward shields
+add capacity and share incoming damage according to their capacity.
+Ward Flux also increases regeneration. New shield capacity starts empty.
+Less capacity discards excess charge.
 
 ## Sentinel contract
 

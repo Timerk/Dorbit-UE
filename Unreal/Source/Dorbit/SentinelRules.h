@@ -5,6 +5,7 @@
 #include "Armory.h"
 #include "Research.h"
 #include "RepairKit.h"
+#include "Generators.h"
 #include <algorithm>
 #include <array>
 #include <random>
@@ -66,6 +67,7 @@ struct SentinelPilot
     RocketWeapons rockets{};
     Research skills{};
     RepairKit kit{};
+    GeneratorStats generators = Generators{}.stats();
     bool requested = false, repairing = false;
 
     void repairTick(bool docked, bool firing, bool locked)
@@ -141,13 +143,13 @@ public:
                     pilot.rockets.unload();
                     ++pilot.life;
                     pilot.hull = pilot.skills.hull();
-                    pilot.shield = pilot.skills.shield();
+                    pilot.shield = pilot.generators.shield;
                     pilot.reload = pilot.shieldDelay = 0;
                 }
                 continue;
             }
             if (pilot.reload) --pilot.reload;
-            recover(pilot.shield, pilot.skills.shield(), pilot.shieldDelay);
+            recover(pilot.shield, pilot.generators.shield, pilot.shieldDelay, pilot.generators.regenBonus);
             // sector.gd integrates a linear rate over this tick, starting
             // at 1% of max hull per second and adding 0.5% each second.
             if (inputs[i].docked || (inputs[i].position - MapOneOrigin).squared() <= MapOneRadius * MapOneRadius)
@@ -288,10 +290,10 @@ private:
         }
     }
 
-    static void recover(double& shield, double full, int& delay)
+    static void recover(double& shield, double full, int& delay, double bonus = 0.)
     {
         if (delay) --delay;
-        else shield = std::fmin(full, shield + full / 720.);
+        else shield = std::fmin(full, shield + full / 720. * (1. + bonus));
     }
 
     static void damage(double& shield, double& hull, int& delay, double amount, double fraction)
@@ -455,7 +457,7 @@ private:
     void hit(int slot, double amount)
     {
         auto& pilot = pilots[slot];
-        damage(pilot.shield, pilot.hull, pilot.shieldDelay, amount, .4 + .01 * pilot.skills.bonus(Skill::Harmonics));
+        damage(pilot.shield, pilot.hull, pilot.shieldDelay, amount, pilot.generators.absorption);
         if (!pilot.hull)
         {
             pilot.respawn = 180;

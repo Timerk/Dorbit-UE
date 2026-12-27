@@ -68,10 +68,10 @@ class FlightPackageTest(unittest.TestCase):
             trial.require_package()
 
 
-VERSION = 0x0B425244
+VERSION = 0x0C425244
 INPUT = struct.Struct("<IIbbbBffII")
-SHIP = struct.Struct("<I10f9I")
-ENCOUNTER = struct.Struct("<13f51I3f33I24BI12B7I")
+SHIP = struct.Struct("<I10f10I")
+ENCOUNTER = struct.Struct("<13f51I3f33I24BI12B27I")
 
 
 ENDPOINT = os.getenv("DORBIT_TEST_ENDPOINT")
@@ -311,7 +311,7 @@ class FlightServerTest(unittest.TestCase):
             resumed.sendall(self.command(resumed, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0, action=5, request=1))
             for _ in range(5):
                 pilot, ships = self.read(resumed)
-            self.assertEqual(ships[pilot][-1], 1)
+            self.assertEqual(ships[pilot][18], 1)
             self.assertEqual(self.fight[36:42], (3, 1, 2, 4500, 2, 0))
             self.assertEqual((self.fight[23], self.fight[31], self.fight[21]), (units, sale, views[0][21]))
             for i in (2, 3):
@@ -471,20 +471,87 @@ class FlightServerTest(unittest.TestCase):
         with self.connect(key) as peer:
             peer.sendall(self.command(peer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
             self.read(peer)
-            self.assertEqual(self.fight[137:], (1, 0, 0, 1, 0, 1, 0))
+            self.assertEqual(self.fight[137:144], (1, 0, 0, 1, 0, 1, 0))
             peer.sendall(self.command(peer, VERSION, 2, 0, 0, 0, 0, 0, 0, 0, 0,
                                       action=112, request=1, transaction=3))
             for _ in range(5):
                 self.read(peer)
-            self.assertEqual(self.fight[137:], (1, 0, 0, 0, 0, 1, 0))
+            self.assertEqual(self.fight[137:144], (1, 0, 0, 0, 0, 1, 0))
             self.assertEqual((self.fight[17], self.fight[32]), (8000, 3))
+
+    def test_generator_changes_speed_and_shield_after_reconnect(self):
+        key = os.urandom(16)
+        with self.connect(key) as peer:
+            # Vector I in slot three and Ward I in slot four.
+            for i, action in enumerate((123, 165, 116, 172), 1):
+                peer.sendall(self.command(peer, VERSION, i, 0, 0, 0, 0, 0, 0, 0, 0,
+                                          action=action, request=i, transaction=i))
+                for _ in range(5):
+                    pilot, ships = self.read(peer)
+                self.assertEqual((self.fight[32], self.fight[34]), (i, 0))
+                self.assertEqual(ships[pilot][19], 4100 if i == 1 else 4300)
+            self.assertTrue(1000 < self.fight[11] < 2000)
+            self.assertEqual(self.fight[158:], (0, 13, 7, 0, 14, 14))
+            peer.shutdown(socket.SHUT_WR)
+            while peer.recv(4096):
+                pass
+        with self.connect(key) as peer:
+            for i in range(1, 38):
+                peer.sendall(self.command(peer, VERSION, i, 1, 0, 0, 0, 0, 0, 0, 0))
+                pilot, ships = self.read(peer)
+            self.assertEqual((self.fight[11], self.fight[17], self.fight[32]), (2000, 8000, 4))
+            self.assertEqual(ships[pilot][5], 4300)
+
+    @unittest.skipUnless(os.getenv("DORBIT_TEST_LONG") == "1", "Extended radiation flight")
+    def test_repair_after_radiation(self):
+        # The vertical route from the launch pad is clear all the way to
+        # the 4 km boundary. Fly back inside and let combat lock expire.
+        with self.connect() as peer:
+            seq = 0
+
+            def tick(up=0, cruise=0, action=0, order=0, fire=0):
+                nonlocal seq
+                seq += 1
+                peer.sendall(self.command(peer, VERSION, seq, 0, 0, up, 0, 0, 0, cruise, 0,
+                                          fire=fire, action=action, transaction=order, request=seq if action else 0))
+                for _ in range(5 if action else 1):
+                    pilot, ships = self.read(peer)
+                return ships[pilot]
+
+            tick(action=106, order=1)
+            tick(action=109, order=2)
+            self.assertEqual(self.fight[140], 1)
+            for _ in range(400):
+                tick(1, 1)
+                if self.fight[35]:
+                    break
+            self.assertGreater(self.fight[35], 0)
+            tick(-1, action=7, order=3)
+            self.assertEqual(self.fight[34], 44)  # CombatLock
+            for _ in range(320):
+                ship = tick(-1)
+                if not self.fight[35] and not ship[16]:
+                    break
+            self.assertLess(ship[2], 400000)
+            self.assertEqual(ship[16], 0)
+            before = self.fight[12]
+            tick(-1, action=7, order=3)
+            self.assertEqual((self.fight[34], self.fight[143]), (41, 1))
+            self.assertGreater(self.fight[12], before)
+            tick(-1, action=7, order=3)
+            self.assertEqual((self.fight[34], self.fight[143]), (42, 0))
+            tick(-1, action=7, order=3)
+            self.assertEqual(self.fight[143], 1)
+            for _ in range(5):
+                tick(fire=1)
+            self.assertEqual((self.fight[143], self.fight[17], self.fight[32]), (0, 8000, 2))
 
     def test_disconnect_after_purchase_and_persistent_fit(self):
         key = os.urandom(16)
         with self.connect(key) as peer:
             peer.sendall(self.command(peer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0, action=5, request=1))
             pilot, ships = self.read(peer)
-            self.assertEqual(ships[pilot][-1], 1)
+            self.assertEqual(ships[pilot][18], 1)
             for _ in range(4):
                 self.read(peer)
             peer.sendall(self.command(peer, VERSION, 2, 0, 0, 0, 0, 0, 0, 0, 0,

@@ -209,7 +209,7 @@ void migrate(const ProfileFile& file)
     REQUIRE(!profile.points && !profile.hunt.run && profile.fitted == 2 && cargoUnits(profile.cargo) == 26);
     REQUIRE(fs::file_size(file.path) == 56);
     REQUIRE(file.transact(profile, {}, {}, Action::AcceptHunt, 3) == Result::Ok);
-    REQUIRE(fs::file_size(file.path) == 324);
+    REQUIRE(fs::file_size(file.path) == 404);
     REQUIRE(profile.arms.rockets == StarterRockets);
     REQUIRE(file.load(profile) == Result::Ok && profile.hunt.run == 3 && profile.hunt.required == 2);
     ++fields[5];
@@ -275,6 +275,16 @@ void migrate(const ProfileFile& file)
     REQUIRE(out.good() && file.load(profile) == Result::Ok);
     REQUIRE(!profile.kit.model && profile.kit.enabled && profile.skills.hull() == 121000.);
     REQUIRE(profile.revision == 6 && profile.points == 16);
+    earlier.version = 6;
+    earlier.profile = profile;
+    earlier.profile.kit.owned[0] = earlier.profile.kit.model = 1;
+    const auto v6Sum = StationStorage::digestBytes(bytes, 320);
+    out.open(fs::u8path(file.path), std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bytes), 320);
+    out.write(reinterpret_cast<const char*>(&v6Sum), sizeof(v6Sum));
+    out.close();
+    REQUIRE(out.good() && file.load(profile) == Result::Ok);
+    REQUIRE(profile.kit.model == 1 && profile.generators.valid(0) && profile.skills.hull() == 121000.);
 }
 
 void productionOrders()

@@ -433,8 +433,8 @@ private:
 
         // Reserve drive braking, 250 ms of delayed input and an ordinary approach
         // at every corner. The extra start distance avoids repeated short bursts.
-        constexpr double top = 28100., normal = 4100., braking = 6000.;
-        constexpr double cutoff = top * top / 60000. + top * .25 + normal * normal / (2. * braking) + 2000.;
+        const double normal = ship.speed, top = normal + 24000., braking = 6000. * ship.thrustMultiplier();
+        const double cutoff = top * top / 60000. + top * .25 + normal * normal / (2. * braking) + 2000.;
         input.cruise = !autoFire && !ship.locked && distance > cutoff + (ship.cruising ? 0. : 15000.);
         const double speed = std::fmin(normal, std::fmin(std::sqrt(2. * braking * distance) * .65, distance * 2.));
         if (input.cruise || speed == normal || along < speed)

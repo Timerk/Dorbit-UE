@@ -39,7 +39,7 @@ constexpr float PitchLimit = float(1.48 / Radians);
 constexpr float TurnLimit = 48.f; // 720 degrees/s plus 50 ms banked allowance.
 
 // Fixed records for the two little-endian x86-64 targets. TCP may split any record.
-constexpr std::uint32_t Version = 0x0B425244;
+constexpr std::uint32_t Version = 0x0C425244;
 constexpr std::uint32_t Dock = 5, Launch = 6, Repair = 7;
 enum class StationAction : std::uint32_t
 {
@@ -50,7 +50,8 @@ enum class StationAction : std::uint32_t
     Build = 22, Instant = 34, Rush = 46, CancelBuild = 58, Enable = 70, Disable = 82, LastModule = 93,
     Learn = 94, ResetSkills = 105,
     BuyMenderI, BuyMenderII, BuyWatchdog, FitMenderI, FitMenderII, FitWatchdog,
-    StoreMender, StoreWatchdog, EnableWatchdog, DisableWatchdog
+    StoreMender, StoreWatchdog, EnableWatchdog, DisableWatchdog,
+    BuyGenerator = 116, FitGenerator = 130, StoreGenerator = 214, LastGenerator = 219
 };
 struct Input
 {
@@ -68,7 +69,7 @@ struct Input
 
     bool valid() const
     {
-        return version == Version && action <= std::uint32_t(StationAction::DisableWatchdog) && (!action || request) &&
+        return version == Version && action <= std::uint32_t(StationAction::LastGenerator) && (!action || request) &&
             batches >= 1 && batches <= 10000 && pulse < 4 && weapon <= 9 && (!weapon || (press && !action)) &&
             sequence && forward >= -1 && forward <= 1 && right >= -1 && right <= 1 &&
             up >= -1 && up <= 1 && boost <= 1 && fire <= 1 && cruise <= 1 && evade <= 1 &&
@@ -85,6 +86,14 @@ struct Ship
 
     std::uint32_t life = 0, locked = 0, rescue = 0, docked = 0;
 
+    // Centimetres per second. Only the authority derives this from equipment.
+    std::uint32_t speed = 4100;
+    double thrustMultiplier() const
+    {
+        const double fitted = std::fmax(4100., speed);
+        const double inertia = .3 + .7 * std::exp(-(fitted - 4100.) / 4000.);
+        return fitted / 4100. / inertia;
+    }
     Vector position() const { return {x, y, z}; }
     Vector velocity() const { return {vx, vy, vz}; }
 };
@@ -161,28 +170,28 @@ inline void simulate(Ship& ship, const Input& input, Field field)
     {
         const Vector side = input.right || input.up ? Vector{0., axes.y, axes.z}.limited(1.) : Vector{0., 1., 0.};
         const Vector direction = rotate(ship, side);
-        velocity = velocity + direction * (9600. - velocity.dot(direction));
+        velocity = velocity + direction * (ship.speed + 5500. - velocity.dot(direction));
         ship.energy -= 25.f;
         ship.burst = 18;
         ship.cooldown = 150;
     }
     const bool driving = ship.cruising || ship.braking;
     ship.cruising = input.cruise && !ship.locked && !input.fire && !input.boost && axes.squared() > .01;
-    ship.braking = driving && !ship.cruising && velocity.squared() > 4101. * 4101.;
+    ship.braking = driving && !ship.cruising && velocity.squared() > (ship.speed + 1.) * (ship.speed + 1.);
     ship.boost = input.boost && !ship.braking && axes.squared() > .01 && ship.energy > 1.f;
     ship.energy = float(std::fmax(0., std::fmin(100., ship.energy + (ship.boost ? -28. : 18.) * TickSeconds)));
     if (ship.burst) --ship.burst;
     else if (ship.cruising || ship.braking)
     {
-        const Vector target = thrust * (ship.cruising ? 28100. : 4100.);
+        const Vector target = thrust * (ship.cruising ? ship.speed + 24000. : ship.speed);
         velocity = velocity + (target - velocity).limited((ship.cruising ? 11500. : 30000.) * TickSeconds);
     }
     else
     {
-        const Vector desired = thrust * (ship.boost ? 8300. : 4100.);
+        const Vector desired = thrust * (ship.boost ? ship.speed + 4200. : ship.speed);
         const double rate = velocity.dot(desired) < 0. ? 8000. :
             (desired.squared() < velocity.squared() ? 6000. : 4000.);
-        const Vector next = velocity + (desired - velocity).limited(rate * TickSeconds);
+        const Vector next = velocity + (desired - velocity).limited(rate * ship.thrustMultiplier() * TickSeconds);
         velocity = next.limited(std::sqrt(velocity.squared()) + 4000. * TickSeconds);
     }
     field.move(position, velocity);

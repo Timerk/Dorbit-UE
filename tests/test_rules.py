@@ -23,6 +23,9 @@ class GameRulesTest(unittest.TestCase):
     def test_autopilot(self):
         self.run_rules("flight_autopilot")
 
+    def test_generators(self):
+        self.run_rules("generators")
+
     def test_mender(self):
         self.run_rules("repair_kit")
 
