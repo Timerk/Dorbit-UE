@@ -101,8 +101,15 @@ multi-pilot ledger and account recovery are still required before live use.
 The private trial advances 18,000 CR on a fresh profile to make the two-laser
 hunt and third laser purchase possible before the Scout roster is playable.
 The original four-laser captures use a disposable gallery. This is a new UE
-format. Godot schema 8 import, extra equipment, repairs and preflight menus
+format. Godot schema 8 import, extra equipment and preflight menus
 remain open. Temporary server keys are for isolated test networks only.
+
+### Map One survival
+
+The guest and server apply radiation after movement, using the Godot sector
+origin. Tests cover six directions, increasing damage, a return inside,
+rescue and repair costs. Press R to repair while undocked near Outpost 01.
+These are station repairs only. Repair robots and their equipment are pending.
 
 ### First comparison cases
 

@@ -94,5 +94,43 @@ int main()
     assert(restart.open(file, ProfileKind::Offline));
     assert(restart.profile.ammo == 10094 && restart.profile.credits == 18740);
     assert(std::remove(file.c_str()) == 0);
+    PilotAccount service;
+    assert(service.open(file, ProfileKind::Server));
+    SentinelPilot damaged;
+    service.equip(damaged);
+    damaged.hull = 58000;
+    damaged.shield = 0;
+    damaged.shieldDelay = 61;
+    Ship berth{1};
+    berth.energy = 10;
+    berth.cooldown = 100;
+    Input repair;
+    repair.action = Repair;
+    repair.transaction = 1;
+    auto request = [&](StationResult expected)
+    {
+        ++repair.request;
+        service.wait = 0;
+        assert(service.request(repair, berth, damaged, 0) && service.result == expected);
+    };
+    request(StationResult::OutOfService);
+    damaged.shieldDelay = 60;
+    berth.docked = 1;
+    request(StationResult::Docked);
+    berth.docked = 0;
+    berth.vy = 801;
+    request(StationResult::OutOfService);
+    assert(damaged.credits == 18000 && damaged.hull == 58000 && !service.profile.revision);
+    berth.vy = 800;
+    request(StationResult::Ok);
+    assert(damaged.credits == 17992 && damaged.hull == 116000 && damaged.shield == 1000);
+    assert(berth.energy == 100 && !berth.cooldown && !berth.vy && !damaged.shieldDelay);
+    damaged.hull = 50000;
+    request(StationResult::Duplicate);
+    assert(damaged.hull == 50000 && damaged.credits == 17992);
+    PilotAccount restored;
+    assert(restored.open(file, ProfileKind::Server) && restored.profile.credits == 17992);
+    assert(!repairCost(116000, 40) && repairCost(1000, 3) == 3 && repairCost(1, 200) == 15);
+    assert(std::remove(file.c_str()) == 0);
     std::puts("Pilot upgrade, hunt and reconnect passed");
 }

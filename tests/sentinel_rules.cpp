@@ -36,6 +36,45 @@ struct Fight : SentinelRules
     }
 };
 
+void radiation()
+{
+    const Vector axes[] = {{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
+    for (Vector axis : axes)
+    {
+        Fight edge;
+        auto& self = edge.input[0];
+        auto& pilot = edge.pilots[0];
+        self.fire = false;
+        self.position = MapOneOrigin + axis * 400000.;
+        edge.advance(60);
+        REQUIRE(!pilot.exposure && pilot.shield == 1000 && pilot.hull == 116000);
+        self.position = MapOneOrigin + axis * 400100.;
+        edge.advance(60);
+        REQUIRE(observe(edge, 0).exposure == 60);
+        REQUIRE(std::abs(pilot.hull + pilot.shield - (117000. - 1450.)) < .001);
+        edge.advance(60);
+        REQUIRE(std::abs(pilot.hull + pilot.shield - (117000. - 3480.)) < .001);
+        self.position = MapOneOrigin;
+        edge.advance();
+        REQUIRE(!pilot.exposure && pilot.shieldDelay == 359);
+    }
+    Encounter scene;
+    Ship ships[Capacity]{{1}};
+    Input commands[Capacity]{};
+    ships[0].z = 400100;
+    ships[0].vz = 4100;
+    scene.fight.bind(0, 1);
+    auto& pilot = scene.fight.pilots[0];
+    pilot.credits = 19;
+    scene.advance(ships, commands, {});
+    REQUIRE(ships[0].z > 400100 && ships[0].vz > 0 && pilot.hull < 116000);
+    for (int i = 0; i < 1200 && !pilot.respawn; ++i) scene.advance(ships, commands, {});
+    REQUIRE(pilot.respawn == 180 && pilot.credits == 9);
+    for (int i = 0; i < 180; ++i) scene.advance(ships, commands, {});
+    REQUIRE(!pilot.exposure && pilot.life == 1 && pilot.credits == 9 && pilot.shield == 1000);
+    REQUIRE(ships[0].position().squared() == 0 && pilot.hull == 116000);
+}
+
 void encounterGates()
 {
     Encounter scene;
@@ -421,6 +460,7 @@ void retreatAndRescue()
 
 int main()
 {
+    radiation();
     encounterGates();
     volleyGates();
     openingFight();

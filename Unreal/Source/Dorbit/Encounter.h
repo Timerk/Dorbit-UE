@@ -53,6 +53,7 @@ struct EncounterView
     LancePhase phase = LancePhase::Idle;
     int warning = 0, incoming = 0, lasers = 4;
     std::uint32_t stored = 0, sale = 0, revision = 0, handled = 0, result = 0;
+    std::uint32_t exposure = 0;
 };
 
 inline EncounterView observe(const SentinelRules& fight, int slot)
@@ -88,6 +89,7 @@ inline EncounterView observe(const SentinelRules& fight, int slot)
     view.incoming = enemy.travel > 0 && enemy.phase != LancePhase::WindUp && enemy.phase != LancePhase::Locked;
     view.bolt = enemy.bolt;
     view.lasers = self.lasers;
+    view.exposure = self.exposure;
     return view;
 }
 
@@ -97,7 +99,7 @@ struct Snapshot
     Ship ships[Capacity]{};
     EncounterView encounter{};
 };
-static_assert(sizeof(Input) == 68 && sizeof(Ship) == 80 && sizeof(EncounterView) == 140 && sizeof(Snapshot) == 952);
+static_assert(sizeof(Input) == 68 && sizeof(Ship) == 80 && sizeof(EncounterView) == 144 && sizeof(Snapshot) == 956);
 
 struct Encounter
 {
