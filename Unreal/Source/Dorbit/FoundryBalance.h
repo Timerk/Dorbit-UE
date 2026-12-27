@@ -7,7 +7,7 @@
 namespace DorbitFlight
 {
 // Dorbit 8f50b76e, Skylab balance v1. Module IDs are also power priority.
-// The first five resources match Cargo. Chalksalt is physical catalyst only.
+// Resource order matches Cargo. Chalksalt is physical catalyst only.
 inline constexpr std::array<const char*, 12> FoundryModuleNames{
     "Basic", "Solar", "Storage", "Transport",
     "Cinderite Collector", "Frostspar Collector", "Limespar Collector",

@@ -157,6 +157,9 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
         !FMath::IsFinite(Fight.hull) || !FMath::IsFinite(Fight.shield) ||
         !FMath::IsFinite(Fight.pilotHull) || !FMath::IsFinite(Fight.pilotShield) ||
         Fight.respawn < 0 || Fight.respawn > 720 || Fight.rescue < 0 || Fight.rescue > 180) return false;
+    const auto units = DorbitFlight::cargoUnits(Fight.hold);
+    if (!Fight.shipment.valid(Fight.revision, Fight.skills.hold(), Fight.foundry.lastUtc) ||
+        units > (Fight.shipment.sequence ? 1u : 2u) * Fight.skills.hold() || Fight.cargo != int32(units)) return false;
     const DorbitFlight::Ship* Self = nullptr;
     Pilots = 0;
     for (const auto& Ship : Incoming.ships)

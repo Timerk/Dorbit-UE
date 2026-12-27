@@ -9,6 +9,7 @@
 #include "RepairKit.h"
 #include "Generators.h"
 #include "LaserBay.h"
+#include "Shipment.h"
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -48,13 +49,15 @@ struct StationProfile
     RepairKit kit{};
     Generators generators{};
     LaserBay bay{};
+    Shipment shipment{};
 
     bool valid() const
     {
         return generators.valid(revision) && kit.valid(revision) && skills.valid() && foundry.valid() &&
             arms.valid(revision) && credits <= ProfileLimit && ammo <= ProfileLimit && revision <= ProfileLimit &&
             bay.valid(owned, fitted, revision) &&
-            cargoUnits(cargo) <= skills.hold() && hunt.valid(revision) && points <= 1000000;
+            shipment.valid(revision, skills.hold(), foundry.lastUtc) &&
+            cargoUnits(cargo) <= (shipment.sequence ? 1u : 2u) * skills.hold() && hunt.valid(revision) && points <= 1000000;
     }
 };
 
@@ -82,7 +85,8 @@ enum class StationResult
     Busy, Missing, Corrupt, WrongKind, Stale, IoError, DurabilityUnknown, Docked, HuntActive, NoHunt, MissingRack, RackFitted,
     CatchingUp, FixedModule, Building, MaxLevel, NeedBasic, NeedOre, NoJob, Unbuilt,
     SkillMax, SkillLocked, ResearchCap, NeedPoint, NeedStock, NoSkills, HoldFull,
-    MissingExtra, ExtraFitted, RobotStarted, RobotStopped, Repaired, CombatLock, UnavailableGenerator, SlotOccupied, NoGenerator, EmptySlot, RewardLaser
+    MissingExtra, ExtraFitted, RobotStarted, RobotStopped, Repaired, CombatLock, UnavailableGenerator, SlotOccupied, NoGenerator, EmptySlot, RewardLaser,
+    InTransit, NoShipment, NoTransport, NoManifest, NoSpace
 };
 
 inline std::uint32_t repairCost(double hull, std::uint32_t balance, double maximum = 116000.)
@@ -95,7 +99,7 @@ inline std::uint32_t repairCost(double hull, std::uint32_t balance, double maxim
 // a sequence. Like station_desk.gd, trading requires life, fitting needs service.
 inline StationResult applyStation(StationProfile& profile, const StationVisit& visit,
     const Ship& ship, StationAction action, std::uint32_t sequence, std::uint32_t batches = 1,
-    std::uint32_t utc = 0)
+    std::uint32_t utc = 0, const Cargo& manifest = {})
 {
     using Result = StationResult;
     if (!profile.valid() || sequence == 0 || !batches || batches > 10000) return Result::Invalid;
@@ -216,6 +220,35 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         if (!profile.kit.controller) return Result::MissingExtra;
         profile.kit.enabled = action == StationAction::EnableWatchdog;
         break;
+    case StationAction::Dispatch:
+    case StationAction::Express:
+    {
+        auto& lab = profile.foundry;
+        if (!lab.started() || lab.lastUtc != utc) return Result::CatchingUp;
+        if (profile.shipment.sequence) return Result::InTransit;
+        const auto units = cargoUnits(manifest);
+        if (!units) return Result::NoManifest;
+        for (std::size_t i = 0; i < manifest.size(); ++i)
+            if (manifest[i] > lab.stock[i]) return Result::NeedStock;
+        if (units + cargoUnits(profile.cargo) > profile.skills.hold()) return Result::NoSpace;
+        if (!lab.power().admitted[FoundryBalance::Transport]) return Result::NoTransport;
+        const bool express = action == StationAction::Express;
+        const auto fee = express ? Shipment::Fee : 0u;
+        if (profile.credits < fee) return Result::InsufficientCredits;
+        const auto delay = express ? 0u : Shipment::duration(std::uint32_t(units));
+        if (utc > UINT32_MAX - delay) return Result::Invalid;
+        profile.credits -= fee;
+        for (std::size_t i = 0; i < manifest.size(); ++i) lab.stock[i] -= manifest[i];
+        profile.shipment = {manifest, sequence, utc, utc + delay};
+        if (express) profile.shipment.deliver(profile.cargo);
+        break;
+    }
+    case StationAction::FinishShipment:
+        if (!profile.shipment.sequence) return Result::NoShipment;
+        if (profile.credits < Shipment::Fee) return Result::InsufficientCredits;
+        profile.credits -= Shipment::Fee;
+        profile.shipment.deliver(profile.cargo);
+        break;
     case StationAction::AcceptHunt:
         if (profile.hunt.run) return Result::HuntActive;
         profile.hunt = {sequence, 0, 2, 4500, 2};
@@ -296,6 +329,9 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         }
         if (action >= StationAction::Learn && action <= StationAction::ResetSkills)
         {
+            if (action == StationAction::ResetSkills && profile.skills.spent() &&
+                profile.credits >= profile.skills.price() && cargoUnits(profile.cargo) <= WaymarkHold &&
+                cargoUnits(profile.shipment.manifest) > WaymarkHold) return Result::InTransit;
             const auto outcome = action == StationAction::ResetSkills ?
                 profile.skills.reset(profile.points, profile.credits, profile.cargo) :
                 profile.skills.learn(std::uint32_t(action) - std::uint32_t(StationAction::Learn),
@@ -357,7 +393,7 @@ inline std::uint32_t digestBytes(const unsigned char* bytes, size_t count)
 
 struct Record
 {
-    std::uint32_t magic = 0x50524244, version = 8; // DBRP
+    std::uint32_t magic = 0x50524244, version = 9; // DBRP
     ProfileKind kind;
     StationProfile profile;
     std::uint32_t checksum = 0;
@@ -368,16 +404,17 @@ struct Record
         return digestBytes(bytes, sizeof(Record) - sizeof(checksum));
     }
 };
-static_assert(sizeof(StationProfile) == 420 && sizeof(Record) == 436);
-static_assert(offsetof(Record, profile) + offsetof(StationProfile, hunt) == 52);
+static_assert(sizeof(StationProfile) == 476 && sizeof(Record) == 492);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, hunt) == 64);
 
 using Result = StationResult;
-static_assert(offsetof(Record, profile) + offsetof(StationProfile, arms) == 76);
-static_assert(offsetof(Record, profile) + offsetof(StationProfile, foundry) == 124);
-static_assert(offsetof(Record, profile) + offsetof(StationProfile, skills) == 284);
-static_assert(offsetof(Record, profile) + offsetof(StationProfile, kit) == 296);
-static_assert(offsetof(Record, profile) + offsetof(StationProfile, generators) == 320);
-static_assert(offsetof(Record, profile) + offsetof(StationProfile, bay) == 400);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, arms) == 88);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, foundry) == 136);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, skills) == 296);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, kit) == 308);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, generators) == 332);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, bay) == 412);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, shipment) == 444);
 // Verify old records at their exact length before extending them in memory.
 // V1 ended at cargo, v2 at research points and v3 at the armory. V4 added industry, v5 research and v6 repair gear.
 inline Result decode(const unsigned char* data, size_t count, Record& record)
@@ -387,21 +424,28 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
         std::memcpy(&record, data, count);
         return Result::Ok;
     }
-    constexpr std::size_t lengths[] = {0, 56, 80, 128, 288, 300, 324, 404};
+    constexpr std::size_t lengths[] = {0, 56, 80, 128, 288, 300, 324, 404, 436};
     if (count < lengths[1] || count >= sizeof(Record)) return Result::Corrupt;
     std::uint32_t checksum;
     const auto payload = count - sizeof(checksum);
     std::memcpy(&checksum, data + payload, sizeof(checksum));
     if (checksum != digestBytes(data, payload)) return Result::Corrupt;
     record = {};
-    std::memcpy(reinterpret_cast<unsigned char*>(&record), data, payload);
+    // v1 through v8 stored five resources. Insert the three new empty
+    // counters before the contract without shifting any later legacy fields.
+    auto* dest = reinterpret_cast<unsigned char*>(&record);
+    std::memcpy(dest, data, 52);
     if (!record.version || record.version >= sizeof(lengths) / sizeof(lengths[0]) ||
         count != lengths[record.version]) return Result::Corrupt;
-    // Earlier fittings were contiguous Tern Is and always had a starter.
+    std::memcpy(dest + 64, data + 52, payload - 52);
     auto& p = record.profile;
-    if (!p.fitted || p.fitted > WaymarkSlots) return Result::Corrupt;
-    for (std::size_t i = 0; i < p.bay.slots.size(); ++i) p.bay.slots[i] = i < p.fitted ? 1u : 0u;
-    record.version = 8;
+    if (cargoUnits(p.cargo) > p.skills.hold()) return Result::Corrupt;
+    if (record.version < 8)
+    {
+        if (!p.fitted || p.fitted > WaymarkSlots) return Result::Corrupt;
+        for (std::size_t i = 0; i < p.bay.slots.size(); ++i) p.bay.slots[i] = i < p.fitted ? 1u : 0u;
+    }
+    record.version = 9;
     record.checksum = record.digest();
     return Result::Ok;
 }
@@ -522,7 +566,7 @@ struct ProfileFile
         StationStorage::Record record{};
         const auto result = StationStorage::readRecord(path, record);
         if (result != Result::Ok) return result;
-        if (record.magic != StationStorage::Record{}.magic || record.version != 8 ||
+        if (record.magic != StationStorage::Record{}.magic || record.version != 9 ||
             record.checksum != record.digest() || !record.profile.valid() ||
             (record.kind != ProfileKind::Offline && record.kind != ProfileKind::Server))
             return Result::Corrupt;
@@ -549,6 +593,17 @@ struct ProfileFile
         const auto read = load(disk);
         if (read != Result::Ok) return read;
         if (std::memcmp(&disk, &current, sizeof(disk)) != 0) return Result::Stale;
+        // The only shipment change outside a command is a timed delivery.
+        if (next.revision == current.revision &&
+            std::memcmp(&current.shipment, &next.shipment, sizeof(Shipment)) != 0)
+        {
+            auto expected = current.cargo;
+            auto due = current.shipment;
+            if (!due.sequence || due.arrival > next.foundry.lastUtc || next.shipment.sequence)
+                return Result::Invalid;
+            due.deliver(expected);
+            if (next.cargo != expected) return Result::Invalid;
+        }
         if (next.revision < current.revision || next.revision > current.revision + 1 ||
             (next.revision == current.revision &&
                 (next.owned != current.owned || next.fitted != current.fitted ||
