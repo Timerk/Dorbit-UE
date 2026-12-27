@@ -35,6 +35,8 @@ struct PilotAccount
         pilot.lasers = int(profile.fitted);
         pilot.multiplier = 1;
         pilot.cargo = profile.cargo;
+        pilot.hunt = profile.hunt;
+        pilot.points = profile.points;
     }
 
     bool save(StationProfile next)
@@ -48,12 +50,19 @@ struct PilotAccount
         return ProfileFile{path.c_str(), kind}.commit(profile, next) == StationResult::Ok;
     }
 
+    bool inventoryChanged(const SentinelPilot& pilot) const
+    {
+        return pilot.credits != profile.credits || pilot.cargo != profile.cargo ||
+            pilot.hunt.run != profile.hunt.run || pilot.hunt.progress != profile.hunt.progress ||
+            pilot.points != profile.points;
+    }
+
     // Match offline_store.gd's one-second ammo batch. Rewards, station
     // actions and normal shutdown flush immediately. Server debits must be
     // durable before a reconnect can observe a different balance.
     bool settle(const SentinelPilot& pilot, bool flush = false)
     {
-        if (pilot.credits == profile.credits && pilot.cargo == profile.cargo)
+        if (!inventoryChanged(pilot))
         {
             if (pilot.rounds == int(profile.ammo)) return true;
             if (kind == ProfileKind::Offline && !flush && ++pendingAmmoTicks < 60) return true;
@@ -63,6 +72,8 @@ struct PilotAccount
         next.credits = pilot.credits;
         next.ammo = std::uint32_t(pilot.rounds);
         next.cargo = pilot.cargo;
+        next.hunt = pilot.hunt;
+        next.points = pilot.points;
         return save(next);
     }
 
@@ -90,9 +101,10 @@ struct PilotAccount
             {
                 auto next = profile;
                 next.credits -= repairCost(pilot.hull, next.credits);
+                next.hunt.settle(next.credits, next.points);
                 ++next.revision;
                 if (!save(next)) return false;
-                pilot.credits = profile.credits;
+                equip(pilot);
                 pilot.hull = 116000.;
                 pilot.shield = 1000.;
                 pilot.reload = pilot.shieldDelay = pilot.exposure = 0;

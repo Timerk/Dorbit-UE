@@ -39,8 +39,9 @@ constexpr float PitchLimit = float(1.48 / Radians);
 constexpr float TurnLimit = 48.f; // 720 degrees/s plus 50 ms banked allowance.
 
 // Fixed records for the two little-endian x86-64 targets. TCP may split any record.
-constexpr std::uint32_t Version = 0x05425244;
+constexpr std::uint32_t Version = 0x06425244;
 constexpr std::uint32_t Dock = 5, Launch = 6, Repair = 7;
+enum class StationAction : std::uint32_t { SellAll = 1, BuyTern, FitTern, BuyPulse, AcceptHunt = 8, AbandonHunt = 9 };
 struct Input
 {
     std::uint32_t version = Version, sequence = 1;
@@ -55,7 +56,8 @@ struct Input
 
     bool valid() const
     {
-        return version == Version && action <= Repair && (!action || request) && sequence && forward >= -1 && forward <= 1 && right >= -1 && right <= 1 &&
+        return version == Version && action <= std::uint32_t(StationAction::AbandonHunt) && (!action || request) &&
+            sequence && forward >= -1 && forward <= 1 && right >= -1 && right <= 1 &&
             up >= -1 && up <= 1 && boost <= 1 && fire <= 1 && cruise <= 1 && evade <= 1 &&
             std::abs(yaw) <= 180.f && std::abs(pitch) <= PitchLimit;
     }

@@ -60,8 +60,7 @@ struct Pilot
 
     bool settle(const SentinelPilot& state)
     {
-        if (account.profile.ammo == std::uint32_t(state.rounds) && account.profile.credits == state.credits &&
-            account.profile.cargo == state.cargo) return true;
+        if (account.profile.ammo == std::uint32_t(state.rounds) && !account.inventoryChanged(state)) return true;
         using namespace std::chrono;
         const auto start = steady_clock::now();
         if (!account.settle(state)) return false;

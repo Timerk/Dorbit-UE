@@ -55,6 +55,8 @@ struct SentinelPilot
     std::uint32_t shots = 0, kills = 0, credits = 0;
     int share = 0;
     Cargo cargo{};
+    SentinelHunt hunt{};
+    std::uint32_t points = 0;
     bool contributed = false;
 };
 
@@ -341,6 +343,8 @@ private:
             const auto share = static_cast<std::uint32_t>(pilot.share);
             pilot.credits = pilot.credits > ProfileLimit - share ? ProfileLimit : pilot.credits + share;
             ++pilot.kills;
+            if (pilot.hunt.progress < pilot.hunt.required) ++pilot.hunt.progress;
+            pilot.hunt.settle(pilot.credits, pilot.points);
         }
         for (auto& pilot : pilots) pilot.contributed = false;
     }
@@ -353,6 +357,7 @@ private:
         {
             pilot.respawn = 180;
             pilot.credits = pilot.credits > 10 ? pilot.credits - 10 : 0;
+            pilot.hunt.settle(pilot.credits, pilot.points);
         }
     }
 

@@ -111,6 +111,14 @@ origin. Tests cover six directions, increasing damage, a return inside,
 rescue and repair costs. Press R to repair while undocked near Outpost 01.
 These are station repairs only. Repair robots and their equipment are pending.
 
+### First hunting contract
+
+The opening Sentinel offer mirrors `hunting_contracts.gd` including
+shared kills, saved terms, abandonment and delayed payout. Version 1
+trial profiles load without rewriting them. The next save uses version 2.
+Only one enemy type is active. The other offers, three simultaneous hunts
+and the research tree still need the wider roster and catalog.
+
 ### First comparison cases
 
 The trial at `91b00f0` runs through the editor. Its four automation tests pass

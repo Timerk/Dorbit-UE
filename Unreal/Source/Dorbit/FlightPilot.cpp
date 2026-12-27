@@ -253,6 +253,8 @@ void AFlightPilot::StationInput(APlayerController& PC)
         if (PC.WasInputKeyJustPressed(EKeys::Two)) Action = uint32(StationAction::BuyTern);
         if (PC.WasInputKeyJustPressed(EKeys::Three)) Action = uint32(StationAction::FitTern);
         if (PC.WasInputKeyJustPressed(EKeys::Four)) Action = uint32(StationAction::BuyPulse);
+        if (PC.WasInputKeyJustPressed(EKeys::Five)) Action = uint32(StationAction::AcceptHunt);
+        if (PC.WasInputKeyJustPressed(EKeys::Six)) Action = uint32(StationAction::AbandonHunt);
     }
     if (!Action) return;
     Combat.bAuto = false;
@@ -743,13 +745,23 @@ void AFlightHUD::DrawHUD()
         if (Pilot->bStation)
         {
             const float X = Left, Y = 166.f;
-            DrawRect(Ink, (X - 18) * Scale, (Y - 24) * Scale, 500 * Scale, 244 * Scale);
+            DrawRect(Ink, (X - 18) * Scale, (Y - 24) * Scale, 520 * Scale, 310 * Scale);
             Label(TEXT("OUTPOST 01    /    B or Esc to close"), X, Y, Ice, KeyFont);
             Label(FString::Printf(TEXT("1    Sell cargo    +%u CR"), Fight.sale), X, Y + 36, White, LabelFont);
             Label(TEXT("2    Buy Tern I laser    10,000 CR"), X, Y + 66, White, LabelFont);
             Label(FString::Printf(TEXT("3    Fit Tern I    %u in storage"), Fight.stored), X, Y + 96, White, LabelFont);
             Label(TEXT("4    Buy 100 Pulse I rounds    10 CR"), X, Y + 126, White, LabelFont);
-            Label(TEXT("Dock or fit within 120 m, at 8 m/s or less, 5 s after a hit."), X, Y + 164, Muted, LabelFont);
+            Label(Fight.hunt.run ? TEXT("6    Abandon Sentinel hunt") :
+                TEXT("5    Hunt 2 Sentinels    +4,500 CR and 2 RP"), X, Y + 156, White, LabelFont);
+            Label(FString::Printf(TEXT("Research points    %u"), Fight.points), X, Y + 186, Ice, LabelFont);
+            Label(TEXT("Dock or fit within 120 m, at 8 m/s or less, 5 s after a hit."), X, Y + 220, Muted, LabelFont);
+        }
+        if (Fight.hunt.run)
+        {
+            Label(FString::Printf(TEXT("Sentinels %u / %u    +%u CR    +%u RP%s"), Fight.hunt.progress,
+                Fight.hunt.required, Fight.hunt.reward, Fight.hunt.research,
+                Fight.hunt.progress == Fight.hunt.required ? TEXT("    Wallet full") : TEXT("")),
+                Left, Pilot->bStation ? 460.f : 162.f, Ice, LabelFont);
         }
         if (Pilot->Action || (Fight.handled && FPlatformTime::Seconds() < Pilot->MessageUntil))
         {
@@ -764,6 +776,8 @@ void AFlightHUD::DrawHUD()
             case StationResult::NoStoredLaser: Message = TEXT("No laser in storage"); break;
             case StationResult::SlotsFull: Message = TEXT("No open laser slot"); break;
             case StationResult::InsufficientCredits: Message = TEXT("Insufficient credits"); break;
+            case StationResult::HuntActive: Message = TEXT("Hunt already active"); break;
+            case StationResult::NoHunt: Message = TEXT("No active hunt"); break;
             case StationResult::Docked: Message = TEXT("Launch before requesting repairs"); break;
             case StationResult::Empty: Message = TEXT("Cargo hold empty"); break;
             case StationResult::WalletFull: Message = TEXT("Credit limit reached"); break;
@@ -771,7 +785,7 @@ void AFlightHUD::DrawHUD()
             case StationResult::Dead: Message = TEXT("Wait for rescue"); break;
             default: break;
             }
-            Label(Pilot->Action ? TEXT("Sending request") : Message, Left, Pilot->bStation ? 364.f : 132.f, Amber, KeyFont);
+            Label(Pilot->Action ? TEXT("Sending request") : Message, Left, Pilot->bStation ? 424.f : 132.f, Amber, KeyFont);
         }
     }
     if (Fight.rescue)

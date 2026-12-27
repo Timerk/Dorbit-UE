@@ -68,10 +68,10 @@ class FlightPackageTest(unittest.TestCase):
             trial.require_package()
 
 
-VERSION = 0x05425244
+VERSION = 0x06425244
 INPUT = struct.Struct("<IIbbbBffII")
 SHIP = struct.Struct("<I10f9I")
-ENCOUNTER = struct.Struct("<13f23I")
+ENCOUNTER = struct.Struct("<13f29I")
 
 
 ENDPOINT = os.getenv("DORBIT_TEST_ENDPOINT")
@@ -203,12 +203,21 @@ class FlightServerTest(unittest.TestCase):
                 for _ in range(6):
                     self.read(peer)
                 self.assertEqual(self.fight[32], action-1)
-        for sequence in range(5, 275, 3):
+        # Only the first pilot accepted a hunt. Its run is private and
+        # must advance even if the second pilot landed the final shot.
+        for peer in pilots:
+            peer.sendall(self.command(peer, VERSION, 5, 0, 0, 0, 0, 0, 0, 0, 0,
+                                      action=8 if peer is pilots[0] else 0, request=3, transaction=3))
+        for peer in pilots:
+            for _ in range(5):
+                self.read(peer)
+            self.assertEqual(self.fight[36], 3 if peer is pilots[0] else 0)
+        for sequence in range(6, 276, 3):
             for peer in pilots:
-                peer.sendall(b"".join(self.command(peer, VERSION, i, int(i < 259), 0, 0, 0, 0, 0, 0, 0)
+                peer.sendall(b"".join(self.command(peer, VERSION, i, int(i < 260), 0, 0, 0, 0, 0, 0, 0)
                                       for i in range(sequence, sequence + 3)))
                 self.read(peer)
-        for sequence in range(275, 1085, 3):
+        for sequence in range(276, 1086, 3):
             views = []
             for peer in pilots:
                 peer.sendall(b"".join(self.command(peer, VERSION, i, 0, 0, 0, 0, 0, 0, 0, 0, fire=1, encounter=encounter)
@@ -224,6 +233,8 @@ class FlightServerTest(unittest.TestCase):
             self.assertEqual(v[21], 10000 - 2 * v[15])
             self.assertGreater(v[24], 0)
         self.assertEqual(sum(v[15] for v in views), 47)
+        self.assertEqual(views[0][36:], (3, 1, 2, 4500, 2, 0))
+        self.assertEqual(views[1][36:], (0,) * 6)
         for _ in range(6):
             for peer in pilots:
                 self.read(peer)
@@ -256,13 +267,14 @@ class FlightServerTest(unittest.TestCase):
             for _ in range(5):
                 pilot, ships = self.read(resumed)
             self.assertEqual(ships[pilot][-1], 1)
+            self.assertEqual(self.fight[36:], (3, 1, 2, 4500, 2, 0))
             self.assertEqual((self.fight[23], self.fight[31], self.fight[21]), (units, sale, views[0][21]))
             for i in (2, 3):
                 resumed.sendall(self.command(resumed, VERSION, i, 0, 0, 0, 0, 0, 0, 0, 0,
-                                             action=1, request=i, transaction=3, life=1))
+                                             action=1, request=i, transaction=4, life=1))
                 for _ in range(5):
                     self.read(resumed)
-                self.assertEqual((self.fight[17], self.fight[23], self.fight[32]), (8750 + sale, 0, 3))
+                self.assertEqual((self.fight[17], self.fight[23], self.fight[32]), (8750 + sale, 0, 4))
                 self.assertEqual(self.fight[34], i - 2)  # Ok, then Duplicate
 
     def test_profile_requires_one_nonzero_stable_key(self):
