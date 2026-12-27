@@ -8,6 +8,7 @@
 #include "Research.h"
 #include "RepairKit.h"
 #include "Generators.h"
+#include "LaserBay.h"
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -46,14 +47,13 @@ struct StationProfile
     Research skills{};
     RepairKit kit{};
     Generators generators{};
+    LaserBay bay{};
 
     bool valid() const
     {
-        // The starter laser is free. Every additional purchase and fitting
-        // must account for at least one successful transaction apiece.
-        return generators.valid(revision) && kit.valid(revision) && skills.valid() && foundry.valid() && arms.valid(revision) && credits <= ProfileLimit && ammo <= ProfileLimit && revision <= ProfileLimit &&
-            fitted >= 1 && fitted <= WaymarkSlots && fitted <= owned &&
-            std::uint64_t(owned) + fitted <= revision + 2 &&
+        return generators.valid(revision) && kit.valid(revision) && skills.valid() && foundry.valid() &&
+            arms.valid(revision) && credits <= ProfileLimit && ammo <= ProfileLimit && revision <= ProfileLimit &&
+            bay.valid(owned, fitted, revision) &&
             cargoUnits(cargo) <= skills.hold() && hunt.valid(revision) && points <= 1000000;
     }
 };
@@ -82,7 +82,7 @@ enum class StationResult
     Busy, Missing, Corrupt, WrongKind, Stale, IoError, DurabilityUnknown, Docked, HuntActive, NoHunt, MissingRack, RackFitted,
     CatchingUp, FixedModule, Building, MaxLevel, NeedBasic, NeedOre, NoJob, Unbuilt,
     SkillMax, SkillLocked, ResearchCap, NeedPoint, NeedStock, NoSkills, HoldFull,
-    MissingExtra, ExtraFitted, RobotStarted, RobotStopped, Repaired, CombatLock, UnavailableGenerator, SlotOccupied, NoGenerator, EmptySlot
+    MissingExtra, ExtraFitted, RobotStarted, RobotStopped, Repaired, CombatLock, UnavailableGenerator, SlotOccupied, NoGenerator, EmptySlot, RewardLaser
 };
 
 inline std::uint32_t repairCost(double hull, std::uint32_t balance, double maximum = 116000.)
@@ -121,8 +121,10 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         break;
     case StationAction::FitTern:
         if (!visit.canService(ship)) return Result::OutOfService;
-        if (profile.fitted == WaymarkSlots) return Result::SlotsFull;
+        if (profile.bay.installed() == WaymarkSlots) return Result::SlotsFull;
         if (profile.fitted == profile.owned) return Result::NoStoredLaser;
+        for (auto& slot : profile.bay.slots)
+            if (!slot) { slot = 1; break; }
         ++profile.fitted;
         break;
     case StationAction::BuyPulse:
@@ -167,9 +169,15 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         const auto model = action == StationAction::FitRackI ? 1u : 2u;
         if (!profile.arms.owned[model - 1]) return Result::MissingRack;
         if (profile.arms.fitted == model) return Result::RackFitted;
+        if (profile.arms.fitted) return Result::SlotOccupied;
         profile.arms.fitted = model;
         break;
     }
+    case StationAction::StoreRack:
+        if (!visit.canService(ship)) return Result::OutOfService;
+        if (!profile.arms.fitted) return Result::EmptySlot;
+        profile.arms.fitted = 0;
+        break;
     case StationAction::BuyMenderI:
     case StationAction::BuyMenderII:
     case StationAction::BuyWatchdog:
@@ -220,6 +228,40 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         break;
     default:
     {
+        if (action >= StationAction::BuyLaser && action <= StationAction::LastLaser)
+        {
+            auto& bay = profile.bay;
+            const auto code = std::uint32_t(action);
+            if (action < StationAction::FitLaser)
+            {
+                const auto model = code - std::uint32_t(StationAction::BuyLaser);
+                const auto price = LaserCatalog[model].price;
+                if (!price) return Result::RewardLaser;
+                if (profile.credits < price) return Result::InsufficientCredits;
+                profile.credits -= price;
+                if (!model) ++profile.owned;
+                else ++bay.owned[model - 1];
+                break;
+            }
+            if (!visit.canService(ship)) return Result::OutOfService;
+            if (action >= StationAction::StoreLaser)
+            {
+                auto& slot = bay.slots[code - std::uint32_t(StationAction::StoreLaser)];
+                if (!slot) return Result::EmptySlot;
+                if (slot == 1) --profile.fitted;
+                slot = 0;
+                break;
+            }
+            const auto choice = code - std::uint32_t(StationAction::FitLaser);
+            const auto model = choice % 5 + 1;
+            auto& slot = bay.slots[choice / 5];
+            if (slot) return Result::SlotOccupied;
+            const auto total = model == 1 ? profile.owned : bay.owned[model - 2];
+            if (bay.count(model) >= total) return Result::NoStoredLaser;
+            if (model == 1) ++profile.fitted;
+            slot = model;
+            break;
+        }
         if (action >= StationAction::BuyGenerator && action <= StationAction::LastGenerator)
         {
             auto& equipment = profile.generators;
@@ -315,7 +357,7 @@ inline std::uint32_t digestBytes(const unsigned char* bytes, size_t count)
 
 struct Record
 {
-    std::uint32_t magic = 0x50524244, version = 7; // DBRP
+    std::uint32_t magic = 0x50524244, version = 8; // DBRP
     ProfileKind kind;
     StationProfile profile;
     std::uint32_t checksum = 0;
@@ -326,7 +368,7 @@ struct Record
         return digestBytes(bytes, sizeof(Record) - sizeof(checksum));
     }
 };
-static_assert(sizeof(StationProfile) == 388 && sizeof(Record) == 404);
+static_assert(sizeof(StationProfile) == 420 && sizeof(Record) == 436);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, hunt) == 52);
 
 using Result = StationResult;
@@ -335,6 +377,7 @@ static_assert(offsetof(Record, profile) + offsetof(StationProfile, foundry) == 1
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, skills) == 284);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, kit) == 296);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, generators) == 320);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, bay) == 400);
 // Verify old records at their exact length before extending them in memory.
 // V1 ended at cargo, v2 at research points and v3 at the armory. V4 added industry, v5 research and v6 repair gear.
 inline Result decode(const unsigned char* data, size_t count, Record& record)
@@ -344,15 +387,21 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
         std::memcpy(&record, data, count);
         return Result::Ok;
     }
-    if (count != 56 && count != 80 && count != 128 && count != 288 && count != 300 && count != 324) return Result::Corrupt;
+    constexpr std::size_t lengths[] = {0, 56, 80, 128, 288, 300, 324, 404};
+    if (count < lengths[1] || count >= sizeof(Record)) return Result::Corrupt;
     std::uint32_t checksum;
     const auto payload = count - sizeof(checksum);
     std::memcpy(&checksum, data + payload, sizeof(checksum));
     if (checksum != digestBytes(data, payload)) return Result::Corrupt;
     record = {};
     std::memcpy(reinterpret_cast<unsigned char*>(&record), data, payload);
-    if (record.version != (count == 56 ? 1u : count == 80 ? 2u : count == 128 ? 3u : count == 288 ? 4u : count == 300 ? 5u : 6u)) return Result::Corrupt;
-    record.version = 7;
+    if (!record.version || record.version >= sizeof(lengths) / sizeof(lengths[0]) ||
+        count != lengths[record.version]) return Result::Corrupt;
+    // Earlier fittings were contiguous Tern Is and always had a starter.
+    auto& p = record.profile;
+    if (!p.fitted || p.fitted > WaymarkSlots) return Result::Corrupt;
+    for (std::size_t i = 0; i < p.bay.slots.size(); ++i) p.bay.slots[i] = i < p.fitted ? 1u : 0u;
+    record.version = 8;
     record.checksum = record.digest();
     return Result::Ok;
 }
@@ -473,7 +522,7 @@ struct ProfileFile
         StationStorage::Record record{};
         const auto result = StationStorage::readRecord(path, record);
         if (result != Result::Ok) return result;
-        if (record.magic != StationStorage::Record{}.magic || record.version != 7 ||
+        if (record.magic != StationStorage::Record{}.magic || record.version != 8 ||
             record.checksum != record.digest() || !record.profile.valid() ||
             (record.kind != ProfileKind::Offline && record.kind != ProfileKind::Server))
             return Result::Corrupt;
@@ -507,7 +556,8 @@ struct ProfileFile
                  next.skills.levels != current.skills.levels || next.skills.resets != current.skills.resets ||
                  std::memcmp(&next.kit, &current.kit, sizeof(RepairKit)) != 0 ||
                  next.generators.owned != current.generators.owned ||
-                 next.generators.slots != current.generators.slots))) return Result::Invalid;
+                 next.generators.slots != current.generators.slots ||
+                 next.bay.owned != current.bay.owned || next.bay.slots != current.bay.slots))) return Result::Invalid;
         const auto result = save(next, true);
         if (result == Result::Ok || result == Result::DurabilityUnknown) current = next;
         return result;

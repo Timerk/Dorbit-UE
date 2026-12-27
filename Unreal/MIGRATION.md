@@ -187,6 +187,18 @@ Sentinel aim uses the marked pilot's fitted speed and actual boost state.
 Tests cover steady crossings at 93 and 135 m/s and changes of course after
 lock. Three accelerating and turning courses match the Godot drift function.
 
+### Laser fittings
+
+The v13 protocol carries four ordered laser slots and private stock.
+The v8 profile reads versions 1 through 7, preserving earlier Tern I
+ownership and placing the original lasers in the first slots in order.
+Mixed Tern I through IV volleys, partial ammunition rejection and the
+reward-only Tern V have portable tests. A headless comparison against
+`equipment.gd` and `resource_boosts.gd` at 8f50b76e covered all 1,296
+four-slot arrangements at each of six Xeno Targeting levels. All 7,776
+unboosted alien damage totals matched. Gate payouts, engineering and
+resource modifiers are still pending.
+
 ### First comparison cases
 
 The trial at `91b00f0` runs through the editor. Its four automation tests pass

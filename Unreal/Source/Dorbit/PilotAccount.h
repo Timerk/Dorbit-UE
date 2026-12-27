@@ -44,7 +44,8 @@ struct PilotAccount
     {
         pilot.credits = profile.credits;
         pilot.rounds = int(profile.ammo);
-        pilot.lasers = int(profile.fitted);
+        pilot.lasers = int(profile.bay.installed());
+        pilot.fittedDamage = profile.bay.damage(profile.skills.bonus(Skill::Targeting));
         pilot.multiplier = 1;
         pilot.cargo = profile.cargo;
         pilot.hunt = profile.hunt;
@@ -206,7 +207,7 @@ struct PilotAccount
         result = applyStation(next, visit, ship, static_cast<StationAction>(input.action), input.transaction,
             input.batches, production.lastUtc);
         if (result != StationResult::Ok) return true;
-        const bool changedFitting = next.fitted != profile.fitted || next.arms.fitted != profile.arms.fitted ||
+        const bool changedFitting = next.bay.slots != profile.bay.slots || next.arms.fitted != profile.arms.fitted ||
             next.kit.model != profile.kit.model || next.kit.controller != profile.kit.controller ||
             next.generators.slots != profile.generators.slots;
         if (!save(next)) return false;
@@ -223,6 +224,7 @@ struct PilotAccount
         view.skills = profile.skills;
         view.kit = profile.kit;
         view.generators = profile.generators;
+        view.bay = profile.bay;
         view.sale = static_cast<std::uint32_t>(cargoValue(profile.cargo));
         view.revision = profile.revision;
         view.handled = handled;

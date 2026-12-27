@@ -265,10 +265,23 @@ void AFlightPilot::StationInput(APlayerController& PC)
     }
     if (bStation && PC.WasInputKeyJustPressed(EKeys::Tab))
     {
-        Panel = EServicePanel((uint8(Panel) + 1) % 6);
+        Panel = EServicePanel((uint8(Panel) + 1) % 7);
     }
     if (PC.WasInputKeyJustPressed(EKeys::Enter)) Action = Drive.Ship.docked ? Launch : Dock;
     else if (PC.WasInputKeyJustPressed(EKeys::R)) Action = Repair;
+    else if (bStation && Panel == EServicePanel::Lasers)
+    {
+        if (PC.WasInputKeyJustPressed(EKeys::Up)) LaserIndex = (LaserIndex + 4) % 5;
+        if (PC.WasInputKeyJustPressed(EKeys::Down)) LaserIndex = (LaserIndex + 1) % 5;
+        if (PC.WasInputKeyJustPressed(EKeys::Left)) LaserSlot = (LaserSlot + 3) % 4;
+        if (PC.WasInputKeyJustPressed(EKeys::Right)) LaserSlot = (LaserSlot + 1) % 4;
+        if (PC.WasInputKeyJustPressed(EKeys::One))
+            Action = uint32(StationAction::BuyLaser) + LaserIndex;
+        if (PC.WasInputKeyJustPressed(EKeys::Two))
+            Action = uint32(StationAction::FitLaser) + LaserSlot * 5 + LaserIndex;
+        if (PC.WasInputKeyJustPressed(EKeys::Three))
+            Action = uint32(StationAction::StoreLaser) + LaserSlot;
+    }
     else if (bStation && Panel == EServicePanel::Generators)
     {
         if (PC.WasInputKeyJustPressed(EKeys::Up)) GeneratorIndex = (GeneratorIndex + 13) % 14;
@@ -336,6 +349,7 @@ void AFlightPilot::StationInput(APlayerController& PC)
         if (PC.WasInputKeyJustPressed(EKeys::Five) && (bConfirm || !Combat.View.racks[1])) Action = uint32(StationAction::BuyRackII);
         if (PC.WasInputKeyJustPressed(EKeys::Six)) Action = uint32(StationAction::FitRackI);
         if (PC.WasInputKeyJustPressed(EKeys::Seven)) Action = uint32(StationAction::FitRackII);
+        if (PC.WasInputKeyJustPressed(EKeys::Eight)) Action = uint32(StationAction::StoreRack);
     }
     else if (bStation)
     {
@@ -914,7 +928,37 @@ void AFlightHUD::DrawHUD()
         const TCHAR* const RookName = Pilot->Rook == 4 ? TEXT("S") : TEXT("H");
         const auto Loaded = Fight.launcherType == Pilot->Rook ? Fight.loaded : 0u;
         const auto Available = Fight.rockets[Pilot->Rook] - FMath::Min(Loaded, Fight.rockets[Pilot->Rook]);
-        if (Pilot->bStation && Pilot->Panel == EServicePanel::Generators)
+        if (Pilot->bStation && Pilot->Panel == EServicePanel::Lasers)
+        {
+            const auto& Bay = Fight.bay;
+            const auto& Catalog = DorbitFlight::LaserCatalog;
+            const float X = Left, Y = 166.f;
+            DrawRect(Ink, (X - 18) * Scale, (Y - 24) * Scale, 1200 * Scale, 302 * Scale);
+            Label(TEXT("LASERS    /    Up or Down for model    /    Left or Right for slot    /    Tab for services"),
+                X, Y, Ice, KeyFont);
+            for (uint32 I = 0; I < 5; ++I)
+            {
+                const auto& Item = Catalog[I];
+                const uint32 Stored = I ? Bay.owned[I-1] - Bay.count(I+1) : Fight.stored;
+                const FString Price = Item.price ? FString::Printf(TEXT("%u CR"), Item.price) : TEXT("Gate reward");
+                Label(FString::Printf(TEXT("%s %s    %.0f damage    %s    /    %u stored"), I == Pilot->LaserIndex ? TEXT(">") : TEXT(" "),
+                    UTF8_TO_TCHAR(Item.name), Item.damage, *Price, Stored), X, Y + 40 + I * 26.f,
+                    I == Pilot->LaserIndex ? Amber : White, LabelFont);
+            }
+            for (uint32 I = 0; I < 4; ++I)
+            {
+                const auto Model = Bay.slots[I];
+                const FString Name = Model ? UTF8_TO_TCHAR(Catalog[Model-1].name) : TEXT("Empty");
+                Label(FString::Printf(TEXT("%s Slot %u    %s"), I == Pilot->LaserSlot ? TEXT(">") : TEXT(" "), I + 1, *Name),
+                    X + 630.f, Y + 40 + I * 26.f, I == Pilot->LaserSlot ? Amber : White, LabelFont);
+            }
+            Label(TEXT("Tern IV deals 15% extra damage against aliens. Each equipped laser spends one round."), X, Y + 174, Muted, LabelFont);
+            Label(FString::Printf(TEXT("Selected ammunition    Pulse %s    /    %.2f damage per volley against aliens"),
+                Tiers[Pilot->Pulse], Bay.damage(Fight.skills.bonus(DorbitFlight::Skill::Targeting)) * (1 + Pilot->Pulse)),
+                X, Y + 201, White, LabelFont);
+            Label(TEXT("1  Buy one    /    2  Fit stored laser in empty slot    /    3  Move to storage"), X, Y + 240, Ice, KeyFont);
+        }
+        else if (Pilot->bStation && Pilot->Panel == EServicePanel::Generators)
         {
             const auto& Gear = Fight.generators;
             const auto Stats = Gear.stats(Fight.skills.bonus(DorbitFlight::Skill::Capacitors),
@@ -922,7 +966,7 @@ void AFlightHUD::DrawHUD()
             const auto& Catalog = DorbitFlight::GeneratorCatalog;
             const float X = Left, Y = 166.f;
             DrawRect(Ink, (X - 18) * Scale, (Y - 24) * Scale, 1230 * Scale, 340 * Scale);
-            Label(TEXT("GENERATORS    /    Up or Down for model    /    Left or Right for slot    /    Tab for services"),
+            Label(TEXT("GENERATORS    /    Up or Down for model    /    Left or Right for slot    /    Tab for lasers"),
                 X, Y, Ice, KeyFont);
             for (uint32 I = 0; I < 14; ++I)
             {
@@ -1053,7 +1097,7 @@ void AFlightHUD::DrawHUD()
                 DorbitFlight::RocketCatalog[Pilot->Rook].price * Batches, Available), X, Y + 96, White, LabelFont);
             Label(FString::Printf(TEXT("4    Rook I launcher    500,000 CR    /    %u owned"), Fight.racks[0]), X, Y + 126, White, LabelFont);
             Label(FString::Printf(TEXT("5    Rook II launcher    1,500,000 CR    /    %u owned"), Fight.racks[1]), X, Y + 156, White, LabelFont);
-            Label(FString::Printf(TEXT("6    Fit Rook I      7    Fit Rook II      /      Fitted    %s"),
+            Label(FString::Printf(TEXT("6  Fit Rook I    7  Fit Rook II    8  Store    /    Fitted    %s"),
                 Fight.capacity == 3 ? TEXT("Rook I") : Fight.capacity == 5 ? TEXT("Rook II") : TEXT("None")), X, Y + 186, White, LabelFont);
             Label(TEXT("Arrows change quantity    /    Home resets    /    End selects maximum"), X, Y + 212, Muted, LabelFont);
             if (Fight.racks[0] || Fight.racks[1])
@@ -1136,6 +1180,7 @@ void AFlightHUD::DrawHUD()
             case StationResult::NeedPoint: Message = TEXT("Complete a hunt to earn research points"); break;
             case StationResult::NeedStock: Message = TEXT("Insufficient Foundry materials"); break;
             case StationResult::NoSkills: Message = TEXT("Nothing researched yet"); break;
+            case StationResult::RewardLaser: Message = TEXT("Tern V is a gate reward"); break;
             case StationResult::UnavailableGenerator: Message = TEXT("Unavailable in the shop"); break;
             case StationResult::SlotOccupied: Message = TEXT("Store the installed item first"); break;
             case StationResult::NoGenerator: Message = TEXT("None of this model in storage"); break;

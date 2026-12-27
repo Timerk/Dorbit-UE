@@ -58,6 +58,9 @@ struct SentinelPilot
     int respawn = 0, reload = 0, shieldDelay = 0;
     int exposure = 0; // Continuous ticks outside the sector, authority only.
     int lasers = 4, rounds = 100, multiplier = 2; // Trial fitting, four Tern I and Pulse II.
+    // Account pilots cache the fitted per-volley total. Bare gallery pilots
+    // use the prototype Tern I fitting and count supplied to bind().
+    double fittedDamage = 0.;
     Volley volley = Volley::Idle;
     std::uint32_t shots = 0, kills = 0, credits = 0;
     int share = 0;
@@ -188,8 +191,8 @@ public:
             else pilot.rounds -= pilot.lasers;
             pilot.reload = 26; // ceil(0.42 s * 60), as in Godot's fixed step.
             ++pilot.shots;
-            strike(pilot, double(TernDamage) * (type ? int(type + 1) : pilot.multiplier) *
-                pilot.lasers * (1. + .01 * pilot.skills.bonus(Skill::Targeting)));
+            const double damage = pilot.fittedDamage > 0. ? pilot.fittedDamage : double(TernDamage) * pilot.lasers;
+            strike(pilot, damage * (type ? int(type + 1) : pilot.multiplier));
         }
         if (enemy.respawn) return;
         const int chosen = nearest(inputs);
