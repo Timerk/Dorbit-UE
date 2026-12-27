@@ -248,6 +248,13 @@ void AFlightPilot::StationInput(APlayerController& PC)
     if (Action || Weapon || Combat.View.rescue) return;
     if (PC.WasInputKeyJustPressed(EKeys::T)) Pulse = (Pulse + 1) % 4;
     if (PC.WasInputKeyJustPressed(EKeys::K)) Kite = (Kite + 1) % 4;
+    if (PC.WasInputKeyJustPressed(EKeys::U))
+    {
+        Weapon = 9;
+        Press = Combat.View.handledPress + 1;
+        AimLife = Combat.View.encounter;
+        return;
+    }
     if (PC.WasInputKeyJustPressed(EKeys::O))
     {
         Rook = Rook == 4 ? 5 : 4;
@@ -261,12 +268,21 @@ void AFlightPilot::StationInput(APlayerController& PC)
     else if (PC.WasInputKeyJustPressed(EKeys::R)) Action = Repair;
     else if (bStation && bArmory)
     {
+        int32 Count = int32(Batches);
+        if (PC.WasInputKeyJustPressed(EKeys::Up)) ++Count;
+        if (PC.WasInputKeyJustPressed(EKeys::Down)) --Count;
+        if (PC.WasInputKeyJustPressed(EKeys::Right)) Count += 100;
+        if (PC.WasInputKeyJustPressed(EKeys::Left)) Count -= 100;
+        if (PC.WasInputKeyJustPressed(EKeys::Home)) Count = 1;
+        if (PC.WasInputKeyJustPressed(EKeys::End)) Count = 10000;
+        Batches = uint32(FMath::Clamp(Count, 1, 10000));
+        const bool bConfirm = PC.IsInputKeyDown(EKeys::LeftShift) || PC.IsInputKeyDown(EKeys::RightShift);
         if (PC.WasInputKeyJustPressed(EKeys::One) && Pulse != 3)
             Action = Pulse == 0 ? uint32(StationAction::BuyPulse) : uint32(StationAction::BuyPulseII) + Pulse - 1;
         if (PC.WasInputKeyJustPressed(EKeys::Two)) Action = uint32(StationAction::BuyKiteI) + Kite;
         if (PC.WasInputKeyJustPressed(EKeys::Three)) Action = uint32(StationAction::BuyRookS) + Rook - 4;
-        if (PC.WasInputKeyJustPressed(EKeys::Four)) Action = uint32(StationAction::BuyRackI);
-        if (PC.WasInputKeyJustPressed(EKeys::Five)) Action = uint32(StationAction::BuyRackII);
+        if (PC.WasInputKeyJustPressed(EKeys::Four) && (bConfirm || !Combat.View.racks[0])) Action = uint32(StationAction::BuyRackI);
+        if (PC.WasInputKeyJustPressed(EKeys::Five) && (bConfirm || !Combat.View.racks[1])) Action = uint32(StationAction::BuyRackII);
         if (PC.WasInputKeyJustPressed(EKeys::Six)) Action = uint32(StationAction::FitRackI);
         if (PC.WasInputKeyJustPressed(EKeys::Seven)) Action = uint32(StationAction::FitRackII);
     }
@@ -291,6 +307,7 @@ void AFlightPilot::StationInput(APlayerController& PC)
     }
     if (!Action) return;
     Combat.bAuto = false;
+    OrderedBatches = bStation && bArmory ? Batches : 1;
     Request = Combat.View.handled + 1;
     Transaction = Combat.View.revision + 1;
 }
@@ -443,6 +460,7 @@ void AFlightPilot::Fly(DorbitFlight::Input Command, float Seconds)
     Command.transaction = Transaction;
     Command.fire = Combat.bAuto;
     Command.life = Combat.View.life;
+    Command.batches = Action ? OrderedBatches : 1;
     Command.pulse = Pulse;
     Command.weapon = Weapon;
     Command.press = Press;
@@ -527,7 +545,8 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
     if ((Old.respawn > 0) != (View.respawn > 0)) Sector->SetTargetVisible(!View.respawn);
     const FVector Muzzle = GetActorLocation() + Drive.Presentation() + GetActorForwardVector() * 70.;
     const bool bKill = !Old.respawn && View.respawn;
-    if (!bNew && (View.shots > Old.shots || View.hits > Old.hits || bKill))
+    // A nonlethal rocket shares the impact slot. Preserve active laser beams.
+    if (!bNew && (View.shots > Old.shots || (!Combat.bAuto && View.hits > Old.hits) || bKill))
     {
         const EFlightImpact Impact = bKill ? EFlightImpact::Destruction :
             View.shield > 0 ? EFlightImpact::Shield :
@@ -837,20 +856,24 @@ void AFlightHUD::DrawHUD()
         if (Pilot->bStation && Pilot->bArmory)
         {
             const float X = Left, Y = 166.f;
-            DrawRect(Ink, (X - 18) * Scale, (Y - 24) * Scale, 584 * Scale, 310 * Scale);
+            const uint32 Batches = Pilot->Batches;
+            DrawRect(Ink, (X - 18) * Scale, (Y - 24) * Scale, 730 * Scale, 310 * Scale);
             Label(TEXT("ARMORY    /    Tab for services    /    B to close"), X, Y, Ice, KeyFont);
             const uint32 PulsePrices[] = {10, 50, 100, 0};
             Label(Pilot->Pulse == 3 ? FString(TEXT("T    Pulse IV    /    Reward only")) :
-                FString::Printf(TEXT("1    T    Pulse %s    x100    %u CR"), Tiers[Pilot->Pulse], PulsePrices[Pilot->Pulse]),
+                FString::Printf(TEXT("1    T    Pulse %s    x%u    %u CR"), Tiers[Pilot->Pulse], Batches * 100, PulsePrices[Pilot->Pulse] * Batches),
                 X, Y + 36, White, LabelFont);
-            Label(FString::Printf(TEXT("2    K    Kite %s    x100    %u CR    /    %u held"), Tiers[Pilot->Kite],
-                DorbitFlight::RocketCatalog[Pilot->Kite].price, Fight.rockets[Pilot->Kite]), X, Y + 66, White, LabelFont);
-            Label(FString::Printf(TEXT("3    O    Rook %s    x100    %u CR    /    %u free"), RookName,
-                DorbitFlight::RocketCatalog[Pilot->Rook].price, Available), X, Y + 96, White, LabelFont);
+            Label(FString::Printf(TEXT("2    K    Kite %s    x%u    %u CR    /    %u held"), Tiers[Pilot->Kite], Batches * 100,
+                DorbitFlight::RocketCatalog[Pilot->Kite].price * Batches, Fight.rockets[Pilot->Kite]), X, Y + 66, White, LabelFont);
+            Label(FString::Printf(TEXT("3    O    Rook %s    x%u    %u CR    /    %u free"), RookName, Batches * 100,
+                DorbitFlight::RocketCatalog[Pilot->Rook].price * Batches, Available), X, Y + 96, White, LabelFont);
             Label(FString::Printf(TEXT("4    Rook I launcher    500,000 CR    /    %u owned"), Fight.racks[0]), X, Y + 126, White, LabelFont);
             Label(FString::Printf(TEXT("5    Rook II launcher    1,500,000 CR    /    %u owned"), Fight.racks[1]), X, Y + 156, White, LabelFont);
-            Label(TEXT("6    Fit Rook I      7    Fit Rook II"), X, Y + 186, White, LabelFont);
-            Label(TEXT("T, K and O cycle ammunition. Number keys buy or fit."), X, Y + 220, Muted, LabelFont);
+            Label(FString::Printf(TEXT("6    Fit Rook I      7    Fit Rook II      /      Fitted    %s"),
+                Fight.capacity == 3 ? TEXT("Rook I") : Fight.capacity == 5 ? TEXT("Rook II") : TEXT("None")), X, Y + 186, White, LabelFont);
+            Label(TEXT("Arrows change quantity    /    Home resets    /    End selects maximum"), X, Y + 212, Muted, LabelFont);
+            if (Fight.racks[0] || Fight.racks[1])
+                Label(TEXT("Hold Shift to buy another launcher of a type you own."), X, Y + 236, Amber, LabelFont);
         }
         else if (Pilot->bStation)
         {
@@ -871,7 +894,7 @@ void AFlightHUD::DrawHUD()
             Label(FString::Printf(TEXT("T  Pulse %s    /    F  Kite %s  %u    /    G  Rook %s  %u    %u/%u%s"),
                 Tiers[Pilot->Pulse], Tiers[Pilot->Kite], Fight.rockets[Pilot->Kite], RookName, Available, Loaded,
                 Fight.capacity, Fight.loading ? TEXT(" loading") : TEXT("")), Left, 228, White, LabelFont);
-            Label(FString::Printf(TEXT("K and O cycle rockets     /     Kite %.1f s     Rook %.1f s"),
+            Label(FString::Printf(TEXT("K and O cycle rockets    U unloads    /    Kite %.1f s     Rook %.1f s"),
                 Fight.singleCooldown / 60., Fight.launcherCooldown / 60.), Left, 254, Muted, LabelFont);
             if (Fight.hits || Fight.missed)
                 Label(FString::Printf(TEXT("Rocket hits %u    /    Missed or lost %u"), Fight.hits, Fight.missed),
@@ -883,6 +906,7 @@ void AFlightHUD::DrawHUD()
                 switch (Fight.rocketResult)
                 {
                 case RocketResult::Idle: Status = TEXT("Launcher ammunition changed"); break;
+                case RocketResult::Unloaded: Status = TEXT("Launcher unloaded"); break;
                 case RocketResult::Fired: Status = TEXT("Rocket away"); break;
                 case RocketResult::Loading: Status = TEXT("Loading launcher"); break;
                 case RocketResult::Unfitted: Status = TEXT("No launcher fitted"); break;

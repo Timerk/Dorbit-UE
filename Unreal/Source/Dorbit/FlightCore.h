@@ -39,7 +39,7 @@ constexpr float PitchLimit = float(1.48 / Radians);
 constexpr float TurnLimit = 48.f; // 720 degrees/s plus 50 ms banked allowance.
 
 // Fixed records for the two little-endian x86-64 targets. TCP may split any record.
-constexpr std::uint32_t Version = 0x07425244;
+constexpr std::uint32_t Version = 0x08425244;
 constexpr std::uint32_t Dock = 5, Launch = 6, Repair = 7;
 enum class StationAction : std::uint32_t
 {
@@ -58,12 +58,13 @@ struct Input
 
     std::uint32_t profile[4]{}; // Private test session token, never included in a snapshot.
     std::uint32_t action = 0, request = 0, transaction = 0;
-    std::uint32_t pulse = 0, weapon = 0, press = 0; // 1-4 single, 5-6 launcher, 7-8 switch launcher ammo
+    std::uint32_t pulse = 0, weapon = 0, press = 0; // 1-4 single, 5-6 launcher, 7-8 switch, 9 unload
+    std::uint32_t batches = 1;
 
     bool valid() const
     {
         return version == Version && action <= std::uint32_t(StationAction::FitRackII) && (!action || request) &&
-            pulse < 4 && weapon <= 8 && (!weapon || (press && !action)) &&
+            batches >= 1 && batches <= 10000 && pulse < 4 && weapon <= 9 && (!weapon || (press && !action)) &&
             sequence && forward >= -1 && forward <= 1 && right >= -1 && right <= 1 &&
             up >= -1 && up <= 1 && boost <= 1 && fire <= 1 && cruise <= 1 && evade <= 1 &&
             std::abs(yaw) <= 180.f && std::abs(pitch) <= PitchLimit;

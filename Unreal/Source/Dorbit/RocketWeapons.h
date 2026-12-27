@@ -28,7 +28,7 @@ constexpr std::uint32_t FirstLauncherRound = 4;
 enum class RocketResult : std::uint32_t
 {
     Idle, Fired, Loading, Unavailable, Unfitted, Cruise, InvalidTarget, Returning,
-    Protection, Range, SingleCooldown, LauncherCooldown, NoSingleAmmo, NoLauncherAmmo, Full
+    Protection, Range, SingleCooldown, LauncherCooldown, NoSingleAmmo, NoLauncherAmmo, Full, Unloaded
 };
 
 // Authority poses and life numbers. Use a nonzero stable target ID for the

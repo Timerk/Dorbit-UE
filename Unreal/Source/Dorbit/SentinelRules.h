@@ -363,10 +363,16 @@ private:
             else ++pilot.missed;
             return !enemy.respawn;
         });
-        if (!input.weapon || input.weapon > 8 || input.press <= pilot.handledPress) return;
+        if (!input.weapon || input.weapon > 9 || input.press <= pilot.handledPress) return;
         pilot.handledPress = input.press;
         pilot.rocketResult = RocketResult::InvalidTarget;
         if (input.life != pilot.life || !frame.alive) return;
+        if (input.weapon == 9)
+        {
+            rack.unload();
+            pilot.rocketResult = RocketResult::Unloaded;
+            return;
+        }
         if (input.weapon >= 7)
         {
             rack.select(input.weapon - 3);

@@ -68,7 +68,7 @@ class FlightPackageTest(unittest.TestCase):
             trial.require_package()
 
 
-VERSION = 0x07425244
+VERSION = 0x08425244
 INPUT = struct.Struct("<IIbbbBffII")
 SHIP = struct.Struct("<I10f9I")
 ENCOUNTER = struct.Struct("<13f51I3f")
@@ -83,9 +83,9 @@ class FlightServerTest(unittest.TestCase):
         self.keys = {}
 
     def command(self, peer, *args, fire=0, encounter=0, life=0, action=0, request=0, transaction=0,
-                pulse=0, weapon=0, press=0):
-        return INPUT.pack(*args) + struct.pack("<III16s6I", fire, encounter, life, self.keys[peer],
-                                               action, request, transaction, pulse, weapon, press)
+                pulse=0, weapon=0, press=0, batches=1):
+        return INPUT.pack(*args) + struct.pack("<III16s7I", fire, encounter, life, self.keys[peer],
+                                               action, request, transaction, pulse, weapon, press, batches)
 
     def connect(self, key=None):
         host, port = ENDPOINT.split(":")
@@ -123,7 +123,7 @@ class FlightServerTest(unittest.TestCase):
         with self.connect() as control:
             control.sendall(self.command(control, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
             pilot, _ = self.read(control)
-            for args in (dict(pulse=4), dict(weapon=9, press=1), dict(weapon=1),
+            for args in (dict(pulse=4), dict(weapon=10, press=1), dict(batches=0), dict(batches=10001), dict(weapon=1),
                          dict(weapon=1, press=1, action=10, request=1, transaction=1)):
                 with self.connect() as peer:
                     peer.sendall(self.command(peer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0, **args))
@@ -413,6 +413,16 @@ class FlightServerTest(unittest.TestCase):
             self.read(peer)
             self.assertEqual(self.fight[45], 99)
             self.assertEqual(self.fight[59:63], (0, 0, 0, 0))
+
+    def test_batch_order_is_atomic(self):
+        with self.connect() as peer:
+            for i, count in enumerate([10000, 10, 10], 1):
+                peer.sendall(self.command(peer, VERSION, i, 0, 0, 0, 0, 0, 0, 0, 0,
+                                          action=10, request=i, transaction=1, batches=count))
+                for _ in range(5):
+                    self.read(peer)
+                self.assertEqual(self.fight[34], [8, 0, 1][i - 1])
+                self.assertEqual((self.fight[17], self.fight[42]), (18000, 0) if i == 1 else (17500, 1000))
 
     def test_disconnect_after_purchase_and_persistent_fit(self):
         key = os.urandom(16)

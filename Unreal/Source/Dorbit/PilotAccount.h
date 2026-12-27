@@ -151,7 +151,8 @@ struct PilotAccount
             return true;
         }
         auto next = profile;
-        result = applyStation(next, visit, ship, static_cast<StationAction>(input.action), input.transaction);
+        result = applyStation(next, visit, ship, static_cast<StationAction>(input.action), input.transaction,
+            input.batches);
         if (result != StationResult::Ok) return true;
         if (!save(next)) return false;
         equip(pilot);

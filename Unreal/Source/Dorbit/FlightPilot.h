@@ -112,6 +112,7 @@ private:
     bool bSaveError = false, bTrial = false;
     bool bStation = false, bArmory = false;
     uint32 Pulse = 0, Kite = 0, Rook = 4;
+    uint32 Batches = 1, OrderedBatches = 1;
     uint32 Weapon = 0, Press = 0, AimLife = 0;
     double WeaponUntil = 0.;
     double MessageUntil = 0., PayoutUntil = 0.;

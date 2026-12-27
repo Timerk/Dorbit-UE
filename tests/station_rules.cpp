@@ -81,6 +81,19 @@ void economy()
     REQUIRE(apply(Action::BuyTern) == Result::InsufficientCredits);
     REQUIRE(apply(Action::FitTern) == Result::NoStoredLaser);
     REQUIRE(apply(Action(999)) == Result::Invalid && profile.revision == 0);
+    StationProfile bulk;
+    bulk.credits = ProfileLimit;
+    auto order = [&](Action action, std::uint32_t batches)
+    {
+        return applyStation(bulk, {}, {}, action, bulk.revision + 1, batches);
+    };
+    REQUIRE(order(Action::BuyPulse, 0) == Result::Invalid && order(Action::BuyPulse, 10001) == Result::Invalid);
+    REQUIRE(order(Action::BuyRookH, 10000) == Result::InsufficientCredits && !bulk.revision);
+    REQUIRE(order(Action::BuyPulse, 10000) == Result::Ok && bulk.ammo == 1010000);
+    REQUIRE(order(Action::BuyKiteII, 10000) == Result::Ok && bulk.arms.rockets[1] == 1000000);
+    REQUIRE(bulk.credits == ProfileLimit - 500100000);
+    bulk.arms.pulse[0] = ProfileLimit - 150;
+    REQUIRE(order(Action::BuyPulseII, 2) == Result::AmmoFull && bulk.credits == ProfileLimit - 500100000);
     REQUIRE(apply(Action::BuyRackI) == Result::InsufficientCredits);
     REQUIRE(apply(Action::FitRackI) == Result::MissingRack);
     profile.credits = 2000000;

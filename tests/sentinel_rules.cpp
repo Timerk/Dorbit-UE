@@ -315,6 +315,55 @@ void weapons()
     REQUIRE(!shooter.shots && shooter.rockets.sequence == 3);
 }
 
+void impactLifecycle()
+{
+    auto launch = [](Fight& f, int i)
+    {
+        auto& pilot = f.pilots[i];
+        auto& input = f.input[i];
+        input.id = i + 1;
+        f.bind(i, input.id);
+        pilot.rockets.equip(3);
+        pilot.rockets.ammo[4] = pilot.rockets.loaded = 1;
+        input.fire = false;
+        input.weapon = 5;
+        input.press = 1;
+    };
+    Fight race;
+    race.input[1] = race.input[0];
+    launch(race, 0);
+    launch(race, 1);
+    race.enemy.hull = 100;
+    race.enemy.shield = 0;
+    race.advance(100);
+    const auto& winner = race.pilots[0];
+    const auto& late = race.pilots[1];
+    REQUIRE(winner.kills == 1 && winner.hits == 1 && winner.credits == 1500);
+    REQUIRE(!late.kills && !late.hits && late.missed == 1 && !late.credits && !late.rockets.pendingCount);
+
+    for (int reason = 0; reason < 3; ++reason)
+    {
+        Fight aborted;
+        launch(aborted, 0);
+        auto& pilot = aborted.pilots[0];
+        aborted.advance();
+        REQUIRE(pilot.rockets.pendingCount == 1 && !pilot.rockets.ammo[4]);
+        if (reason == 0) aborted.input[0].docked = true;
+        if (reason == 1) pilot.respawn = 1;
+        if (reason == 2)
+        {
+            aborted.enemy.target = pilot.id;
+            pilot.contributed = true;
+            aborted.input[0].protectedZone = true;
+        }
+        aborted.advance();
+        REQUIRE(pilot.missed == 1 && !pilot.rockets.pendingCount && !pilot.hits && !pilot.kills);
+        REQUIRE(aborted.enemy.hull == 4000 && aborted.enemy.shield == 2000);
+        if (reason == 1) REQUIRE(pilot.life == 1);
+        if (reason == 2) REQUIRE(aborted.enemy.life == 2);
+    }
+}
+
 void huntPayout()
 {
     Fight fight;
@@ -537,6 +586,7 @@ int main()
     openingFight();
     lance();
     weapons();
+    impactLifecycle();
     huntPayout();
     sharesAndPickup();
     sharedBoxes();
