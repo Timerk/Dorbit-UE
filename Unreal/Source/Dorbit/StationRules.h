@@ -5,7 +5,7 @@
 #include "FlightCore.h"
 #include "Cargo.h"
 #include "Armory.h"
-#include "FoundryRules.h"
+#include "Research.h"
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -41,15 +41,16 @@ struct StationProfile
     std::uint32_t points = 0;
     Armory arms{};
     Foundry foundry{};
+    Research skills{};
 
     bool valid() const
     {
         // The starter laser is free. Every additional purchase and fitting
         // must account for at least one successful transaction apiece.
-        return foundry.valid() && arms.valid(revision) && credits <= ProfileLimit && ammo <= ProfileLimit && revision <= ProfileLimit &&
+        return skills.valid() && foundry.valid() && arms.valid(revision) && credits <= ProfileLimit && ammo <= ProfileLimit && revision <= ProfileLimit &&
             fitted >= 1 && fitted <= WaymarkSlots && fitted <= owned &&
             std::uint64_t(owned) + fitted <= revision + 2 &&
-            cargoUnits(cargo) <= WaymarkHold && hunt.valid(revision) && points <= 1000000;
+            cargoUnits(cargo) <= skills.hold() && hunt.valid(revision) && points <= 1000000;
     }
 };
 
@@ -75,13 +76,14 @@ enum class StationResult
     Ok, Duplicate, OutOfSequence, Invalid, Dead, OutOfService, Empty, WalletFull,
     InsufficientCredits, AmmoFull, NoStoredLaser, SlotsFull,
     Busy, Missing, Corrupt, WrongKind, Stale, IoError, DurabilityUnknown, Docked, HuntActive, NoHunt, MissingRack, RackFitted,
-    CatchingUp, FixedModule, Building, MaxLevel, NeedBasic, NeedOre, NoJob, Unbuilt
+    CatchingUp, FixedModule, Building, MaxLevel, NeedBasic, NeedOre, NoJob, Unbuilt,
+    SkillMax, SkillLocked, ResearchCap, NeedPoint, NeedStock, NoSkills, HoldFull
 };
 
-inline std::uint32_t repairCost(double hull, std::uint32_t balance)
+inline std::uint32_t repairCost(double hull, std::uint32_t balance, double maximum = 116000.)
 {
-    const double missing = std::fmax(0., 116000. - hull);
-    return std::uint32_t(std::fmin(balance, std::ceil(missing / 116000. * 14.4)));
+    const double missing = std::fmax(0., maximum - hull);
+    return std::uint32_t(std::fmin(balance, std::ceil(missing / maximum * 14.4)));
 }
 
 // Stage on a copy when persistence is required. Only successful actions consume
@@ -175,6 +177,27 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         break;
     default:
     {
+        if (action >= StationAction::Learn && action <= StationAction::ResetSkills)
+        {
+            const auto outcome = action == StationAction::ResetSkills ?
+                profile.skills.reset(profile.points, profile.credits, profile.cargo) :
+                profile.skills.learn(std::uint32_t(action) - std::uint32_t(StationAction::Learn),
+                    profile.points, profile.foundry.stock);
+            switch (outcome)
+            {
+            case ResearchResult::Ok: break;
+            case ResearchResult::MaxLevel: return Result::SkillMax;
+            case ResearchResult::Locked: return Result::SkillLocked;
+            case ResearchResult::Full: return Result::ResearchCap;
+            case ResearchResult::NeedPoint: return Result::NeedPoint;
+            case ResearchResult::NeedStock: return Result::NeedStock;
+            case ResearchResult::Empty: return Result::NoSkills;
+            case ResearchResult::Expensive: return Result::InsufficientCredits;
+            case ResearchResult::HoldFull: return Result::HoldFull;
+            default: return Result::Invalid;
+            }
+            break;
+        }
         if (action < StationAction::Build || action > StationAction::LastModule || !utc)
             return Result::Invalid;
         constexpr FoundryAction actions[] = {FoundryAction::Upgrade, FoundryAction::Instant,
@@ -217,7 +240,7 @@ inline std::uint32_t digestBytes(const unsigned char* bytes, size_t count)
 
 struct Record
 {
-    std::uint32_t magic = 0x50524244, version = 4; // DBRP
+    std::uint32_t magic = 0x50524244, version = 5; // DBRP
     ProfileKind kind;
     StationProfile profile;
     std::uint32_t checksum = 0;
@@ -228,14 +251,15 @@ struct Record
         return digestBytes(bytes, sizeof(Record) - sizeof(checksum));
     }
 };
-static_assert(sizeof(StationProfile) == 272 && sizeof(Record) == 288);
+static_assert(sizeof(StationProfile) == 284 && sizeof(Record) == 300);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, hunt) == 52);
 
 using Result = StationResult;
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, arms) == 76);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, foundry) == 124);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, skills) == 284);
 // Verify old records at their exact length before extending them in memory.
-// V1 ended at cargo, v2 at research points and v3 at the armory.
+// V1 ended at cargo, v2 at research points and v3 at the armory. V4 added industry.
 inline Result decode(const unsigned char* data, size_t count, Record& record)
 {
     if (count == sizeof(Record))
@@ -243,15 +267,15 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
         std::memcpy(&record, data, count);
         return Result::Ok;
     }
-    if (count != 56 && count != 80 && count != 128) return Result::Corrupt;
+    if (count != 56 && count != 80 && count != 128 && count != 288) return Result::Corrupt;
     std::uint32_t checksum;
     const auto payload = count - sizeof(checksum);
     std::memcpy(&checksum, data + payload, sizeof(checksum));
     if (checksum != digestBytes(data, payload)) return Result::Corrupt;
     record = {};
     std::memcpy(reinterpret_cast<unsigned char*>(&record), data, payload);
-    if (record.version != (count == 56 ? 1u : count == 80 ? 2u : 3u)) return Result::Corrupt;
-    record.version = 4;
+    if (record.version != (count == 56 ? 1u : count == 80 ? 2u : count == 128 ? 3u : 4u)) return Result::Corrupt;
+    record.version = 5;
     record.checksum = record.digest();
     return Result::Ok;
 }
@@ -372,7 +396,7 @@ struct ProfileFile
         StationStorage::Record record{};
         const auto result = StationStorage::readRecord(path, record);
         if (result != Result::Ok) return result;
-        if (record.magic != StationStorage::Record{}.magic || record.version != 4 ||
+        if (record.magic != StationStorage::Record{}.magic || record.version != 5 ||
             record.checksum != record.digest() || !record.profile.valid() ||
             (record.kind != ProfileKind::Offline && record.kind != ProfileKind::Server))
             return Result::Corrupt;
@@ -402,7 +426,8 @@ struct ProfileFile
         if (next.revision < current.revision || next.revision > current.revision + 1 ||
             (next.revision == current.revision &&
                 (next.owned != current.owned || next.fitted != current.fitted ||
-                 next.arms.fitted != current.arms.fitted || next.arms.owned != current.arms.owned))) return Result::Invalid;
+                 next.arms.fitted != current.arms.fitted || next.arms.owned != current.arms.owned ||
+                 next.skills.levels != current.skills.levels || next.skills.resets != current.skills.resets))) return Result::Invalid;
         const auto result = save(next, true);
         if (result == Result::Ok || result == Result::DurabilityUnknown) current = next;
         return result;

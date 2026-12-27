@@ -62,11 +62,11 @@ inline std::uint64_t cargoValue(const Cargo& cargo)
 }
 
 // A shared box retains excess units. Take the most valuable resources first.
-inline std::uint32_t collectCargo(Cargo& hold, Cargo& box)
+inline std::uint32_t collectCargo(Cargo& hold, Cargo& box, std::uint32_t capacity = WaymarkHold)
 {
     const auto used = cargoUnits(hold);
-    if (used >= WaymarkHold || &hold == &box) return 0;
-    const auto room = WaymarkHold - std::uint32_t(used);
+    if (used >= capacity || &hold == &box) return 0;
+    const auto room = capacity - std::uint32_t(used);
     auto left = room;
     for (std::size_t i = box.size(); i-- > 0 && left;)
     {

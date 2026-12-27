@@ -40,7 +40,7 @@ struct PilotAccount
         return true;
     }
 
-    void equip(SentinelPilot& pilot) const
+    void equip(SentinelPilot& pilot, bool spawn = false) const
     {
         pilot.credits = profile.credits;
         pilot.rounds = int(profile.ammo);
@@ -52,6 +52,11 @@ struct PilotAccount
         pilot.pulse = profile.arms.pulse;
         pilot.rockets.ammo = profile.arms.rockets;
         pilot.rockets.equip(profile.arms.capacity());
+        pilot.skills = profile.skills;
+        pilot.rockets.accuracyBonus = .01 * pilot.skills.bonus(Skill::Guidance);
+        pilot.rockets.damageBonus = .01 * pilot.skills.bonus(Skill::Warheads);
+        pilot.hull = spawn ? pilot.skills.hull() : std::fmin(pilot.hull, pilot.skills.hull());
+        pilot.shield = spawn ? pilot.skills.shield() : std::fmin(pilot.shield, pilot.skills.shield());
     }
 
     StationProfile checkpoint() const
@@ -137,13 +142,13 @@ struct PilotAccount
             else
             {
                 auto next = checkpoint();
-                next.credits -= repairCost(pilot.hull, next.credits);
+                next.credits -= repairCost(pilot.hull, next.credits, pilot.skills.hull());
                 next.hunt.settle(next.credits, next.points);
                 ++next.revision;
                 if (!save(next)) return false;
                 equip(pilot);
-                pilot.hull = 116000.;
-                pilot.shield = 1000.;
+                pilot.hull = pilot.skills.hull();
+                pilot.shield = pilot.skills.shield();
                 pilot.reload = pilot.shieldDelay = pilot.exposure = 0;
                 pilot.rockets.unload();
                 ship.energy = 100;
@@ -194,6 +199,7 @@ struct PilotAccount
         view.stored = profile.owned - profile.fitted;
         view.racks = profile.arms.owned;
         view.foundry = production;
+        view.skills = profile.skills;
         view.sale = static_cast<std::uint32_t>(cargoValue(profile.cargo));
         view.revision = profile.revision;
         view.handled = handled;

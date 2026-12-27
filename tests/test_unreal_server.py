@@ -68,10 +68,10 @@ class FlightPackageTest(unittest.TestCase):
             trial.require_package()
 
 
-VERSION = 0x09425244
+VERSION = 0x0A425244
 INPUT = struct.Struct("<IIbbbBffII")
 SHIP = struct.Struct("<I10f9I")
-ENCOUNTER = struct.Struct("<13f51I3f33I24BI")
+ENCOUNTER = struct.Struct("<13f51I3f33I24BI12B")
 
 
 ENDPOINT = os.getenv("DORBIT_TEST_ENDPOINT")
@@ -444,6 +444,17 @@ class FlightServerTest(unittest.TestCase):
             self.read(peer)
             self.assertEqual((self.fight[17], self.fight[76], self.fight[100], self.fight[113]),
                              (17500, finish, 1, 0))
+
+    def test_research_rejections_do_not_spend_points_or_stock(self):
+        with self.connect() as peer:
+            for i, action, result in [(1, 94, 35), (2, 95, 33), (3, 105, 37)]:
+                peer.sendall(self.command(peer, VERSION, i, 0, 0, 0, 0, 0, 0, 0, 0,
+                                          action=action, request=i, transaction=1))
+                for _ in range(5):
+                    self.read(peer)
+                self.assertEqual((self.fight[17], self.fight[32], self.fight[34]), (18000, 0, result))
+                self.assertEqual(self.fight[125:], (0,) * 12)
+                self.assertEqual(self.fight[41], 0)
 
     def test_disconnect_after_purchase_and_persistent_fit(self):
         key = os.urandom(16)
