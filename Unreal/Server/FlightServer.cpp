@@ -1,5 +1,6 @@
 // Map One flight authority for private development sessions on Linux x86-64.
 #include "../Source/Dorbit/FlightPrediction.h"
+#include "../Source/Dorbit/Encounter.h"
 #include <arpa/inet.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
@@ -72,13 +73,14 @@ struct Pilot
         return true;
     }
 
-    bool publish(const Snapshot& snapshot)
+    bool publish(const Snapshot& snapshot, const EncounterView& encounter)
     {
         // Finish a partial write before replacing it. Never queue stale world states.
         if (sent == sizeof(output))
         {
             output = snapshot;
             output.owner = id;
+            output.encounter = encounter;
             output.ack = inputs.ack;
             sent = 0;
         }
@@ -90,6 +92,7 @@ struct Pilot
     }
 };
 
+Encounter battle;
 Pilot pilots[Capacity];
 std::uint32_t nextId = 1;
 
@@ -120,6 +123,7 @@ void tick(int listener)
 {
     acceptPilot(listener);
     Snapshot snapshot{};
+    Input commands[Capacity]{};
     for (int i = 0; i < Capacity; ++i)
     {
         auto& pilot = pilots[i];
@@ -127,15 +131,21 @@ void tick(int listener)
         if (!pilot.receive()) pilot.leave();
         else if (pilot.joined)
         {
-            simulate(pilot.ship, pilot.inputs.consume(pilot.ship), {world, count});
+            commands[i] = pilot.inputs.consume(pilot.ship);
             snapshot.ships[i] = pilot.ship;
         }
     }
+    battle.advance(snapshot.ships, commands, {world, count});
+    for (int i = 0; i < Capacity; ++i)
+        if (pilots[i].joined) pilots[i].ship = snapshot.ships[i];
     static int frame = 0;
     if (++frame % 3) return;
     frame = 0;
-    for (auto& pilot : pilots)
-        if (pilot.joined && !pilot.publish(snapshot)) pilot.leave();
+    for (int i = 0; i < Capacity; ++i)
+    {
+        auto& pilot = pilots[i];
+        if (pilot.joined && !pilot.publish(snapshot, observe(battle.fight, i))) pilot.leave();
+    }
 }
 }
 
@@ -162,6 +172,7 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "Missing or invalid Map One collision file %s\n", map);
         return 1;
     }
+    battle.fight.seed(std::uint32_t(std::time(nullptr)));
     sockaddr_in address{};
     address.sin_family = AF_INET;
     address.sin_port = htons(port);

@@ -46,65 +46,6 @@ int32 FWaymarkDrive::Steps(float Seconds)
     return Count;
 }
 
-bool FSentinelCombat::Step(float Seconds, const FVector& Offset, const FVector& Forward, bool bClear)
-{
-    if (Respawn > 0.f)
-    {
-        Respawn = FMath::Max(0.f, Respawn - Seconds);
-        if (Respawn == 0.f)
-        {
-            Shield = MaxShield;
-            Hull = MaxHull;
-        }
-        return false;
-    }
-
-    SinceHit += Seconds;
-    if (SinceHit > 6.f)
-    {
-        const float Recovery = FMath::Min(Seconds, SinceHit - 6.f);
-        Shield = FMath::Min(MaxShield, Shield + MaxShield * Recovery / 12.f);
-    }
-
-    // Use the same verdict for damage and HUD feedback. Keep the lock across turns.
-    if (!bSelected) Laser = EFlightLaser::Idle;
-    else if (!bAuto) Laser = EFlightLaser::Ready;
-    else if (Offset.SizeSquared() > FMath::Square(31000.0)) Laser = EFlightLaser::Range;
-    else if (Offset.SizeSquared() < FMath::Square(600.0)) Laser = EFlightLaser::TooClose;
-    else if (FVector::DotProduct(Offset.GetSafeNormal(), Forward) < 0.25) Laser = EFlightLaser::Arc;
-    else if (!bClear) Laser = EFlightLaser::Blocked;
-    else Laser = EFlightLaser::Firing;
-
-    if (Reload > 0.f) Reload -= Seconds;
-    if (Laser != EFlightLaser::Firing)
-    {
-        Reload = FMath::Max(Reload, 0.f);
-        return false;
-    }
-    if (Reload > 0.f)
-    {
-        return false;
-    }
-
-    Reload = FMath::Max(0.f, Reload + 0.42f);
-    SinceHit = 0.f;
-    constexpr float Damage = 4.f * 65.f * 2.f; // Four Tern I lasers, Pulse II.
-    const float Absorbed = FMath::Min(Shield, Damage);
-    bShieldHit = Absorbed > 0.f;
-    Shield -= Absorbed;
-    Hull = FMath::Max(0.f, Hull - (Damage - Absorbed));
-    if (Hull == 0.f)
-    {
-        ++Kills;
-        bSelected = false;
-        bAuto = false;
-        Laser = EFlightLaser::Idle;
-        Reload = 0.f;
-        Respawn = 12.f;
-    }
-    return true;
-}
-
 AFlightPilot::AFlightPilot()
 {
     PrimaryActorTick.bCanEverTick = true;
@@ -170,7 +111,7 @@ void AFlightPilot::FindSector()
         if (It && It->HasActorBegunPlay())
         {
             Sector = *It;
-            Sector->SetTargetVisible(Combat.Respawn == 0.f);
+            Sector->SetTargetVisible(!Combat.View.respawn);
             AddTickPrerequisiteActor(*It);
         }
     }
@@ -180,6 +121,14 @@ void AFlightPilot::ResetFlight()
 {
     Drive = FWaymarkDrive();
     Combat = FSentinelCombat();
+    if (!Link)
+    {
+        Solo = MakeUnique<DorbitFlight::Encounter>();
+        Solo->fight.seed(FPlatformTime::Cycles());
+        Solo->gallery = FParse::Param(FCommandLine::Get(), TEXT("DorbitSmoke")) ||
+            FParse::Param(FCommandLine::Get(), TEXT("DorbitTour"));
+        Combat.View = DorbitFlight::observe(Solo->fight, 0);
+    }
     Waypoint = INDEX_NONE;
     bHideHUD = false;
     FindSector();
@@ -192,6 +141,8 @@ void AFlightPilot::TourPose(const FVector& Location, const FRotator& Facing)
     SetActorLocationAndRotation(Location, Facing, false, nullptr, ETeleportType::TeleportPhysics);
     const float Energy = Drive.Ship.energy;
     Drive = {};
+    Drive.Ship.id = 1;
+    Drive.Ship.life = Combat.View.life;
     Drive.Ship.energy = Energy;
     Drive.Ship.x = float(Location.X);
     Drive.Ship.y = float(Location.Y);
@@ -203,8 +154,8 @@ void AFlightPilot::TourPose(const FVector& Location, const FRotator& Facing)
     OrbitYaw = 0.f;
     Combat.bSelected = false;
     Combat.bAuto = false;
-    Combat.Laser = EFlightLaser::Idle;
     bTrackPulse = false;
+    HullMesh->SetVisibility(true);
     HullMesh->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
     VerticalFov = 65.f;
     if (Sector.IsValid())
@@ -216,7 +167,7 @@ void AFlightPilot::TourPose(const FVector& Location, const FRotator& Facing)
 void AFlightPilot::SelectTarget()
 {
     FindSector();
-    if (Sector.IsValid() && Combat.Respawn == 0.f)
+    if (Sector.IsValid() && !Combat.View.respawn)
     {
         Combat.bSelected = true;
     }
@@ -240,7 +191,7 @@ bool AFlightPilot::ProjectContact(APlayerController& PC, FVector2D& Screen, floa
 {
     // A nonzero projected radius with a failed sight test means cover, not a lost bearing.
     Radius = 0.f;
-    if (!Sector.IsValid() || Combat.Respawn > 0.f)
+    if (!Sector.IsValid() || Combat.View.respawn > 0)
     {
         return false;
     }
@@ -328,12 +279,12 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
     const bool bClick = !bDrag && PC.WasInputKeyJustPressed(EKeys::LeftMouseButton);
     FVector2D Screen, Mouse;
     float Radius;
-    if (!Link && (bTab || bClick) && ProjectContact(PC, Screen, Radius) &&
+    if ((!Link || Link->Ready()) && !Combat.View.rescue && (bTab || bClick) && ProjectContact(PC, Screen, Radius) &&
         (bTab || (PC.GetMousePosition(Mouse.X, Mouse.Y) && FVector2D::Distance(Mouse, Screen) <= Radius)))
     {
         SelectTarget();
     }
-    if (!Link && PC.WasInputKeyJustPressed(EKeys::SpaceBar)) ToggleFire();
+    if (PC.WasInputKeyJustPressed(EKeys::SpaceBar)) ToggleFire();
 
     FRotator Facing = GetActorRotation();
     const double Limit = FMath::RadiansToDegrees(1.48);
@@ -373,42 +324,62 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
 void AFlightPilot::Fly(DorbitFlight::Input Command, float Seconds)
 {
     const DorbitFlight::Field Field{Shapes.GetData(), Shapes.Num()};
+    Command.fire = Combat.bAuto;
+    Command.life = Combat.View.life;
+    Command.encounter = Combat.View.encounter;
     if (Link)
     {
         Link->Update(*this, *HullMesh, Drive, Command, Field, Seconds);
+        if (!Link->Ready())
+        {
+            if (Combat.View.respawn && Sector.IsValid()) Sector->SetTargetVisible(true);
+            Combat = {};
+        }
+        else if (!FFlightLink::IsWingman()) PresentCombat(Link->Encounter());
         return;
     }
     for (int32 Step = Drive.Steps(Seconds); Step > 0; --Step)
     {
         Command.evade = Drive.ConsumeEvade();
         const FVector Before = Drive.Position();
-        DorbitFlight::simulate(Drive.Ship, Command, Field);
-        Drive.StepDelta = Drive.Position() - Before;
+        DorbitFlight::Ship Ships[DorbitFlight::Capacity]{Drive.Ship};
+        DorbitFlight::Input Inputs[DorbitFlight::Capacity]{Command};
+        Solo->advance(Ships, Inputs, Field);
+        Drive.Ship = Ships[0];
+        Drive.StepDelta = Drive.Ship.life == Command.life ? Drive.Position() - Before : FVector::ZeroVector;
     }
     SetActorLocation(Drive.Position());
+    PresentCombat(DorbitFlight::observe(Solo->fight, 0));
 }
 
-void AFlightPilot::UpdateCombat(float Seconds)
+void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
 {
-    const FVector Start = GetActorLocation();
-    const FVector End = Sector->TargetPosition();
-    const bool bWasDead = Combat.Respawn > 0.f;
-    // Start just inside the nose so the hull occludes the beam's near cap.
-    const FVector Muzzle = Start + GetActorForwardVector() * 70.0;
-    const bool bClear = Combat.bAuto && ClearSight(Start, End) && ClearSight(Muzzle, End);
-    if (Combat.Step(Seconds, End - Start, GetActorForwardVector(), bClear))
+    const auto Old = Combat.View;
+    Combat.View = View;
+    if (View.respawn || View.rescue || View.life != Old.life)
+        Combat.bSelected = Combat.bAuto = false;
+    if (View.encounter != Old.encounter) Combat.bAuto = false;
+    HullMesh->SetVisibility(!View.rescue);
+    if (!Sector.IsValid()) return;
+
+    const FVector Target(View.target.x, View.target.y, View.target.z);
+    const bool bNew = !Combat.bAnchored;
+    Combat.bAnchored = true;
+    const FVector End = bNew || View.respawn || View.encounter != Old.encounter ? Target :
+        FMath::VInterpTo(Sector->TargetPosition(), Target, GetWorld()->GetDeltaSeconds(), 20.f);
+    Sector->MoveTarget(End);
+    if ((Old.respawn > 0) != (View.respawn > 0)) Sector->SetTargetVisible(!View.respawn);
+    const FVector Muzzle = GetActorLocation() + Drive.Presentation() + GetActorForwardVector() * 70.;
+    const bool bKill = !Old.respawn && View.respawn;
+    if (!bNew && (View.shots > Old.shots || bKill))
     {
-        const EFlightImpact Impact = Combat.Impact();
-        Sector->FireLaser(Muzzle + Drive.Presentation(), End, Impact);
-        bTrackPulse = true;
-        if (Impact == EFlightImpact::Destruction) Sector->SetTargetVisible(false);
+        const EFlightImpact Impact = bKill ? EFlightImpact::Destruction :
+            View.shield > 0 ? EFlightImpact::Shield :
+            Old.shield > 0 ? EFlightImpact::ShieldBreak : EFlightImpact::Hull;
+        bTrackPulse = View.shots > Old.shots;
+        Sector->FireLaser(Muzzle, End, Impact, bTrackPulse);
     }
-    else if (bWasDead && Combat.Respawn == 0.f)
-    {
-        Sector->SetTargetVisible(true);
-    }
-    // Let a pulse already in flight fade at its old position after a tour jump.
-    if (bTrackPulse) Sector->TrackLaser(Muzzle + Drive.Presentation(), HullMesh->GetRightVector());
+    if (bTrackPulse) Sector->TrackLaser(Muzzle, HullMesh->GetRightVector());
 }
 
 void AFlightPilot::Tick(float DeltaSeconds)
@@ -423,10 +394,6 @@ void AFlightPilot::Tick(float DeltaSeconds)
     if (APlayerController* PC = Cast<APlayerController>(GetController()); PC && PC->IsLocalController())
     {
         PollInput(*PC, DeltaSeconds);
-    }
-    if (!Link && Sector.IsValid())
-    {
-        UpdateCombat(DeltaSeconds);
     }
 }
 
@@ -467,16 +434,21 @@ FString FlightRange(double Centimetres)
                            : FString::Printf(TEXT("%.0f m"), Metres);
 }
 
-const TCHAR* LaserStatus(EFlightLaser Laser)
+const TCHAR* LaserStatus(DorbitFlight::Volley Laser)
 {
+    using DorbitFlight::Volley;
     switch (Laser)
     {
-    case EFlightLaser::Firing:   return TEXT("Auto fire on");
-    case EFlightLaser::Range:    return TEXT("Out of range  /  310 m");
-    case EFlightLaser::Arc:      return TEXT("Turn toward target");
-    case EFlightLaser::Blocked:  return TEXT("Line of sight blocked");
-    case EFlightLaser::TooClose: return TEXT("Too close");
-    default:                     return TEXT("Auto fire off");
+    case Volley::Fired:
+    case Volley::Reload:   return TEXT("Auto fire on");
+    case Volley::Range:    return TEXT("Out of range  /  310 m");
+    case Volley::Arc:      return TEXT("Turn toward target");
+    case Volley::Blocked:  return TEXT("Line of sight blocked");
+    case Volley::TooClose: return TEXT("Too close");
+    case Volley::Cruise:    return TEXT("Disengage cruise");
+    case Volley::Protection: return TEXT("Leave the 75 m safe zone");
+    case Volley::Ammo:     return TEXT("Not enough rounds");
+    default:               return TEXT("Auto fire off");
     }
 }
 }
@@ -668,14 +640,41 @@ void AFlightHUD::DrawHUD()
 
     if (Pilot->Link)
     {
-        Label(Pilot->Link->Status(), Right, Base, Ice, KeyFont, 1.f);
-        return;
+        Label(Pilot->Link->Status(), Right, 44.f, Ice, KeyFont, 1.f);
+        if (!Pilot->Link->Ready()) return;
     }
     const FSentinelCombat& Combat = Pilot->Combat;
-    if (Combat.Respawn > 0.f)
+    const auto& Fight = Combat.View;
+    Label(FString::Printf(TEXT("Hull %.0f     Shield %.0f     Rounds %d"), Fight.pilotHull,
+        Fight.pilotShield, Fight.rounds), Left, 44, White, KeyFont);
+    Label(FString::Printf(TEXT("%u CR     Cargo %d / 400     Lasers %d"), Fight.credits, Fight.cargo,
+        Fight.lasers), Left, 72, Ice, LabelFont);
+    if (Fight.rescue)
+        Label(FString::Printf(TEXT("Rescue in %d s"), (Fight.rescue + 59) / 60), W * .5f, 130, Amber, KeyFont, .5f);
+    else if (Fight.warning && Fight.phase == DorbitFlight::LancePhase::WindUp)
+        Label(TEXT("Sentinel aiming   /   Wait for lock"), W * .5f, 130, Amber, KeyFont, .5f);
+    else if (Fight.warning && Fight.phase == DorbitFlight::LancePhase::Locked)
+        Label(TEXT("LANCE LOCKED   /   X to evade"), W * .5f, 130, Amber, KeyFont, .5f);
+    const auto Contact = [&](DorbitFlight::Point Point, const FString& Text, FLinearColor Color)
     {
-        Label(TEXT("SENTINEL DESTROYED"), Right, Base - 29, Amber, KeyFont, 1.f);
-        Label(FString::Printf(TEXT("New contact in %d s     Kills  %d"), FMath::CeilToInt(Combat.Respawn), Combat.Kills),
+        const FVector Where(Point.x, Point.y, Point.z);
+        FVector2D Pixel;
+        if (PC->ProjectWorldLocationToScreen(Where, Pixel, true) && Pixel.X > 0 && Pixel.X < Canvas->SizeX &&
+            Pixel.Y > 0 && Pixel.Y < Canvas->SizeY)
+            Label(Text, Pixel.X / Scale, Pixel.Y / Scale, Color, KeyFont, .5f);
+        else Bearing(Where, Color, 24.f);
+    };
+    if (Fight.loot > 0)
+    {
+        const FVector Drop(Fight.drop.x, Fight.drop.y, Fight.drop.z);
+        Contact(Fight.drop, FString::Printf(TEXT("Cargo   %s   /   Fly within 12 m"),
+            *FlightRange(FVector::Distance(Origin, Drop))), Ice);
+    }
+    if (Fight.incoming) Contact(Fight.bolt, TEXT("LANCE"), Amber);
+    if (Combat.View.respawn > 0)
+    {
+        Label(Fight.share ? FString::Printf(TEXT("SENTINEL DESTROYED   +%d CR"), Fight.share) : FString(TEXT("SENTINEL DESTROYED")), Right, Base - 29, Amber, KeyFont, 1.f);
+        Label(FString::Printf(TEXT("New contact in %d s     Kills  %d"), (Fight.respawn + 59) / 60, int32(Fight.kills)),
             Right, Base, White, LabelFont, 1.f);
         return;
     }
@@ -726,8 +725,8 @@ void AFlightHUD::DrawHUD()
         Meter(ContactX + 68, Y, 160, Value / Max, Color);
         Label(FString::Printf(TEXT("%.0f"), Value), Right, Y, Color, KeyFont, 1.f);
     };
-    Health(TEXT("Shield"), Base - 54, Combat.Shield, Combat.MaxShield, Ice);
-    Health(TEXT("Hull"), Base - 30, Combat.Hull, Combat.MaxHull, White);
+    Health(TEXT("Shield"), Base - 54, Fight.shield, 2000.f, Ice);
+    Health(TEXT("Hull"), Base - 30, Fight.hull, 4000.f, White);
     Label(TEXT("Space"), ContactX, Base, White, KeyFont);
-    Label(LaserStatus(Combat.Laser), ContactX + 68, Base, Combat.bAuto ? Amber : Muted, LabelFont);
+    Label(LaserStatus(Fight.volley), ContactX + 68, Base, Combat.bAuto ? Amber : Muted, LabelFont);
 }

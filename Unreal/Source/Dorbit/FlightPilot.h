@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
 #include "GameFramework/Pawn.h"
-#include "FlightCore.h"
+#include "Encounter.h"
 #include "FlightPilot.generated.h"
 
 class AFlightSector;
@@ -36,32 +36,12 @@ struct FWaymarkDrive
     static TArray<DorbitFlight::Collider> LoadField();
 };
 
-enum class EFlightLaser { Idle, Ready, Firing, Range, Arc, Blocked, TooClose };
 enum class EFlightImpact { Shield, ShieldBreak, Hull, Destruction };
 
 struct FSentinelCombat
 {
-    static constexpr float MaxShield = 2000.f;
-    static constexpr float MaxHull = 4000.f;
-    float Shield = MaxShield;
-    float Hull = MaxHull;
-    float Respawn = 0.f;
-    float Reload = 0.f;
-    float SinceHit = 0.f;
-    int32 Kills = 0;
-    bool bSelected = false;
-    bool bAuto = false;
-    bool bShieldHit = false;
-    EFlightLaser Laser = EFlightLaser::Idle;
-
-    // Returns true only on the frame a volley hits.
-    bool Step(float Seconds, const FVector& Offset, const FVector& Forward, bool bClear);
-    EFlightImpact Impact() const
-    {
-        if (Hull <= 0.f) return EFlightImpact::Destruction;
-        if (!bShieldHit) return EFlightImpact::Hull;
-        return Shield > 0.f ? EFlightImpact::Shield : EFlightImpact::ShieldBreak;
-    }
+    DorbitFlight::EncounterView View;
+    bool bSelected = false, bAuto = false, bAnchored = false;
 };
 
 UCLASS()
@@ -82,10 +62,10 @@ public:
     void SelectTarget();
     void ToggleFire();
     float SpeedMetres() const { return Drive.Velocity().Size() / 100.0; }
-    int32 KillCount() const { return Combat.Kills; }
+    int32 KillCount() const { return int32(Combat.View.kills); }
     bool IsInspecting() const { return bInspect; }
     bool IsHUDHidden() const { return bHideHUD; }
-    bool HasTarget() const { return Combat.bSelected && Combat.Respawn == 0.f; }
+    bool HasTarget() const { return Combat.bSelected && !Combat.View.respawn; }
     bool HasWaypoint() const { return Waypoint != INDEX_NONE; }
 
 private:
@@ -98,6 +78,7 @@ private:
     TWeakObjectPtr<APlayerController> MouseOwner;
     FWaymarkDrive Drive;
     FSentinelCombat Combat;
+    TUniquePtr<DorbitFlight::Encounter> Solo;
     FVector2D PendingLook = FVector2D::ZeroVector;
     FVector2D Cursor = FVector2D::ZeroVector;
     float VerticalFov = 65.f;
@@ -113,7 +94,7 @@ private:
     void PollInput(APlayerController& PC, float Seconds);
     TArray<DorbitFlight::Collider> Shapes;
     void Fly(DorbitFlight::Input Command, float Seconds);
-    void UpdateCombat(float Seconds);
+    void PresentCombat(const DorbitFlight::EncounterView& View);
     bool ClearSight(const FVector& Start, const FVector& End) const;
     bool ProjectContact(APlayerController& PC, FVector2D& Screen, float& Radius) const;
 };

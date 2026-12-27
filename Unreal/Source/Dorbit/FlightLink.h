@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "FlightPrediction.h"
+#include "Encounter.h"
 #include "SocketSubsystem.h"
 #include "Sockets.h"
 
@@ -19,6 +20,7 @@ public:
     void Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWaymarkDrive& Drive,
         DorbitFlight::Input Command, DorbitFlight::Field Field, float Seconds);
     FString Status() const;
+    const DorbitFlight::EncounterView& Encounter() const { return World.encounter; }
     bool Ready() const { return World.owner != 0; }
 
 private:
@@ -31,6 +33,7 @@ private:
         TWeakObjectPtr<UStaticMeshComponent> Mesh;
         uint32 Id = 0;
         FVector Start = FVector::ZeroVector;
+        uint32 Life = 0;
     };
     FShipView Views[DorbitFlight::Capacity];
     FString Endpoint;

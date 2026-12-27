@@ -3,8 +3,7 @@
 Fly the Waymark through M1 / Outpost 01 in Unreal Engine 5.9. This local Windows prototype uses the starting state of the sector. The launch pad, Twin Tidal Docks, hunting lane, Outer Patrol gate, survey sites and Aegis Array share the Godot map's coordinates. This port starts from [the standalone flight prototype](https://github.com/Timerk/Dorbit/tree/63c4bf1a23cbf1573df11f3d0f3beb84cd9bbbc6/Unreal).
 
 The [migration plan](MIGRATION.md) tracks the full port. The Windows build
-can now fly solo or join a dedicated Linux flight server. The solo trial
-includes the Sentinel encounter. Connected sessions cover movement only.
+can now fly solo or join a dedicated Linux flight server. Solo and connected pilots can fight the opening Sentinel and collect shared cargo.
 
 ## Standalone Windows build
 
@@ -85,7 +84,7 @@ address. Each PC renders its own view.
 
 The first two pilots launch side by side. Check the pilot number and online
 count in the HUD. Move with WASD, Q/E, Shift, V, X and the right mouse button.
-Reset, tour jumps and combat are disabled while connected. A lost connection triggers a retry after one second. Rejoining starts a fresh
+Reset and tour jumps are disabled while connected. A lost connection triggers a retry after one second. Rejoining starts a fresh
 flight at launch with a new pilot number. The camera keeps your heading,
 while pending flight commands are discarded.
 
@@ -109,7 +108,7 @@ through each other. On the first run, graphics pipeline compilation can
 slow startup or delay shutdown. The client predicts its own movement, replays up to two seconds of
 unacknowledged input after correction and smooths the model and camera over
 120 ms. Corrections above 10 m snap. Remote ships ease toward positions projected up to 50 ms ahead. The
-protocol requires matching builds. Multiplayer combat and saving remain future work. The server
+protocol requires matching builds. The encounter and drops reset on server shutdown. Progress is session-only. The server
 does not read or write Godot accounts or saves.
 
 ## Play through the editor
@@ -149,7 +148,21 @@ Press **H** for an unobstructed view. Each number places the ship at a new viewp
 4. Fly through the animated gate aperture. The M2 destination is scenery in this trial.
 5. Inspect the Aegis Array before reconstruction. Use **N** to find the four survey records or the approach relay.
 
-Press **R**, then **Tab** and **Space** to test shield hits, destruction and respawn. The opening Sentinel is the only combat target. The remaining two Scouts, one Heavy and second Sentinel fly decorative patrols. The trial uses unlimited ammunition and no return fire. A warning marks the 4 km radiation boundary. There is no radiation damage, docking, travel to other maps, mission state, audio, account or saving. Networked flight is available separately.
+## Hunt the opening Sentinel
+
+From launch hold W for about 3.5 seconds, then let go. Leave the 75 m
+protected area around Outpost 01 and press **Tab** and **Space**. Solid cover stops both
+lasers and the incoming lance. When the warning changes to **LANCE LOCKED**,
+tap **X** to dodge or change your course. Collect the cargo by flying within
+12 m of the wreck. The first test fitting has four Tern I lasers and 100 Pulse II
+rounds. A volley spends four rounds only when it can hit. The damage,
+ammunition, rescue timer, kill shares and pickup all run on the authority.
+
+Two pilots can focus the same contact. Connected contributors split 1,500 CR
+and the nearest living pilot with space can take the shared cargo. The guard
+respawns after 12 seconds. The other four ships still patrol as scenery.
+This build has no station services, saving, map travel or radiation damage.
+The 4 km boundary warning remains visible.
 
 ## First setup
 
