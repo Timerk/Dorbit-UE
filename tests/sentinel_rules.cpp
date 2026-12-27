@@ -275,6 +275,46 @@ void lance()
     REQUIRE(far.enemy.phase == LancePhase::WindUp && !far.enemy.shots);
 }
 
+void weapons()
+{
+    Fight volley;
+    volley.bind(0, 1, 2, 100, 1);
+    auto& p = volley.pilots[0];
+    p.pulse[0] = 100;
+    volley.input[0].pulse = 1;
+    volley.advance();
+    REQUIRE(p.rounds == 100 && p.pulse[0] == 98 && p.shots == 1);
+    REQUIRE(volley.enemy.shield == 1792 && volley.enemy.hull == 3948);
+    volley.input[0].pulse = 3;
+    volley.advance(26);
+    REQUIRE(p.volley == Volley::Ammo && p.shots == 1 && p.pulse[0] == 98);
+
+    Fight rack;
+    rack.bind(0, 1);
+    auto& shooter = rack.pilots[0];
+    shooter.rockets.equip(3);
+    shooter.rockets.ammo[4] = 3;
+    auto& command = rack.input[0];
+    command.fire = false;
+    command.weapon = 5;
+    command.press = 1;
+    rack.advance(181);
+    REQUIRE(shooter.rockets.loaded == 3 && shooter.rockets.ammo[4] == 3);
+    command.weapon = 8; // O changes to Rook H without launching Rook S.
+    command.press = 2;
+    rack.advance();
+    REQUIRE(!shooter.rockets.loaded && shooter.rockets.ammo[4] == 3 && shooter.rockets.launcherType == 5);
+    command.weapon = 5;
+    command.press = 3;
+    rack.advance(181);
+    command.press = 4;
+    rack.advance();
+    REQUIRE(shooter.launched && shooter.rockets.ammo[4] == 0 && !shooter.kills);
+    rack.advance(200);
+    REQUIRE(shooter.hits == 3 && shooter.kills == 1 && shooter.credits == 1500);
+    REQUIRE(!shooter.shots && shooter.rockets.sequence == 3);
+}
+
 void huntPayout()
 {
     Fight fight;
@@ -496,6 +536,7 @@ int main()
     volleyGates();
     openingFight();
     lance();
+    weapons();
     huntPayout();
     sharesAndPickup();
     sharedBoxes();

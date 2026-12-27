@@ -39,7 +39,14 @@ bool FFlightNavigationTest::RunTest(const FString& Parameters)
             AddError(FString::Printf(TEXT("Invalid navigation sample at tick %d"), I));
             return false;
         }
-        bSawThrust |= Drive.GuidedPower > 0;
+        if (!bSawThrust && Drive.GuidedPower > 0)
+        {
+            bSawThrust = true;
+            auto Cancelled = Drive;
+            Cancelled.CancelRoute();
+            TestFalse(TEXT("Cancelling disables guidance"), Cancelled.Navigator.enabled());
+            TestEqual(TEXT("Cancelling resets the engines"), Cancelled.GuidedPower, 0.f);
+        }
         simulate(Server, Sample, Map);
         if (I % 3 == 2 && !Owner.reconcile(Server, Sample.sequence, Map))
         {
@@ -52,8 +59,6 @@ bool FFlightNavigationTest::RunTest(const FString& Parameters)
         Drive.Navigator.status() == FlightAutopilot::Status::Arrived &&
         (Server.position() - Outpost01).squared() <= 5101. * 5101. && Server.velocity().squared() < 100. * 100.);
     TestTrue(TEXT("The authority reproduced the predicted route"), !(Owner.ship.position() - Server.position()).squared());
-    Drive.CancelRoute();
-    TestEqual(TEXT("Cancelling resets the engines"), Drive.GuidedPower, 0.f);
     return true;
 }
 

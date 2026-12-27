@@ -81,6 +81,13 @@ void economy()
     REQUIRE(apply(Action::BuyTern) == Result::InsufficientCredits);
     REQUIRE(apply(Action::FitTern) == Result::NoStoredLaser);
     REQUIRE(apply(Action(999)) == Result::Invalid && profile.revision == 0);
+    REQUIRE(apply(Action::BuyRackI) == Result::InsufficientCredits);
+    REQUIRE(apply(Action::FitRackI) == Result::MissingRack);
+    profile.credits = 2000000;
+    REQUIRE(apply(Action::BuyRackI) == Result::Ok && apply(Action::FitRackI) == Result::Ok);
+    REQUIRE(apply(Action::FitRackI) == Result::RackFitted && profile.arms.capacity() == 3);
+    REQUIRE(apply(Action::BuyRackII) == Result::Ok && apply(Action::FitRackII) == Result::Ok);
+    REQUIRE(profile.arms.capacity() == 5 && !profile.credits && profile.valid());
     profile.credits = ProfileLimit;
     profile.cargo = SentinelMin;
     REQUIRE(apply(Action::SellAll) == Result::WalletFull && profile.cargo == SentinelMin);
@@ -189,11 +196,23 @@ void migrate(const ProfileFile& file)
     REQUIRE(!profile.points && !profile.hunt.run && profile.fitted == 2 && cargoUnits(profile.cargo) == 26);
     REQUIRE(fs::file_size(file.path) == 56);
     REQUIRE(file.transact(profile, {}, {}, Action::AcceptHunt, 3) == Result::Ok);
-    REQUIRE(fs::file_size(file.path) == 80);
+    REQUIRE(fs::file_size(file.path) == 128);
+    REQUIRE(profile.arms.rockets == StarterRockets);
     REQUIRE(file.load(profile) == Result::Ok && profile.hunt.run == 3 && profile.hunt.required == 2);
     ++fields[5];
     write();
     REQUIRE(file.load(profile) == Result::Corrupt && profile.hunt.run == 3);
+    std::uint32_t v2[] = {0x50524244, 2, std::uint32_t(file.kind),
+        7600, 9920, 2, 2, 4, 10, 7, 5, 2, 2, 4, 1, 2, 4500, 2, 17, 0};
+    v2[19] = StationStorage::digestBytes(reinterpret_cast<const unsigned char*>(v2), 76);
+    std::ofstream out(fs::u8path(file.path), std::ios::binary);
+    out.write(reinterpret_cast<const char*>(v2), sizeof(v2));
+    out.close();
+    REQUIRE(out.good() && file.load(profile) == Result::Ok);
+    REQUIRE(profile.points == 17 && profile.hunt.progress == 1 && profile.arms.rockets == StarterRockets);
+    REQUIRE(file.transact(profile, {}, {}, Action::BuyPulseIII, 5) == Result::Ok);
+    REQUIRE(file.load(profile) == Result::Ok && profile.arms.pulse[1] == 100 && profile.credits == 7500);
+    REQUIRE(profile.points == 17 && profile.arms.rockets == StarterRockets);
 }
 
 void contracts()

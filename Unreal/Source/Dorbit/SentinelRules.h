@@ -2,6 +2,7 @@
 
 #include "FlightCore.h"
 #include "Cargo.h"
+#include "Armory.h"
 #include <algorithm>
 #include <array>
 #include <random>
@@ -19,6 +20,7 @@ struct SentinelInput
     bool fire = false;
     std::uint32_t encounter = 0, life = 0;
     bool docked = false, driving = false, protectedZone = false;
+    std::uint32_t pulse = 0, weapon = 0, press = 0;
     bool safe() const { return docked || protectedZone; }
 };
 
@@ -58,6 +60,11 @@ struct SentinelPilot
     SentinelHunt hunt{};
     std::uint32_t points = 0;
     bool contributed = false;
+    std::array<std::uint32_t, 3> pulse{};
+    RocketWeapons rockets{};
+    std::uint32_t handledPress = 0, hits = 0, missed = 0;
+    RocketResult rocketResult = RocketResult::Idle;
+    bool launched = false;
 };
 
 struct SentinelBox
@@ -102,6 +109,7 @@ public:
         for (int i = 0; i < Capacity; ++i)
         {
             auto& pilot = pilots[i];
+            pilot.launched = false;
             pilot.volley = inputs[i].fire && (pilot.respawn || enemy.respawn)
                 ? Volley::Unavailable : Volley::Idle;
             if (!pilot.id) continue;
@@ -112,6 +120,7 @@ public:
                 {
                     // Its position is still the wreck until Encounter moves it to the berth.
                     inputs[i].protectedZone = true;
+                    pilot.rockets.unload();
                     ++pilot.life;
                     pilot.hull = 116000;
                     pilot.shield = 1000;
@@ -133,31 +142,31 @@ public:
             }
         }
 
-        if (enemy.respawn)
+        const bool waiting = enemy.respawn != 0;
+        if (!waiting)
         {
-            if (!--enemy.respawn) reset(true);
-            return;
+            if (enemy.reload) --enemy.reload;
+            recover(enemy.shield, 2000, enemyDelay);
+            if (memory) --memory;
+            // Retreat precedes fire so a stale killing shot cannot claim a new life.
+            if (enemy.target && nearest(inputs) < 0) reset(false);
         }
-        if (enemy.reload) --enemy.reload;
-        recover(enemy.shield, 2000, enemyDelay);
-        if (memory) --memory;
-        // Retreat precedes fire so a stale killing shot cannot claim a new life.
-        if (enemy.target && nearest(inputs) < 0) reset(false);
+        for (int i = 0; i < Capacity; ++i)
+            if (pilots[i].id) tickRockets(pilots[i], inputs[i]);
+        if (waiting && !--enemy.respawn) reset(true);
+        if (waiting || enemy.respawn) return;
         for (int i = 0; i < Capacity; ++i)
         {
             if (!inputs[i].id || !inputs[i].fire) continue;
             auto& pilot = pilots[i];
             pilot.volley = gate(inputs[i], pilot, clear);
             if (pilot.volley != Volley::Fired) continue;
-            pilot.rounds -= pilot.lasers;
+            const auto type = inputs[i].pulse;
+            if (type) pilot.pulse[type - 1] -= pilot.lasers;
+            else pilot.rounds -= pilot.lasers;
             pilot.reload = 26; // ceil(0.42 s * 60), as in Godot's fixed step.
             ++pilot.shots;
-            pilot.contributed = true;
-            lastAttacker = pilot.id;
-            memory = 300;
-            damage(enemy.shield, enemy.hull, enemyDelay,
-                double(TernDamage) * pilot.multiplier * pilot.lasers, .8);
-            if (enemy.hull == 0) award();
+            strike(pilot, double(TernDamage) * (type ? int(type + 1) : pilot.multiplier) * pilot.lasers);
         }
         if (enemy.respawn) return;
         const int chosen = nearest(inputs);
@@ -276,7 +285,9 @@ private:
         const double length = std::sqrt(input.forward.squared());
         if (!(length > 0 && input.forward.dot(offset) >= .25 * distance * length)) return Volley::Arc;
         if (!clear(input.position, enemy.position)) return Volley::Blocked;
-        return pilot.rounds < pilot.lasers ? Volley::Ammo : Volley::Fired;
+        const int rounds = !input.pulse ? pilot.rounds :
+            input.pulse <= 3 ? int(pilot.pulse[input.pulse - 1]) : 0;
+        return rounds < pilot.lasers ? Volley::Ammo : Volley::Fired;
     }
 
     // The opening guard stays on station. Only contributors draw aggro, so
@@ -316,6 +327,57 @@ private:
         for (auto& pilot : pilots) pilot.contributed = false;
         lastAttacker = 0;
         memory = 0;
+    }
+
+    void strike(SentinelPilot& pilot, double amount)
+    {
+        pilot.contributed = true;
+        lastAttacker = pilot.id;
+        memory = 300;
+        damage(enemy.shield, enemy.hull, enemyDelay, amount, .8);
+        if (enemy.hull == 0) award();
+    }
+
+    void tickRockets(SentinelPilot& pilot, const SentinelInput& input)
+    {
+        RocketFrame frame;
+        frame.position = input.position;
+        frame.forward = input.forward;
+        frame.life = pilot.life;
+        frame.target = 1;
+        frame.encounter = enemy.life;
+        frame.targetPosition = enemy.position;
+        frame.available = !enemy.respawn;
+        frame.alive = !pilot.respawn;
+        frame.docked = input.docked;
+        frame.driving = input.driving;
+        frame.protectedZone = input.protectedZone;
+        auto& rack = pilot.rockets;
+        rack.tick(frame, [&](const RocketResolution& event)
+        {
+            if (event.hit)
+            {
+                ++pilot.hits;
+                strike(pilot, event.damage);
+            }
+            else ++pilot.missed;
+            return !enemy.respawn;
+        });
+        if (!input.weapon || input.weapon > 8 || input.press <= pilot.handledPress) return;
+        pilot.handledPress = input.press;
+        pilot.rocketResult = RocketResult::InvalidTarget;
+        if (input.life != pilot.life || !frame.alive) return;
+        if (input.weapon >= 7)
+        {
+            rack.select(input.weapon - 3);
+            pilot.rocketResult = RocketResult::Idle;
+            return;
+        }
+        if (input.docked) return;
+        if (input.encounter != enemy.life || enemy.respawn) frame.target = 0;
+        rack.select(input.weapon - 1);
+        pilot.rocketResult = input.weapon <= 4 ? rack.fireSingle(frame, random) : rack.activate(frame, random);
+        pilot.launched = pilot.rocketResult == RocketResult::Fired;
     }
 
     void award()

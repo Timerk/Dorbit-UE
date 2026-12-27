@@ -94,6 +94,13 @@ class TrialLauncherTest(unittest.TestCase):
                     patch.object(trial, "run"), self.assertRaisesRegex(SystemExit, "Errors in"):
                 trial.editor_job(Path("Engine"), "Flight", "-game")
 
+    def test_pair_reports_link_errors(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "Player.log"
+            log.write_text("LogFlightLink: Error: Link loss reset the camera", encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "Errors in"):
+                trial.checked_log(log)
+
     def test_signing_requires_explicit_certificate(self):
         with patch.object(trial, "run") as run:
             for value in (None, "", "a" * 39, "g" * 40, "../anything"):

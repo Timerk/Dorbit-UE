@@ -62,8 +62,9 @@ the test laptop's 4 GB GPU. The local test now renders one view with a
 headless wingman and checks that both clients observe both ships moving
 more than 15 metres.
 The server loaded 166 collision shapes. This verifies a local connection
-and basic flight. A clean second Windows PC, internet latency and a
-ten-pilot session still need testing.
+and basic flight. A clean second Windows PC, internet latency and
+ten rendered pilots still need testing. Ten concurrent wire clients now
+check movement, private inventories and the server capacity limit.
 
 **Step 2, movement.** At Godot [8f50b76e](https://github.com/Timerk/Dorbit/tree/8f50b76e)
 the Waymark uses a shared 60 Hz drive, including V, X, combined yaw/pitch
@@ -85,7 +86,7 @@ a short patrol 235 m ahead of launch and engages contributors. Station
 protection extends 120 m and the M2 gate protects pilots within 75 m.
 Both prevent outgoing and incoming attacks. The original automated
 gallery uses the prototype launch-pad location without protection. Random homes, full
-pursuit and retreat AI, the other four combatants, rockets and the wider
+pursuit and retreat AI, the other four combatants and the wider
 reward systems remain open.
 
 ### Step 4, first saved upgrade
@@ -131,6 +132,15 @@ planner uses the 166 colliders, a 5.2 m clearance, 64 work units and a
 so the pilot turns before applying thrust and brakes with short inputs.
 Godot can also apply fractional thrust. Moving contacts, story-specific
 arrival radii, gate traversal and route selection from the journal remain open.
+
+### Map One armory
+
+Protocol v7 adds the Pulse choices, Kite rockets and Rook launchers.
+The authority resolves salvos and tracks kills, supplies and cooldowns.
+The HUD shows the newest projectile. The v3 trial profile reads v1 and
+v2 records and initializes the original 100 starter Kite I rounds. Reverting
+to an older build requires restoring a matching profile backup. Research
+and resource modifiers, launcher visuals and alternate targets are pending.
 
 ### First comparison cases
 

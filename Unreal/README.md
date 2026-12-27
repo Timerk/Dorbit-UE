@@ -135,6 +135,10 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Evasive burst | X with strafe or climb, default right. Costs 25 energy with a 2.5 s cooldown. |
 | Select the visible Sentinel | Tab or left click |
 | Toggle tracking lasers | Space |
+| Cycle Pulse I through IV | T |
+| Fire a Kite at the selected contact or change its type | F to fire, K to cycle |
+| Load a Rook launcher or fire the loaded salvo | G, then G again. O cycles Rook S and H. |
+| Switch between station services and the armory | Tab while services are open |
 | Hide or restore the HUD | H |
 | Orbit the Waymark for a closer look | C, then C or right mouse to return |
 | Cycle a navigation marker through nine destinations, then clear it | N |
@@ -188,6 +192,21 @@ Changing markers and opening services also cancel the route. If the HUD
 reports a blocked route, steer clear of nearby solids before trying again.
 Only ordinary flight commands go to the server. Arrival does not dock,
 jump through a gate or spend credits.
+
+## Ammunition and rockets
+
+Fresh pilots also carry 100 Kite I rockets. Select a contact and press F.
+Kites home on the current target life and have a two-second cooldown.
+Their accuracy and damage vary by type. The newest rocket has a HUD marker.
+A hit can earn kill credit even without firing the lasers.
+
+Press B then Tab for the armory. T, K and O cycle the ammunition types.
+Keys 1, 2 and 3 buy 100 of the selected Pulse, Kite or Rook rounds.
+Pulse IV is reserved for rewards. Use 4 or 5 to buy a Rook I or II
+launcher and 6 or 7 to fit it at the station. A launcher loads one
+round per second, up to three or five. Press G again to launch the
+loaded rounds. Only a fired salvo spends ammunition. Changing the
+launcher type or docking releases reservations.
 
 ## Sentinel contract
 

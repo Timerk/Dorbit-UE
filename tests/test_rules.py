@@ -23,6 +23,9 @@ class GameRulesTest(unittest.TestCase):
     def test_autopilot(self):
         self.run_rules("flight_autopilot")
 
+    def test_rockets(self):
+        self.run_rules("rocket_weapons")
+
     def test_sentinel(self):
         self.run_rules("sentinel_rules")
 
