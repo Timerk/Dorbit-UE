@@ -1,0 +1,6 @@
+#!/bin/sh
+# Use Git's index, including when a partial commit supplies its own index.
+if command -v py >/dev/null 2>&1; then
+    exec py -3 tools/check_assets.py
+fi
+exec python3 tools/check_assets.py

@@ -1,0 +1,27 @@
+name: Repository hygiene
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  assets:
+    name: Asset policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          lfs: false
+          persist-credentials: false
+      - run: python3 tools/check_assets.py --base "${{ github.event.pull_request.base.sha }}"
+      - run: python3 -m unittest discover -s tests -v
+        # Temporary local commits in the test fixtures only.
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
