@@ -806,10 +806,11 @@ void AFlightSector::CheckUpgrade()
         Waiting = 14;
         ++SmokeStep;
     };
-    const bool bDone = View.lasers == 3 && View.revision == 8 && View.rounds == 9906 &&
-        View.pulse[0] == 100 && View.rockets[0] == 100 &&
+    const bool bDone = View.lasers == 3 && View.revision == 8 && View.rounds >= 9906 && View.rounds <= 9922 &&
+        View.pulse[0] == 200 && View.rockets[0] == 99 &&
+        (bReturning || (View.rounds == 10000 - 2 * int(View.shots) && View.hits + View.missed == 1)) &&
         View.hunt.run == 3 && View.hunt.progress == 1 &&
-        View.credits >= 135 && View.cargo == 0 && !Ship.docked &&
+        View.credits >= 85 && View.cargo == 0 && !Ship.docked &&
         (bReturning || (SmokeStep == 18 && View.pilotHull == 116000 && View.pilotShield == 1000));
     if (bDone || Pilot->bSaveError || JourneyTick > 3600 || (bReturning && JourneyTick > 120))
     {
@@ -830,7 +831,7 @@ void AFlightSector::CheckUpgrade()
     if (Waiting)
     {
         if (Waiting == 14)
-            for (const FKey& Name : {EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Five, EKeys::Tab, EKeys::SpaceBar, EKeys::W, EKeys::R, EKeys::P, EKeys::N, EKeys::B, EKeys::T})
+            for (const FKey& Name : {EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Five, EKeys::Tab, EKeys::SpaceBar, EKeys::W, EKeys::R, EKeys::P, EKeys::N, EKeys::B, EKeys::T, EKeys::F, EKeys::G, EKeys::O, EKeys::K, EKeys::U, EKeys::Up})
                 Key(Name, false);
         --Waiting;
         return;
@@ -858,6 +859,12 @@ void AFlightSector::CheckUpgrade()
         if (Pilot->SpeedMetres() < 1.f) { Key(EKeys::Tab); Next(EKeys::SpaceBar); }
         break;
     case 7:
+        if (!View.handledPress && Pilot->HasTarget())
+        {
+            Key(EKeys::F);
+            Waiting = 14;
+            return;
+        }
         if (bEvading)
         {
             Key(EKeys::X, false);
@@ -930,7 +937,31 @@ void AFlightSector::CheckUpgrade()
         if (!Ship.docked && View.pilotHull < 116000) Next(EKeys::R);
         break;
     case 16:
-        if (View.revision == 7) { Key(EKeys::B); Key(EKeys::Tab); Next(EKeys::T); }
+        if (View.revision != 7) break;
+        // Switch both selectors and exercise no-launcher and unload feedback.
+        if (View.handledPress == 1)
+        {
+            Key(EKeys::K);
+            Key(EKeys::O);
+            Waiting = 14;
+        }
+        else if (View.handledPress == 2 && View.launcherType == 5 && Pilot->Kite == 1)
+        {
+            Key(EKeys::G);
+            Waiting = 14;
+        }
+        else if (View.handledPress == 3 && View.rocketResult == DorbitFlight::RocketResult::Unfitted)
+        {
+            Key(EKeys::U);
+            Waiting = 14;
+        }
+        else if (View.handledPress == 4 && View.rocketResult == DorbitFlight::RocketResult::Unloaded)
+        {
+            Key(EKeys::B);
+            Key(EKeys::Tab);
+            Key(EKeys::Up);
+            Next(EKeys::T);
+        }
         break;
     case 17:
         if (Pilot->bArmory) Next(EKeys::One);

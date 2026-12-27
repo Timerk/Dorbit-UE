@@ -84,10 +84,11 @@ inline std::uint32_t repairCost(double hull, std::uint32_t balance)
 // Stage on a copy when persistence is required. Only successful actions consume
 // a sequence. Like station_desk.gd, trading requires life, fitting needs service.
 inline StationResult applyStation(StationProfile& profile, const StationVisit& visit,
-    const Ship& ship, StationAction action, std::uint32_t sequence)
+    const Ship& ship, StationAction action, std::uint32_t sequence, std::uint32_t batches = 1)
 {
     using Result = StationResult;
-    if (!profile.valid() || sequence == 0) return Result::Invalid;
+    if (!profile.valid() || sequence == 0 || !batches || batches > 10000) return Result::Invalid;
+    const auto rounds = batches * PulseBatch;
     if (sequence <= profile.revision) return Result::Duplicate;
     if (sequence != profile.revision + 1 || sequence > ProfileLimit) return Result::OutOfSequence;
     if (!visit.alive) return Result::Dead;
@@ -114,10 +115,10 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         ++profile.fitted;
         break;
     case StationAction::BuyPulse:
-        if (profile.credits < PulsePrice) return Result::InsufficientCredits;
-        if (profile.ammo > ProfileLimit - PulseBatch) return Result::AmmoFull;
-        profile.credits -= PulsePrice;
-        profile.ammo += PulseBatch;
+        if (profile.credits < PulsePrice * batches) return Result::InsufficientCredits;
+        if (profile.ammo > ProfileLimit - rounds) return Result::AmmoFull;
+        profile.credits -= PulsePrice * batches;
+        profile.ammo += rounds;
         break;
     case StationAction::BuyPulseII:
     case StationAction::BuyPulseIII:
@@ -130,11 +131,12 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
     {
         const auto i = std::uint32_t(action) - std::uint32_t(StationAction::BuyPulseII);
         auto& store = i < 2 ? profile.arms.pulse[i] : profile.arms.rockets[i - 2];
-        const auto price = i < 2 ? Armory::BatchPrices[i] : RocketCatalog[i - 2].price;
+        // The largest order costs 2.5 billion. Compare in 64 bits before narrowing.
+        const auto price = std::uint64_t(batches) * (i < 2 ? Armory::BatchPrices[i] : RocketCatalog[i - 2].price);
         if (profile.credits < price) return Result::InsufficientCredits;
-        if (store > ProfileLimit - PulseBatch) return Result::AmmoFull;
-        profile.credits -= price;
-        store += PulseBatch;
+        if (store > ProfileLimit - rounds) return Result::AmmoFull;
+        profile.credits -= std::uint32_t(price);
+        store += rounds;
         break;
     }
     case StationAction::BuyRackI:

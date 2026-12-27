@@ -115,11 +115,9 @@ These are station repairs only. Repair robots and their equipment are pending.
 ### First hunting contract
 
 The opening Sentinel offer mirrors `hunting_contracts.gd` including
-shared kills, saved terms, abandonment and delayed payout. Version 1
-trial profiles load without rewriting them. The next save uses version 2.
-Back up each trial profile before upgrading. Older builds reject a v2
-profile and pause the guest without overwriting it. To downgrade, restore
-the matching v1 backup after closing the new build.
+shared kills, saved terms, abandonment and delayed payout. Hunts were
+introduced in v2 of the trial profile. Back up profiles before upgrading.
+To downgrade, restore a matching backup after closing the newer build.
 
 Only one enemy type is active. The other offers, three simultaneous hunts
 and the research tree still need the wider roster and catalog.
@@ -135,7 +133,8 @@ arrival radii, gate traversal and route selection from the journal remain open.
 
 ### Map One armory
 
-Protocol v7 adds the Pulse choices, Kite rockets and Rook launchers.
+Protocol v7 added Pulse choices, Kite rockets and Rook launchers.
+Protocol v8 supports batches and explicit launcher unloading.
 The authority resolves salvos and tracks kills, supplies and cooldowns.
 The HUD shows the newest projectile. The v3 trial profile reads v1 and
 v2 records and initializes the original 100 starter Kite I rounds. Reverting

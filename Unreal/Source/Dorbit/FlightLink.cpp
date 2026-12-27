@@ -258,10 +258,10 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
         {
             Command.fire = 1;
             Command.encounter = Fight.encounter;
-            if (!Fight.handledPress)
+            if (Fight.rockets[0] == 100)
             {
                 Command.weapon = 1;
-                Command.press = 1;
+                Command.press = Fight.handledPress + 1;
             }
         }
         if (Fight.kills == 1 && Fight.credits == 8750 && Fight.share == 750 &&
