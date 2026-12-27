@@ -209,7 +209,7 @@ void migrate(const ProfileFile& file)
     REQUIRE(!profile.points && !profile.hunt.run && profile.fitted == 2 && cargoUnits(profile.cargo) == 26);
     REQUIRE(fs::file_size(file.path) == 56);
     REQUIRE(file.transact(profile, {}, {}, Action::AcceptHunt, 3) == Result::Ok);
-    REQUIRE(fs::file_size(file.path) == 128);
+    REQUIRE(fs::file_size(file.path) == 288);
     REQUIRE(profile.arms.rockets == StarterRockets);
     REQUIRE(file.load(profile) == Result::Ok && profile.hunt.run == 3 && profile.hunt.required == 2);
     ++fields[5];
@@ -226,6 +226,21 @@ void migrate(const ProfileFile& file)
     REQUIRE(file.transact(profile, {}, {}, Action::BuyPulseIII, 5) == Result::Ok);
     REQUIRE(file.load(profile) == Result::Ok && profile.arms.pulse[1] == 100 && profile.credits == 7500);
     REQUIRE(profile.points == 17 && profile.arms.rockets == StarterRockets);
+
+    // Rebuild a v3 record ending at the fitted launcher, including its
+    // checksum. Decoding must preserve the older armory and hunt.
+    StationStorage::Record earlier{};
+    earlier.version = 3;
+    earlier.kind = file.kind;
+    earlier.profile = profile;
+    const auto* bytes = reinterpret_cast<const unsigned char*>(&earlier);
+    const auto sum = StationStorage::digestBytes(bytes, 124);
+    out.open(fs::u8path(file.path), std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bytes), 124);
+    out.write(reinterpret_cast<const char*>(&sum), sizeof(sum));
+    out.close();
+    REQUIRE(out.good() && file.load(profile) == Result::Ok);
+    REQUIRE(!profile.foundry.started() && profile.arms.pulse[1] == 100 && profile.hunt.progress == 1);
 }
 
 void contracts()

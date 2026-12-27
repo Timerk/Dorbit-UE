@@ -300,14 +300,27 @@ void weapons()
     command.press = 1;
     rack.advance(181);
     REQUIRE(shooter.rockets.loaded == 3 && shooter.rockets.ammo[4] == 3);
-    command.weapon = 8; // O changes to Rook H without launching Rook S.
+    command.weapon = 9;
     command.press = 2;
     rack.advance();
-    REQUIRE(!shooter.rockets.loaded && shooter.rockets.ammo[4] == 3 && shooter.rockets.launcherType == 5);
+    REQUIRE(!shooter.rockets.loaded && !shooter.rockets.loading && shooter.rockets.ammo[4] == 3);
+    REQUIRE(shooter.rocketResult == RocketResult::Unloaded);
     command.weapon = 5;
     command.press = 3;
     rack.advance(181);
+    REQUIRE(shooter.rockets.loaded == 3);
+    command.weapon = 9;
+    command.press = 2;
+    rack.advance();
+    REQUIRE(shooter.rockets.loaded == 3 && shooter.rockets.ammo[4] == 3);
+    command.weapon = 8; // O changes to Rook H without launching Rook S.
     command.press = 4;
+    rack.advance();
+    REQUIRE(!shooter.rockets.loaded && shooter.rockets.ammo[4] == 3 && shooter.rockets.launcherType == 5);
+    command.weapon = 5;
+    command.press = 5;
+    rack.advance(181);
+    command.press = 6;
     rack.advance();
     REQUIRE(shooter.launched && shooter.rockets.ammo[4] == 0 && !shooter.kills);
     rack.advance(200);

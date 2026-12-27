@@ -241,7 +241,7 @@ void AFlightPilot::StationInput(APlayerController& PC)
     if (PC.WasInputKeyJustPressed(EKeys::B) || PC.WasInputKeyJustPressed(EKeys::I))
     {
         bStation = !bStation;
-        bArmory = false;
+        bArmory = bFoundry = false;
         Combat.bAuto = false;
     }
     if (PC.WasInputKeyJustPressed(EKeys::Escape)) bStation = false;
@@ -263,9 +263,25 @@ void AFlightPilot::StationInput(APlayerController& PC)
         AimLife = Combat.View.encounter;
         return;
     }
-    if (bStation && PC.WasInputKeyJustPressed(EKeys::Tab)) bArmory = !bArmory;
+    if (bStation && PC.WasInputKeyJustPressed(EKeys::Tab))
+    {
+        const bool bNext = !bArmory && !bFoundry;
+        bFoundry = bArmory;
+        bArmory = bNext;
+    }
     if (PC.WasInputKeyJustPressed(EKeys::Enter)) Action = Drive.Ship.docked ? Launch : Dock;
     else if (PC.WasInputKeyJustPressed(EKeys::R)) Action = Repair;
+    else if (bStation && bFoundry)
+    {
+        if (PC.WasInputKeyJustPressed(EKeys::Up)) ModuleIndex = (ModuleIndex + 11) % 12;
+        if (PC.WasInputKeyJustPressed(EKeys::Down)) ModuleIndex = (ModuleIndex + 1) % 12;
+        if (PC.WasInputKeyJustPressed(EKeys::One)) Action = uint32(StationAction::Build) + ModuleIndex;
+        if (PC.WasInputKeyJustPressed(EKeys::Two)) Action = uint32(StationAction::Instant) + ModuleIndex;
+        if (PC.WasInputKeyJustPressed(EKeys::Three)) Action = uint32(StationAction::Rush) + ModuleIndex;
+        if (PC.WasInputKeyJustPressed(EKeys::Four)) Action = uint32(Combat.View.foundry.enabled[ModuleIndex] ?
+            StationAction::Disable : StationAction::Enable) + ModuleIndex;
+        if (PC.WasInputKeyJustPressed(EKeys::Five)) Action = uint32(StationAction::CancelBuild) + ModuleIndex;
+    }
     else if (bStation && bArmory)
     {
         int32 Count = int32(Batches);
@@ -527,7 +543,7 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
     if (View.life != Old.life)
     {
         bStation = Drive.Ship.docked != 0;
-        bArmory = false;
+        bArmory = bFoundry = false;
         Drive.EvadeRequest = 0;
     }
     if (View.respawn || View.rescue || View.life != Old.life)
@@ -546,7 +562,9 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
     const FVector Muzzle = GetActorLocation() + Drive.Presentation() + GetActorForwardVector() * 70.;
     const bool bKill = !Old.respawn && View.respawn;
     // A nonlethal rocket shares the impact slot. Preserve active laser beams.
-    if (!bNew && (View.shots > Old.shots || (!Combat.bAuto && View.hits > Old.hits) || bKill))
+    const bool bLasering = View.volley == DorbitFlight::Volley::Fired ||
+        View.volley == DorbitFlight::Volley::Reload;
+    if (!bNew && (View.shots > Old.shots || (!bLasering && View.hits > Old.hits) || bKill))
     {
         const EFlightImpact Impact = bKill ? EFlightImpact::Destruction :
             View.shield > 0 ? EFlightImpact::Shield :
@@ -853,12 +871,46 @@ void AFlightHUD::DrawHUD()
         const TCHAR* const RookName = Pilot->Rook == 4 ? TEXT("S") : TEXT("H");
         const auto Loaded = Fight.launcherType == Pilot->Rook ? Fight.loaded : 0u;
         const auto Available = Fight.rockets[Pilot->Rook] - FMath::Min(Loaded, Fight.rockets[Pilot->Rook]);
-        if (Pilot->bStation && Pilot->bArmory)
+        if (Pilot->bStation && Pilot->bFoundry)
+        {
+            const auto& Lab = Fight.foundry;
+            const auto Grid = Lab.power();
+            const auto Caps = Lab.capacities();
+            const auto Index = Pilot->ModuleIndex;
+            const auto Cost = Lab.cost(Index);
+            const float X = Left, Y = 166.f;
+            DrawRect(Ink, (X - 18) * Scale, (Y - 24) * Scale, 1330 * Scale, 276 * Scale);
+            Label(FString::Printf(TEXT("FOUNDRY    /    Power %u of %u    /    Demand %u    /    Up or Down to select    /    Tab for services"),
+                Grid.used, Grid.capacity, Grid.demand), X, Y, Ice, KeyFont);
+            for (uint32 I = 0; I < 12; ++I)
+            {
+                const FString Name(UTF8_TO_TCHAR(DorbitFlight::FoundryModuleNames[I]));
+                const FString Mode = Lab.finish[I] ? FString::Printf(TEXT("%u s"), Lab.finish[I] - Lab.lastUtc) :
+                    !Lab.enabled[I] ? TEXT("Off") : !Grid.admitted[I] ? TEXT("No power") : TEXT("On");
+                Label(FString::Printf(TEXT("%s %s    L%u    %s"), I == Index ? TEXT(">") : TEXT(" "),
+                    *Name, uint32(Lab.level[I]), *Mode), X + (I / 6) * 396.f, Y + 32.f + (I % 6) * 23.f,
+                    I == Index ? Amber : White, LabelFont);
+            }
+            for (uint32 I = 0; I < 8; ++I)
+            {
+                Label(FString::Printf(TEXT("%s    %u / %u"), UTF8_TO_TCHAR(DorbitFlight::FoundryResourceNames[I]),
+                    Lab.stock[I], Caps[I]), X + 840.f, Y + 32.f + I * 23.f, White, LabelFont);
+            }
+            if (Lab.finish[Index])
+                Label(FString::Printf(TEXT("3    Finish now for %u CR      5    Cancel and forfeit payment"),
+                    Lab.rushCost(Index)), X, Y + 180.f, Ice, LabelFont);
+            else if (Cost.seconds)
+                Label(FString::Printf(TEXT("1    Upgrade    %u CR + %u of each raw ore, %u s      2    Instant    %u CR + ore"),
+                    Cost.credits, Cost.ore, Cost.seconds, Cost.credits * 2), X, Y + 180.f, Ice, LabelFont);
+            else Label(TEXT("No further upgrades"), X, Y + 180.f, Muted, LabelFont);
+            Label(TEXT("4    Toggle power     /     B    Close"), X, Y + 212.f, Muted, LabelFont);
+        }
+        else if (Pilot->bStation && Pilot->bArmory)
         {
             const float X = Left, Y = 166.f;
             const uint32 Batches = Pilot->Batches;
             DrawRect(Ink, (X - 18) * Scale, (Y - 24) * Scale, 730 * Scale, 310 * Scale);
-            Label(TEXT("ARMORY    /    Tab for services    /    B to close"), X, Y, Ice, KeyFont);
+            Label(TEXT("ARMORY    /    Tab for Foundry    /    B to close"), X, Y, Ice, KeyFont);
             const uint32 PulsePrices[] = {10, 50, 100, 0};
             Label(Pilot->Pulse == 3 ? FString(TEXT("T    Pulse IV    /    Reward only")) :
                 FString::Printf(TEXT("1    T    Pulse %s    x%u    %u CR"), Tiers[Pilot->Pulse], Batches * 100, PulsePrices[Pilot->Pulse] * Batches),
@@ -945,6 +997,14 @@ void AFlightHUD::DrawHUD()
             case StationResult::NoStoredLaser: Message = TEXT("No laser in storage"); break;
             case StationResult::SlotsFull: Message = TEXT("No open laser slot"); break;
             case StationResult::InsufficientCredits: Message = TEXT("Insufficient credits"); break;
+            case StationResult::CatchingUp: Message = TEXT("Foundry catching up, try again shortly"); break;
+            case StationResult::FixedModule: Message = TEXT("Fixed module"); break;
+            case StationResult::Building: Message = TEXT("Upgrade in progress"); break;
+            case StationResult::MaxLevel: Message = TEXT("Maximum module level"); break;
+            case StationResult::NeedBasic: Message = TEXT("Upgrade Basic first"); break;
+            case StationResult::NeedOre: Message = TEXT("Insufficient raw ore"); break;
+            case StationResult::NoJob: Message = TEXT("No active upgrade"); break;
+            case StationResult::Unbuilt: Message = TEXT("Build this module first"); break;
             case StationResult::RackFitted: Message = TEXT("Already fitted"); break;
             case StationResult::MissingRack: Message = TEXT("Buy a launcher first"); break;
             case StationResult::HuntActive: Message = TEXT("Hunt already active"); break;

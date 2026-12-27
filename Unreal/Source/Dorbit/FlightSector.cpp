@@ -806,12 +806,13 @@ void AFlightSector::CheckUpgrade()
         Waiting = 14;
         ++SmokeStep;
     };
-    const bool bDone = View.lasers == 3 && View.revision == 8 && View.rounds >= 9906 && View.rounds <= 9922 &&
+    const bool bDone = View.lasers == 3 && View.revision == 9 &&
+        View.foundry.started() && !View.foundry.enabled[1] && View.rounds >= 9906 && View.rounds <= 9922 &&
         View.pulse[0] == 200 && View.rockets[0] == 99 &&
         (bReturning || (View.rounds == 10000 - 2 * int(View.shots) && View.hits + View.missed == 1)) &&
         View.hunt.run == 3 && View.hunt.progress == 1 &&
         View.credits >= 85 && View.cargo == 0 && !Ship.docked &&
-        (bReturning || (SmokeStep == 18 && View.pilotHull == 116000 && View.pilotShield == 1000));
+        (bReturning || (SmokeStep == 20 && View.pilotHull == 116000 && View.pilotShield == 1000));
     if (bDone || Pilot->bSaveError || JourneyTick > 3600 || (bReturning && JourneyTick > 120))
     {
         if (bDone && !Pilot->bSaveError)
@@ -831,7 +832,9 @@ void AFlightSector::CheckUpgrade()
     if (Waiting)
     {
         if (Waiting == 14)
-            for (const FKey& Name : {EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Five, EKeys::Tab, EKeys::SpaceBar, EKeys::W, EKeys::R, EKeys::P, EKeys::N, EKeys::B, EKeys::T, EKeys::F, EKeys::G, EKeys::O, EKeys::K, EKeys::U, EKeys::Up})
+            for (const FKey& Name : {EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four,
+                EKeys::Five, EKeys::Tab, EKeys::SpaceBar, EKeys::W, EKeys::R, EKeys::P, EKeys::N, EKeys::B,
+                EKeys::T, EKeys::F, EKeys::G, EKeys::O, EKeys::K, EKeys::U, EKeys::Up, EKeys::Down})
                 Key(Name, false);
         --Waiting;
         return;
@@ -965,6 +968,12 @@ void AFlightSector::CheckUpgrade()
         break;
     case 17:
         if (Pilot->bArmory) Next(EKeys::One);
+        break;
+    case 18:
+        if (View.revision == 8) { Key(EKeys::Down); Next(EKeys::Tab); }
+        break;
+    case 19:
+        if (Pilot->bFoundry && Pilot->ModuleIndex == 1) Next(EKeys::Four);
         break;
     }
 }

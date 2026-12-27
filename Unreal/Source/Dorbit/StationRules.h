@@ -5,6 +5,7 @@
 #include "FlightCore.h"
 #include "Cargo.h"
 #include "Armory.h"
+#include "FoundryRules.h"
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -39,12 +40,13 @@ struct StationProfile
     SentinelHunt hunt{};
     std::uint32_t points = 0;
     Armory arms{};
+    Foundry foundry{};
 
     bool valid() const
     {
         // The starter laser is free. Every additional purchase and fitting
         // must account for at least one successful transaction apiece.
-        return arms.valid(revision) && credits <= ProfileLimit && ammo <= ProfileLimit && revision <= ProfileLimit &&
+        return foundry.valid() && arms.valid(revision) && credits <= ProfileLimit && ammo <= ProfileLimit && revision <= ProfileLimit &&
             fitted >= 1 && fitted <= WaymarkSlots && fitted <= owned &&
             std::uint64_t(owned) + fitted <= revision + 2 &&
             cargoUnits(cargo) <= WaymarkHold && hunt.valid(revision) && points <= 1000000;
@@ -72,7 +74,8 @@ enum class StationResult
 {
     Ok, Duplicate, OutOfSequence, Invalid, Dead, OutOfService, Empty, WalletFull,
     InsufficientCredits, AmmoFull, NoStoredLaser, SlotsFull,
-    Busy, Missing, Corrupt, WrongKind, Stale, IoError, DurabilityUnknown, Docked, HuntActive, NoHunt, MissingRack, RackFitted
+    Busy, Missing, Corrupt, WrongKind, Stale, IoError, DurabilityUnknown, Docked, HuntActive, NoHunt, MissingRack, RackFitted,
+    CatchingUp, FixedModule, Building, MaxLevel, NeedBasic, NeedOre, NoJob, Unbuilt
 };
 
 inline std::uint32_t repairCost(double hull, std::uint32_t balance)
@@ -84,7 +87,8 @@ inline std::uint32_t repairCost(double hull, std::uint32_t balance)
 // Stage on a copy when persistence is required. Only successful actions consume
 // a sequence. Like station_desk.gd, trading requires life, fitting needs service.
 inline StationResult applyStation(StationProfile& profile, const StationVisit& visit,
-    const Ship& ship, StationAction action, std::uint32_t sequence, std::uint32_t batches = 1)
+    const Ship& ship, StationAction action, std::uint32_t sequence, std::uint32_t batches = 1,
+    std::uint32_t utc = 0)
 {
     using Result = StationResult;
     if (!profile.valid() || sequence == 0 || !batches || batches > 10000) return Result::Invalid;
@@ -170,7 +174,28 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         profile.hunt = {};
         break;
     default:
-        return Result::Invalid;
+    {
+        if (action < StationAction::Build || action > StationAction::LastModule || !utc)
+            return Result::Invalid;
+        constexpr FoundryAction actions[] = {FoundryAction::Upgrade, FoundryAction::Instant,
+            FoundryAction::Rush, FoundryAction::Cancel, FoundryAction::Enable, FoundryAction::Disable};
+        const auto offset = std::uint32_t(action) - std::uint32_t(StationAction::Build);
+        switch (profile.foundry.command(actions[offset / 12], offset % 12, profile.credits, utc))
+        {
+        case FoundryResult::Ok: break;
+        case FoundryResult::CatchingUp: return Result::CatchingUp;
+        case FoundryResult::Fixed: return Result::FixedModule;
+        case FoundryResult::Busy: return Result::Building;
+        case FoundryResult::MaxLevel: return Result::MaxLevel;
+        case FoundryResult::NeedBasic: return Result::NeedBasic;
+        case FoundryResult::NeedOre: return Result::NeedOre;
+        case FoundryResult::NeedCredits: return Result::InsufficientCredits;
+        case FoundryResult::NoJob: return Result::NoJob;
+        case FoundryResult::Unbuilt: return Result::Unbuilt;
+        default: return Result::Invalid;
+        }
+        break;
+    }
     }
     profile.hunt.settle(profile.credits, profile.points);
     profile.revision = sequence;
@@ -192,7 +217,7 @@ inline std::uint32_t digestBytes(const unsigned char* bytes, size_t count)
 
 struct Record
 {
-    std::uint32_t magic = 0x50524244, version = 3; // DBRP
+    std::uint32_t magic = 0x50524244, version = 4; // DBRP
     ProfileKind kind;
     StationProfile profile;
     std::uint32_t checksum = 0;
@@ -203,13 +228,14 @@ struct Record
         return digestBytes(bytes, sizeof(Record) - sizeof(checksum));
     }
 };
-static_assert(sizeof(StationProfile) == 112 && sizeof(Record) == 128);
+static_assert(sizeof(StationProfile) == 272 && sizeof(Record) == 288);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, hunt) == 52);
 
 using Result = StationResult;
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, arms) == 76);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, foundry) == 124);
 // Verify old records at their exact length before extending them in memory.
-// V1 ended at cargo and v2 after research points. Save v3 only on a real write.
+// V1 ended at cargo, v2 at research points and v3 at the armory.
 inline Result decode(const unsigned char* data, size_t count, Record& record)
 {
     if (count == sizeof(Record))
@@ -217,15 +243,15 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
         std::memcpy(&record, data, count);
         return Result::Ok;
     }
-    if (count != 56 && count != 80) return Result::Corrupt;
+    if (count != 56 && count != 80 && count != 128) return Result::Corrupt;
     std::uint32_t checksum;
     const auto payload = count - sizeof(checksum);
     std::memcpy(&checksum, data + payload, sizeof(checksum));
     if (checksum != digestBytes(data, payload)) return Result::Corrupt;
     record = {};
     std::memcpy(reinterpret_cast<unsigned char*>(&record), data, payload);
-    if (record.version != (count == 56 ? 1u : 2u)) return Result::Corrupt;
-    record.version = 3;
+    if (record.version != (count == 56 ? 1u : count == 80 ? 2u : 3u)) return Result::Corrupt;
+    record.version = 4;
     record.checksum = record.digest();
     return Result::Ok;
 }
@@ -346,7 +372,7 @@ struct ProfileFile
         StationStorage::Record record{};
         const auto result = StationStorage::readRecord(path, record);
         if (result != Result::Ok) return result;
-        if (record.magic != StationStorage::Record{}.magic || record.version != 3 ||
+        if (record.magic != StationStorage::Record{}.magic || record.version != 4 ||
             record.checksum != record.digest() || !record.profile.valid() ||
             (record.kind != ProfileKind::Offline && record.kind != ProfileKind::Server))
             return Result::Corrupt;
