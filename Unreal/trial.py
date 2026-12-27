@@ -136,7 +136,7 @@ def check(engine):
     editor_job(engine, "Tests", "-nullrhi", "-ExecCmds=Automation RunTests Dorbit.; Quit",
                "-TestExit=Automation Test Queue Empty", f"-ReportExportPath={report}")
     results = json.loads((report / "index.json").read_text(encoding="utf-8-sig"))
-    expected = {"Dorbit.Flight.Waymark", "Dorbit.Flight.Sentinel", "Dorbit.Flight.MapOne",
+    expected = {"Dorbit.Flight.Replay", "Dorbit.Flight.Waymark", "Dorbit.Flight.Sentinel", "Dorbit.Flight.MapOne",
                 "Dorbit.Flight.Wingman", "Dorbit.Trial.MeshDecode"}
     passed = {test["fullTestPath"] for test in results["tests"] if test["state"] == "Success"}
     if results["failed"] or expected - passed:
@@ -298,6 +298,9 @@ def fly_pair(endpoint, testing):
     for role in ("Player", "Wingman"):
         log = session / f"{role}.log"
         content = checked_log(log)
+        expected_joins = 2 if role == "Player" else 1
+        if "Unexpected pair disconnect" in content or content.count("Joined as pilot") != expected_joins:
+            raise RuntimeError(f"Unexpected pair connection history in {log}")
         result = re.search(r"DORBIT_PAIR_OK pilot=(\d+) pilots=2\b", content)
         if not result:
             raise RuntimeError(f"No two-pilot movement confirmation in {log}")

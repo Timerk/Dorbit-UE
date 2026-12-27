@@ -52,7 +52,8 @@ DorbitFlight::Input FFlightLink::Follow(const DorbitFlight::Snapshot& State)
     Command.forward = Axis(LocalDemand.X);
     Command.right = Axis(LocalDemand.Y);
     Command.up = Axis(LocalDemand.Z);
-    Command.boost = Leader->boost || Error.SizeSquared() > 1500. * 1500.;
+    Command.cruise = Leader->cruising && LocalDemand.X > 0.;
+    Command.boost = !Command.cruise && (Leader->boost || Error.SizeSquared() > 1500. * 1500.);
     return Command;
 }
 
@@ -78,28 +79,41 @@ void FFlightLink::Connect()
         Disconnect();
 }
 
-void FFlightLink::Disconnect()
+void FFlightLink::Disconnect(bool bPlanned)
 {
+    if (bPairTest && !bPlanned)
+    {
+        UE_LOG(LogFlightLink, Error, TEXT("Unexpected pair disconnect"));
+        FPlatformMisc::RequestExit(false);
+    }
     UE_LOG(LogFlightLink, Warning, TEXT("Flight server connection closed"));
     Socket.Reset();
     for (auto& View : Views)
+    {
         if (View.Mesh.IsValid()) View.Mesh->DestroyComponent();
-    Pilots = 0;
-    if (bPairTest || IsWingman()) FPlatformMisc::RequestExit(false);
+        View = {};
+    }
+    Pilots = Received = 0;
+    SentThrough = 0;
+    Outgoing.Reset();
+    Owner = {};
+    Incoming = World = {};
+    bConnected = false;
+    RetryAt = FPlatformTime::Seconds() + 1.;
 }
 
 FString FFlightLink::Status() const
 {
-    if (!WarmupFrames && !Socket) return TEXT("Disconnected    /    Restart to reconnect");
+    if (!WarmupFrames && !Socket) return TEXT("Disconnected    /    Retrying connection");
     if (!World.owner) return TEXT("Connecting to flight server");
     return FString::Printf(TEXT("Flight test    /    Pilot %u    /    %d online"), World.owner, Pilots);
 }
 
-bool FFlightLink::AcceptSnapshot()
+bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
 {
     if (Incoming.version != DorbitFlight::Version || !Incoming.owner ||
         (World.owner && Incoming.owner != World.owner)) return false;
-    int32 Owners = 0;
+    const DorbitFlight::Ship* Self = nullptr;
     Pilots = 0;
     for (const auto& Ship : Incoming.ships)
     {
@@ -108,15 +122,23 @@ bool FFlightLink::AcceptSnapshot()
             !FMath::IsFinite(Ship.yaw) || !FMath::IsFinite(Ship.pitch) || !FMath::IsFinite(Ship.energy) ||
             !FMath::IsFinite(Ship.vx) || !FMath::IsFinite(Ship.vy) || !FMath::IsFinite(Ship.vz)) return false;
         ++Pilots;
-        if (Ship.id == Incoming.owner) ++Owners;
+        if (!FMath::IsFinite(Ship.budget) || Ship.budget < 0 || Ship.budget > DorbitFlight::TurnLimit ||
+            FMath::Abs(Ship.pitch) > DorbitFlight::PitchLimit || FMath::Abs(Ship.yaw) > 180.f ||
+            Ship.energy < 0 || Ship.energy > 100 || Ship.boost > 1 || Ship.cruising > 1 || Ship.braking > 1 ||
+            Ship.burst > 18 || Ship.cooldown > 150 || Ship.velocity().squared() > 40000. * 40000.) return false;
+        if (Ship.id == Incoming.owner)
+        {
+            if (Self) return false;
+            Self = &Ship;
+        }
     }
-    if (Owners != 1) return false;
+    if (!Self || Incoming.ack > SentThrough || !Owner.reconcile(*Self, Incoming.ack, Field)) return false;
     if (!World.owner) UE_LOG(LogFlightLink, Display, TEXT("Joined as pilot %u"), Incoming.owner);
     World = Incoming;
     return true;
 }
 
-bool FFlightLink::Exchange(const DorbitFlight::Input& Command, double Now)
+bool FFlightLink::Exchange(double Now, DorbitFlight::Field Field)
 {
     if (!bConnected)
     {
@@ -125,18 +147,12 @@ bool FFlightLink::Exchange(const DorbitFlight::Input& Command, double Now)
         if (State != SCS_Connected) return Now - ConnectedAt < 15.;
         bConnected = true;
     }
-    if (Sent == sizeof(Pending) && Now >= NextSend)
-    {
-        Pending = Command;
-        Sent = 0;
-        NextSend = Now + .033;
-    }
-    if (Sent < int32(sizeof(Pending)) && Socket->Wait(ESocketWaitConditions::WaitForWrite, FTimespan::Zero()))
+    if (!Outgoing.IsEmpty() && Socket->Wait(ESocketWaitConditions::WaitForWrite, FTimespan::Zero()))
     {
         int32 Bytes = 0;
-        if (!Socket->Send(reinterpret_cast<const uint8*>(&Pending) + Sent, sizeof(Pending) - Sent, Bytes))
-            return false;
-        Sent += Bytes;
+        if (!Socket->Send(Outgoing.GetData(), Outgoing.Num(), Bytes) || Bytes <= 0) return false;
+        Outgoing.RemoveAt(0, Bytes, EAllowShrinking::No);
+        SentThrough = Owner.sequence - FMath::DivideAndRoundUp(Outgoing.Num(), int32(sizeof(DorbitFlight::Input)));
     }
     for (int32 I = 0; I < 16 && Socket->Wait(ESocketWaitConditions::WaitForRead, FTimespan::Zero()); ++I)
     {
@@ -146,7 +162,7 @@ bool FFlightLink::Exchange(const DorbitFlight::Input& Command, double Now)
         Received += Bytes;
         if (Received == sizeof(Incoming))
         {
-            if (!AcceptSnapshot()) return false;
+            if (!AcceptSnapshot(Field)) return false;
             Received = 0;
             LastPacket = Now;
         }
@@ -156,35 +172,50 @@ bool FFlightLink::Exchange(const DorbitFlight::Input& Command, double Now)
 }
 
 void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWaymarkDrive& Drive,
-    FVector Axes, const FRotator& Facing, bool bShift, float Seconds)
+    DorbitFlight::Input Command, DorbitFlight::Field Field, float Seconds)
 {
-    // Wait out first-frame graphics setup before the server starts its idle timer.
-    if (WarmupFrames > 0)
-    {
-        if (--WarmupFrames > 0) return;
-        Connect();
-    }
-    if (!Socket) return;
+    if (WarmupFrames > 0 && --WarmupFrames > 0) return;
     const double Now = FPlatformTime::Seconds();
-    if (bPairTest && !PairPassed && Now - ConnectedAt > 90.)
+    if (!PairStarted) PairStarted = Now;
+    if (!Socket)
+    {
+        if (Now < RetryAt) return;
+        Connect();
+        if (!Socket) return;
+    }
+    if (bPairTest && !PairPassed && Now - PairStarted > 90.)
     {
         UE_LOG(LogFlightLink, Error, TEXT("Timed out waiting for two moving pilots"));
-        Disconnect();
+        FPlatformMisc::RequestExit(false);
         return;
     }
-    if (bPairTest) Axes = bCaptured && Pilots == 2 ? FVector::ForwardVector : FVector::ZeroVector;
-    DorbitFlight::Input Command;
-    Command.forward = int8(Axes.X);
-    Command.right = int8(Axes.Y);
-    Command.up = int8(Axes.Z);
-    Command.boost = bShift;
-    Command.yaw = float(FRotator::NormalizeAxis(Facing.Yaw));
-    Command.pitch = float(Facing.Pitch);
+    if (bPairTest) Command.forward = bCaptured && Pilots == 2;
     if (IsWingman()) Command = Follow(World);
-    if (!Exchange(Command, Now))
+    if (bConnected)
+    {
+        for (int32 Step = Drive.Steps(Seconds); Step > 0; --Step)
+        {
+            Command.evade = Drive.ConsumeEvade();
+            const auto Before = Owner.ship.position() + Owner.offset;
+            const auto Sample = Owner.predict(Command, Field);
+            const auto Delta = Owner.ship.position() + Owner.offset - Before;
+            Drive.StepDelta = FVector(Delta.x, Delta.y, Delta.z);
+            Outgoing.Append(reinterpret_cast<const uint8*>(&Sample), sizeof(Sample));
+        }
+    }
+    if (Outgoing.Num() > int32(sizeof(Command)) * DorbitFlight::Prediction::History || !Exchange(Now, Field))
     {
         Disconnect();
-        Drive = FWaymarkDrive{};
+        Drive = {};
+        return;
+    }
+    if (!World.owner) return;
+    if (bPairTest && !IsWingman() && !PreviousPilot)
+    {
+        // Exercise a real socket teardown and rejoin before measuring formation.
+        PreviousPilot = World.owner;
+        Disconnect(true);
+        Drive = {};
         return;
     }
     // Advance the presentation by at most one server tick between updates.
@@ -204,12 +235,10 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
         if (!Ship.id) continue;
         if (Ship.id == World.owner)
         {
-            Drive.Velocity = FVector(Ship.vx, Ship.vy, Ship.vz);
-            Drive.Energy = Ship.energy;
-            Drive.bBoost = Ship.boost != 0;
-            Drive.bRecharging = Ship.recharging != 0;
-            Pilot.SetActorLocation(bNew ? Target : FMath::VInterpTo(Pilot.GetActorLocation(), Target, Seconds, 16.f));
-            bSelfMoved = Pilot.GetActorLocation().X - View.Start.X > 1500.;
+            Drive.Ship = Owner.ship;
+            Drive.VisualOffset = FVector(Owner.offset.x, Owner.offset.y, Owner.offset.z);
+            Pilot.SetActorLocation(Drive.Position());
+            bSelfMoved = Ship.x - View.Start.X > 1500. && World.ack > 0 && World.owner != PreviousPilot;
             continue;
         }
         if (IsWingman())
@@ -252,7 +281,7 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
     }
     if (bPairTest && !PairPassed && bSelfMoved && bOtherMoved)
     {
-        UE_LOG(LogFlightLink, Display, TEXT("DORBIT_PAIR_OK pilot=%u pilots=%d"), World.owner, Pilots);
+        UE_LOG(LogFlightLink, Display, TEXT("DORBIT_PAIR_OK pilot=%u pilots=%d ack=%u previous=%u"), World.owner, Pilots, World.ack, PreviousPilot);
         PairPassed = Now;
     }
     if (PairPassed && IsWingman() && Now - PairPassed >= 15.) FPlatformMisc::RequestExit(false);

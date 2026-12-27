@@ -21,6 +21,10 @@ bool FFlightWingmanTest::RunTest(const FString& Parameters)
     Leader.x = 2000;
     auto Command = FFlightLink::Follow(State);
     TestTrue(TEXT("Closes gap through boost"), Command.valid() && Command.forward == 1 && Command.boost);
+    Leader.cruising = 1;
+    Command = FFlightLink::Follow(State);
+    TestTrue(TEXT("Wingman can keep up with cruise"), Command.cruise && !Command.boost);
+    Leader.cruising = 0;
     Leader.x = -480;
     Leader.y = 0;
     Leader.yaw = 90;
@@ -54,33 +58,123 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWaymarkDriveTest, "Dorbit.Flight.Waymark",
 
 bool FWaymarkDriveTest::RunTest(const FString& Parameters)
 {
-    FWaymarkDrive Drive;
-    Drive.Step(0.5f, FVector::ForwardVector, false);
-    TestTrue(TEXT("Launch at 40 m/s squared"), Drive.Velocity.Equals(FVector(2000, 0, 0)));
-    Drive.Step(1.f, FVector::ForwardVector, false);
-    TestTrue(TEXT("Cruise at 41 m/s"), Drive.Velocity.Equals(FVector(4100, 0, 0)));
-    Drive.Step(0.25f, -FVector::ForwardVector, false);
-    TestTrue(TEXT("Counter-thrust at 80 m/s squared"), Drive.Velocity.Equals(FVector(2100, 0, 0)));
-    Drive.Step(0.25f, FVector::ZeroVector, true);
-    TestTrue(TEXT("Release brakes at 60 m/s squared"), Drive.Velocity.Equals(FVector(600, 0, 0)));
-    TestFalse(TEXT("Shift alone consumes no boost"), Drive.bBoost);
-    Drive.Step(0.25f, FVector::ZeroVector, false);
-    TestTrue(TEXT("Braking stops without reversing"), Drive.Velocity.IsZero());
-    Drive.Step(2.5f, FVector(1, 1, 1), true);
-    TestTrue(TEXT("Diagonal boost capped at 83 m/s"), FMath::IsNearlyEqual(Drive.Velocity.Size(), 8300.0, 0.01));
-    TestEqual(TEXT("Boost drains 28 per second"), Drive.Energy, 30.f);
-    Drive.Step(1.f, FVector::ZeroVector, false);
-    TestEqual(TEXT("Boost restores 18 per second"), Drive.Energy, 48.f);
-    Drive.Step(2.f, FVector::ForwardVector, true);
-    TestEqual(TEXT("Boost drains completely"), Drive.Energy, 0.f);
-    for (int32 Frame = 0; Frame < 50; ++Frame)
+    using namespace DorbitFlight;
+    Ship State;
+    Input Command;
+    auto Run = [&](int Frames)
     {
-        Drive.Step(1.f / 60.f, FVector::ForwardVector, true);
-        TestFalse(TEXT("Depleted boost stays off until 15 percent"), Drive.bBoost);
+        while (Frames-- > 0) simulate(State, Command, {});
+    };
+    Command.forward = 1;
+    Run(30);
+    FWaymarkDrive Drive;
+    Drive.BufferEvade(true, false);
+    TestFalse(TEXT("No queued burst on rejoin"), Drive.ConsumeEvade());
+    Drive.BufferEvade(true, true);
+    for (int I = 0; I < 7; ++I) TestTrue(TEXT("Buffered evade"), Drive.ConsumeEvade());
+    TestFalse(TEXT("Evade request expires"), Drive.ConsumeEvade());
+    Drive.StepDelta = FVector(100, 0, 0);
+    Drive.Steps(1.f / 120.f);
+    TestTrue(TEXT("Half step between renders"), Drive.Presentation().Equals(FVector(-50, 0, 0), .001));
+    TestTrue(TEXT("Launch at 40 m/s squared"), FMath::IsNearlyEqual(State.vx, 2000.f, .01f));
+    Run(60);
+    TestEqual(TEXT("Cruise at 41 m/s"), State.vx, 4100.f);
+    Command.forward = -1;
+    Run(15);
+    TestTrue(TEXT("Counter-thrust at 80 m/s squared"), FMath::IsNearlyEqual(State.vx, 2100.f, .01f));
+    Command.forward = 0;
+    Command.boost = 1;
+    Run(15);
+    TestTrue(TEXT("Release brakes at 60 m/s squared"), FMath::IsNearlyEqual(State.vx, 600.f, .01f));
+    TestFalse(TEXT("Shift alone consumes no boost"), State.boost != 0);
+    Run(15);
+    TestEqual(TEXT("Stops without reversing"), State.vx, 0.f);
+    Command.forward = Command.right = Command.up = 1;
+    Run(150);
+    TestTrue(TEXT("Diagonal boost capped at 83 m/s"), FMath::IsNearlyEqual(std::sqrt(State.velocity().squared()), 8300., .01));
+    TestTrue(TEXT("Boost drains 28 per second"), FMath::IsNearlyEqual(State.energy, 30.f, .001f));
+    State.energy = 0;
+    Run(4);
+    TestTrue(TEXT("Held boost recharges above one"), !State.boost && FMath::IsNearlyEqual(State.energy, 1.2f));
+    Run(1);
+    TestTrue(TEXT("Boost resumes on tick five"), State.boost && State.energy < 1.f);
+    State = {};
+    Command = {};
+    Command.evade = 1;
+    Run(18);
+    TestTrue(TEXT("Default burst to starboard"), State.vy == 9600 && State.y == 2880 && !State.burst);
+    TestTrue(TEXT("Burst costs 25 and recharges"), FMath::IsNearlyEqual(State.energy, 80.4f, .001f));
+    Run(1);
+    TestTrue(TEXT("Burst cannot repeat on cooldown"), State.vy < 9600 && State.cooldown == 132);
+    Command = {};
+    Command.forward = Command.cruise = 1;
+    Run(180);
+    TestEqual(TEXT("Drive speed"), State.vx, 28100.f);
+    const auto Shapes = FWaymarkDrive::LoadField();
+    Ship Approach;
+    for (int I = 0; I < 180; ++I) simulate(Approach, Command, {Shapes.GetData(), Shapes.Num()});
+    TestTrue(TEXT("Cruise stops at station box 13"), FMath::IsNearlyEqual(Approach.x, 30828.9f, .1f) &&
+        FMath::IsNearlyZero(Approach.vx));
+    Command.boost = 1;
+    Run(1);
+    TestTrue(TEXT("Drive exit brakes before boost"), State.braking && !State.boost && State.vx == 27600.f);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFlightReplayTest, "Dorbit.Flight.Replay",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
+    EAutomationTestFlags::CommandletContext | EAutomationTestFlags::ProductFilter)
+
+bool FFlightReplayTest::RunTest(const FString& Parameters)
+{
+    using namespace DorbitFlight;
+    const Collider Wall{{3000, 0, 0}, {10, 5000, 5000}, 0};
+    const Field Obstacles{&Wall, 1};
+    Prediction Client;
+    Ship Server;
+    Server.id = 1;
+    InputBuffer Buffer;
+    Client.reconcile(Server, 0, Obstacles);
+    // Nine ticks of round-trip delay. Drop a snapshot and defer input delivery
+    // on every twentieth update to model TCP retransmission after loss.
+    Input Sent[360]{};
+    Ship States[360]{};
+    uint32 Acks[360]{};
+    int Delivered = 0;
+    bool bContact = false;
+    for (int I = 0; I < 360; ++I)
+    {
+        Input Command;
+        Command.forward = I < 180 ? 1 : -1;
+        Command.boost = I < 90;
+        Command.evade = I == 98;
+        Command.yaw = I > 180 ? 140.f : 0.f;
+        Sent[I] = Client.predict(Command, Obstacles);
+        if (I % 20 != 0)
+            while (Delivered <= I - 5) TestTrue(TEXT("Ordered input"), Buffer.receive(Sent[Delivered++]));
+        if (I >= 5) simulate(Server, Buffer.consume(Server), Obstacles);
+        States[I] = Server;
+        Acks[I] = Buffer.ack;
+        bContact |= Server.x == 2770.f;
+        if (I >= 9 && I % 3 == 0 && I % 60 != 0)
+        {
+            TestTrue(TEXT("Accept delayed state"), Client.reconcile(States[I - 4], Acks[I - 4], Obstacles));
+            TestTrue(TEXT("Corrections bounded"), Client.offset.squared() < 400. * 400.);
+        }
     }
-    Drive.Step(.02f, FVector::ForwardVector, true);
-    Drive.Step(.02f, FVector::ForwardVector, true);
-    TestTrue(TEXT("Holding Shift resumes boost after recharge"), Drive.bBoost);
+    TestTrue(TEXT("Slides along obstacle"), bContact);
+    TestTrue(TEXT("Replays a round trip"), Client.size >= 9);
+    while (Delivered < 360) Buffer.receive(Sent[Delivered++]);
+    while (Buffer.size) simulate(Server, Buffer.consume(Server), Obstacles);
+    TestTrue(TEXT("Converges after loss"), Client.reconcile(Server, 360, Obstacles) && !Client.size &&
+        Client.ship.x == Server.x && Client.ship.cooldown == Server.cooldown);
+    TestFalse(TEXT("Reject stale ack"), Client.reconcile(Server, 359, Obstacles));
+    TestFalse(TEXT("Reject future ack"), Client.reconcile(Server, 361, Obstacles));
+    Client.ship.x += 40000.f;
+    Client.reconcile(Server, 360, Obstacles);
+    TestTrue(TEXT("Teleport snaps back"), Client.ship.x == Server.x && !Client.offset.squared());
+    Client = {};
+    TestTrue(TEXT("Fresh session forgets old inputs"), !Client.size && !Client.sequence && !Client.ship.id);
     return true;
 }
 

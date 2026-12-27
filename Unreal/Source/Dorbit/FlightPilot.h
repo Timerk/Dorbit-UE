@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
 #include "GameFramework/Pawn.h"
+#include "FlightCore.h"
 #include "FlightPilot.generated.h"
 
 class AFlightSector;
@@ -12,12 +13,27 @@ class UStaticMeshComponent;
 
 struct FWaymarkDrive
 {
-    FVector Velocity = FVector::ZeroVector; // World space, cm/s
-    float Energy = 100.f;
-    bool bBoost = false;
-    bool bRecharging = false;
+    DorbitFlight::Ship Ship;
+    FVector Velocity() const { return {Ship.vx, Ship.vy, Ship.vz}; }
+    FVector Position() const { return {Ship.x, Ship.y, Ship.z}; }
+    FVector VisualOffset = FVector::ZeroVector;
+    double Remainder = 0.;
+    int32 EvadeRequest = 0;
 
-    void Step(float Seconds, const FVector& Thrust, bool bShift);
+    FVector StepDelta = FVector::ZeroVector;
+
+    void BufferEvade(bool bPressed, bool bReady)
+    {
+        if (!bReady) EvadeRequest = 0;
+        else if (bPressed) EvadeRequest = 8;
+    }
+    bool ConsumeEvade() { return EvadeRequest > 0 && --EvadeRequest > 0; }
+    FVector Presentation() const
+    {
+        return VisualOffset - StepDelta * (1. - Remainder / DorbitFlight::TickSeconds);
+    }
+    int32 Steps(float Seconds);
+    static TArray<DorbitFlight::Collider> LoadField();
 };
 
 enum class EFlightLaser { Idle, Ready, Firing, Range, Arc, Blocked, TooClose };
@@ -59,13 +75,13 @@ public:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void Tick(float DeltaSeconds) override;
     virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
-    virtual FVector GetVelocity() const override { return Drive.Velocity; }
+    virtual FVector GetVelocity() const override { return Drive.Velocity(); }
 
     void ResetFlight();
     void TourPose(const FVector& Location, const FRotator& Facing);
     void SelectTarget();
     void ToggleFire();
-    float SpeedMetres() const { return Drive.Velocity.Size() / 100.0; }
+    float SpeedMetres() const { return Drive.Velocity().Size() / 100.0; }
     int32 KillCount() const { return Combat.Kills; }
     bool IsInspecting() const { return bInspect; }
     bool IsHUDHidden() const { return bHideHUD; }
@@ -95,7 +111,8 @@ private:
     float Lens() const { return bInspect ? 37.f : VerticalFov; }
     void FindSector();
     void PollInput(APlayerController& PC, float Seconds);
-    void MoveHull(float Seconds);
+    TArray<DorbitFlight::Collider> Shapes;
+    void Fly(DorbitFlight::Input Command, float Seconds);
     void UpdateCombat(float Seconds);
     bool ClearSight(const FVector& Start, const FVector& End) const;
     bool ProjectContact(APlayerController& PC, FVector2D& Screen, float& Radius) const;

@@ -38,11 +38,12 @@ const FMapOneWaypoint Waypoints[] = {
 };
 }
 
-void FWaymarkDrive::Step(float Seconds, const FVector& Thrust, bool bShift)
+int32 FWaymarkDrive::Steps(float Seconds)
 {
-    const auto Next = DorbitFlight::step(Seconds, {Velocity.X, Velocity.Y, Velocity.Z},
-        {Thrust.X, Thrust.Y, Thrust.Z}, bShift, Energy, bBoost, bRecharging);
-    Velocity = FVector(Next.x, Next.y, Next.z);
+    Remainder += FMath::Clamp(Seconds, 0.f, .2f);
+    const int32 Count = int32(Remainder / DorbitFlight::TickSeconds);
+    Remainder -= Count * DorbitFlight::TickSeconds;
+    return Count;
 }
 
 bool FSentinelCombat::Step(float Seconds, const FVector& Offset, const FVector& Forward, bool bClear)
@@ -120,9 +121,32 @@ AFlightPilot::AFlightPilot()
     HullMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 }
 
+TArray<DorbitFlight::Collider> FWaymarkDrive::LoadField()
+{
+    // Stage the same collision file for the guest, prediction and the Linux authority.
+    TArray<DorbitFlight::Collider> Shapes;
+    TArray<FString> Rows;
+    int32 Count = 0;
+    if (!FFileHelper::LoadFileToStringArray(Rows, *(FPaths::ProjectDir() / TEXT("Server/map1.colliders"))) ||
+        Rows.IsEmpty() || !FParse::Value(*Rows[0], TEXT("MapOne1 "), Count) || Count < 1 || Count != Rows.Num() - 1)
+    {
+        UE_LOG(LogTemp, Fatal, TEXT("Missing or invalid Map One collision field"));
+    }
+    for (int32 I = 1; I <= Count; ++I)
+    {
+        TArray<FString> Parts;
+        Rows[I].ParseIntoArrayWS(Parts);
+        if (Parts.Num() != 7) UE_LOG(LogTemp, Fatal, TEXT("Invalid collider %d"), I);
+        auto Value = [&](int32 N) { return FCString::Atod(*Parts[N]); };
+        Shapes.Add(DorbitFlight::Collider{{Value(0), Value(1), Value(2)}, {Value(3), Value(4), Value(5)}, Value(6)});
+    }
+    return Shapes;
+}
+
 void AFlightPilot::BeginPlay()
 {
     Super::BeginPlay();
+    Shapes = FWaymarkDrive::LoadField();
     FString Server;
     if (FParse::Value(FCommandLine::Get(), TEXT("FlightServer="), Server))
         Link = MakeShared<FFlightLink>(Server);
@@ -166,8 +190,14 @@ void AFlightPilot::ResetFlight()
 void AFlightPilot::TourPose(const FVector& Location, const FRotator& Facing)
 {
     SetActorLocationAndRotation(Location, Facing, false, nullptr, ETeleportType::TeleportPhysics);
-    Drive.Velocity = FVector::ZeroVector;
-    Drive.bBoost = false;
+    const float Energy = Drive.Ship.energy;
+    Drive = {};
+    Drive.Ship.energy = Energy;
+    Drive.Ship.x = float(Location.X);
+    Drive.Ship.y = float(Location.Y);
+    Drive.Ship.z = float(Location.Z);
+    Drive.Ship.yaw = float(Facing.Yaw);
+    Drive.Ship.pitch = float(Facing.Pitch);
     PendingLook = FVector2D::ZeroVector;
     bInspect = false;
     OrbitYaw = 0.f;
@@ -175,7 +205,7 @@ void AFlightPilot::TourPose(const FVector& Location, const FRotator& Facing)
     Combat.bAuto = false;
     Combat.Laser = EFlightLaser::Idle;
     bTrackPulse = false;
-    HullMesh->SetRelativeRotation(FRotator::ZeroRotator);
+    HullMesh->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
     VerticalFov = 65.f;
     if (Sector.IsValid())
     {
@@ -320,30 +350,42 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
         PC.IsInputKeyDown(EKeys::D) - PC.IsInputKeyDown(EKeys::A),
         PC.IsInputKeyDown(EKeys::E) - PC.IsInputKeyDown(EKeys::Q));
     const FVector Input = Axes.GetClampedToMaxSize(1.0);
-    const bool bShift = PC.IsInputKeyDown(EKeys::LeftShift) || PC.IsInputKeyDown(EKeys::RightShift);
-    if (Link) Link->Update(*this, *HullMesh, Drive, Axes, Facing, bShift, Seconds);
-    else Drive.Step(Seconds, Facing.RotateVector(Input), bShift);
+    DorbitFlight::Input Command;
+    Command.forward = int8(Axes.X);
+    Command.right = int8(Axes.Y);
+    Command.up = int8(Axes.Z);
+    Command.boost = PC.IsInputKeyDown(EKeys::LeftShift) || PC.IsInputKeyDown(EKeys::RightShift);
+    Command.cruise = PC.IsInputKeyDown(EKeys::V) && !Combat.bAuto;
+    Command.yaw = float(FRotator::NormalizeAxis(Facing.Yaw));
+    Command.pitch = float(Facing.Pitch);
+    Drive.BufferEvade(PC.WasInputKeyJustPressed(EKeys::X), !Link || Link->Ready());
+    Fly(Command, Seconds);
     const double Bank = FMath::FInterpTo(HullMesh->GetRelativeRotation().Roll, Input.Y * FMath::RadiansToDegrees(0.23), Seconds, 5.0);
     HullMesh->SetRelativeRotation(FRotator(0, 0, Bank));
-    VerticalFov = FMath::FInterpTo(VerticalFov, Drive.bBoost ? 73.f : 65.f, Seconds, 3.f);
-    if (!Link) MoveHull(Seconds);
+    VerticalFov = FMath::FInterpTo(VerticalFov, (Drive.Ship.boost || Drive.Ship.cruising) ? 73.f : 65.f, Seconds, 3.f);
+    HullMesh->SetWorldLocation(GetActorLocation() + Drive.Presentation());
     if (Sector.IsValid())
     {
-        Sector->SetDrive(HullMesh->GetComponentTransform(), Input.Size(), Drive.bBoost);
+        Sector->SetDrive(HullMesh->GetComponentTransform(), Input.Size(), Drive.Ship.boost != 0);
     }
 }
 
-void AFlightPilot::MoveHull(float Seconds)
+void AFlightPilot::Fly(DorbitFlight::Input Command, float Seconds)
 {
-    // Slide along the first obstacle, then sweep the remainder against corners.
-    for (int32 Pass = 0; Pass < 2 && !Drive.Velocity.IsNearlyZero(); ++Pass)
+    const DorbitFlight::Field Field{Shapes.GetData(), Shapes.Num()};
+    if (Link)
     {
-        FHitResult Hit;
-        AddActorWorldOffset(Drive.Velocity * Seconds, true, &Hit);
-        if (!Hit.bBlockingHit) break;
-        Drive.Velocity = FVector::VectorPlaneProject(Drive.Velocity, Hit.Normal);
-        Seconds *= 1.f - Hit.Time;
+        Link->Update(*this, *HullMesh, Drive, Command, Field, Seconds);
+        return;
     }
+    for (int32 Step = Drive.Steps(Seconds); Step > 0; --Step)
+    {
+        Command.evade = Drive.ConsumeEvade();
+        const FVector Before = Drive.Position();
+        DorbitFlight::simulate(Drive.Ship, Command, Field);
+        Drive.StepDelta = Drive.Position() - Before;
+    }
+    SetActorLocation(Drive.Position());
 }
 
 void AFlightPilot::UpdateCombat(float Seconds)
@@ -357,7 +399,7 @@ void AFlightPilot::UpdateCombat(float Seconds)
     if (Combat.Step(Seconds, End - Start, GetActorForwardVector(), bClear))
     {
         const EFlightImpact Impact = Combat.Impact();
-        Sector->FireLaser(Muzzle, End, Impact);
+        Sector->FireLaser(Muzzle + Drive.Presentation(), End, Impact);
         bTrackPulse = true;
         if (Impact == EFlightImpact::Destruction) Sector->SetTargetVisible(false);
     }
@@ -366,7 +408,7 @@ void AFlightPilot::UpdateCombat(float Seconds)
         Sector->SetTargetVisible(true);
     }
     // Let a pulse already in flight fade at its old position after a tour jump.
-    if (bTrackPulse) Sector->TrackLaser(Muzzle, HullMesh->GetRightVector());
+    if (bTrackPulse) Sector->TrackLaser(Muzzle + Drive.Presentation(), HullMesh->GetRightVector());
 }
 
 void AFlightPilot::Tick(float DeltaSeconds)
@@ -374,7 +416,7 @@ void AFlightPilot::Tick(float DeltaSeconds)
     Super::Tick(DeltaSeconds);
     if (FFlightLink::IsWingman())
     {
-        if (Link) Link->Update(*this, *HullMesh, Drive, FVector::ZeroVector, FRotator::ZeroRotator, false, DeltaSeconds);
+        if (Link) Fly({}, DeltaSeconds);
         return;
     }
     FindSector();
@@ -390,7 +432,7 @@ void AFlightPilot::Tick(float DeltaSeconds)
 
 void AFlightPilot::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
-    const FVector Origin = GetActorLocation();
+    const FVector Origin = GetActorLocation() + Drive.Presentation();
     const FRotator Facing = GetActorRotation();
     OutResult.Rotation = Facing + FRotator(FMath::RadiansToDegrees(-0.12), 0, 0);
     if (bInspect) OutResult.Rotation = Facing + FRotator(-17, OrbitYaw, 0);
@@ -512,9 +554,9 @@ void AFlightHUD::DrawHUD()
     // Flight data lives above the controls, with a matching baseline for the contact.
     const FWaymarkDrive& Drive = Pilot->Drive;
     const float Base = H - 88;
-    Label(FString::Printf(TEXT("%02.0f"), Pilot->SpeedMetres()), Left, Base - 44, White, SpeedFont);
-    Label(TEXT("m/s"), Left + 60, Base - 37, Muted, LabelFont);
-    Label(Drive.bBoost ? TEXT("BOOSTING") : TEXT("WAYMARK"), Left + 273, Base - 54, Ice, KeyFont, 1.f);
+    const float SpeedWidth = Label(FString::Printf(TEXT("%02.0f"), Pilot->SpeedMetres()), Left, Base - 44, White, SpeedFont);
+    Label(TEXT("m/s"), Left + SpeedWidth + 6, Base - 37, Muted, LabelFont);
+    Label(Drive.Ship.cruising ? TEXT("CRUISE") : Drive.Ship.boost ? TEXT("BOOSTING") : TEXT("WAYMARK"), Left + 273, Base - 54, Ice, KeyFont, 1.f);
     const int32 LitTicks = FMath::RoundToInt(21.f * Pilot->SpeedMetres() / 83.f);
     for (int32 Mark = 0; Mark <= 20; ++Mark)
     {
@@ -523,10 +565,10 @@ void AFlightHUD::DrawHUD()
         const bool bActive = Mark < LitTicks;
         Stroke({X, Base - 29}, {X, Base - 29 - Length}, bActive ? Ice : Muted, bActive ? 3.f : 1.f);
     }
-    const FLinearColor Charge = Drive.bRecharging ? Muted : Ice;
-    Label(Drive.bRecharging ? TEXT("REGEN") : TEXT("BOOST"), Left, Base, Charge, LabelFont);
-    Meter(Left + 68, Base, 150, Drive.Energy * .01f, Charge);
-    Label(FString::Printf(TEXT("%.0f%%"), Drive.Energy), Left + 273, Base, White, KeyFont, 1.f);
+    const FLinearColor Charge = Drive.Ship.energy <= 1.f ? Muted : Ice;
+    Label(Drive.Ship.energy <= 1.f ? TEXT("REGEN") : TEXT("BOOST"), Left, Base, Charge, LabelFont);
+    Meter(Left + 68, Base, 150, Drive.Ship.energy * .01f, Charge);
+    Label(FString::Printf(TEXT("%.0f%%"), Drive.Ship.energy), Left + 273, Base, White, KeyFont, 1.f);
 
     const float Footer = H - 40;
     float Next = Left;
@@ -538,6 +580,9 @@ void AFlightHUD::DrawHUD()
     Hint(TEXT("WASD"), TEXT("Thrust"));
     Hint(TEXT("Q/E"), TEXT("Down/up"));
     Hint(TEXT("Shift"), TEXT("Boost"));
+    Hint(TEXT("V"), TEXT("Cruise"));
+    Hint(TEXT("X"), Drive.Ship.cooldown || Drive.Ship.energy < 25.f || Drive.Ship.cruising ||
+        Drive.Ship.braking ? TEXT("Evade unavailable") : TEXT("Evade"));
     Hint(TEXT("RMB"), TEXT("Steer"));
     Next = Right;
     const auto RightHint = [&](const TCHAR* Key, const TCHAR* Action)

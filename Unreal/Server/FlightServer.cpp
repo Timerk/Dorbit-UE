@@ -1,5 +1,5 @@
 // Map One flight authority for private development sessions on Linux x86-64.
-#include "../Source/Dorbit/FlightCore.h"
+#include "../Source/Dorbit/FlightPrediction.h"
 #include <arpa/inet.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
@@ -13,15 +13,8 @@
 namespace
 {
 using namespace DorbitFlight;
-constexpr int TicksPerSecond = 20;
+constexpr int TicksPerSecond = 60;
 constexpr int TickNs = 1000000000 / TicksPerSecond;
-constexpr double Radians = 3.141592653589793 / 180.;
-
-struct Collider
-{
-    Vector position, extent;
-    double radius;
-};
 Collider world[1024]{};
 int count = 0;
 
@@ -40,41 +33,16 @@ bool loadWorld(const char* path)
     return ok;
 }
 
-double clamp(double x, double limit)
-{
-    return std::fmax(-limit, std::fmin(x, limit));
-}
-
-// Each 60 Hz substep travels at most 139 cm, less than the pilot radius.
-void move(Vector& position, Vector& velocity)
-{
-    position = position + velocity * (1. / 60.);
-    for (int i = 0; i < count; ++i)
-    {
-        const auto& c = world[i];
-        const Vector d = position - c.position;
-        const Vector closest{clamp(d.x, c.extent.x), clamp(d.y, c.extent.y), clamp(d.z, c.extent.z)};
-        const Vector gap = d - closest;
-        const double radius = 220. + c.radius;
-        if (gap.squared() >= radius * radius || gap.squared() == 0.) continue;
-        const Vector normal = gap * (1. / std::sqrt(gap.squared()));
-        position = c.position + closest + normal * radius;
-        velocity = velocity - normal * std::fmin(0., velocity.dot(normal));
-    }
-}
-
 struct Pilot
 {
     int socket = -1;
     std::uint32_t id = 0;
-    Input partial{}, input{};
+    Input partial{};
+    InputBuffer inputs{};
     std::size_t filled = 0;
     int idle = 0;
     bool joined = false;
-    Vector position{}, velocity{};
-    float energy = 100.f;
-    bool boost = false, recharging = false;
-    double yaw = 0., pitch = 0.;
+    Ship ship{};
     Snapshot output{};
     std::size_t sent = sizeof(Snapshot);
 
@@ -87,7 +55,7 @@ struct Pilot
 
     bool receive()
     {
-        // Bound each peer's work per tick. New input replaces the last command.
+        // Bound each peer's work per tick. The queue consumes one command per simulation step.
         if (++idle > (joined ? 15 : 60) * TicksPerSecond) return false;
         for (int i = 0; i < 8; ++i)
         {
@@ -96,31 +64,12 @@ struct Pilot
             if (n == 0) return false;
             filled += n;
             if (filled != sizeof(Input)) continue;
-            if (!partial.valid()) return false;
-            input = partial;
+            if (!inputs.receive(partial)) return false;
             joined = true;
             idle = 0;
             filled = 0;
         }
         return true;
-    }
-
-    Ship simulate()
-    {
-        yaw = std::remainder(yaw + clamp(std::remainder(input.yaw - yaw, 360.), 720. / TicksPerSecond), 360.);
-        pitch += clamp(input.pitch - pitch, 720. / TicksPerSecond);
-        const double cy = std::cos(yaw * Radians), sy = std::sin(yaw * Radians);
-        const double cp = std::cos(pitch * Radians), sp = std::sin(pitch * Radians);
-        const double horizontal = cp * input.forward - sp * input.up;
-        const Vector thrust = idle >= 6 ? Vector{} : Vector{cy * horizontal - sy * input.right,
-            sy * horizontal + cy * input.right, sp * input.forward + cp * input.up};
-        for (int i = 0; i < 3; ++i)
-        {
-            velocity = step(1.f / 60.f, velocity, thrust, input.boost, energy, boost, recharging);
-            move(position, velocity);
-        }
-        return {id, float(position.x), float(position.y), float(position.z), float(yaw), float(pitch),
-            float(velocity.x), float(velocity.y), float(velocity.z), energy, boost, recharging};
     }
 
     bool publish(const Snapshot& snapshot)
@@ -130,6 +79,7 @@ struct Pilot
         {
             output = snapshot;
             output.owner = id;
+            output.ack = inputs.ack;
             sent = 0;
         }
         const auto n = send(socket, reinterpret_cast<const char*>(&output) + sent,
@@ -157,7 +107,9 @@ void acceptPilot(int listener)
         if (!nextId) ++nextId;
         pilot.socket = peer;
         // Spawn the first pair side by side, in view of both chase cameras.
-        pilot.position = {0., i % 2 * 480., i / 2 * 800.};
+        pilot.ship.id = pilot.id;
+        pilot.ship.y = i % 2 * 480.f;
+        pilot.ship.z = i / 2 * 800.f;
         std::printf("Pilot %u connected\n", pilot.id);
         return;
     }
@@ -173,8 +125,15 @@ void tick(int listener)
         auto& pilot = pilots[i];
         if (pilot.socket < 0) continue;
         if (!pilot.receive()) pilot.leave();
-        else if (pilot.joined) snapshot.ships[i] = pilot.simulate();
+        else if (pilot.joined)
+        {
+            simulate(pilot.ship, pilot.inputs.consume(pilot.ship), {world, count});
+            snapshot.ships[i] = pilot.ship;
+        }
     }
+    static int frame = 0;
+    if (++frame % 3) return;
+    frame = 0;
     for (auto& pilot : pilots)
         if (pilot.joined && !pilot.publish(snapshot)) pilot.leave();
 }

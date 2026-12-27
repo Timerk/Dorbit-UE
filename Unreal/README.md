@@ -84,14 +84,15 @@ address. Each PC renders its own view.
 ```
 
 The first two pilots launch side by side. Check the pilot number and online
-count in the HUD. Move with WASD, Q/E, Shift and the right mouse button.
-Reset, tour jumps and combat are disabled while connected. Close a client
-to remove its ship. Relaunch to join with a new pilot number.
+count in the HUD. Move with WASD, Q/E, Shift, V, X and the right mouse button.
+Reset, tour jumps and combat are disabled while connected. A lost connection triggers a retry after one second. Rejoining starts a fresh
+flight at launch with a new pilot number. The camera keeps your heading,
+while pending flight commands are discarded.
 
 For automated checks, start with an empty server. The first command below
 selects the endpoint for the wire tests. They cover fragmented commands,
-invalid input, stopping after input loss and disconnects. The pair test
-runs the same player and headless wingman on private desktops. It captures
+sequence validation, steering limits, stopping after input loss and reconnects. The pair test
+runs the same player and headless wingman on private desktops. It deliberately disconnects the player once, rejoins, captures
 the formation from the player's camera, checks that both clients observe
 both ships travel at least 15 metres, then samples the player's frame rate
 for ten seconds. Logs and `Formation.png` go under `Unreal/Saved/Pair-*`.
@@ -102,12 +103,13 @@ py -3.12 -m unittest discover -s tests -p test_unreal_server.py
 py -3.12 Unreal/trial.py check-pair --endpoint $env:DORBIT_TEST_ENDPOINT
 ```
 
-The server accepts up to ten pilot connections. It simulates three 60 Hz
-movement steps per 20 Hz snapshot, limits steering and resolves contact
+The server accepts up to ten pilot connections. It simulates one ordered input per 60 Hz tick, sends 20 snapshots per second, limits steering and resolves contact
 with the station, solid rocks and other fixed obstacles. Ships can pass
 through each other. On the first run, graphics pipeline compilation can
-slow startup or delay shutdown. The client smooths the received positions. Prediction,
-reconciliation, multiplayer combat and saving are future work. The server
+slow startup or delay shutdown. The client predicts its own movement, replays up to two seconds of
+unacknowledged input after correction and smooths the model and camera over
+120 ms. Corrections above 10 m snap. Remote ships ease toward positions projected up to 50 ms ahead. The
+protocol requires matching builds. Multiplayer combat and saving remain future work. The server
 does not read or write Godot accounts or saves.
 
 ## Play through the editor
@@ -125,7 +127,9 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Thrust, reverse, strafe | W, S, A, D |
 | Down, up | Q, E |
 | Steer | Hold right mouse and move |
-| Boost | Shift with thrust. When empty, the drive recharges to 15% before boosting again. |
+| Boost | Shift with thrust. Boost resumes above one energy. |
+| Cruise drive | Hold V with thrust. Release to brake. Shift takes priority. |
+| Evasive burst | X with strafe or climb, default right. Costs 25 energy with a 2.5 s cooldown. |
 | Select the visible Sentinel | Tab or left click |
 | Toggle tracking lasers | Space |
 | Hide or restore the HUD | H |

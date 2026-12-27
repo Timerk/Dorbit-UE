@@ -20,35 +20,27 @@ struct Vector
     }
 };
 
-inline Vector step(float seconds, Vector velocity, Vector thrust, bool shift,
-                   float& energy, bool& boosting, bool& recharging)
-{
-    const Vector command = thrust.limited(1.);
-    if (energy >= 15.f) recharging = false;
-    boosting = shift && command.squared() > .01 && !recharging && energy > 0.f;
-    energy = std::fmax(0.f, std::fmin(100.f, energy + (boosting ? -28.f : 18.f) * seconds));
-    if (energy == 0.f) recharging = true;
-    const Vector desired = command * (boosting ? 8300. : 4100.);
-    const double rate = velocity.dot(desired) < 0. ? 8000. :
-        (desired.squared() < velocity.squared() ? 6000. : 4000.);
-    const Vector next = velocity + (desired - velocity).limited(rate * seconds);
-    return next.limited(std::sqrt(velocity.squared()) + 4000. * seconds);
-}
+constexpr int Capacity = 10;
+constexpr double TickSeconds = 1. / 60.;
+constexpr double Radians = 3.141592653589793 / 180.;
+constexpr float PitchLimit = float(1.48 / Radians);
+constexpr float TurnLimit = 48.f; // 720 degrees/s plus 50 ms banked allowance.
 
 // Fixed records for the two little-endian x86-64 targets. TCP may split any record.
-constexpr std::uint32_t Version = 0x01425244; // DRB, protocol 1
-constexpr int Capacity = 10;
+constexpr std::uint32_t Version = 0x02425244;
 struct Input
 {
-    std::uint32_t version = Version;
+    std::uint32_t version = Version, sequence = 1;
     std::int8_t forward = 0, right = 0, up = 0;
     std::uint8_t boost = 0;
     float yaw = 0, pitch = 0;
+    std::uint32_t cruise = 0, evade = 0;
 
     bool valid() const
     {
-        return version == Version && forward >= -1 && forward <= 1 && right >= -1 && right <= 1 &&
-            up >= -1 && up <= 1 && boost <= 1 && std::abs(yaw) <= 180.f && std::abs(pitch) <= 85.f;
+        return version == Version && sequence && forward >= -1 && forward <= 1 && right >= -1 && right <= 1 &&
+            up >= -1 && up <= 1 && boost <= 1 && cruise <= 1 && evade <= 1 &&
+            std::abs(yaw) <= 180.f && std::abs(pitch) <= PitchLimit;
     }
 };
 
@@ -56,15 +48,114 @@ struct Ship
 {
     std::uint32_t id = 0; // zero denotes an unused slot
     float x = 0, y = 0, z = 0, yaw = 0, pitch = 0;
-    float vx = 0, vy = 0, vz = 0, energy = 0;
-    std::uint32_t boost = 0, recharging = 0;
+    float vx = 0, vy = 0, vz = 0, energy = 100, budget = TurnLimit;
+    std::uint32_t boost = 0, cruising = 0, braking = 0, burst = 0, cooldown = 0;
+
+    Vector position() const { return {x, y, z}; }
+    Vector velocity() const { return {vx, vy, vz}; }
 };
 
 struct Snapshot
 {
-    std::uint32_t version = Version;
-    std::uint32_t owner = 0;
+    std::uint32_t version = Version, owner = 0, ack = 0;
     Ship ships[Capacity]{};
 };
-static_assert(sizeof(Input) == 16 && sizeof(Ship) == 48 && sizeof(Snapshot) == 488);
+static_assert(sizeof(Input) == 28 && sizeof(Ship) == 64 && sizeof(Snapshot) == 652);
+
+struct Collider
+{
+    Vector position, extent;
+    double radius;
+};
+
+inline double clamp(double x, double limit)
+{
+    return std::fmax(-limit, std::fmin(x, limit));
+}
+
+struct Field
+{
+    const Collider* shapes = nullptr;
+    int count = 0;
+
+    void move(Vector& position, Vector& velocity) const
+    {
+        // Subdivide even cruise and burst motion to keep travel below the pilot radius.
+        const int steps = 1 + int(std::sqrt(velocity.squared()) * TickSeconds / 200.);
+        for (int step = 0; step < steps; ++step)
+        {
+            position = position + velocity * (TickSeconds / steps);
+            for (int i = 0; i < count; ++i)
+            {
+                const auto& c = shapes[i];
+                const Vector d = position - c.position;
+                const Vector closest{clamp(d.x, c.extent.x), clamp(d.y, c.extent.y), clamp(d.z, c.extent.z)};
+                const Vector gap = d - closest;
+                const double radius = 220. + c.radius;
+                if (gap.squared() >= radius * radius || gap.squared() == 0.) continue;
+                const Vector normal = gap * (1. / std::sqrt(gap.squared()));
+                position = c.position + closest + normal * radius;
+                velocity = velocity - normal * std::fmin(0., velocity.dot(normal));
+            }
+        }
+    }
+};
+
+inline Vector rotate(const Ship& ship, Vector local)
+{
+    const double cy = std::cos(ship.yaw * Radians), sy = std::sin(ship.yaw * Radians);
+    const double cp = std::cos(ship.pitch * Radians), sp = std::sin(ship.pitch * Radians);
+    const double horizontal = cp * local.x - sp * local.z;
+    return {cy * horizontal - sy * local.y, sy * horizontal + cy * local.y, sp * local.x + cp * local.z};
+}
+
+// One Pilot.simulate_input tick, including all state needed to rewind and replay it.
+inline void simulate(Ship& ship, const Input& input, Field field)
+{
+    ship.budget = std::fmin(TurnLimit, ship.budget + 12.f);
+    const Vector turn = Vector{std::remainder(input.yaw - ship.yaw, 360.), input.pitch - ship.pitch, 0.}.limited(ship.budget);
+    ship.budget = float(std::fmax(0., ship.budget - std::sqrt(turn.squared())));
+    ship.yaw = float(std::remainder(ship.yaw + turn.x, 360.));
+    ship.pitch = float(clamp(ship.pitch + turn.y, PitchLimit));
+
+    Vector position = ship.position(), velocity = ship.velocity();
+    const Vector axes{double(input.forward), double(input.right), double(input.up)};
+    const Vector thrust = rotate(ship, axes.limited(1.));
+    if (ship.cooldown) --ship.cooldown;
+    if (input.evade && !ship.cooldown && ship.energy >= 25.f && !ship.cruising && !ship.braking)
+    {
+        const Vector side = input.right || input.up ? Vector{0., axes.y, axes.z}.limited(1.) : Vector{0., 1., 0.};
+        const Vector direction = rotate(ship, side);
+        velocity = velocity + direction * (9600. - velocity.dot(direction));
+        ship.energy -= 25.f;
+        ship.burst = 18;
+        ship.cooldown = 150;
+    }
+    const bool driving = ship.cruising || ship.braking;
+    ship.cruising = input.cruise && !input.boost && axes.squared() > .01;
+    ship.braking = driving && !ship.cruising && velocity.squared() > 4101. * 4101.;
+    ship.boost = input.boost && !ship.braking && axes.squared() > .01 && ship.energy > 1.f;
+    ship.energy = float(std::fmax(0., std::fmin(100., ship.energy + (ship.boost ? -28. : 18.) * TickSeconds)));
+    if (ship.burst) --ship.burst;
+    else if (ship.cruising || ship.braking)
+    {
+        const Vector target = thrust * (ship.cruising ? 28100. : 4100.);
+        velocity = velocity + (target - velocity).limited((ship.cruising ? 11500. : 30000.) * TickSeconds);
+    }
+    else
+    {
+        const Vector desired = thrust * (ship.boost ? 8300. : 4100.);
+        const double rate = velocity.dot(desired) < 0. ? 8000. :
+            (desired.squared() < velocity.squared() ? 6000. : 4000.);
+        const Vector next = velocity + (desired - velocity).limited(rate * TickSeconds);
+        velocity = next.limited(std::sqrt(velocity.squared()) + 4000. * TickSeconds);
+    }
+    field.move(position, velocity);
+    ship.x = float(position.x);
+    ship.y = float(position.y);
+    ship.z = float(position.z);
+    ship.vx = float(velocity.x);
+    ship.vy = float(velocity.y);
+    ship.vz = float(velocity.z);
+}
 }
