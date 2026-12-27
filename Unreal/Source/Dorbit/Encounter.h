@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SentinelRules.h"
+#include "FoundryRules.h"
 
 namespace DorbitFlight
 {
@@ -63,6 +64,7 @@ struct EncounterView
     std::uint32_t launcherType = 4, handledPress = 0, hits = 0, missed = 0, inFlight = 0;
     RocketResult rocketResult = RocketResult::Idle;
     Point projectile;
+    Foundry foundry{};
 };
 
 inline EncounterView observe(const SentinelRules& fight, int slot)
@@ -125,7 +127,7 @@ struct Snapshot
     Ship ships[Capacity]{};
     EncounterView encounter{};
 };
-static_assert(sizeof(Input) == 84 && sizeof(Ship) == 80 && sizeof(EncounterView) == 268 && sizeof(Snapshot) == 1080);
+static_assert(sizeof(Input) == 84 && sizeof(Ship) == 80 && sizeof(EncounterView) == 428 && sizeof(Snapshot) == 1240);
 
 struct Encounter
 {

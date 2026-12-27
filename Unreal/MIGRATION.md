@@ -141,6 +141,23 @@ v2 records and initializes the original 100 starter Kite I rounds. Reverting
 to an older build requires restoring a matching profile backup. Research
 and resource modifiers, launcher visuals and alternate targets are pending.
 
+### Foundry production
+
+The shared simulator covers twelve modules and eight resources, construction,
+power, refinery priorities and catch-up at UTC boundaries. One tick processes
+up to 64 production intervals per pilot, with a shortcut for stable inventories.
+The v4 profile reads v1 through v3 and checkpoints production with purchases
+and other inventory writes. Back up profiles before upgrading. The private
+protocol is v9 and requires both endpoints to update. Robotic collectors,
+shipments, research spending and forecasts are still pending.
+
+A headless Godot 4.7.2 comparison at 8f50b76e matched all 360
+inventory, power use and tie-break snapshots. The probes started at
+Unix second 6007 and covered levels 1 through 20, partial minutes,
+disabled plants and scarce ore. Four examples are pinned in
+[the standalone suite](../tests/foundry_rules.cpp). This comparison
+excludes collector robots, shipments and user-interface output.
+
 ### First comparison cases
 
 The trial at `91b00f0` runs through the editor. Its four automation tests pass

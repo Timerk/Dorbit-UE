@@ -138,7 +138,7 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Cycle Pulse I through IV | T |
 | Fire a Kite at the selected contact or change its type | F to fire, K to cycle |
 | Load a Rook launcher or fire the loaded salvo | G, then G again. O cycles Rook S and H. U unloads. |
-| Switch between station services and the armory | Tab while services are open |
+| Cycle services, armory and Foundry | Tab while services are open |
 | Hide or restore the HUD | H |
 | Orbit the Waymark for a closer look | C, then C or right mouse to return |
 | Cycle a navigation marker through nine destinations, then clear it | N |
@@ -210,6 +210,21 @@ launcher and 6 or 7 to fit it at the station. A launcher loads one
 round per second, up to three or five. Press G again to launch the
 loaded rounds. Only a fired salvo spends ammunition. Changing the
 launcher type or docking releases reservations.
+
+## Foundry
+
+Press B and Tab twice. Up and Down select one of twelve modules. The panel
+shows its costs, build time, power supply and stock of all eight resources.
+Upgrading Basic unlocks higher levels for the other modules. Power is
+allocated in the order shown. Solar provides power and Storage sets the
+stock limits. Transport stays at level one.
+
+Use 1 to start an upgrade with credits and the three raw ores. Use 2 for
+an instant upgrade at twice the credit cost, 3 to pay the remaining rush
+fee, 4 to toggle power or 5 to cancel a build. **Cancelling forfeits the
+materials and credits.** Production settles on UTC minutes, including
+time away. When reconnecting after a long break, let production catch up
+before buying an upgrade. Only the guest or server clock sets the time.
 
 ## Sentinel contract
 

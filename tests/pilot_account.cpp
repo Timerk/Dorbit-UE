@@ -188,5 +188,32 @@ int main()
     assert(restoredGunner.rockets.ammo[4] == 97 && !restoredGunner.rockets.loaded && restoredGunner.rockets.capacity == 3);
     assert(restoredGunner.credits == 49950 && restoredGunner.pulse[0] == 99);
     assert(std::remove(file.c_str()) == 0);
-    std::puts("Pilot upgrade, hunt, armory and reconnect passed");
+    // Use injected authority times so an offline construction can finish
+    // between server sessions without changing the machine clock.
+    PilotAccount plant;
+    assert(plant.open(file, ProfileKind::Server));
+    SentinelPilot operatorPilot;
+    plant.equip(operatorPilot);
+    Input build;
+    build.request = build.transaction = 1;
+    build.action = std::uint32_t(StationAction::Build);
+    Ship atStation{1};
+    assert(plant.request(build, atStation, operatorPilot, 0, 600));
+    assert(plant.result == StationResult::Ok && operatorPilot.credits == 17500);
+    assert(plant.profile.foundry.finish[0] == 720 && plant.profile.foundry.stock[1] == 1160);
+    PilotAccount resumedPlant;
+    assert(resumedPlant.open(file, ProfileKind::Server));
+    resumedPlant.equip(operatorPilot);
+    assert(resumedPlant.request(build, atStation, operatorPilot, 0, 720));
+    assert(resumedPlant.result == StationResult::Duplicate && operatorPilot.credits == 17500);
+    assert(resumedPlant.production.level[0] == 2 && !resumedPlant.production.finish[0]);
+    assert(resumedPlant.request({}, atStation, operatorPilot, 0, 605));
+    assert(resumedPlant.production.lastUtc == 720);
+    assert(resumedPlant.request({}, atStation, operatorPilot, 0, 720 + 86400));
+    assert(resumedPlant.production.lastUtc <= 720 + 64 * 60);
+    for (int i = 0; i < 24; ++i)
+        assert(resumedPlant.request({}, atStation, operatorPilot, 0, 720 + 86400));
+    assert(resumedPlant.production.lastUtc == 720 + 86400);
+    assert(std::remove(file.c_str()) == 0);
+    std::puts("Pilot upgrade, hunt, armory, Foundry and reconnect passed");
 }

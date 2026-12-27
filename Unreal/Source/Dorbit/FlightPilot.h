@@ -110,7 +110,8 @@ private:
     TSharedPtr<DorbitFlight::PilotAccount> Guest;
     uint32 Action = 0, Request = 0, Transaction = 0;
     bool bSaveError = false, bTrial = false;
-    bool bStation = false, bArmory = false;
+    bool bStation = false, bArmory = false, bFoundry = false;
+    uint32 ModuleIndex = 0;
     uint32 Pulse = 0, Kite = 0, Rook = 4;
     uint32 Batches = 1, OrderedBatches = 1;
     uint32 Weapon = 0, Press = 0, AimLife = 0;

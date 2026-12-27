@@ -2,6 +2,7 @@
 
 #include "Encounter.h"
 #include "StationRules.h"
+#include <ctime>
 
 namespace DorbitFlight
 {
@@ -10,6 +11,15 @@ namespace DorbitFlight
 struct PilotAccount
 {
     StationProfile profile;
+    // Unspent production is deterministic from the last saved UTC boundary.
+    // Keep an in-memory projection and checkpoint it with the next real save.
+    Foundry production;
+
+    static std::uint32_t now()
+    {
+        const auto seconds = std::time(nullptr);
+        return seconds > 0 && seconds <= UINT32_MAX ? std::uint32_t(seconds) : 0u;
+    }
     std::string path;
     ProfileKind kind = ProfileKind::Offline;
     StationResult result = StationResult::Ok;
@@ -25,7 +35,9 @@ struct PilotAccount
         ProfileFile store{path.c_str(), kind};
         result = store.load(profile);
         if (result == StationResult::Missing) result = store.create(profile);
-        return result == StationResult::Ok;
+        if (result != StationResult::Ok) return false;
+        production = profile.foundry;
+        return true;
     }
 
     void equip(SentinelPilot& pilot) const
@@ -42,15 +54,20 @@ struct PilotAccount
         pilot.rockets.equip(profile.arms.capacity());
     }
 
+    StationProfile checkpoint() const
+    {
+        auto next = profile;
+        next.foundry = production;
+        return next;
+    }
+
     bool save(StationProfile next)
     {
         if (!next.valid()) return false;
-        if (path.empty())
-        {
-            profile = next;
-            return true;
-        }
-        return ProfileFile{path.c_str(), kind}.commit(profile, next) == StationResult::Ok;
+        if (path.empty()) profile = next;
+        else if (ProfileFile{path.c_str(), kind}.commit(profile, next) != StationResult::Ok) return false;
+        production = profile.foundry;
+        return true;
     }
 
     bool inventoryChanged(const SentinelPilot& pilot) const
@@ -77,7 +94,7 @@ struct PilotAccount
             if (kind == ProfileKind::Offline && !flush && ++pendingAmmoTicks < 60) return true;
         }
         pendingAmmoTicks = 0;
-        auto next = profile;
+        auto next = checkpoint();
         next.credits = pilot.credits;
         next.ammo = std::uint32_t(pilot.rounds);
         next.arms.pulse = pilot.pulse;
@@ -88,8 +105,16 @@ struct PilotAccount
         return save(next);
     }
 
-    bool request(const Input& input, Ship& ship, SentinelPilot& pilot, int slot)
+    bool request(const Input& input, Ship& ship, SentinelPilot& pilot, int slot, std::uint32_t utc = now())
     {
+        // Only the authority supplies time. Never rewind across a clock adjustment.
+        // Bound catch-up independently for each pilot and avoid per-tick disk writes.
+        if (utc > production.lastUtc)
+        {
+            const bool bootstrap = !production.started();
+            if (!production.advance(utc, 64) && !production.valid()) return false;
+            if (bootstrap && !save(checkpoint())) return false;
+        }
         if (wait) --wait;
         if (!input.action || input.request <= handled || input.life != ship.life) return true;
         if (!settle(pilot, true)) return false;
@@ -111,7 +136,7 @@ struct PilotAccount
             else if (input.transaction != profile.revision + 1) result = StationResult::OutOfSequence;
             else
             {
-                auto next = profile;
+                auto next = checkpoint();
                 next.credits -= repairCost(pilot.hull, next.credits);
                 next.hunt.settle(next.credits, next.points);
                 ++next.revision;
@@ -150,9 +175,14 @@ struct PilotAccount
             result = StationResult::Ok;
             return true;
         }
-        auto next = profile;
+        if (input.action >= std::uint32_t(StationAction::Build) && production.lastUtc < utc)
+        {
+            result = StationResult::CatchingUp;
+            return true;
+        }
+        auto next = checkpoint();
         result = applyStation(next, visit, ship, static_cast<StationAction>(input.action), input.transaction,
-            input.batches);
+            input.batches, production.lastUtc);
         if (result != StationResult::Ok) return true;
         if (!save(next)) return false;
         equip(pilot);
@@ -163,6 +193,7 @@ struct PilotAccount
     {
         view.stored = profile.owned - profile.fitted;
         view.racks = profile.arms.owned;
+        view.foundry = production;
         view.sale = static_cast<std::uint32_t>(cargoValue(profile.cargo));
         view.revision = profile.revision;
         view.handled = handled;

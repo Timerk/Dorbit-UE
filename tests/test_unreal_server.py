@@ -68,10 +68,10 @@ class FlightPackageTest(unittest.TestCase):
             trial.require_package()
 
 
-VERSION = 0x08425244
+VERSION = 0x09425244
 INPUT = struct.Struct("<IIbbbBffII")
 SHIP = struct.Struct("<I10f9I")
-ENCOUNTER = struct.Struct("<13f51I3f")
+ENCOUNTER = struct.Struct("<13f51I3f33I24BI")
 
 
 ENDPOINT = os.getenv("DORBIT_TEST_ENDPOINT")
@@ -423,6 +423,27 @@ class FlightServerTest(unittest.TestCase):
                     self.read(peer)
                 self.assertEqual(self.fight[34], [8, 0, 1][i - 1])
                 self.assertEqual((self.fight[17], self.fight[42]), (18000, 0) if i == 1 else (17500, 1000))
+
+    def test_foundry_transactions_survive_reconnect(self):
+        key = os.urandom(16)
+        with self.connect(key) as peer:
+            # First build Basic II, replay it, then disable Solar.
+            for i, action, order, result in [(1, 22, 1, 0), (2, 22, 1, 1), (3, 83, 2, 0)]:
+                peer.sendall(self.command(peer, VERSION, i, 0, 0, 0, 0, 0, 0, 0, 0,
+                                          action=action, request=i, transaction=order))
+                for _ in range(5):
+                    self.read(peer)
+                self.assertEqual((self.fight[17], self.fight[32], self.fight[34]), (17500, order, result))
+                self.assertGreater(self.fight[76], self.fight[67])
+            finish = self.fight[76]
+            peer.shutdown(socket.SHUT_WR)
+            while peer.recv(4096):
+                pass
+        with self.connect(key) as peer:
+            peer.sendall(self.command(peer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
+            self.read(peer)
+            self.assertEqual((self.fight[17], self.fight[76], self.fight[100], self.fight[113]),
+                             (17500, finish, 1, 0))
 
     def test_disconnect_after_purchase_and_persistent_fit(self):
         key = os.urandom(16)
