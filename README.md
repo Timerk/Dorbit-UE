@@ -4,6 +4,27 @@ Unreal Engine 5.9. Keep the game reproducible from a small source checkout and t
 specific Unreal packages it uses. This repository is public. Only publish content
 you have permission to redistribute in source form.
 
+## Map One prototype
+
+The [flight guide](Unreal/README.md) covers controls, standalone Windows
+packaging, the dedicated Linux server and multiplayer tests. The
+[migration plan](Unreal/MIGRATION.md) tracks work beyond the prototype.
+
+After [checkout setup](#set-up-a-checkout), install the
+[build prerequisites](Unreal/README.md#first-setup) and run from this directory.
+
+```powershell
+py -3.12 Unreal/trial.py prepare
+py -3.12 Unreal/trial.py check
+py -3.12 Unreal/trial.py play
+```
+
+The first preparation uses headless Godot 4.7.2 to recreate Map One from
+selected files at a pinned Dorbit revision. The exported scene is cached
+locally. No previous checkout is required. The packaged client and Linux
+server run independently of Godot. For a server-only build on Linux, run
+`python3 Unreal/trial.py server` with a C++17 compiler.
+
 ## Set up a checkout
 
 Use a full clone with current Git, Git LFS and Python 3.10 or later. Run this

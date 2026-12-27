@@ -1,0 +1,2 @@
+# UE generates a keyboard-layout-specific copy on the first editor run.
+/Config/DefaultInput.ini

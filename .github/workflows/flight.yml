@@ -1,0 +1,33 @@
+name: Flight trial
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: Linux flight server
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: python3 Unreal/trial.py server
+      - name: Test two pilots on the packaged Map One
+        env:
+          DORBIT_TEST_ENDPOINT: 127.0.0.1:7777
+        run: |
+          cd build/ue59/standalone/Linux
+          ./DorbitServer > server.log &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..50}; do
+            grep -q DORBIT_SERVER_READY server.log && break
+            sleep 0.1
+          done
+          grep DORBIT_SERVER_READY server.log
+          cd "$GITHUB_WORKSPACE"
+          python3 -m unittest discover -s tests -p test_unreal_server.py -v

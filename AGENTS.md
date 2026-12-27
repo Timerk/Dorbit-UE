@@ -10,6 +10,9 @@
 - Start a branch from current origin/main. Use matching type prefixes for
   branches and PRs, such as `feat/ship-controls` and `feat: add ship controls`.
   Open a PR against main and leave merging to the maintainer.
+- Use the [flight guide](Unreal/README.md) for builds and tests. Run Windows
+  game checks on a private desktop via the bounded `check`, `check-package` or
+  `check-pair` tasks. Leave interactive play to the user unless requested.
 - Before pushing, run the checks in the README and review `git lfs status`.
   For asset changes report the new payload size, the game reference that needs
   the asset, redistribution rights and how you tested it. If a limit blocks
