@@ -147,7 +147,8 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
     {
         return FMath::IsFinite(P.x) && FMath::IsFinite(P.y) && FMath::IsFinite(P.z);
     };
-    if (!Finite(Fight.target) || !Finite(Fight.bolt) || !Finite(Fight.drop) ||
+    if (!Finite(Fight.projectile) || Fight.inFlight > 20 || Fight.loaded > Fight.capacity || Fight.capacity > 5 ||
+        !Finite(Fight.target) || !Finite(Fight.bolt) || !Finite(Fight.drop) ||
         !FMath::IsFinite(Fight.hull) || !FMath::IsFinite(Fight.shield) ||
         !FMath::IsFinite(Fight.pilotHull) || !FMath::IsFinite(Fight.pilotShield) ||
         Fight.respawn < 0 || Fight.respawn > 720 || Fight.rescue < 0 || Fight.rescue > 180) return false;
@@ -257,9 +258,14 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
         {
             Command.fire = 1;
             Command.encounter = Fight.encounter;
+            if (!Fight.handledPress)
+            {
+                Command.weapon = 1;
+                Command.press = 1;
+            }
         }
         if (Fight.kills == 1 && Fight.credits == 8750 && Fight.share == 750 &&
-            Fight.shots && Fight.rounds == 10000 - 2 * int(Fight.shots) && !FightPassed)
+            Fight.shots && Fight.rockets[0] == 99 && Fight.rounds == 10000 - 2 * int(Fight.shots) && !FightPassed)
         {
             FightPassed = Now;
             if (!IsWingman())

@@ -56,6 +56,13 @@ struct EncounterView
     std::uint32_t exposure = 0;
     SentinelHunt hunt{};
     std::uint32_t points = 0;
+    std::array<std::uint32_t, 3> pulse{};
+    RocketAmmo rockets{};
+    std::array<std::uint32_t, 2> racks{};
+    std::uint32_t singleCooldown = 0, launcherCooldown = 0, capacity = 0, loaded = 0, loading = 0;
+    std::uint32_t launcherType = 4, handledPress = 0, hits = 0, missed = 0, inFlight = 0;
+    RocketResult rocketResult = RocketResult::Idle;
+    Point projectile;
 };
 
 inline EncounterView observe(const SentinelRules& fight, int slot)
@@ -94,6 +101,21 @@ inline EncounterView observe(const SentinelRules& fight, int slot)
     view.exposure = self.exposure;
     view.hunt = self.hunt;
     view.points = self.points;
+    view.pulse = self.pulse;
+    const auto& rack = self.rockets;
+    view.rockets = rack.ammo;
+    view.singleCooldown = rack.singleCooldown;
+    view.launcherCooldown = rack.launcherCooldown;
+    view.capacity = rack.capacity;
+    view.loaded = rack.loaded;
+    view.loading = rack.loading;
+    view.launcherType = rack.launcherType;
+    view.handledPress = self.handledPress;
+    view.hits = self.hits;
+    view.missed = self.missed;
+    view.rocketResult = self.rocketResult;
+    view.inFlight = rack.pendingCount;
+    if (rack.pendingCount) view.projectile = rack.pending[rack.pendingCount - 1].position;
     return view;
 }
 
@@ -103,7 +125,7 @@ struct Snapshot
     Ship ships[Capacity]{};
     EncounterView encounter{};
 };
-static_assert(sizeof(Input) == 68 && sizeof(Ship) == 80 && sizeof(EncounterView) == 168 && sizeof(Snapshot) == 980);
+static_assert(sizeof(Input) == 80 && sizeof(Ship) == 80 && sizeof(EncounterView) == 268 && sizeof(Snapshot) == 1080);
 
 struct Encounter
 {
@@ -130,7 +152,7 @@ struct Encounter
             simulate(ship, input, field);
             actions[i] = {ship.id, ship.position(), rotate(ship, {1, 0, 0}),
                 input.fire && !ship.docked, input.encounter, input.life, ship.docked != 0, ship.cruising || ship.braking,
-                !gallery && protectedOnMapOne(ship.position())};
+                !gallery && protectedOnMapOne(ship.position()), input.pulse, input.weapon, input.press};
         }
         fight.step(actions, [field](Vector a, Vector b) { return clearSegment(field, a, b); });
         for (int i = 0; i < Capacity; ++i)
@@ -145,7 +167,7 @@ struct Encounter
                 ship.y = i % 2 * 480.f;
                 ship.z = i / 2 * 800.f;
             }
-            if (pilot.volley == Volley::Fired || pilot.shieldDelay == 360) ship.locked = 300;
+            if (pilot.volley == Volley::Fired || pilot.launched || pilot.shieldDelay == 360) ship.locked = 300;
             ship.rescue = pilot.respawn;
             if (ship.rescue) ship.vx = ship.vy = ship.vz = 0;
         }

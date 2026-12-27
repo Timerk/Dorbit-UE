@@ -70,7 +70,8 @@ def editor_job(engine, name, *args):
 
 def checked_log(log):
     content = log.read_text(encoding="utf-8-sig", errors="replace")
-    if any(item in content for item in ("Fatal error:", "LogPython: Error:", "LogFlightTrial: Error:", "LogMapOne: Error:",
+    if any(item in content for item in ("Fatal error:", "LogPython: Error:", "LogFlightTrial: Error:", "LogFlightLink: Error:",
+                                        "LogMapOne: Error:",
                                         "LogShaderCompilers: Error:", "LogMaterial: Error:", "Failed to compile Material",
                                         "Default Material will be used", "Missing bUsedWith", "missing usage flag")):
         sys.exit(f"Errors in {log}")
@@ -137,7 +138,7 @@ def check(engine):
                "-TestExit=Automation Test Queue Empty", f"-ReportExportPath={report}")
     results = json.loads((report / "index.json").read_text(encoding="utf-8-sig"))
     expected = {"Dorbit.Flight.Replay", "Dorbit.Flight.Waymark", "Dorbit.Flight.Sentinel", "Dorbit.Flight.MapOne",
-                "Dorbit.Flight.Wingman", "Dorbit.Trial.MeshDecode"}
+                "Dorbit.Flight.Wingman", "Dorbit.Flight.Navigation", "Dorbit.Trial.MeshDecode"}
     passed = {test["fullTestPath"] for test in results["tests"] if test["state"] == "Success"}
     if results["failed"] or expected - passed:
         sys.exit(f"Missing or failed tests: {expected - passed}. See {report}")
@@ -257,7 +258,7 @@ def check_package():
                             f"-abslog={log}"], cwd=root, check=True, timeout=600)
             receipt = re.search(rf"DORBIT_UPGRADE_OK returning={returning} credits=(\d+) rounds=(\d+) revision=(\d+)",
                                 checked_log(log))
-            if not receipt or receipt.groups()[1:] != ("9906", "7"):
+            if not receipt or receipt.groups()[1:] != ("9906", "8"):
                 sys.exit(f"Upgrade did not complete. See {log}")
             if saved is not None and saved != receipt.groups():
                 sys.exit(f"Guest balance, ammo or loadout changed across restart. See {log}")
@@ -308,7 +309,6 @@ def fly_pair(endpoint, testing):
             wingman.terminate()
             wingman.wait(timeout=10)
 
-    check_capture(session / "Formation.png", started)
     pilots = []
     for role in ("Player", "Wingman"):
         log = session / f"{role}.log"
@@ -327,6 +327,7 @@ def fly_pair(endpoint, testing):
         fps = re.search(r"DORBIT_PAIR_FPS ([\d.]+)", content)
         if fps:
             print("Player FPS during approach, combat and return", fps[1])
+    check_capture(session / "Formation.png", started)
     if len(set(pilots)) != 2:
         sys.exit("The clients reported the same pilot ID")
     print("Both clients observed the hunt and the player returned to station", *pilots)

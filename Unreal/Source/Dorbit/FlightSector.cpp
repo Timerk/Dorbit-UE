@@ -806,10 +806,11 @@ void AFlightSector::CheckUpgrade()
         Waiting = 14;
         ++SmokeStep;
     };
-    const bool bDone = View.lasers == 3 && View.revision == 7 && View.rounds == 9906 &&
+    const bool bDone = View.lasers == 3 && View.revision == 8 && View.rounds == 9906 &&
+        View.pulse[0] == 100 && View.rockets[0] == 100 &&
         View.hunt.run == 3 && View.hunt.progress == 1 &&
-        View.credits >= 185 && View.cargo == 0 && !Ship.docked &&
-        (bReturning || (SmokeStep == 16 && View.pilotHull == 116000 && View.pilotShield == 1000));
+        View.credits >= 135 && View.cargo == 0 && !Ship.docked &&
+        (bReturning || (SmokeStep == 18 && View.pilotHull == 116000 && View.pilotShield == 1000));
     if (bDone || Pilot->bSaveError || JourneyTick > 3600 || (bReturning && JourneyTick > 120))
     {
         if (bDone && !Pilot->bSaveError)
@@ -829,7 +830,7 @@ void AFlightSector::CheckUpgrade()
     if (Waiting)
     {
         if (Waiting == 14)
-            for (const FKey& Name : {EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Five, EKeys::Tab, EKeys::SpaceBar, EKeys::W, EKeys::R, EKeys::P, EKeys::N})
+            for (const FKey& Name : {EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Five, EKeys::Tab, EKeys::SpaceBar, EKeys::W, EKeys::R, EKeys::P, EKeys::N, EKeys::B, EKeys::T})
                 Key(Name, false);
         --Waiting;
         return;
@@ -927,6 +928,12 @@ void AFlightSector::CheckUpgrade()
         break;
     case 15:
         if (!Ship.docked && View.pilotHull < 116000) Next(EKeys::R);
+        break;
+    case 16:
+        if (View.revision == 7) { Key(EKeys::B); Key(EKeys::Tab); Next(EKeys::T); }
+        break;
+    case 17:
+        if (Pilot->bArmory) Next(EKeys::One);
         break;
     }
 }

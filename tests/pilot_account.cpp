@@ -156,5 +156,37 @@ int main()
     request(StationResult::Duplicate);
     assert(!damaged.hunt.run && damaged.points == 2 && damaged.credits == ProfileLimit - 7);
     assert(std::remove(file.c_str()) == 0);
-    std::puts("Pilot upgrade, hunt and reconnect passed");
+    // Spend and refit through the authority. Launcher reservations never
+    // enter the profile, only the ammunition actually fired does.
+    StationProfile stocked;
+    stocked.credits = 700000;
+    assert(storage.create(stocked) == StationResult::Ok);
+    service = {};
+    assert(service.open(file, ProfileKind::Server));
+    SentinelPilot gunner;
+    service.equip(gunner);
+    for (auto action : {StationAction::BuyRackI, StationAction::FitRackI,
+                        StationAction::BuyRookS, StationAction::BuyPulseII})
+    {
+        Input order;
+        order.action = std::uint32_t(action);
+        order.transaction = order.request = service.profile.revision + 1;
+        service.wait = 0;
+        assert(service.request(order, berth, gunner, 0) && service.result == StationResult::Ok);
+    }
+    assert(gunner.credits == 49950 && gunner.rockets.capacity == 3 && gunner.pulse[0] == 100);
+    gunner.rockets.loaded = 3;
+    assert(!service.ammunitionChanged(gunner));
+    gunner.rockets.ammo[4] -= 3;
+    gunner.rockets.unload();
+    --gunner.pulse[0];
+    assert(service.settle(gunner));
+    PilotAccount rearmed;
+    assert(rearmed.open(file, ProfileKind::Server));
+    SentinelPilot restoredGunner;
+    rearmed.equip(restoredGunner);
+    assert(restoredGunner.rockets.ammo[4] == 97 && !restoredGunner.rockets.loaded && restoredGunner.rockets.capacity == 3);
+    assert(restoredGunner.credits == 49950 && restoredGunner.pulse[0] == 99);
+    assert(std::remove(file.c_str()) == 0);
+    std::puts("Pilot upgrade, hunt, armory and reconnect passed");
 }

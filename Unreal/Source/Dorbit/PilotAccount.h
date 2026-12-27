@@ -37,6 +37,9 @@ struct PilotAccount
         pilot.cargo = profile.cargo;
         pilot.hunt = profile.hunt;
         pilot.points = profile.points;
+        pilot.pulse = profile.arms.pulse;
+        pilot.rockets.ammo = profile.arms.rockets;
+        pilot.rockets.equip(profile.arms.capacity());
     }
 
     bool save(StationProfile next)
@@ -60,17 +63,25 @@ struct PilotAccount
     // Match offline_store.gd's one-second ammo batch. Rewards, station
     // actions and normal shutdown flush immediately. Server debits must be
     // durable before a reconnect can observe a different balance.
+    bool ammunitionChanged(const SentinelPilot& pilot) const
+    {
+        return pilot.rounds != int(profile.ammo) || pilot.pulse != profile.arms.pulse ||
+            pilot.rockets.ammo != profile.arms.rockets;
+    }
+
     bool settle(const SentinelPilot& pilot, bool flush = false)
     {
         if (!inventoryChanged(pilot))
         {
-            if (pilot.rounds == int(profile.ammo)) return true;
+            if (!ammunitionChanged(pilot)) return true;
             if (kind == ProfileKind::Offline && !flush && ++pendingAmmoTicks < 60) return true;
         }
         pendingAmmoTicks = 0;
         auto next = profile;
         next.credits = pilot.credits;
         next.ammo = std::uint32_t(pilot.rounds);
+        next.arms.pulse = pilot.pulse;
+        next.arms.rockets = pilot.rockets.ammo;
         next.cargo = pilot.cargo;
         next.hunt = pilot.hunt;
         next.points = pilot.points;
@@ -109,6 +120,7 @@ struct PilotAccount
                 pilot.hull = 116000.;
                 pilot.shield = 1000.;
                 pilot.reload = pilot.shieldDelay = pilot.exposure = 0;
+                pilot.rockets.unload();
                 ship.energy = 100;
                 ship.boost = ship.cruising = ship.braking = ship.locked = ship.burst = ship.cooldown = 0;
                 ship.vx = ship.vy = ship.vz = 0;
@@ -149,6 +161,7 @@ struct PilotAccount
     void describe(EncounterView& view) const
     {
         view.stored = profile.owned - profile.fitted;
+        view.racks = profile.arms.owned;
         view.sale = static_cast<std::uint32_t>(cargoValue(profile.cargo));
         view.revision = profile.revision;
         view.handled = handled;

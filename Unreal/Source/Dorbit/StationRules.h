@@ -4,6 +4,7 @@
 // owns identity, one writer per profile, the current ship life and the drop.
 #include "FlightCore.h"
 #include "Cargo.h"
+#include "Armory.h"
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -37,12 +38,13 @@ struct StationProfile
     Cargo cargo{};
     SentinelHunt hunt{};
     std::uint32_t points = 0;
+    Armory arms{};
 
     bool valid() const
     {
         // The starter laser is free. Every additional purchase and fitting
         // must account for at least one successful transaction apiece.
-        return credits <= ProfileLimit && ammo <= ProfileLimit && revision <= ProfileLimit &&
+        return arms.valid(revision) && credits <= ProfileLimit && ammo <= ProfileLimit && revision <= ProfileLimit &&
             fitted >= 1 && fitted <= WaymarkSlots && fitted <= owned &&
             std::uint64_t(owned) + fitted <= revision + 2 &&
             cargoUnits(cargo) <= WaymarkHold && hunt.valid(revision) && points <= 1000000;
@@ -70,7 +72,7 @@ enum class StationResult
 {
     Ok, Duplicate, OutOfSequence, Invalid, Dead, OutOfService, Empty, WalletFull,
     InsufficientCredits, AmmoFull, NoStoredLaser, SlotsFull,
-    Busy, Missing, Corrupt, WrongKind, Stale, IoError, DurabilityUnknown, Docked, HuntActive, NoHunt
+    Busy, Missing, Corrupt, WrongKind, Stale, IoError, DurabilityUnknown, Docked, HuntActive, NoHunt, MissingRack, RackFitted
 };
 
 inline std::uint32_t repairCost(double hull, std::uint32_t balance)
@@ -117,6 +119,44 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         profile.credits -= PulsePrice;
         profile.ammo += PulseBatch;
         break;
+    case StationAction::BuyPulseII:
+    case StationAction::BuyPulseIII:
+    case StationAction::BuyKiteI:
+    case StationAction::BuyKiteII:
+    case StationAction::BuyKiteIII:
+    case StationAction::BuyKiteIV:
+    case StationAction::BuyRookS:
+    case StationAction::BuyRookH:
+    {
+        const auto i = std::uint32_t(action) - std::uint32_t(StationAction::BuyPulseII);
+        auto& store = i < 2 ? profile.arms.pulse[i] : profile.arms.rockets[i - 2];
+        const auto price = i < 2 ? Armory::BatchPrices[i] : RocketCatalog[i - 2].price;
+        if (profile.credits < price) return Result::InsufficientCredits;
+        if (store > ProfileLimit - PulseBatch) return Result::AmmoFull;
+        profile.credits -= price;
+        store += PulseBatch;
+        break;
+    }
+    case StationAction::BuyRackI:
+    case StationAction::BuyRackII:
+    {
+        const int i = action == StationAction::BuyRackI ? 0 : 1;
+        const auto price = Armory::RackPrices[i];
+        if (profile.credits < price) return Result::InsufficientCredits;
+        profile.credits -= price;
+        ++profile.arms.owned[i];
+        break;
+    }
+    case StationAction::FitRackI:
+    case StationAction::FitRackII:
+    {
+        if (!visit.canService(ship)) return Result::OutOfService;
+        const auto model = action == StationAction::FitRackI ? 1u : 2u;
+        if (!profile.arms.owned[model - 1]) return Result::MissingRack;
+        if (profile.arms.fitted == model) return Result::RackFitted;
+        profile.arms.fitted = model;
+        break;
+    }
     case StationAction::AcceptHunt:
         if (profile.hunt.run) return Result::HuntActive;
         profile.hunt = {sequence, 0, 2, 4500, 2};
@@ -150,7 +190,7 @@ inline std::uint32_t digestBytes(const unsigned char* bytes, size_t count)
 
 struct Record
 {
-    std::uint32_t magic = 0x50524244, version = 2; // DBRP
+    std::uint32_t magic = 0x50524244, version = 3; // DBRP
     ProfileKind kind;
     StationProfile profile;
     std::uint32_t checksum = 0;
@@ -161,12 +201,13 @@ struct Record
         return digestBytes(bytes, sizeof(Record) - sizeof(checksum));
     }
 };
-static_assert(sizeof(StationProfile) == 64 && sizeof(Record) == 80);
+static_assert(sizeof(StationProfile) == 112 && sizeof(Record) == 128);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, hunt) == 52);
 
 using Result = StationResult;
-// Version 1 ends after cargo. Verify its original digest before extending
-// the record in memory. Publish v2 only on the next legitimate save.
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, arms) == 76);
+// Verify old records at their exact length before extending them in memory.
+// V1 ended at cargo and v2 after research points. Save v3 only on a real write.
 inline Result decode(const unsigned char* data, size_t count, Record& record)
 {
     if (count == sizeof(Record))
@@ -174,14 +215,15 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
         std::memcpy(&record, data, count);
         return Result::Ok;
     }
-    if (count != 56) return Result::Corrupt;
+    if (count != 56 && count != 80) return Result::Corrupt;
     std::uint32_t checksum;
-    std::memcpy(&checksum, data + 52, sizeof(checksum));
-    if (checksum != digestBytes(data, 52)) return Result::Corrupt;
+    const auto payload = count - sizeof(checksum);
+    std::memcpy(&checksum, data + payload, sizeof(checksum));
+    if (checksum != digestBytes(data, payload)) return Result::Corrupt;
     record = {};
-    std::memcpy(reinterpret_cast<unsigned char*>(&record), data, 52);
-    if (record.version != 1) return Result::Corrupt;
-    record.version = 2;
+    std::memcpy(reinterpret_cast<unsigned char*>(&record), data, payload);
+    if (record.version != (count == 56 ? 1u : 2u)) return Result::Corrupt;
+    record.version = 3;
     record.checksum = record.digest();
     return Result::Ok;
 }
@@ -302,7 +344,7 @@ struct ProfileFile
         StationStorage::Record record{};
         const auto result = StationStorage::readRecord(path, record);
         if (result != Result::Ok) return result;
-        if (record.magic != StationStorage::Record{}.magic || record.version != 2 ||
+        if (record.magic != StationStorage::Record{}.magic || record.version != 3 ||
             record.checksum != record.digest() || !record.profile.valid() ||
             (record.kind != ProfileKind::Offline && record.kind != ProfileKind::Server))
             return Result::Corrupt;
@@ -331,7 +373,8 @@ struct ProfileFile
         if (std::memcmp(&disk, &current, sizeof(disk)) != 0) return Result::Stale;
         if (next.revision < current.revision || next.revision > current.revision + 1 ||
             (next.revision == current.revision &&
-                (next.owned != current.owned || next.fitted != current.fitted))) return Result::Invalid;
+                (next.owned != current.owned || next.fitted != current.fitted ||
+                 next.arms.fitted != current.arms.fitted || next.arms.owned != current.arms.owned))) return Result::Invalid;
         const auto result = save(next, true);
         if (result == Result::Ok || result == Result::DurabilityUnknown) current = next;
         return result;
