@@ -813,7 +813,7 @@ void AFlightSector::CheckUpgrade()
         (bReturning || (View.rounds == 10000 - 2 * int(View.shots) && View.hits + View.missed == 1)) &&
         View.hunt.run == 3 && View.hunt.progress == 1 &&
         View.credits >= 85 && View.cargo == 0 && !Ship.docked &&
-        (bReturning || (SmokeStep == 28 && View.result == uint32(DorbitFlight::StationResult::RewardLaser) && View.pilotHull == 116000 && View.pilotShield == 1000));
+        (bReturning || (SmokeStep == 30 && View.result == uint32(DorbitFlight::StationResult::NoTransport) && View.pilotHull == 116000 && View.pilotShield == 1000));
     if (bDone || Pilot->bSaveError || JourneyTick > 3600 || (bReturning && JourneyTick > 120))
     {
         if (bDone && !Pilot->bSaveError)
@@ -835,7 +835,7 @@ void AFlightSector::CheckUpgrade()
         if (Waiting == 14)
             for (const FKey& Name : {EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four,
                 EKeys::Five, EKeys::Tab, EKeys::SpaceBar, EKeys::W, EKeys::R, EKeys::P, EKeys::N, EKeys::B,
-                EKeys::T, EKeys::F, EKeys::G, EKeys::O, EKeys::K, EKeys::U, EKeys::Up, EKeys::Down})
+                EKeys::T, EKeys::F, EKeys::G, EKeys::O, EKeys::K, EKeys::U, EKeys::Up, EKeys::Down, EKeys::Right})
                 Key(Name, false);
         --Waiting;
         return;
@@ -999,6 +999,12 @@ void AFlightSector::CheckUpgrade()
         break;
     case 27:
         if (Pilot->Panel == EServicePanel::Lasers && Pilot->LaserIndex == 4) Next(EKeys::One);
+        break;
+    case 28:
+        if (View.result == uint32(DorbitFlight::StationResult::RewardLaser)) { Key(EKeys::Right); Next(EKeys::Tab); }
+        break;
+    case 29:
+        if (Pilot->Panel == EServicePanel::Shipping && Pilot->Manifest[0] == 1) Next(EKeys::One);
         break;
     }
 }

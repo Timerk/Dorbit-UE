@@ -142,7 +142,7 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Cycle Pulse I through IV | T |
 | Fire a Kite at the selected contact or change its type | F to fire, K to cycle |
 | Load a Rook launcher or fire the loaded salvo | G, then G again. O cycles Rook S and H. U unloads. |
-| Cycle services, armory, Foundry, research, extras, generators and lasers | Tab while services are open |
+| Cycle services, armory, Foundry, research, extras, generators, lasers and shipping | Tab while services are open |
 | Hide or restore the HUD | H |
 | Orbit the Waymark for a closer look | C, then C or right mouse to return |
 | Cycle a navigation marker through nine destinations, then clear it | N |
@@ -230,6 +230,23 @@ fee, 4 to toggle power or 5 to cancel a build. **Cancelling forfeits the
 materials and credits.** Production settles on UTC minutes, including
 time away. When reconnecting after a long break, let production catch up
 before buying an upgrade. Only the guest or server clock sets the time.
+
+## Shipping
+
+Open services with B and press Tab seven times. Pick a resource with
+Up or Down. Left and Right change the amount by one, or ten with Shift.
+End fills the remaining space with the selected resource up to available
+stock. Home clears your selections. Use 1 to dispatch. Transport needs
+power. Allow two seconds per unit with a minimum of one minute. You can
+fly or disconnect while you wait. A Waymark accepts one shipment at a time.
+
+Shift + 2 sends the selected goods immediately. Shift + 3 brings an existing
+shipment home early. **Either command costs 125,000 CR.** All eight
+resources can be sold with 1 on the main services panel. Loot collected
+during transit can put you over capacity on arrival. Sell cargo to make
+room for the next pickup. The HUD shows a five-second receipt when a
+shipment arrives in flight or at the station. The over-capacity warning
+stays visible until you clear the excess.
 
 ## Pilot research
 
