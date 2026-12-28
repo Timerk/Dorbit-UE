@@ -645,10 +645,12 @@ possible so balance values have one source during the transition.
 
 ### Before calling gameplay complete
 
-- Import **copies** of existing server and offline saves into separate test
-  stores. Check old and new pilots, inventory, mission choices, timed jobs
-  and combat records. Repeat the import to detect duplicate grants. Rehearse
-  restoring the original saves and server before switching live players.
+- Run the [offline import rehearsal](SAVE_REHEARSAL.md) with synthetic
+  server and guest copies in separate v17 stores. Check inventory, mission
+  choices, timed jobs, combat replay and relay reconstruction across pilots.
+  Repeat the import to detect duplicate grants. The rehearsal uses anonymous
+  profiles. Live account migration and a full server restore still need
+  separate validation before switching players.
 - Play from a fresh install and as a returning pilot. Compare both engines
   on the same scenarios. Record remaining differences and their disposition.
 - Measure 1080p frame times, hitches and server tick times from the first
