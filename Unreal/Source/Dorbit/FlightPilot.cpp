@@ -1982,6 +1982,7 @@ void AFlightHUD::DrawHUD()
     {
         const auto Point = Deck.Position(FFlightDeck::Speed, {32 + BarInset, H - 304}, {454, 288}, W, H);
         Labels.Emplace(Point, Point + FVector2D(454, 288));
+        DrawRect(Ink.CopyWithNewOpacity(.60f), (Point.X+136)*Scale, Point.Y*Scale, 318*Scale, 288*Scale);
         const FVector2D Dial = Point + FVector2D(136, 136);
         Canvas->K2_DrawPolygon(nullptr, Dial * Scale, FVector2D(135 * Scale), 96, Ink);
         const auto Ray = [](float Degrees)
@@ -1995,15 +1996,34 @@ void AFlightHUD::DrawHUD()
             Stroke(Dial + Axis * 135., Dial + Ray((I+1) * 3.75f) * 135., Rim);
             Stroke(Dial + Axis * (I % 4 ? 104. : 99.), Dial + Axis * 107., Rim, 1.f);
         }
+        const FCanvasTileItem Solid({}, FVector2D(1.), White);
         const auto Arc = [&](float Start, float End, int32 Count, float Fraction, FLinearColor Tint)
         {
             const float Step = (End - Start) / Count;
+            // Build the arc before submitting it. The canvas requires a
+            // non-empty triangle list even when the instrument reads zero.
+            TArray<FCanvasUVTri> Faces;
+            Faces.Reserve(Count * 2);
             for (int32 I = 0; I < Count; ++I)
             {
-                const auto Axis = Ray(Start + (I + .5f) * Step);
-                Stroke(Dial + Axis * 111., Dial + Axis * 126., I < FMath::RoundToInt(Fraction * Count) ?
-                    Tint : FLinearColor(.025f,.066f,.081f), 9.f);
+                const auto A = Ray(Start + (I + .065f) * Step);
+                const auto B = Ray(Start + (I + .935f) * Step);
+                const auto Color = I < FMath::RoundToInt(Fraction * Count) ? Tint : FLinearColor(.025f,.066f,.081f);
+                const auto Face = [&](FVector2D P, FVector2D Q, FVector2D R)
+                {
+                    FCanvasUVTri Tri{};
+                    Tri.V0_Pos = (Dial + P) * Scale;
+                    Tri.V1_Pos = (Dial + Q) * Scale;
+                    Tri.V2_Pos = (Dial + R) * Scale;
+                    Tri.V0_Color = Tri.V1_Color = Tri.V2_Color = Color;
+                    Faces.Add(Tri);
+                };
+                Face(A*111., A*126., B*126.);
+                Face(A*111., B*126., B*111.);
             }
+            FCanvasTriangleItem Band(Faces, Solid.Texture);
+            Band.BlendMode = SE_BLEND_Translucent;
+            Canvas->DrawItem(Band);
         };
         const auto Stats = Fight.boosts.stats(DorbitFlight::shipStats(DorbitFlight::ownerProfile(Fight)).generators);
         const float Shield = Stats.shield > 0. ? Fight.pilotShield / Stats.shield : 0.;
@@ -2339,6 +2359,8 @@ void AFlightHUD::DrawHUD()
             }
         }
         const float WingY = Pilot->bStation ? 44.f : 346.f;
+        if (!Pilot->bStation)
+            DrawRect(Ink.CopyWithNewOpacity(.63f), (Right-460)*Scale, (WingY-18)*Scale, 474*Scale, 96*Scale);
         Label(TEXT("AI WINGMAN    /    Backspace to toggle"), Right, WingY, Violet, KeyFont, 1.f);
         Label(Status, Right, WingY + 28, Wing.enabled ? White : Muted, LabelFont, 1.f);
         if (Wing.receiptTicks)
@@ -2351,6 +2373,8 @@ void AFlightHUD::DrawHUD()
     const int32 Rounds = Pilot->Pulse ? int32(Fight.pulse[Pilot->Pulse - 1]) : Fight.rounds;
     const float InfoX = Pilot->bStation ? Left : Right;
     const float AlignInfo = Pilot->bStation ? 0.f : 1.f;
+    if (!Pilot->bStation && !Pilot->bTrial)
+        DrawRect(Ink.CopyWithNewOpacity(.63f), (Right-460)*Scale, (bGauge ? 541 : 513)*Scale, 474*Scale, (bGauge ? 94 : 122)*Scale);
     if (!bGauge)
         Label(FString::Printf(TEXT("%s     Hull %.0f / %.0f     Shield %.0f     Rounds %d"),
             UTF8_TO_TCHAR(ActiveHull.name), Fight.pilotHull, MaximumHull, Fight.pilotShield, Rounds),
@@ -3250,6 +3274,7 @@ void AFlightHUD::DrawHUD()
             else if (!Pilot->bStation)
             {
                 const float X = Left;
+                DrawRect(Ink.CopyWithNewOpacity(.64f), (X-20)*Scale, 26*Scale, 506*Scale, 214*Scale);
                 for (float SideSign : {-1.f,1.f})
                 {
                     Stroke({X,49}, {X+SideSign*13,41}, Orange, 4.f);

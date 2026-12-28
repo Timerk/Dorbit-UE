@@ -173,8 +173,11 @@ void FFlightEquipmentFX::DrawWake(AActor& Pilot, FVector Eye)
         const FVector Normal = (Eye - Puff.Origin).GetSafeNormal();
         if (Normal.IsNearlyZero()) continue;
         const FQuat Facing = FQuat(Normal, Puff.Spin + T) * FRotationMatrix::MakeFromZ(Normal).ToQuat();
-        Clouds.Emplace(Facing, Puff.Origin, FVector(1.1 + 3.8*T, 1.1 + 3.8*T, 1.));
-        Opacity.Add(.52f * (1.f - T) * (1.f - T));
+        // Keep the three hot cores visible through the wake at chase distance.
+        // A tight fresh trail expands only as it loses opacity.
+        const double Width = .78 + 2.85*T;
+        Clouds.Emplace(Facing, Puff.Origin, FVector(Width, Width, 1.));
+        Opacity.Add(.34f * (1.f - T) * (1.f - T));
     }
     const int32 Count = Clouds.Num();
     if (Batch->GetInstanceCount() != Count)
