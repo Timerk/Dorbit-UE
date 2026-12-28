@@ -4,13 +4,13 @@ import math
 import os
 from pathlib import Path
 import socket
-import struct
 import tempfile
 import time
 import unittest
 from unittest.mock import patch
 
-from Unreal import trial
+from Unreal import flight_wire, trial
+from Unreal.flight_wire import VERSION
 
 
 class FlightPackageTest(unittest.TestCase):
@@ -68,12 +68,6 @@ class FlightPackageTest(unittest.TestCase):
             trial.require_package()
 
 
-VERSION = 0x0F425244
-INPUT = struct.Struct("<IIbbbBffII")
-SHIP = struct.Struct("<I10f10I")
-ENCOUNTER = struct.Struct("<13f51I3f33I24BI" + "14I2H" * 3 + "12B54I")
-
-
 ENDPOINT = os.getenv("DORBIT_TEST_ENDPOINT")
 
 
@@ -82,10 +76,8 @@ class FlightServerTest(unittest.TestCase):
     def setUp(self):
         self.keys = {}
 
-    def command(self, peer, *args, fire=0, encounter=0, life=0, action=0, request=0, transaction=0,
-                pulse=0, weapon=0, press=0, batches=1, manifest=(0,) * 8):
-        return INPUT.pack(*args) + struct.pack("<III16s7I8I", fire, encounter, life, self.keys[peer],
-                                               action, request, transaction, pulse, weapon, press, batches, *manifest)
+    def command(self, peer, *args, **kwargs):
+        return flight_wire.command(self.keys[peer], *args, **kwargs)
 
     def connect(self, key=None):
         host, port = ENDPOINT.split(":")
@@ -95,20 +87,10 @@ class FlightServerTest(unittest.TestCase):
         return peer
 
     def read(self, peer):
-        packet = bytearray()
-        length = 12 + SHIP.size * 10 + ENCOUNTER.size
-        while len(packet) < length:
-            part = peer.recv(length - len(packet))
-            self.assertTrue(part, "Connection closed early")
-            packet.extend(part)
-        version, owner, self.ack = struct.unpack_from("<III", packet)
-        self.assertEqual(version, VERSION)
-        ships = {record[0]: record[1:] for record in SHIP.iter_unpack(packet[12:-ENCOUNTER.size]) if record[0]}
-        view = ENCOUNTER.unpack_from(packet, 12 + SHIP.size * 10)
+        owner, self.ack, ships, view = flight_wire.snapshot(peer)
         # Per collector: two queues, twelve activation times, count and kind mask.
         self.collectors = [view[i:i + 16] for i in (125, 141, 157)]
         self.fight = view[:125] + view[173:]
-        self.assertIn(owner, ships)
         return owner, ships
 
     def test_bad_commands_close_only_the_sender(self):

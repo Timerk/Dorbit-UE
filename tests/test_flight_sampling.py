@@ -1,0 +1,135 @@
+"""Exercise the private pair launcher and traffic without a game or server."""
+from pathlib import Path
+import struct
+import tempfile
+import time
+import unittest
+from unittest.mock import MagicMock, patch
+
+from Unreal import flight_wire as wire, trial
+
+
+def packet(owner, ack, x, hull=3000, count=10):
+    data = bytearray(wire.VIEW_OFFSET + wire.ENCOUNTER.size)
+    wire.HEADER.pack_into(data, 0, wire.VERSION, owner, ack)
+    for i in range(count):
+        struct.pack_into("<If", data, wire.HEADER.size + i * wire.SHIP.size, i + 1, x)
+    struct.pack_into("<f", data, wire.VIEW_OFFSET + 10 * 4, hull)
+    return data
+
+
+def peer_with(*packets):
+    peer = MagicMock()
+    peer.__enter__.return_value = peer
+    # Split each snapshot inside the header.
+    peer.recv.side_effect = [part for data in packets for part in (data[:5], data[5:])]
+    return peer
+
+
+class TrafficTest(unittest.TestCase):
+    def run_traffic(self, peers, deadline=None):
+        player = MagicMock(returncode=0)
+        player.poll.side_effect = [None, None, 0]
+        with patch.object(wire.socket, "create_connection", side_effect=peers):
+            return wire.fly_traffic("127.0.0.1:7777", player, deadline or time.monotonic() + 10)
+
+    def test_isolated_clients_turn_and_send_three_inputs_per_snapshot(self):
+        peers = [peer_with(packet(i, 3, 7000), packet(i, 6, 1000)) for i in range(3, 11)]
+        self.assertEqual(self.run_traffic(peers), set(range(3, 11)))
+        keys = set()
+        for peer in peers:
+            peer.__exit__.assert_called_once()
+            sent = b"".join(call.args[0] for call in peer.sendall.call_args_list)
+            key = struct.unpack_from("<III16s", sent, wire.INPUT.size)[3]
+            keys.add(key)
+            self.assertEqual(sent, b"".join(
+                wire.command(key, wire.VERSION, i, 1 if i <= 3 or i > 6 else -1, 0, 0, 0, 0, 0, 0, 0)
+                for i in range(1, 10)))
+        self.assertEqual(len(keys), 8)
+
+    def test_all_eight_must_move_during_full_combat(self):
+        for bad in (packet(10, 6, 1400), packet(10, 3, 5000), packet(10, 6, 5000, hull=4000),
+                    packet(10, 6, 5000, hull=0), packet(3, 6, 5000, count=9)):
+            peers = [peer_with(packet(i, 3, 0), packet(i, 6, 5000)) for i in range(3, 11)]
+            owner = wire.HEADER.unpack_from(bad)[1]
+            peers[owner - 3].recv.side_effect = [packet(owner, 3, 0), bad]
+            with self.assertRaisesRegex(RuntimeError, "combat movement"):
+                self.run_traffic(peers)
+            for peer in peers:
+                peer.__exit__.assert_called_once()
+
+    def test_partial_connect_disconnect_and_timeout_close_peers(self):
+        for failure, error in (("connect", OSError), ("disconnect", ConnectionError), ("timeout", TimeoutError)):
+            peers = [peer_with(packet(i, 3, 0)) for i in range(3, 11)]
+            if failure == "connect":
+                peers = [*peers[:3], OSError()]
+            if failure == "disconnect":
+                peers[0].recv.side_effect = [b""]
+            # Eight connects, header fragment, then the deadline passes.
+            with patch.object(wire.time, "monotonic", side_effect=[0] * 9 + [2]), self.assertRaises(error):
+                self.run_traffic(peers, 1)
+            for peer in peers:
+                if not isinstance(peer, OSError):
+                    peer.__exit__.assert_called_once()
+
+
+class PairSamplingTest(unittest.TestCase):
+    def test_only_bounded_check_can_request_ten(self):
+        with patch.object(trial, "fly_pair") as run:
+            for extra, expected in (([], 2), (["--pilots", "10"], 10)):
+                with patch.object(trial.sys, "argv", ["trial.py", "check-pair", *extra]):
+                    trial.main()
+                run.assert_called_with("127.0.0.1:7777", testing=True, pilots=expected)
+            for task, count in (("play-pair", "10"), ("check-pair", "9")):
+                with patch.object(trial.sys, "argv", ["trial.py", task, "--pilots", count]), \
+                        patch.object(trial.sys, "stderr"), self.assertRaises(SystemExit):
+                    trial.main()
+
+    def test_traffic_failure_stops_both_private_jobs(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(trial, "SAVED", Path(root)), \
+                patch.object(trial, "require_package"), patch.object(trial.time, "time_ns", return_value=1):
+            session = Path(root) / "Pair-1"
+            wingman, player = MagicMock(), MagicMock()
+            for process in wingman, player:
+                process.poll.return_value = None
+
+            def start(args, **kwargs):
+                self.assertIn(trial.REPO / "tools/background.py", args)
+                self.assertIn("-DorbitTenPilots", args)
+                self.assertNotIn("-UseFixedTimeStep", args)
+                if "-DorbitWingman" in args:
+                    (session / "Wingman.log").write_text("Joined as pilot 1")
+                    return wingman
+                self.assertIn("-RenderOffscreen", args)
+                self.assertIn(trial.PAIR_GRAPHICS, args)
+                (session / "Formation.png").touch()
+                return player
+
+            with patch.object(trial.subprocess, "Popen", side_effect=start), \
+                    patch.object(wire, "fly_traffic", side_effect=ConnectionError), self.assertRaises(ConnectionError):
+                trial.fly_pair("127.0.0.1:7777", testing=True, pilots=10)
+            for process in wingman, player:
+                process.terminate.assert_called_once()
+                process.wait.assert_called_once_with(timeout=10)
+
+    def test_pair_requires_distinct_ids_full_hunt_and_frame_distribution(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(trial, "check_capture"), patch("builtins.print"):
+            session = Path(root)
+            player = session / "Player.log"
+            for pilots in (2, 10):
+                traffic = set(range(3, pilots + 1))
+                for role, pilot in (("Player", 2), ("Wingman", 1)):
+                    lines = ("Joined as pilot 11\n" if role == "Player" else "") + (
+                        f"Joined as pilot {pilot}\nDORBIT_PAIR_OK pilot={pilot} pilots={pilots}\n"
+                        f"DORBIT_HUNT_OK pilot={pilot} share=750 shots=24 rounds=9952 pilots={pilots}\n")
+                    if role == "Player":
+                        lines += ("DORBIT_RETURN_OK pilot=2\nDORBIT_PAIR_FPS 50.0 frames=500 mean_ms=20.0 "
+                                  "p95_ms=25.0 p99_ms=40.0 worst_ms=55.0 hitches_gt50ms=1\n")
+                    (session / f"{role}.log").write_text(lines)
+                trial.check_pair_logs(session, 0, pilots, traffic)
+                original = player.read_text()
+                for bad in (original.replace("p99_ms", "missing"), original.replace("9952 pilots=", "9952 missing="),
+                            original.replace("pilot=2", "pilot=1")):
+                    player.write_text(bad)
+                    with self.assertRaises(RuntimeError):
+                        trial.check_pair_logs(session, 0, pilots, traffic)

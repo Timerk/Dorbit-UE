@@ -90,6 +90,12 @@ bool FFlightWingmanTest::RunTest(const FString& Parameters)
     Command = FFlightLink::Follow(State);
     TestTrue(TEXT("Tracks turned leader"), Command.yaw == 90 && Command.forward == 1 && !Command.right);
     Leader.id = 0;
+    State.ships[2].id = 3;
+    State.ships[2].x = 4000;
+    Command = FFlightLink::Follow(State, true);
+    TestTrue(TEXT("Pair check ignores traffic when the player leaves"),
+        !Command.forward && !Command.right && !Command.up && !Command.boost);
+    State.ships[2].id = 0;
     Command = FFlightLink::Follow(State);
     TestTrue(TEXT("Stops on disconnect"), !Command.forward && !Command.right && !Command.up && !Command.boost);
     return true;
