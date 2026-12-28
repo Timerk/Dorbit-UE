@@ -2,11 +2,13 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "InputCoreTypes.h"
 #include "GameFramework/GameModeBase.h"
 #include "FlightSector.generated.h"
 
 class UMaterialInstanceDynamic;
 class UPointLightComponent;
+class UDirectionalLightComponent;
 class UStaticMeshComponent;
 class AFlightPilot;
 enum class EFlightImpact;
@@ -39,6 +41,8 @@ public:
     void TrackLaser(const FVector& Start, const FVector& HullRight);
     void SetDrive(const FTransform& HullTransform, float Power, bool bBoost);
     static FVector MapPoint(const FVector& GodotMetres);
+    void ShowSector(uint32 MapId);
+    void ShowRift(uint32 MapId);
     void Visit(AFlightPilot* Pilot, int32 Stop);
 
 private:
@@ -48,6 +52,10 @@ private:
     void Beacon(const FVector& Position, const FLinearColor& Color, float Diameter);
     void BuildStation();
     void BuildField();
+    void CacheScenery(uint32 MapId);
+    void BuildDestination(uint32 MapId);
+    void GateEffects(const FTransform& Gate);
+    void SetBackdrop(uint32 MapId);
     void UpdateField();
     void CheckField();
     void BuildDust();
@@ -59,11 +67,24 @@ private:
     void ClearCombatFX();
     void RunSmokeTest();
     void CheckUpgrade();
+    void CheckRoutes();
+    void CheckCrew();
+    bool bCrew = false, bCrewReturn = false;
+    FKey CrewKey;
+    bool bCheckRoutes = false;
     bool bJourney = false, bReturning = false, bEvading = false;
     int32 JourneyTick = 0, Waiting = 0, RouteTest = 0;
     uint32 BeforeCargoSale = 0;
 
     // Components are owned by this actor for the life of the map.
+    uint32 VisibleSector = 0, VisibleRift = 0;
+    TMap<uint32, TArray<UActorComponent*>> Rifts;
+    void RefreshContactModels();
+    TMap<uint32, TArray<UActorComponent*>> Scenery;
+    FVector PlanetOffset, MoonOffset;
+    double PlanetScale = 1.;
+    UPROPERTY()
+    TObjectPtr<UDirectionalLightComponent> Sun;
     struct FFreightRun
     {
         UStaticMeshComponent* Sled;

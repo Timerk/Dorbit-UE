@@ -43,6 +43,36 @@ class ScenePreparationTest(unittest.TestCase):
 
 
 class TrialLauncherTest(unittest.TestCase):
+    def test_journey_uses_one_fresh_guest_for_both_editor_launches(self):
+        def stages(launch, captures):
+            self.assertEqual(captures, trial.SAVED)
+            launch("DorbitJourney")
+            launch("DorbitReturn")
+
+        with patch.object(trial, "require_assets"), patch.object(trial, "build"), \
+                patch.object(trial, "editor_job") as editor, \
+                patch.object(trial, "check_journey", side_effect=stages), \
+                patch.object(trial.time, "time_ns", side_effect=[100, 200]):
+            for run_id in (100, 200):
+                trial.check_editor_journey(Path("Engine"))
+                for call, mode in zip(editor.call_args_list, ("DorbitJourney", "DorbitReturn"), strict=True):
+                    self.assertIn("-game", call.args)
+                    self.assertIn("-" + mode, call.args)
+                    self.assertIn(f"-DorbitJourneyId={run_id}", call.args)
+                editor.reset_mock()
+
+    def test_journey_rejects_bad_restart_receipts(self):
+        first = "DORBIT_UPGRADE_OK returning=0 credits=177 rounds=9906 revision=20"
+        resumed = first.replace("returning=0", "returning=1")
+        route = resumed + "\nDORBIT_ROUTES_OK jumps=7 map=0"
+        with patch.object(trial, "check_capture") as capture:
+            trial.check_journey(lambda mode: first if mode == "DorbitJourney" else route, trial.SAVED)
+            self.assertEqual(capture.call_count, 11)
+            for bad in (resumed, route.replace("177", "178"), route.replace("9906", "9908"),
+                        route.replace("map=0", "map=01"), route.replace("returning=1", "returning=0")):
+                with self.subTest(receipt=bad), self.assertRaises(SystemExit):
+                    trial.check_journey(lambda mode: first if mode == "DorbitJourney" else bad, trial.SAVED)
+
     def test_map_play_defaults_to_full_hd_with_optional_small_window(self):
         with patch.object(trial, "engine_dir", return_value=Path("Engine")), \
                 patch.object(trial, "require_assets"), patch.object(trial, "run") as run:

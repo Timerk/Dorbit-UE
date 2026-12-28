@@ -167,14 +167,7 @@ void AFlightSector::BuildField()
             if (Kind == TEXT("gate"))
             {
                 GateCenter = T.GetLocation();
-                auto* Aperture = Model(TEXT("/Engine/BasicShapes/Plane.Plane"), GateCenter, 25.2);
-                Aperture->SetWorldRotation(FRotationMatrix::MakeFromZ(T.GetUnitAxis(EAxis::X)).Rotator());
-                Aperture->SetCastShadow(false);
-                auto* Energy = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Trial/M_Aperture.M_Aperture"));
-                Aperture->SetMaterial(0, Energy);
-                bAssetsReady &= Energy != nullptr;
-                for (int32 Side : {-1, 1})
-                    Lamp(GateCenter + T.GetUnitAxis(EAxis::X) * (Side * 515.), FLinearColor(.025f,.72f,1.f), 3100, 90000);
+                GateEffects(T);
             }
             if (Kind == TEXT("wreck"))
             {

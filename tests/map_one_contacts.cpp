@@ -110,10 +110,10 @@ void independentRewards()
 void locks()
 {
     Input packet;
-    packet.target = ContactCount + 1;
+    packet.target = MaxContacts + 1;
     REQUIRE(!packet.valid());
     packet.target = 1;
-    packet.rocketTarget = ContactCount + 1;
+    packet.rocketTarget = MaxContacts + 1;
     REQUIRE(!packet.valid());
 
     Battle b;

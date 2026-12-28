@@ -1,7 +1,7 @@
 #pragma once
 
 // Engine-independent Waymark motion. Positions and speeds use Unreal centimetres.
-#include "Cargo.h"
+#include "Shipyard.h"
 #include "CollectorRobots.h"
 #include <cmath>
 #include <cstdint>
@@ -35,14 +35,14 @@ inline bool protectedOnMapOne(Vector point)
 }
 
 constexpr int Capacity = 10;
-constexpr std::uint32_t ContactCount = 5;
+constexpr std::uint32_t ContactCount = 5, MaxContacts = 20;
 constexpr double TickSeconds = 1. / 60.;
 constexpr double Radians = 3.141592653589793 / 180.;
 constexpr float PitchLimit = float(1.48 / Radians);
 constexpr float TurnLimit = 48.f; // 720 degrees/s plus 50 ms banked allowance.
 
 // Fixed records for the two little-endian x86-64 targets. TCP may split any record.
-constexpr std::uint32_t Version = 0x10425244;
+constexpr std::uint32_t Version = 0x15425244;
 constexpr std::uint32_t Dock = 5, Launch = 6, Repair = 7;
 enum class StationAction : std::uint32_t
 {
@@ -59,8 +59,40 @@ enum class StationAction : std::uint32_t
     BuyCreditRobot = 253, BuyAdvancedRobot = 256, LastRobot = 258,
     SellAmount, SellResource, Refine,
     // Four groups in BoostGroup order for each command.
-    ApplyBoost = 262, ReplaceBoost = 266, LastBoost = 269
+    ApplyBoost = 262, ReplaceBoost = 266, LastBoost = 269,
+    Jump = 270,
+    // Keep the original fitting IDs for slots
+    // 1-4 (lasers) and 1-6 (generators), then continue in slot-major order.
+    BuyShip = 271, SwitchShip = 283,
+    FitMoreLasers = 295, StoreMoreLasers = 350,
+    FitMoreGenerators = 361, StoreMoreGenerators = 487, LastShipyard = 495,
+    DeliverStory = 500, SkipFoothold, SkipGroundwork,
+    // Three consecutive job IDs for each Roll Call command.
+    TrackJob = 510, PauseJob = 513, OutcomeOne = 516, OutcomeTwo = 519, LastJob = 521,
+    // Vashar, Korrath and Sylith, in catalogue order.
+    GateSignal = 530, GateAssemble = 533, LastGate = 535
 };
+
+inline bool jobOrder(StationAction action)
+{
+    return action >= StationAction::TrackJob && action <= StationAction::LastJob;
+}
+
+constexpr StationAction slotAction(bool laser, std::uint32_t slot, bool store, std::uint32_t model = 0)
+{
+    using A = StationAction;
+    const auto first = laser ? WaymarkSlots : ShipCatalog[Waymark].generators;
+    const bool extended = slot >= first;
+    if (extended) slot -= first;
+    const auto start = laser ?
+        (extended ? (store ? A::StoreMoreLasers : A::FitMoreLasers) : (store ? A::StoreLaser : A::FitLaser)) :
+        (extended ? (store ? A::StoreMoreGenerators : A::FitMoreGenerators) : (store ? A::StoreGenerator : A::FitGenerator));
+    const auto models = laser ? LaserCatalog.size() : GeneratorCatalog.size();
+    return StationAction(std::uint32_t(start) + (store ? slot : slot * models + model));
+}
+static_assert(slotAction(true, MaxLasers - 1, false, 4) == StationAction(349));
+static_assert(slotAction(false, MaxGenerators - 1, false, 13) == StationAction(486));
+static_assert(slotAction(false, MaxGenerators - 1, true) == StationAction::LastShipyard);
 
 inline bool collectorOrder(StationAction action)
 {
@@ -69,6 +101,7 @@ inline bool collectorOrder(StationAction action)
 
 inline bool validOrderSize(StationAction action, std::uint32_t count)
 {
+    if (action >= StationAction::BuyShip) return count == 1;
     return count && count <= (collectorOrder(action) ? CollectorRobots::OrderLimit : 10000u);
 }
 
@@ -103,19 +136,23 @@ struct Input
 
     Cargo manifest{};
 
-    // One-based Map One roster IDs. Zero means no lock. A pending rocket
+    // One-based sector roster IDs. Zero means no lock. A pending rocket
     // press keeps its own ID and generation while the laser lock can change.
     std::uint32_t target = 0, rocketTarget = 0, rocketLife = 0;
 
-    bool valid() const
+    bool valid(std::uint32_t limit = MaxContacts) const
     {
         const bool shipping = action == std::uint32_t(StationAction::Dispatch) ||
             action == std::uint32_t(StationAction::Express);
         const bool cargo = action >= std::uint32_t(StationAction::SellAmount) && action <= std::uint32_t(StationAction::LastBoost);
         if (cargo && (batches != 1 || cargoSelection(StationAction(action), manifest) == manifest.size())) return false;
+        const bool story = action >= std::uint32_t(StationAction::DeliverStory) &&
+            action <= std::uint32_t(StationAction::SkipGroundwork);
         return (shipping || cargo || manifest == Cargo{}) && version == Version &&
-            target <= ContactCount && rocketTarget <= ContactCount &&
-            action <= std::uint32_t(StationAction::LastBoost) && (!action || request) &&
+            limit <= MaxContacts && target <= limit && rocketTarget <= limit &&
+            (action <= std::uint32_t(StationAction::LastShipyard) || story || jobOrder(StationAction(action)) ||
+             (action >= std::uint32_t(StationAction::GateSignal) && action <= std::uint32_t(StationAction::LastGate))) &&
+            (!action || request) &&
             validOrderSize(StationAction(action), batches) && pulse < 4 && weapon <= 9 && (!weapon || (press && !action)) &&
             sequence && forward >= -1 && forward <= 1 && right >= -1 && right <= 1 &&
             up >= -1 && up <= 1 && boost <= 1 && fire <= 1 && cruise <= 1 && evade <= 1 &&
@@ -134,6 +171,8 @@ struct Ship
 
     // Centimetres per second. Only the authority derives this from equipment.
     std::uint32_t speed = 4100;
+    std::uint32_t map = 0, jumpCooldown = 0;
+    std::uint32_t model = Waymark;
     double thrustMultiplier() const
     {
         const double fitted = std::fmax(4100., speed);
@@ -192,8 +231,10 @@ inline Vector rotate(const Ship& ship, Vector local)
 }
 
 // One Pilot.simulate_input tick, including all state needed to rewind and replay it.
-inline void simulate(Ship& ship, const Input& input, Field field, std::uint32_t enginePercent = 0)
+inline void simulate(Ship& ship, const Input& input, Field field, std::uint32_t enginePercent = 0,
+    double fixedBoostSpeed = 0.)
 {
+    if (ship.jumpCooldown) --ship.jumpCooldown;
     if (ship.rescue || input.life != ship.life) return;
     if (ship.docked)
     {
@@ -234,7 +275,8 @@ inline void simulate(Ship& ship, const Input& input, Field field, std::uint32_t 
     }
     else
     {
-        const Vector desired = thrust * (ship.boost ? ship.speed + 42. * (100 + enginePercent) : ship.speed);
+        const double boosted = fixedBoostSpeed > 0. ? fixedBoostSpeed : ship.speed + 42. * (100 + enginePercent);
+        const Vector desired = thrust * (ship.boost ? boosted : ship.speed);
         const double rate = velocity.dot(desired) < 0. ? 8000. :
             (desired.squared() < velocity.squared() ? 6000. : 4000.);
         const Vector next = velocity + (desired - velocity).limited(rate * ship.thrustMultiplier() * TickSeconds);

@@ -3,6 +3,9 @@
 // Map One authority rules. Only progression survives a reconnect. The caller
 // owns identity, one writer per profile, the current ship life and the drop.
 #include "FlightCore.h"
+#include "GalaxyGates.h"
+#include "CampaignRules.h"
+#include "RollCall.h"
 #include "Cargo.h"
 #include "Armory.h"
 #include "Research.h"
@@ -53,14 +56,17 @@ struct StationProfile
     LaserBay bay{};
     Shipment shipment{};
     ResourceBoosts boosts{};
+    Shipyard yard{};
+    Campaign::State campaign{};
+    RollCall::State jobs{};
+    GalaxyGates::Progress gates{};
+
+    Campaign::Ledger ledger() { return {campaign, credits, points, cargo, foundry}; }
 
     bool valid() const
     {
-        return boosts.valid(revision) && generators.valid(revision) && kit.valid(revision) && skills.valid() && foundry.valid() &&
-            arms.valid(revision) && credits <= ProfileLimit && ammo <= ProfileLimit && revision <= ProfileLimit &&
-            bay.valid(owned, fitted, revision) &&
-            shipment.valid(revision, skills.hold(), foundry.lastUtc) &&
-            cargoUnits(cargo) <= (shipment.sequence ? 1u : 2u) * skills.hold() && hunt.valid(revision) && points <= 1000000;
+        return gates.valid() && jobs.valid() && campaign.valid() && ammo <= ProfileLimit && foundry.valid() && hunt.valid(revision) &&
+            points <= 1000000 && validShipyard(*this);
     }
 };
 
@@ -74,7 +80,7 @@ struct StationVisit
     bool canService(const Ship& ship) const
     {
         const Vector position{ship.x, ship.y, ship.z}, velocity{ship.vx, ship.vy, ship.vz};
-        return alive && (position - Outpost01).squared() <= OutpostRadius * OutpostRadius &&
+        return alive && !ship.map && (position - Outpost01).squared() <= OutpostRadius * OutpostRadius &&
             velocity.squared() <= 800. * 800. && secondsSinceHit >= 5.;
     }
 
@@ -90,13 +96,53 @@ enum class StationResult
     SkillMax, SkillLocked, ResearchCap, NeedPoint, NeedStock, NoSkills, HoldFull,
     MissingExtra, ExtraFitted, RobotStarted, RobotStopped, Repaired, CombatLock, UnavailableGenerator, SlotOccupied, NoGenerator, EmptySlot, RewardLaser,
     InTransit, NoShipment, NoTransport, NoManifest, NoSpace, QueueFull, NeedCargo, NoRecipe, NeedIngredients,
-    IncompatibleBoost, ConfirmBoost, ReserveFull
+    IncompatibleBoost, ConfirmBoost, ReserveFull, OutOfRange, Stabilizing, ShipOwned, ShipMissing, ShipActive, StoryChanged, JobChanged, RewardFull,
+    SignalActive, SignalDone, GateBusy, NeedParts, GateClosed, NoLives, Sealed
 };
 
 inline std::uint32_t repairCost(double hull, std::uint32_t balance, double maximum = 116000.)
 {
     const double missing = std::fmax(0., maximum - hull);
     return std::uint32_t(std::fmin(balance, std::ceil(missing / maximum * 14.4)));
+}
+
+inline StationResult yardResult(ShipyardResult result, bool laser = false)
+{
+    using R = StationResult;
+    switch (result)
+    {
+    case ShipyardResult::Ok: return R::Ok;
+    case ShipyardResult::AlreadyOwned: return R::ShipOwned;
+    case ShipyardResult::InsufficientCredits: return R::InsufficientCredits;
+    case ShipyardResult::NotOwned: return R::ShipMissing;
+    case ShipyardResult::AlreadyActive: return R::ShipActive;
+    case ShipyardResult::SlotOccupied: return R::SlotOccupied;
+    case ShipyardResult::EmptySlot: return R::EmptySlot;
+    case ShipyardResult::NoStored: return laser ? R::NoStoredLaser : R::NoGenerator;
+    default: return R::Invalid;
+    }
+}
+
+inline StationResult changeFitting(StationProfile& profile, StationAction action)
+{
+    using A = StationAction;
+    const bool extended = action >= A::FitMoreLasers;
+    const bool laser = extended ? action < A::FitMoreGenerators : action >= A::FitLaser;
+    const auto store = laser ? (extended ? A::StoreMoreLasers : A::StoreLaser) :
+        (extended ? A::StoreMoreGenerators : A::StoreGenerator);
+    const auto fit = laser ? (extended ? A::FitMoreLasers : A::FitLaser) :
+        (extended ? A::FitMoreGenerators : A::FitGenerator);
+    const auto first = extended ? (laser ? WaymarkSlots : ShipCatalog[Waymark].generators) : 0u;
+    if (action >= store)
+    {
+        const auto slot = first + std::uint32_t(action) - std::uint32_t(store);
+        return yardResult(laser ? storeLaser(profile, slot) : storeGenerator(profile, slot));
+    }
+    const auto choice = std::uint32_t(action) - std::uint32_t(fit);
+    const auto count = std::uint32_t(laser ? LaserCatalog.size() : GeneratorCatalog.size());
+    const auto slot = first + choice / count;
+    return yardResult(laser ? fitLaser(profile, choice % count + 1, slot) :
+        fitGenerator(profile, choice % count, slot), laser);
 }
 
 // Stage on a copy when persistence is required. Only successful actions consume
@@ -107,12 +153,32 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
 {
     using Result = StationResult;
     if (!profile.valid() || sequence == 0 || !validOrderSize(action, batches)) return Result::Invalid;
+    if (action >= StationAction::BuyShip && manifest != Cargo{}) return Result::Invalid;
     const auto rounds = batches * PulseBatch;
     if (sequence <= profile.revision) return Result::Duplicate;
     if (sequence != profile.revision + 1 || sequence > ProfileLimit) return Result::OutOfSequence;
     if (!visit.alive) return Result::Dead;
     switch (action)
     {
+    case StationAction::DeliverStory:
+    case StationAction::SkipFoothold:
+    case StationAction::SkipGroundwork:
+    {
+        auto book = profile.ledger();
+        const auto outcome = action == StationAction::DeliverStory ?
+            book.deliver(int(ship.map), ship, visit.secondsSinceHit) :
+            book.skip(action == StationAction::SkipFoothold ? 0 : 1);
+        switch (outcome)
+        {
+        case Campaign::Result::Ok: break;
+        case Campaign::Result::WalletFull: return Result::WalletFull;
+        case Campaign::Result::OutOfService: return Result::OutOfService;
+        case Campaign::Result::NeedCargo: return Result::NeedCargo;
+        case Campaign::Result::NeedFoundry: return Result::CatchingUp;
+        default: return Result::StoryChanged;
+        }
+        break;
+    }
     case StationAction::SellAll:
     case StationAction::SellAmount:
     case StationAction::SellResource:
@@ -154,13 +220,16 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         ++profile.owned;
         break;
     case StationAction::FitTern:
+    {
         if (!visit.canService(ship)) return Result::OutOfService;
-        if (profile.bay.installed() == WaymarkSlots) return Result::SlotsFull;
-        if (profile.fitted == profile.owned) return Result::NoStoredLaser;
-        for (auto& slot : profile.bay.slots)
-            if (!slot) { slot = 1; break; }
-        ++profile.fitted;
+        const auto fit = shipLoadout(profile, profile.yard.active);
+        const auto end = fit.lasers.begin() + ShipCatalog[profile.yard.active].lasers;
+        const auto slot = std::find(fit.lasers.begin(), end, 0u);
+        if (slot == end) return Result::SlotsFull;
+        const auto outcome = fitLaser(profile, 1, std::uint32_t(slot - fit.lasers.begin()));
+        if (outcome != ShipyardResult::Ok) return yardResult(outcome, true);
         break;
+    }
     case StationAction::BuyPulse:
         if (profile.credits < PulsePrice * batches) return Result::InsufficientCredits;
         if (profile.ammo > ProfileLimit - rounds) return Result::AmmoFull;
@@ -201,8 +270,8 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
     {
         if (!visit.canService(ship)) return Result::OutOfService;
         const auto model = action == StationAction::FitRackI ? 1u : 2u;
-        if (!profile.arms.owned[model - 1]) return Result::MissingRack;
         if (profile.arms.fitted == model) return Result::RackFitted;
+        if (!storedRack(profile, model)) return Result::MissingRack;
         if (profile.arms.fitted) return Result::SlotOccupied;
         profile.arms.fitted = model;
         break;
@@ -229,9 +298,10 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         if (!visit.canService(ship)) return Result::OutOfService;
         const auto model = action == StationAction::StoreMender ? 0u :
             (action == StationAction::FitMenderI ? 1u : 2u);
-        if (model && !profile.kit.owned[model - 1]) return Result::MissingExtra;
         if (model == profile.kit.model) return model ? Result::ExtraFitted : Result::MissingExtra;
-        if (model && profile.kit.model) return Result::SlotOccupied;
+        if (model && !storedExtra(profile, model - 1)) return Result::MissingExtra;
+        if (model && (profile.kit.model || profile.kit.controller >= ShipCatalog[profile.yard.active].extras))
+            return Result::SlotOccupied;
         profile.kit.model = model;
         break;
     }
@@ -242,6 +312,8 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         const auto fit = action == StationAction::FitWatchdog;
         if (!profile.kit.owned[2]) return Result::MissingExtra;
         if (fit == bool(profile.kit.controller)) return fit ? Result::ExtraFitted : Result::MissingExtra;
+        if (fit && !storedExtra(profile, 2)) return Result::MissingExtra;
+        if (fit && profile.kit.model && ShipCatalog[profile.yard.active].extras == 1) return Result::SlotOccupied;
         profile.kit.controller = fit;
         break;
     }
@@ -260,7 +332,7 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         if (!units) return Result::NoManifest;
         for (std::size_t i = 0; i < manifest.size(); ++i)
             if (manifest[i] > lab.stock[i]) return Result::NeedStock;
-        if (units + cargoUnits(profile.cargo) > profile.skills.hold()) return Result::NoSpace;
+        if (units + cargoUnits(profile.cargo) > shipHold(profile)) return Result::NoSpace;
         if (!lab.power().admitted[FoundryBalance::Transport]) return Result::NoTransport;
         const bool express = action == StationAction::Express;
         const auto fee = express ? Shipment::Fee : 0u;
@@ -270,14 +342,15 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         profile.credits -= fee;
         for (std::size_t i = 0; i < manifest.size(); ++i) lab.stock[i] -= manifest[i];
         profile.shipment = {manifest, sequence, utc, utc + delay};
-        if (express) profile.shipment.deliver(profile.cargo);
+        profile.yard.recipient = profile.yard.active;
+        if (express) deliverShipment(profile);
         break;
     }
     case StationAction::FinishShipment:
         if (!profile.shipment.sequence) return Result::NoShipment;
         if (profile.credits < Shipment::Fee) return Result::InsufficientCredits;
         profile.credits -= Shipment::Fee;
-        profile.shipment.deliver(profile.cargo);
+        deliverShipment(profile);
         break;
     case StationAction::AcceptHunt:
         if (profile.hunt.run) return Result::HuntActive;
@@ -291,6 +364,18 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         break;
     default:
     {
+        if (jobOrder(action))
+        {
+            const bool atStation = !ship.map && !ship.rescue && visit.canService(ship);
+            switch (RollCall::transact(profile.jobs, action, atStation, profile.credits, profile.points))
+            {
+            case RollCall::Result::Changed: return Result::JobChanged;
+            case RollCall::Result::NeedStation: return Result::OutOfService;
+            case RollCall::Result::NoRoom: return Result::RewardFull;
+            case RollCall::Result::Ok: break;
+            }
+            break;
+        }
         if (action >= StationAction::ApplyBoost && action <= StationAction::LastBoost)
         {
             const auto i = cargoSelection(action, manifest);
@@ -309,79 +394,54 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
             profile.cargo[i] -= manifest[i];
             break;
         }
-        if (action >= StationAction::BuyLaser && action <= StationAction::LastLaser)
+        if (action >= StationAction::BuyShip && action < StationAction::FitMoreLasers)
         {
-            auto& bay = profile.bay;
-            const auto code = std::uint32_t(action);
-            if (action < StationAction::FitLaser)
-            {
-                const auto model = code - std::uint32_t(StationAction::BuyLaser);
-                const auto price = LaserCatalog[model].price;
-                if (!price) return Result::RewardLaser;
-                if (profile.credits < price) return Result::InsufficientCredits;
-                profile.credits -= price;
-                if (!model) ++profile.owned;
-                else ++bay.owned[model - 1];
-                break;
-            }
-            if (!visit.canService(ship)) return Result::OutOfService;
-            if (action >= StationAction::StoreLaser)
-            {
-                auto& slot = bay.slots[code - std::uint32_t(StationAction::StoreLaser)];
-                if (!slot) return Result::EmptySlot;
-                if (slot == 1) --profile.fitted;
-                slot = 0;
-                break;
-            }
-            const auto choice = code - std::uint32_t(StationAction::FitLaser);
-            const auto model = choice % 5 + 1;
-            auto& slot = bay.slots[choice / 5];
-            if (slot) return Result::SlotOccupied;
-            const auto total = model == 1 ? profile.owned : bay.owned[model - 2];
-            if (bay.count(model) >= total) return Result::NoStoredLaser;
-            if (model == 1) ++profile.fitted;
-            slot = model;
+            const bool purchase = action < StationAction::SwitchShip;
+            if (!purchase && !visit.canService(ship)) return Result::OutOfService;
+            const auto model = std::uint32_t(action) - std::uint32_t(purchase ? StationAction::BuyShip : StationAction::SwitchShip);
+            const auto outcome = purchase ? buyShip(profile, model) : switchShip(profile, model);
+            if (outcome != ShipyardResult::Ok) return yardResult(outcome);
             break;
         }
-        if (action >= StationAction::BuyGenerator && action <= StationAction::LastGenerator)
+        if ((action >= StationAction::FitLaser && action <= StationAction::LastLaser) ||
+            (action >= StationAction::FitGenerator && action <= StationAction::LastGenerator) ||
+            (action >= StationAction::FitMoreLasers && action <= StationAction::LastShipyard))
         {
-            auto& equipment = profile.generators;
-            const auto code = std::uint32_t(action);
-            GeneratorResult outcome;
-            if (action < StationAction::FitGenerator)
-                outcome = equipment.buy(code - std::uint32_t(StationAction::BuyGenerator), profile.credits);
-            else
-            {
-                if (!visit.canService(ship)) return Result::OutOfService;
-                if (action >= StationAction::StoreGenerator)
-                    outcome = equipment.store(code - std::uint32_t(StationAction::StoreGenerator));
-                else
-                {
-                    const auto choice = code - std::uint32_t(StationAction::FitGenerator);
-                    const auto slot = choice / GeneratorCatalog.size();
-                    if (equipment.slots[slot] != Generators::Empty) return Result::SlotOccupied;
-                    outcome = equipment.fit(choice % GeneratorCatalog.size(), slot);
-                }
-            }
-            switch (outcome)
-            {
-            case GeneratorResult::Ok: break;
-            case GeneratorResult::Unavailable: return Result::UnavailableGenerator;
-            case GeneratorResult::InsufficientCredits: return Result::InsufficientCredits;
-            case GeneratorResult::NoStored: return Result::NoGenerator;
-            case GeneratorResult::AlreadyFitted: return Result::SlotOccupied;
-            case GeneratorResult::Empty: return Result::EmptySlot;
-            default: return Result::Invalid;
-            }
+            if (!visit.canService(ship)) return Result::OutOfService;
+            const auto outcome = changeFitting(profile, action);
+            if (outcome != Result::Ok) return outcome;
+            break;
+        }
+        if (action >= StationAction::BuyLaser && action < StationAction::FitLaser)
+        {
+            const auto model = std::uint32_t(action) - std::uint32_t(StationAction::BuyLaser);
+            const auto price = LaserCatalog[model].price;
+            if (!price) return Result::RewardLaser;
+            if (profile.credits < price) return Result::InsufficientCredits;
+            profile.credits -= price;
+            if (!model) ++profile.owned;
+            else ++profile.bay.owned[model - 1];
+            break;
+        }
+        if (action >= StationAction::BuyGenerator && action < StationAction::FitGenerator)
+        {
+            const auto outcome = profile.generators.buy(std::uint32_t(action) - std::uint32_t(StationAction::BuyGenerator),
+                profile.credits);
+            if (outcome == GeneratorResult::Unavailable) return Result::UnavailableGenerator;
+            if (outcome == GeneratorResult::InsufficientCredits) return Result::InsufficientCredits;
+            if (outcome != GeneratorResult::Ok) return Result::Invalid;
             break;
         }
         if (action >= StationAction::Learn && action <= StationAction::ResetSkills)
         {
             if (action == StationAction::ResetSkills && profile.skills.spent() &&
-                profile.credits >= profile.skills.price() && cargoUnits(profile.cargo) <= WaymarkHold &&
-                cargoUnits(profile.shipment.manifest) > WaymarkHold) return Result::InTransit;
+                profile.credits >= profile.skills.price())
+            {
+                if (!canResetCargo(profile)) return Result::HoldFull;
+                if (cargoUnits(profile.shipment.manifest) > ShipCatalog[profile.yard.recipient].cargo) return Result::InTransit;
+            }
             const auto outcome = action == StationAction::ResetSkills ?
-                profile.skills.reset(profile.points, profile.credits, profile.cargo) :
+                profile.skills.reset(profile.points, profile.credits, profile.cargo, ShipCatalog[profile.yard.active].cargo) :
                 profile.skills.learn(std::uint32_t(action) - std::uint32_t(StationAction::Learn),
                     profile.points, profile.foundry.stock);
             switch (outcome)
@@ -434,6 +494,7 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         break;
     }
     }
+    profile.ledger().afterStation(action);
     profile.hunt.settle(profile.credits, profile.points);
     profile.revision = sequence;
     return Result::Ok;
@@ -454,7 +515,7 @@ inline std::uint32_t digestBytes(const unsigned char* bytes, size_t count)
 
 struct Record
 {
-    std::uint32_t magic = 0x50524244, version = 11; // DBRP
+    std::uint32_t magic = 0x50524244, version = 15; // DBRP
     ProfileKind kind;
     StationProfile profile;
     std::uint32_t checksum = 0;
@@ -465,7 +526,7 @@ struct Record
         return digestBytes(bytes, sizeof(Record) - sizeof(checksum));
     }
 };
-static_assert(sizeof(StationProfile) == 704 && sizeof(Record) == 720);
+static_assert(sizeof(StationProfile) == 3436 && sizeof(Record) == 3452);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, hunt) == 64);
 
 using Result = StationResult;
@@ -478,6 +539,10 @@ static_assert(offsetof(Record, profile) + offsetof(StationProfile, generators) =
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, bay) == 592);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, shipment) == 624);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, boosts) == 668);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, yard) == 716);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, campaign) == 3400);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, jobs) == 3404);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, gates) == 3412);
 // Verify old records at their exact length before extending them in memory.
 // V1 ended at cargo, v2 at research points and v3 at the armory. V4 added industry, v5 research and v6 repair gear.
 inline Result decode(const unsigned char* data, size_t count, Record& record)
@@ -487,7 +552,7 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
         std::memcpy(&record, data, count);
         return Result::Ok;
     }
-    constexpr std::size_t lengths[] = {0, 56, 80, 128, 288, 300, 324, 404, 436, 492, 672};
+    constexpr std::size_t lengths[] = {0, 56, 80, 128, 288, 300, 324, 404, 436, 492, 672, 720, 3404, 3408, 3416};
     if (count < lengths[1] || count >= sizeof(Record)) return Result::Corrupt;
     std::uint32_t checksum;
     const auto payload = count - sizeof(checksum);
@@ -500,9 +565,9 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
     std::memcpy(dest, data, 52);
     if (!record.version || record.version >= sizeof(lengths) / sizeof(lengths[0]) ||
         count != lengths[record.version]) return Result::Corrupt;
-    if (record.version == 10)
+    if (record.version >= 10)
     {
-        // The entire v10 payload is an unchanged prefix of v11.
+        // Versions 10 through 14 are unchanged prefixes. New fields keep their defaults.
         std::memcpy(dest, data, payload);
         record.version = Record{}.version;
         record.checksum = record.digest();
@@ -668,17 +733,28 @@ struct ProfileFile
         const auto read = load(disk);
         if (read != Result::Ok) return read;
         if (std::memcmp(&disk, &current, sizeof(disk)) != 0) return Result::Stale;
+        // A stale pilot snapshot must never reopen a paid objective or
+        // change the ending. One flight tick can advance several objectives.
+        const auto& before = current.campaign;
+        const auto& after = next.campaign;
+        if (after.step < before.step || (after.step == before.step &&
+            (after.progress < before.progress || after.channel != before.channel))) return Result::Invalid;
         // The only shipment change outside a command is a timed delivery.
-        if (next.revision == current.revision &&
-            std::memcmp(&current.shipment, &next.shipment, sizeof(Shipment)) != 0)
+        if (next.revision == current.revision)
         {
-            auto expected = current.cargo;
-            auto due = current.shipment;
-            if (!due.sequence || due.arrival > next.foundry.lastUtc || next.shipment.sequence)
-                return Result::Invalid;
-            due.deliver(expected);
-            if (next.cargo != expected) return Result::Invalid;
+            auto expected = current;
+            if (std::memcmp(&current.shipment, &next.shipment, sizeof(Shipment)) != 0)
+            {
+                if (current.shipment.arrival > next.foundry.lastUtc || next.shipment.sequence ||
+                    !deliverShipment(expected) || next.cargo != expected.cargo) return Result::Invalid;
+            }
+            if (std::memcmp(&expected.yard, &next.yard, sizeof(Shipyard))) return Result::Invalid;
         }
+        for (int i = 0; i < RollCall::Count; ++i)
+            if (next.jobs.steps[i] < current.jobs.steps[i] ||
+                (next.jobs.endings[i] != current.jobs.endings[i] &&
+                    (current.jobs.endings[i] || next.revision == current.revision || !current.jobs.ready(i))))
+                return Result::Invalid;
         if (next.revision < current.revision || next.revision > current.revision + 1 ||
             (next.revision == current.revision &&
                 (!next.boosts.spentFrom(current.boosts) || next.owned != current.owned || next.fitted != current.fitted ||

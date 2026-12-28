@@ -1,0 +1,195 @@
+#pragma once
+
+#include "Encounter.h"
+#include "GateSession.h"
+#include "SectorRoutes.h"
+#include "SectorGeometry.h"
+
+namespace DorbitFlight
+{
+// Stable connection slots across the entire network. Every pilot belongs to
+// exactly one encounter. Maps are simulated once per tick, including empty
+// ones, so drops, respawns and the other pilots never pause during a jump.
+class SectorWorld
+{
+    static constexpr auto ArenaIndex = SectorRoutes::Sectors.size();
+    std::array<Encounter, ArenaIndex + 1> sectors{};
+    std::mt19937 director;
+    std::array<std::size_t, Capacity> membership{};
+
+    void move(int slot, std::size_t next)
+    {
+        if (membership[slot] == next) return;
+        auto& current = fight(slot);
+        auto& arriving = sectors[next].fight.pilots[slot];
+        arriving = current.pilots[slot];
+        arriving.contributed = 0;
+        arriving.shares = {};
+        arriving.share = 0;
+        // Event counters and their last target IDs stay together. The
+        // client anchors the new map without replaying those events.
+        current.bind(slot, 0);
+        membership[slot] = next;
+    }
+
+    // A single extra encounter serves the currently open run. Its slots
+    // are dormant until the director starts a wave or launches escorts.
+    void prepareArena(std::uint32_t map)
+    {
+        auto& arena = sectors.back();
+        arena.fight.sector = arena.map = map;
+        auto& units = arena.fight.enemies;
+        units.clear();
+        for (unsigned i = 0; i < rosterSize(map); ++i)
+        {
+            auto& unit = units.emplace_back(i + 1, rosterSlot(map, i));
+            unit.respawn = 1;
+            unit.hull = unit.shield = 0.;
+        }
+    }
+
+    void advanceRun(Ship (&ships)[Capacity])
+    {
+        auto& arena = sectors.back();
+        auto& units = arena.fight.enemies;
+        GalaxyGates::Connections peers{};
+        for (int i = 0; i < Capacity; ++i)
+        {
+            if (!ships[i].id) continue;
+            if (membership[i] == ArenaIndex && ships[i].rescue)
+            {
+                gates.run.depart(gates.keys[i], true);
+                // Rescue continues at home even if this death closes the run.
+                arrive(ships[i], pilot(i), i, {0, arena.map, GalaxyGates::find(arena.map)->portal});
+                move(i, 0);
+            }
+            peers[i] = {gates.keys[i], ships[i].position()};
+        }
+        GalaxyGates::Arena geometry{};
+        geometry.rocks = sectorField(arena.map, {});
+        for (unsigned i = 0; i < units.size(); ++i)
+        {
+            geometry.positions[i] = units[i].position;
+            if (units[i].respawn) gates.run.defeated(i, units[i].life);
+        }
+        const auto forward = units.back().facing;
+        geometry.right = attackRight(forward);
+        const auto right = geometry.right;
+        geometry.up = {forward.y * right.z - forward.z * right.y, forward.z * right.x - forward.x * right.z,
+            forward.x * right.y - forward.y * right.x};
+        const auto step = gates.run.tick(peers, geometry, director);
+        for (unsigned i = 0; i < step.spawned; ++i)
+        {
+            const auto& spawn = step.spawns[i];
+            auto& unit = units[spawn.slot];
+            unit = SentinelState(spawn.slot + 1, {unit.home().species, spawn.point});
+            unit.life = spawn.life;
+            unit.reload = int(spawn.grace);
+            for (auto& p : arena.fight.pilots) p.shares[spawn.slot] = 0;
+        }
+        for (unsigned n = 0; n < step.winners; ++n)
+            for (int i = 0; i < Capacity; ++i)
+                if (peers[i].key == step.awards[n].key)
+                {
+                    pilot(i).victory = step.map;
+                    pilot(i).wonItem = step.awards[n].item;
+                }
+        if (!step.closing()) return;
+        for (int i = 0; i < Capacity; ++i)
+            if (membership[i] == ArenaIndex)
+            {
+                arrive(ships[i], pilot(i), i, {0, step.map, GalaxyGates::find(step.map)->portal});
+                move(i, 0);
+            }
+        arena.fight.boxes = {};
+        arena.map = 0;
+    }
+
+public:
+    GalaxyGates::Session gates;
+
+    SectorWorld()
+    {
+        for (std::size_t i = 0; i < ArenaIndex; ++i)
+            sectors[i].setSector(SectorRoutes::Sectors[i].id);
+    }
+
+    void seed(std::uint32_t value)
+    {
+        director.seed(value ^ 0x7d910ccau);
+        for (auto& encounter : sectors) encounter.fight.seed(value++);
+    }
+
+    void setGallery(bool value) { sectors.front().gallery = value; }
+    SentinelRules& fight(int slot) { return sectors[membership[slot]].fight; }
+    SentinelPilot& pilot(int slot) { return fight(slot).pilots[slot]; }
+
+    EncounterView view(int slot)
+    {
+        auto result = observe(fight(slot), slot);
+        const auto status = gates.run.status(gates.keys[slot]);
+        auto& g = result.gate;
+        g.map = status.map;
+        g.phase = status.phase;
+        g.builder = status.builder;
+        g.pilots = status.pilots;
+        g.wave = status.wave;
+        g.ticks = status.ticks;
+        g.lives = status.lives;
+        g.entered = status.entered;
+        if (status.map == sectors.back().map && status.map)
+            g.bossPhase = sectors.back().fight.enemies.back().boss.phase;
+        return result;
+    }
+
+    void bind(int slot, std::uint32_t id, GalaxyGates::Key key = {})
+    {
+        gates.bind(slot, key == GalaxyGates::Key{} ? GalaxyGates::Key{id} : key);
+        fight(slot).bind(slot, 0);
+        membership[slot] = 0;
+        fight(slot).bind(slot, id);
+    }
+
+    // The guest also needs the destination roster to check escort arrival slots.
+    void locate(int slot, std::uint32_t map)
+    {
+        if (GalaxyGates::find(map)) move(slot, ArenaIndex);
+        const auto* sector = SectorRoutes::find(map);
+        if (sector) move(slot, std::size_t(sector - SectorRoutes::Sectors.data()));
+    }
+
+    void advance(Ship (&ships)[Capacity], const Input (&commands)[Capacity], Field mapOne)
+    {
+        for (int i = 0; i < Capacity; ++i)
+        {
+            if (!ships[i].id)
+            {
+                if (gates.keys[i] != GalaxyGates::Key{}) bind(i, 0);
+                continue;
+            }
+            locate(i, ships[i].map);
+        }
+        if (!sectors.back().map && gates.run.openMap()) prepareArena(gates.run.openMap());
+        for (std::size_t s = 0; s < ArenaIndex + (sectors.back().map != 0); ++s)
+        {
+            Ship local[Capacity]{};
+            for (int i = 0; i < Capacity; ++i)
+                if (membership[i] == s) local[i] = ships[i];
+            sectors[s].advance(local, commands, sectorField(sectors[s].map, mapOne), &gates.run);
+            for (int i = 0; i < Capacity; ++i)
+                if (membership[i] == s) ships[i] = local[i];
+        }
+        // Rescue returns the pilot to the home berth. Finish all simulations
+        // before transferring the pilot so no one gets a second tick.
+        for (int i = 0; i < Capacity; ++i)
+            if (!ships[i].map && membership[i]) move(i, 0);
+        if (sectors.back().map) advanceRun(ships);
+    }
+};
+
+inline void restrictToSector(Snapshot& snapshot, std::uint32_t map)
+{
+    for (auto& other : snapshot.ships)
+        if (other.map != map) other = {};
+}
+}

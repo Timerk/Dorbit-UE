@@ -6,7 +6,7 @@
 
 namespace DorbitFlight
 {
-// Waymark's two utility slots, limited to repair equipment for now.
+// Each hull accepts at most one robot and one controller, subject to its slot count.
 // A fitted unit is one of the purchased units. Moving it never consumes stock.
 struct RepairKit
 {

@@ -6,17 +6,27 @@ import struct
 import time
 
 
-VERSION = 0x10425244
+VERSION = 0x15425244
 INPUT = struct.Struct("<IIbbbBffII")
 HEADER = struct.Struct("<III")
-SHIP = struct.Struct("<I10f10I")
+SHIP = struct.Struct("<I10f13I")
 ENCOUNTER = struct.Struct("<13f51I3f33I24BI" + "14I2H" * 3 + "12B66I")
 CONTACT = struct.Struct("<8f10I12fI")
 TARGETS = struct.Struct("<4I")
+# Tern I total, active hull, owned mask, recipient, extended slots and twelve parked loadouts.
+YARD = struct.Struct("<4I11I9I" + "54I" * 12)
+CAMPAIGN = struct.Struct("<4BIHBB")
+ROLL_CALL = struct.Struct("<b7Bb3B")
+GATE = struct.Struct("<18I")
 CAPACITY = 10
 VIEW_OFFSET = HEADER.size + SHIP.size * CAPACITY
 CONTACT_OFFSET = VIEW_OFFSET + ENCOUNTER.size
-SNAPSHOT_SIZE = CONTACT_OFFSET + 5 * CONTACT.size + TARGETS.size
+TARGET_OFFSET = CONTACT_OFFSET + 20 * CONTACT.size
+YARD_OFFSET = TARGET_OFFSET + TARGETS.size
+STORY_OFFSET = YARD_OFFSET + YARD.size
+JOBS_OFFSET = STORY_OFFSET + CAMPAIGN.size
+GATE_OFFSET = JOBS_OFFSET + ROLL_CALL.size
+SNAPSHOT_SIZE = GATE_OFFSET + GATE.size
 
 
 def command(key, *args, fire=0, encounter=0, life=0, action=0, request=0, transaction=0,
@@ -43,9 +53,14 @@ def snapshot(peer, deadline=None):
     ships = {record[0]: record[1:] for record in SHIP.iter_unpack(packet[HEADER.size:VIEW_OFFSET]) if record[0]}
     if owner not in ships:
         raise ValueError("Missing pilot in flight snapshot")
-    contacts = list(CONTACT.iter_unpack(packet[CONTACT_OFFSET:-TARGETS.size]))
-    targets = TARGETS.unpack_from(packet, -TARGETS.size)
-    return owner, ack, ships, ENCOUNTER.unpack_from(packet, VIEW_OFFSET), contacts, targets
+    count = {4: 13, 5: 16, 6: 20}.get(ships[owner][20], 5)
+    contacts = list(CONTACT.iter_unpack(packet[CONTACT_OFFSET:CONTACT_OFFSET + count * CONTACT.size]))
+    targets = TARGETS.unpack_from(packet, TARGET_OFFSET)
+    yard = YARD.unpack_from(packet, YARD_OFFSET)
+    campaign = CAMPAIGN.unpack_from(packet, STORY_OFFSET)
+    jobs = ROLL_CALL.unpack_from(packet, JOBS_OFFSET)
+    gate = GATE.unpack_from(packet, GATE_OFFSET)
+    return owner, ack, ships, ENCOUNTER.unpack_from(packet, VIEW_OFFSET), contacts, targets, yard, campaign, jobs, gate
 
 
 class TrafficPilot:
@@ -65,7 +80,7 @@ class TrafficPilot:
         self.sequence += 3
 
     def update(self, deadline):
-        owner, ack, ships, view, _, _ = snapshot(self.peer, deadline)
+        owner, ack, ships, view, *_ = snapshot(self.peer, deadline)
         if (self.owner and owner != self.owner) or not self.ack <= ack <= self.sequence:
             raise RuntimeError("Unexpected traffic pilot or input acknowledgement")
         self.owner = owner

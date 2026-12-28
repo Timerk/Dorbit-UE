@@ -33,17 +33,29 @@ class TrafficTest(unittest.TestCase):
         with patch.object(wire.socket, "create_connection", side_effect=peers):
             return wire.fly_traffic("127.0.0.1:7777", player, deadline or time.monotonic() + 10)
 
-    def test_v16_record_boundaries_and_separate_locks(self):
+    def test_v21_record_boundaries_and_separate_locks(self):
         command = wire.command(bytes(16), wire.VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
                                encounter=7, target=2, rocket_target=3, rocket_life=9)
-        self.assertEqual((wire.VERSION, len(command)), (0x10425244, 128))
+        self.assertEqual((wire.VERSION, len(command)), (0x15425244, 128))
         self.assertEqual(struct.unpack_from("<3I", command, 116), (2, 3, 9))
         data = packet(1, 1, 0)
-        self.assertEqual(len(data), 2372)
-        struct.pack_into("<3I", data, 1724, 4, 599, 59)  # Final engine reserve.
-        struct.pack_into("<I", data, 1736 + 4 * 124 + 32, 5)
-        struct.pack_into("<4I", data, 2356, 2, 3, 3, 9)
-        _, _, _, view, contacts, targets = wire.snapshot(peer_with(data))
+        self.assertEqual(len(data), 7136)
+        struct.pack_into("<3I", data, 1844, 4, 599, 59)  # Final engine reserve.
+        struct.pack_into("<I", data, 1856 + 4 * 124 + 32, 5)
+        struct.pack_into("<4I", data, 4336, 2, 3, 3, 9)
+        struct.pack_into("<3I", data, 96, 7, 42, 8)  # Sector, gate cooldown and model.
+        struct.pack_into("<4I", data, 4352, 15, 8, 258, 1)
+        struct.pack_into("<I", data, 7036, 59)
+        struct.pack_into("<4BIHBB", data, 7040, 63, 0, 0, 0, 910, 220, 2, 0)
+        struct.pack_into("<b7Bb3B", data, 7052, 2, 2, 5, 1, 2, 1, 0, 0, 0, 27, 0, 0)
+        struct.pack_into("<18I", data, 7064, *range(18))
+        _, _, ships, view, contacts, targets, yard, campaign, jobs, gate = wire.snapshot(peer_with(data))
+        self.assertEqual(gate, tuple(range(18)))
+        self.assertEqual(jobs, (2, 2, 5, 1, 2, 1, 0, 0, 0, 27, 0, 0))
+        self.assertEqual(ships[1][20:], (7, 42, 8))
+        self.assertEqual(yard[:4], (15, 8, 258, 1))
+        self.assertEqual(yard[-1], 59)
+        self.assertEqual(campaign, (63, 0, 0, 0, 910, 220, 2, 0))
         self.assertEqual(view[-3:], (4, 599, 59))
         self.assertEqual(contacts[4][8], 5)
         self.assertEqual(targets, (2, 3, 3, 9))

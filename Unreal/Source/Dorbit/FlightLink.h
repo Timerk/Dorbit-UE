@@ -22,6 +22,7 @@ public:
         DorbitFlight::Input Command, DorbitFlight::Field Field, float Seconds);
     FString Status() const;
     const DorbitFlight::EncounterView& Encounter() const { return World.encounter; }
+    const DorbitFlight::Snapshot& Snapshot() const { return World; }
     bool Ready() const { return World.owner != 0; }
 
 private:

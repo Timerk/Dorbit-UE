@@ -65,7 +65,7 @@ struct Research
         return i < levels.size() && levels[i] <= 5 ? SkillCatalog[i].values[levels[i]] : 0;
     }
     std::uint32_t hold() const { return WaymarkHold * (100 + bonus(Skill::Compression)) / 100; }
-    double hull() const { return 116000. + bonus(Skill::Plating) + bonus(Skill::Armor); }
+    double hull(double base = 116000.) const { return base + bonus(Skill::Plating) + bonus(Skill::Armor); }
     std::uint32_t price() const { return resets >= 15 ? ProfileLimit : 100000u << resets; }
 
     ResearchResult learn(std::size_t i, std::uint32_t& points, FoundryStock& stock)
@@ -88,12 +88,12 @@ struct Research
         return R::Ok;
     }
 
-    ResearchResult reset(std::uint32_t& points, std::uint32_t& wallet, const Cargo& cargo)
+    ResearchResult reset(std::uint32_t& points, std::uint32_t& wallet, const Cargo& cargo, std::uint32_t capacity = WaymarkHold)
     {
         using R = ResearchResult;
         if (!spent()) return R::Empty;
         if (wallet < price()) return R::Expensive;
-        if (cargoUnits(cargo) > WaymarkHold) return R::HoldFull;
+        if (cargoUnits(cargo) > capacity) return R::HoldFull;
         wallet -= price();
         points = (std::min)(1000000u, points + spent());
         levels = {};

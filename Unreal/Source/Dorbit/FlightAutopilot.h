@@ -1,7 +1,7 @@
 #pragma once
 
 // Local assistance only. The guest, prediction and server still run simulate().
-#include "FlightCore.h"
+#include "GalaxyGates.h"
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
@@ -278,12 +278,13 @@ class FlightAutopilot
 public:
     enum class Status { Off, Planning, Flying, Detour, Arrived, Blocked, TargetLost };
 
-    void start(const Ship& ship, int waypoint, bool station = false)
+    void start(const Ship& ship, int waypoint, bool station = false, double approachRange = 2000.)
     {
         cancel();
         if (waypoint < 0 || ship.rescue || ship.docked) return;
         selected = waypoint;
         returning = station;
+        arrival = std::fmax(0., approachRange);
         life = ship.life;
         pilot = ship.id;
         state = Status::Planning;
@@ -326,9 +327,10 @@ public:
         }
 
         const Vector here = ship.position(), radial = here - MapOneOrigin;
-        const bool outside = radial.squared() > MapOneRadius * MapOneRadius;
-        if (outside) target = MapOneOrigin + unit(radial) * (MapOneRadius - 10000.);
-        const double range = outside ? 0. : (returning ? StationRange : 2000.);
+        const double boundary = GalaxyGates::find(ship.map) ? GalaxyGates::ArenaRadius : MapOneRadius;
+        const bool outside = radial.squared() > boundary * boundary;
+        if (outside) target = MapOneOrigin + unit(radial) * (boundary - 10000.);
+        const double range = outside ? 0. : (returning ? StationRange : arrival);
         if (length(target - here) <= range + 100.)
         {
             if (ship.velocity().squared() < 100. * 100.) stop(Status::Arrived);
@@ -388,6 +390,7 @@ public:
 
 private:
     int selected = -1;
+    double arrival = 2000.;
     bool returning = false, reentry = false;
     std::uint32_t pilot = 0, life = 0;
     Status state = Status::Off;

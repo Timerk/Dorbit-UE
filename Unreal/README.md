@@ -1,9 +1,11 @@
-# Dorbit · Map One flight trial
+# Dorbit · Five-sector flight trial
 
-Fly the Waymark through M1 / Outpost 01 in Unreal Engine 5.9. This local Windows prototype uses the starting state of the sector. The launch pad, Twin Tidal Docks, hunting lane, Outer Patrol gate, survey sites and Aegis Array share the Godot map's coordinates. This port starts from [the standalone flight prototype](https://github.com/Timerk/Dorbit/tree/63c4bf1a23cbf1573df11f3d0f3beb84cd9bbbc6/Unreal).
+Fly the Waymark or one of eleven other hulls through M1 / Outpost 01 in Unreal Engine 5.9. This local Windows prototype uses the starting state of the sector. The launch pad, Twin Tidal Docks, hunting lane, Outer Patrol gate, survey sites and Aegis Array share the Godot map's coordinates. This port starts from [the standalone flight prototype](https://github.com/Timerk/Dorbit/tree/63c4bf1a23cbf1573df11f3d0f3beb84cd9bbbc6/Unreal).
 
 The [migration plan](MIGRATION.md) tracks the full port. The Windows build
-can now fly solo or join a dedicated Linux flight server. Solo and connected pilots can fight all five Map One contacts and collect shared cargo.
+can fly solo or join a dedicated Linux flight server. Both modes support
+[five connected sectors](#travel-between-sectors) with five contacts each,
+shared cargo drops and a [twelve-hull shipyard](#shipyard).
 
 ## Standalone Windows build
 
@@ -21,20 +23,40 @@ the Visual C++ runtime. The Development build starts at 1920 × 1080. The game
 reads cooked content and packaged layout data without an editor, Python,
 Godot or a source checkout. `check-package` copies the game outside the
 checkout, launches the top-level executable on a private desktop and verifies
-both combat encounters, the flight tour and 18 fresh Full HD captures.
+both gallery encounters, the flight tour and 18 fresh Full HD captures.
+It also checks an upgrade, a ship change, a restart and seven gate jumps.
+
+For a quicker check before cooking, run
+`py -3.12 Unreal/trial.py check --journey`. This opens two unattended
+editor game sessions on a private desktop. They share a fresh profile in
+`Unreal/Saved/DorbitUE/Automation/<run number>/` and use the same receipt,
+route and screenshot checks as the packaged journey. Run the normal
+`check` for editor automation and the flight tour, and `check-package` to
+verify that the standalone build works outside the checkout.
+
+The packaged check also runs a second guest through Comms Check, the
+journal and Roll Call with an escort. For this part alone in the editor,
+run `py -3.12 Unreal/trial.py check --crew`. The test flies to the first
+mission on autopilot, tracks a job, places the ship at the M2 gate, jumps
+and restarts. It checks the earned credits, mission and tracked job across
+both launches. Inspect `Journal.png`, `RollCall.png`, `CrewJump.png` and
+`CrewReturn.png` in `Unreal/Saved/`. Its profile and wingman setting
+are isolated from your game.
 
 ## Dedicated Linux flight server
 
 The server is a small Linux x86-64 C++ program. It compiles the same
-[Waymark movement code](Source/Dorbit/FlightCore.h) as the Unreal client and
+[flight simulation](Source/Dorbit/FlightCore.h) as the Unreal client and
 loads a compact collision file generated from the same sector data. It has
 no graphics dependency. This first experiment uses a private TCP protocol.
 Epic's [Unreal Server target](https://dev.epicgames.com/documentation/en-us/unreal-engine/setting-up-dedicated-servers-in-unreal-engine)
 requires an engine source build and remains a separate option to evaluate.
 
-Choose one build path from a fresh checkout. The server ships with the
+Choose one build path from a fresh checkout. The server needs neither
+the engine nor any client art. It ships with the
 [166 Map One collision shapes](Server/map1.colliders) as a small text file.
-It needs neither engine nor any client art. After changing the map, run
+Both builds compile the [other four fields](Source/Dorbit/SectorGeometry.h) directly.
+After changing Map One, run
 `py -3.12 Unreal/trial.py export` and `py -3.12 Unreal/trial.py server-map`
 to refresh that file, then run the test suite to compare it to the export.
 
@@ -72,7 +94,8 @@ py -3.12 Unreal/trial.py play-pair --endpoint 127.0.0.1:7777
 
 The wingman uses Unreal's null renderer and skips the sector and mesh
 loads. It follows the pilot through normal flight commands and can get
-separated by obstacles. Close the game to stop both clients. The launcher
+separated by obstacles. It stays behind when you jump. Close the game to
+stop both clients. The launcher
 uses 1920 × 1080 output, 70% internal resolution, a 512 MB texture streaming
 pool and reduced shadows, indirect lighting and reflections. These settings
 apply only to the local pair. Solo graphics are unchanged.
@@ -84,11 +107,12 @@ address. Each PC renders its own view.
 .\build\ue59\standalone\Windows\Dorbit.exe -FlightServer=127.0.0.1:7777 -windowed -ResX=1152 -ResY=648
 ```
 
-The first two pilots launch side by side. Check the pilot number and online
-count in the HUD. Move with WASD, Q/E, Shift, V, X and the right mouse button.
-Reset and tour jumps are disabled while connected. A lost connection triggers a retry after one second. Rejoining starts a fresh
-flight at launch with a new pilot number and the same saved inventory. The camera keeps your heading,
-while pending flight commands are discarded.
+The first two pilots launch side by side. Check the pilot number and the
+count of pilots in your sector in the HUD. Move with WASD, Q/E, Shift, V,
+X and the right mouse button. Reset and tour shortcuts are disabled while
+connected. A lost connection triggers a retry after one second. Rejoining
+starts a fresh flight on M1 with a new pilot number and the same active
+ship and inventory. Pending flight commands are discarded.
 
 For automated checks, start with an empty server. The first command below
 selects the endpoint for the wire tests. They cover fragmented commands,
@@ -163,9 +187,10 @@ through each other. On the first run, graphics pipeline compilation can
 slow startup or delay shutdown. The client predicts its own movement, replays up to two seconds of
 unacknowledged input after correction and smooths the model and camera over
 120 ms. Corrections above 10 m snap. Remote ships ease toward positions projected up to 50 ms ahead. The
-v16 protocol requires matching builds. Back up profiles before upgrading.
-Profile v11 reads v1 through v10 and starts older pilots with empty boost
-reserves. The encounter and uncollected boxes reset on server shutdown.
+v21 protocol requires matching builds. Back up profiles before upgrading.
+Profile v15 reads v1 through v14. Existing pilots keep their equipment,
+campaign progress and Roll Call jobs and start with empty gate stocks.
+The encounter and uncollected boxes reset on server shutdown.
 Saved inventory persists. The server
 does not read or write Godot accounts or saves.
 
@@ -193,17 +218,128 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Cycle Pulse I through IV | T |
 | Fire a Kite at the selected contact or change its type | F to fire, K to cycle |
 | Load a Rook launcher or fire the loaded salvo | G, then G again. O cycles Rook S and H. U unloads. |
-| Cycle services, armory, Foundry, research, extras, generators, lasers, shipping, cargo and boosts | Tab while services are open |
+| Cycle services, armory, Foundry, research, extras, generators, lasers, shipping, cargo, boosts, shipyard, campaign and Roll Call | Tab while services are open |
 | Hide or restore the HUD | H |
-| Orbit the Waymark for a closer look | C, then C or right mouse to return |
-| Cycle a navigation marker through nine destinations, then clear it | N |
-| Follow the marker or cancel autopilot | P. With no marker, P selects Outpost 01. |
+| Orbit the active ship for a closer look | C, then C or right mouse to return |
+| Toggle the offline AI wingman | Backspace, in flight or docked |
+| Cycle local markers, then clear the selection | N. Nine landmarks on M1, departure gates elsewhere. |
+| Cycle other sectors, then clear the destination | M |
+| Follow the marker or cancel autopilot | P. With no marker, P heads toward home. |
+| Jump through the nearest gate | J within 50 m, with services closed |
+| Open or close the campaign journal | L. Up and Down browse messages. End returns to the latest mission. |
+| Open or close Roll Call | Page Up. Up and Down select a job. 3 tracks, switches or pauses. |
+| Follow a plotted Roll Call site or cancel autopilot | Page Down when the green marker offers a route |
+| Plot a route to a fixed campaign site or cancel autopilot | Z in flight when the gold marker offers a route |
 | Dock at Outpost 01 or launch | Enter |
 | Repair while undocked | R. Outpost service costs up to 15 CR. Beyond 120 m, start or stop a fitted Mender. |
 | Open or close services | B or I. Esc closes. |
 | Sell cargo, buy a Tern I laser, fit it, buy 100 Pulse I rounds | 1, 2, 3, 4 in services |
 | Accept or abandon the Sentinel hunt | 5 or 6 in services |
+| Open the shipyard | 7 in services |
+| Open Galaxy Gates | 9 in services |
 | Close the standalone window | Alt+F4 |
+
+## Campaign
+
+The gold marker leads to the current objective. Press **L** for the briefing,
+reward and radio log. Use **Z** for an automatic approach to a fixed site.
+For moving targets, steer manually and match their motion with short strafes.
+Cross each route ring in order, at the indicated minimum speed when shown.
+A completed ring survives a restart. Leaving a scan field, losing alignment
+or disconnecting clears the current scan timer.
+
+1. Fly to Comms Check, Survey Run and Ring Scan. Stay inside the scan field
+   for five seconds. Follow the gold bearing to a Scout. Lock it with Tab
+   when visible and press Space to fire. Contribute damage to two Scout
+   kills and then a Sentinel kill. Wait for respawn if the patrol is down.
+2. Recover the recorder and collect ten new units from alien drops. Leave
+   space in the hold. Keep five Cinderite for Beacon Parts. Return within
+   120 m of Outpost 01, slow to 8 m/s or less, wait five seconds after a
+   hit and press **L**, then **1** to deliver. Scan the approach beacon.
+   Accept a Sentinel contract with B then 5. An active hunt also counts.
+3. Follow the journal through Foundry, Research and Shipping. Start the
+   Basic upgrade before upgrading a collector. Wait for the core to finish
+   or rush it. Only successful new orders count. If a returning pilot has
+   already reached a module or research limit, the chapter skip remains
+   available.
+4. In the prologue or Chapter 1, **2** in the journal reviews a skip.
+   Press **Shift + 2** to confirm the displayed chapter or **L** to cancel.
+   Skipping pays the remaining rewards once. Leave room for the credits.
+   Foundry materials and research points stop at their storage limits.
+5. Use **M** to select the destination sector shown in the journal and
+   **P** to reach the next gate. Jump with **J** within 50 m. Repeat
+   until you arrive. For AIM scans, face the hub within 12 degrees. Quiet
+   scans require 3 m/s or less and idle lasers. At the final transceiver
+   in Last Light, face the ark for a private call or the return gate for a
+   public broadcast. Hold within 20 degrees in silence for six seconds.
+   Changing channels restarts the timer. The completed choice is permanent.
+
+Guest and connected campaigns use separate profiles. A fresh campaign pays
+355,200 CR, 53 research points and 50 each of Emberglass and Jadesteel
+before limits, orders and other earnings. The gallery and automated guest
+upgrade check retain their original routes and balances.
+
+## Fly with the offline wingman
+
+Guest flights start with **WINGMAN-BOT / AI** enabled. Press **Backspace**
+to send it home or call it back. The game remembers this switch in your
+local settings. The violet marker points to the bot and the right side of
+the HUD shows its range, hull, shield and ammunition. For human pilots,
+[connect to a flight server](#connect-two-pilots).
+
+The escort flies ahead of your right wing, follows you through sector
+gates and docks when you dock. If a launch spot is blocked it tries the
+other side, then waits for room if necessary. It engages aliens within
+400 m of you and defends itself. Watch for its laser as you leave the
+protected area. Aliens can shoot it down. It relaunches after eight seconds
+with a fresh Waymark and ammunition.
+
+**Hit the target yourself to earn a reward.** If the bot finishes your
+target you still get the full bounty and hunt credit. Fly within 12 m to
+collect the box. A kill by the bot alone gives no reward or drop. The bot
+cannot take cargo or spend your rounds.
+
+## Roll Call
+
+Press **Page Up** in flight or at the station. Pick any of the three jobs
+with Up and Down, press **3**, then close the board. Green bearings take
+priority while tracking. Your campaign and Sentinel hunt still progress.
+Switch or pause with **3** to keep finished steps. Only one job listens
+for flight activity at a time. Your board and recordings are private.
+
+* **One Breath Left** starts in M1. Press **Page Down** to approach the
+  ferry transponder. Stay within 32 m at 10 m/s or less for one second.
+  Follow the range, direction and flashing pulse by hand. Below 85 m the
+  lifeboat appears on the HUD. Hold within 32 m for four seconds at the
+  same speed limit to seal the sleeve.
+* **The Graveyard Shift** takes place in M2. Follow the bright ring and
+  use Shift with thrust to cross its plane at 50 m/s or more. The five
+  rings count in order. If a pass is too slow, turn back and cross from
+  the other side. The dim rings show the rest of the course.
+* **The Empty Choir** takes place in M3. Visit the three named bells to
+  play four notes. First and last match, Keel is second and Crown cannot
+  start. Hold for one second within 36 m at 10 m/s or less. A hollow note
+  keeps the accepted notes. Move to a different bell after each success.
+
+Both solo and connected pilots can fly all three jobs. Press **Page Down**
+to approach the next gate shown on the HUD. Jump with **J** inside 50 m.
+Repeat for each leg. Completed steps survive sector changes, rescue and reconnects.
+An interrupted hold starts over. After the last step, return to Outpost 01
+in M1. Page Down can fly the final approach. Slow to 8 m/s or less within
+120 m and wait five seconds after a hit. Open the board, select the job
+and **press 1 or 2 twice** to confirm a permanent outcome. Switching jobs
+or closing the board cancels the first press. You can decide a paused job
+without losing your current tracking.
+
+| Job | Choice 1 | Choice 2 |
+| --- | --- | --- |
+| One Breath Left | File her testimony, 6,000 CR and 1 RP | Give her a new name, 3,000 CR and 2 RP |
+| The Graveyard Shift | Send the convoy, 12,000 CR and 2 RP | Keep the passage secret, 6,000 CR and 3 RP |
+| The Empty Choir | Connect the families, 20,000 CR and 3 RP | Silence the bells, 10,000 CR and 4 RP |
+
+Both rewards must fit. Make room and retry if needed. Reopen the board to
+read recovered transmissions and each outcome. Resolve all three cases for
+the last entry, then revisit the bells to see your memorial.
 
 ## Keep an upgrade
 
@@ -237,6 +373,36 @@ A slow drive can stall the entire simulation.
 To start a new pilot, close the game and move the old profile or key to a
 private backup. Neither client nor server opens Godot data.
 
+## Shipyard
+
+Open services with **B**, then press **7**. The shipyard also follows
+Boosts in the Tab cycle. Up and Down step through the twelve hulls. Left
+and Right change column. Home highlights your active hull. Each entry
+shows its price or ownership status. The details include research,
+installed gear, cargo and the selected hull's boosts.
+
+1. Select **Pinhole** and press **1** to buy it for 0 CR. You can own
+   one of each model. Buying from flight leaves your current ship active.
+2. Dock at Outpost 01, press **7** to reopen the shipyard, then **2**
+   to switch. You can also switch in flight within 120 m of the outpost,
+   at 8 m/s or less and five seconds after the last hit.
+3. New hulls start empty. From the shipyard, press **Tab** twice to return
+   to services. Buy a Tern I with **2** and fit it with **3**. Alternatively,
+   store an existing laser on its original hull before switching, then
+   fit that laser on the new hull. Enter launches the selected ship.
+
+Cargo, fitted gear, Watchdog settings and boosts stay with each ship.
+In Godot, the Watchdog switch follows the controller. In this build,
+check the switch after moving a controller to a different hull.
+Parked boost timers pause. Credits, research, ammunition and unfitted
+gear are shared. Switching stops movement and unloads reserved Rook
+rounds. Current hull and shield points carry over up to the new limits.
+Energy and cooldowns carry over too. Launch and use **R** near the
+outpost to restore missing hull and shield points.
+
+The HUD names the active model and visible remote pilots' ships. All
+twelve currently use the Waymark mesh.
+
 ## Fly to a marker
 
 Choose a marker with N and press P to engage. Autopilot plots around the
@@ -247,6 +413,59 @@ Changing markers and opening services also cancel the route. If the HUD
 reports a blocked route, steer clear of nearby solids before trying again.
 Only ordinary flight commands go to the server. Arrival does not dock,
 jump through a gate or spend credits.
+
+## Travel between sectors
+
+1. Launch from M1 / Outpost 01 and close services. Press **M** until the
+   top of the HUD shows M5 / Last Light as your destination. The lower
+   marker names the next gate, initially M2 / Outer Patrol.
+2. Press **P** to approach that gate, or fly there yourself. Check the
+   destination in the **J** prompt before jumping. J uses the gate within
+   50 m of your ship, even if you selected a different route.
+3. After the jump, the ship stops about 30 m inside the return gate.
+   Gate protection extends 75 m. You must wait two seconds between jumps.
+   Press P for the next leg and J at each gate. The shortest route to M5
+   goes through M2 and M4 / Frontier. The marker clears on arrival.
+4. To visit M3 / Debris Fields, select it from M2 or M4. To return home,
+   select M1. With no marker, P plots the next gate toward M1. Once on
+   M1, press P with no marker to approach the station, then Enter to dock.
+
+**N** switches to local markers and clears the sector destination. Jumping
+clears target locks, automatic fire and loaded or in-flight rockets.
+The active ship keeps its damage, cargo, fittings and remaining boost time.
+You can buy hulls while away. Return to M1 for switching, fitting and repair.
+Ships, enemies and drops are local to each sector. Pilots elsewhere keep
+flying and their sectors keep running. Rescue, reconnect and a new solo
+session start you back at M1 with saved inventory. The unsaved tour stays
+on M1. Gate arenas and their rewards are still pending.
+
+| Sector | Direct gates | Contacts |
+| --- | --- | --- |
+| M1 Outpost 01 | M2 | Sentinel, Scout, Heavy |
+| M2 Outer Patrol | M1, M3, M4 | Skirmisher, Raider |
+| M3 Debris Fields | M2, M4 | Marauder, Warden |
+| M4 Frontier | M2, M3, M5 | Ravager, Overlord |
+| M5 Last Light | M4 | Needle, Grafter, Custodian |
+
+### Check a route
+
+Run `py -3.12 Unreal/trial.py check-package` on a fresh package. After
+checking the guest save on restart, the test selects M3, M5 and M1 in
+turn. It places the ship at each departure gate, simulates M and J, and
+checks the selected route, visible sector, arrival gate, enemy roster, heading of the first outer-sector contact and saved fleet.
+The path is M1 → M2 → M3 → M4 → M5 → M4 → M2 → M1. Look for
+`DORBIT_ROUTES_OK jumps=7 map=0` in the return log and inspect
+`Sector2.png` through `Sector5.png` in `Unreal/Saved/`.
+After returning home the test also renders the Longspan fitting screens
+with the last slot selected. Inspect `LongspanLasers.png` and
+`LongspanGenerators.png`. The preview changes only the test HUD.
+
+On Linux, `python3 -m unittest discover -s tests -p test_rules.py -k sector`
+exercises flight between gates, collision and combat. With an empty
+[test server](#connect-two-pilots) and `DORBIT_TEST_ENDPOINT` set, run
+`py -3.12 -m unittest discover -s tests -p test_unreal_server.py -k test_jump`
+to fly to the first gate, verify the pilots disappear from each other's
+snapshots, reject an immediate return and reconnect at home.
 
 ## Ammunition and rockets
 
@@ -317,7 +536,9 @@ Up or Down. Left and Right change the amount by one, or ten with Shift.
 End fills the remaining space with the selected resource up to available
 stock. Home clears your selections. Use 1 to dispatch. Transport needs
 power. Allow two seconds per unit with a minimum of one minute. You can
-fly or disconnect while you wait. A Waymark accepts one shipment at a time.
+fly or disconnect while you wait. Each pilot can have one shipment in transit.
+It goes to the ship active at dispatch, even if you switch before arrival.
+Shipping identifies its destination and the shipyard marks the recipient.
 
 Shift + 2 sends the selected goods immediately. Shift + 3 brings an existing
 shipment home early. **Either command costs 125,000 CR.** All eight
@@ -404,14 +625,16 @@ later levels, which also require Sunsteel and Violetite.
 Finish all five levels of a skill to unlock the next one in that column.
 A pilot can spend 30 points at once. **Shift + 2** resets the whole tree
 and returns the points. The first reset costs 100,000 CR and the price
-doubles up to the wallet cap. Materials stay spent. Sell excess cargo
-before resetting Cargo Compression. Field Repairs speeds up a fitted Mender.
+doubles up to the wallet cap. Materials stay spent. Check every hold before resetting
+Cargo Compression. Unload cargo above each hull's base capacity and wait
+for any shipment too large for its destination's base hold. Field Repairs speeds up a fitted Mender.
 
 ## Repair robots
 
 Open B and press Tab four times for Extras. Buy Mender I (10,000 CR),
 Mender II (64,000 CR) or Watchdog (1,000,000 CR) with **1-3**. Hold Shift
 to buy a duplicate. At Outpost 01, **4-6** fit one robot and a controller.
+Pinhole and Farreach have just one slot, so choose a robot for manual repair.
 Store the existing robot before fitting another. **7** stores the robot
 and **8** stores the controller. **9** toggles a fitted Watchdog even in flight.
 
@@ -424,10 +647,10 @@ Station repair still applies near the outpost.
 ## Generators
 
 Open B, then press Tab five times. Use Up and Down to select a model
-and Left and Right to select one of the Waymark's six slots. Press **1**
+and Left and Right to select a generator slot on your active hull. Press **1**
 to buy one, **2** to fit a stored unit into an empty slot at Outpost 01,
 and **3** to return the selected slot to storage. The Ion is starter gear.
-Ward IV requires a future gate reward.
+Ward IV drops as a Korrath Gate victory reward.
 
 Vector engines change normal, boost, drive and evade speeds. Ward shields
 add capacity and share incoming damage according to their capacity.
@@ -437,14 +660,50 @@ Less capacity discards excess charge.
 ## Lasers
 
 Press B and Tab six times. Use Up and Down for the model, Left and Right
-for one of four slots. **1** buys one laser, **2** fits a stored laser in
+for a slot on your active hull. **1** buys one laser, **2** fits a stored laser in
 an empty slot and **3** moves an installed laser to storage. Services still
 has the Tern I shortcuts. Each shot needs one Pulse round per installed
 laser. With no lasers installed you can still fire rockets.
 
 Tern IV deals 15% extra damage against aliens on that laser only.
 Xeno Targeting adds a separate bonus to each laser's base damage.
-Tern V is reserved for future gate rewards.
+Tern V drops as a Vashar or Sylith Gate victory reward.
+
+## Galaxy Gates
+
+In solo or on the private server, press **B**, then **9**, and use Up and Down to
+choose a gate. Press **1** to accept its operation. Help kill a patrol on
+the indicated map to guarantee one matching part in its loot. Fly within
+12 m to collect it. Active participants on that map get pickup priority.
+Parts use no hold space. Additional parts drop by chance in M2 through
+M4, including after the operation pays its one-time cache. Assembling
+resets a completed operation.
+
+| Gate | Operation | Parts to collect | Cache | Assembly | Waves | Victory |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Vashar | Signal Anomaly on M2 | 8 | 4 | 20 | 7 | 150,000 CR, 6 RP, 15,000 Pulse IV, 20% Tern V |
+| Korrath | Siege Manifest on M3 | 10 | 5 | 24 | 8 | 300,000 CR, 10 RP, 25,000 Pulse IV, 20% Ward IV |
+| Sylith | Relay Intercept on M4 | 12 | 6 | 28 | 9 | 500,000 CR, 15 RP, 40,000 Pulse IV, 35% Tern V |
+
+Return to M1 before pressing **2** to spend parts. One portal opens near
+Outpost 01 for everyone. Press **3** to mark it on M1, then **P** to
+approach and **J** within 50 m to enter. The countdown pauses while the
+arena is empty. After two empty minutes the run collapses. Ending the
+session also ends the run. Spent parts are lost.
+
+The first wave starts after 12 seconds. The exit opens for eight seconds
+between waves. Press **P** to approach it and **J** to return. There is no
+safe zone inside. The offline wingman waits on M1 until you return.
+Radiation starts at 1,200 m. Each pilot has three lives.
+Death or leaving the server during combat costs one. Rejoin using the
+same key to keep your remaining lives. Clear the last wave, including
+enemy escorts, to pay every connected entrant. The arena closes 90 seconds
+later and returns remaining ships to M1.
+
+The trial reuses cooked patrol hulls and sector art for the nine arena
+enemy types and three backdrops. Run state and loose loot stay in memory.
+The server saves each pilot before publishing a victory. A disk failure
+between profile writes can leave only some winners paid.
 
 ## Sentinel contract
 
@@ -465,7 +724,7 @@ Press **H** for an unobstructed view. Each number places the ship at a new viewp
 1. Follow the cyan runway lights toward the two towers. Ten sleds work the loading bays and twelve remain parked.
 2. Follow the clear corridor between the basalt cliff and the wreck. The 24 physical asteroids use the original collision spheres. Decorative banks and chips dissolve close to the camera and around the pilot's line of fire.
 3. Approach the broken frigate and look for the surviving deck lamps and coolant escaping through the hull.
-4. Fly through the animated gate aperture. The M2 destination is scenery in this trial.
+4. Fly through the animated gate aperture. The unsaved tour stays in M1.
 5. Inspect the Aegis Array before reconstruction. Use **N** to find the four survey records or the approach relay.
 
 ## Hunt the opening Sentinel
@@ -515,7 +774,7 @@ The 4 km boundary is spherical. Radiation starts at 1% of maximum hull
 per second and increases by 0.5 percentage points each second. Returning
 inside resets exposure. Rescue takes three seconds and costs up to 10 CR.
 R restores hull, shield and energy while undocked within 120 m of Outpost 01,
-at 8 m/s or less and five seconds after the last hit. Map travel is pending.
+at 8 m/s or less and five seconds after the last hit.
 
 ## First setup
 
@@ -552,10 +811,15 @@ relaunch and process restart in the temporary package copy. It uses a
 dedicated automation save. The journey opens the forecast, checks that
 power controls are inactive there and buys a Frostspar collector robot.
 It also refines cargo, sells ore, applies laser and engine boosts, and
-checks replacement confirmation. It saves `Forecast.png`, `Collectors.png`,
-`Cargo.png` and `Boosts.png` under `Unreal/Saved/`, then checks that the
-balance, ammunition, Sunsteel, robot and both boosts survive a restart
-with Solar off.
+checks replacement confirmation. It buys Pinhole, stores a Waymark
+laser, switches ships and fits the stored laser. It saves `Forecast.png`,
+`Collectors.png`, `Cargo.png`, `Boosts.png` and `Shipyard.png` under `Unreal/Saved/`.
+After restart it checks the active Pinhole, the parked Waymark's lasers,
+boosts and cargo, the shared ammunition and the robot with Solar off.
+The returning pilot then jumps from M1 through M2, M3 and M4 to M5 and
+back via M4 and M2. The check places the ship at each departure gate,
+uses normal jump controls and saves `Sector2.png` through `Sector5.png`.
+
 The check command runs Unreal automation tests and a bounded game on a private Windows desktop. It checks 24 rock collisions, two kills, boost, braking, camera and HUD controls, a respawn, reset and five tour arrivals. It checks the dimensions and freshness of eighteen 1920 × 1080 captures under `Unreal/Saved`. The flight test simulates the keyboard controls. Mouse handling and frame pacing need a hands-on playtest.
 
 Compare `Impact.png`, `ShieldBreak.png`, `HullHit.png`, `Destruction.png` and `Debris.png` with the [Godot combat gallery](https://github.com/Timerk/Dorbit/tree/1496c2231f27255b2346acabbf2507b4fe5345a4/docs/combat-vfx). The five additional `Close*.png` captures show the second encounter at close range with the HUD hidden. The two laser banks converge on one hit. Hexagonal cells lift off the last shield layer, then hits on the hull throw hot sparks. The explosion throws fin, wedge and keel fragments generated by Godot's `DestructionVfx.hull_fragment`. The prototype does not split the original hull into sections.

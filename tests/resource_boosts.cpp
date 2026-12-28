@@ -93,8 +93,11 @@ void orders()
     input.batches = 1;
     input.manifest[Sunsteel] = 1;
     REQUIRE(!input.valid());
-    input.action = 270;
+    input.action = std::uint32_t(StationAction::BuyShip);
+    REQUIRE(!input.valid());
     input.manifest = {};
+    REQUIRE(input.valid());
+    input.action = std::uint32_t(StationAction::LastShipyard) + 1;
     REQUIRE(!input.valid());
 }
 
@@ -272,7 +275,7 @@ void persistence(ProfileKind kind)
     order(268, Jadesteel);
     REQUIRE(pilot.shield == 1100 && pilot.shieldDelay == 230);
     order(265, Sunsteel);
-    REQUIRE(std::filesystem::file_size(path) == 720);
+    REQUIRE(std::filesystem::file_size(path) == sizeof(StationStorage::Record));
     const auto applied = account.profile;
     REQUIRE(account.request(input, ship, pilot, 0, 800) && pilot.cargo == applied.cargo);
 

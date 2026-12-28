@@ -238,6 +238,67 @@ def require_package():
             sys.exit(f"Missing {path}. Run the package task first.")
 
 
+def check_images(captures, names, started):
+    for name in names:
+        capture = captures / name
+        check_capture(capture, started)
+        if captures != SAVED:
+            shutil.copyfile(capture, SAVED / name)
+
+
+def check_journey(launch, captures):
+    saved = None
+    for returning, mode in enumerate(("DorbitJourney", "DorbitReturn")):
+        started = time.time()
+        content = launch(mode)
+        receipt = re.search(rf"DORBIT_UPGRADE_OK returning={returning} credits=(\d+) rounds=(\d+) revision=(\d+)\b",
+                            content)
+        if not receipt or receipt[3] != "20" or int(receipt[2]) not in range(9906, 9923, 2):
+            sys.exit(f"Upgrade did not complete. See the {mode} log.")
+        if returning:
+            if saved != receipt.groups():
+                sys.exit("Guest balance, ammo or loadout changed across restart.")
+            if not re.search(r"DORBIT_ROUTES_OK jumps=7 map=0\b", content):
+                sys.exit("Sector route did not complete. See the DorbitReturn log.")
+            names = [f"Sector{sector}.png" for sector in range(2, 6)]
+            names.extend(["LongspanLasers.png", "LongspanGenerators.png"])
+        else:
+            saved = receipt.groups()
+            names = ("Forecast.png", "Collectors.png", "Cargo.png", "Boosts.png", "Shipyard.png")
+        check_images(captures, names, started)
+
+
+def check_crew(launch, captures):
+    saved = None
+    for returning, mode in enumerate(("DorbitCrew", "DorbitCrewReturn")):
+        started = time.time()
+        content = launch(mode)
+        receipt = re.search(rf"DORBIT_CREW_OK returning={returning} step=1 tracked=0 credits=(\d+) revision=(\d+)\b",
+                            content)
+        if not receipt or int(receipt[1]) != 18300 or not int(receipt[2]):
+            sys.exit(f"Campaign flight did not complete. See the {mode} log.")
+        if returning and receipt.groups() != saved:
+            sys.exit("Campaign reward or revision changed across restart.")
+        saved = receipt.groups()
+        names = ("CrewReturn.png",) if returning else ("Journal.png", "RollCall.png", "CrewJump.png")
+        check_images(captures, names, started)
+
+
+def check_editor_journey(engine, crew=False):
+    require_assets()
+    build(engine)
+    run_id = time.time_ns()
+
+    def launch(mode):
+        return editor_job(engine, mode, "-game", "-" + mode, f"-DorbitJourneyId={run_id}",
+                          "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60")
+
+    if crew:
+        check_crew(launch, SAVED)
+    else:
+        check_journey(launch, SAVED)
+
+
 def check_package():
     require_package()
     SAVED.mkdir(exist_ok=True)
@@ -253,26 +314,18 @@ def check_package():
                         "-DorbitSmoke", "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60",
                         f"-abslog={log}"], cwd=root, check=True, timeout=600)
         check_flight(checked_log(log), root / "Dorbit/Saved", started)
-        saved = None
-        for returning, mode in enumerate(("DorbitJourney", "DorbitReturn")):
+
+        def launch(mode):
             log = SAVED / f"{mode}-{time.time_ns()}.log"
-            print("Packaged upgrade log", log, flush=True)
+            print("Packaged guest log", log, flush=True)
             subprocess.run([sys.executable, REPO / "tools/background.py", root / "Dorbit.exe",
                             "-unattended", "-NoSound", "-NoSplash", "-NoCrashDialog", "-RenderOffscreen",
                             "-" + mode, "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60",
                             f"-abslog={log}"], cwd=root, check=True, timeout=600)
-            receipt = re.search(rf"DORBIT_UPGRADE_OK returning={returning} credits=(\d+) rounds=(\d+) revision=(\d+)",
-                                checked_log(log))
-            if not receipt or receipt[3] != "16" or int(receipt[2]) not in range(9906, 9923, 2):
-                sys.exit(f"Upgrade did not complete. See {log}")
-            if not returning:
-                for name in ("Forecast.png", "Collectors.png", "Cargo.png", "Boosts.png"):
-                    capture = root / "Dorbit/Saved" / name
-                    check_capture(capture, started)
-                    shutil.copyfile(capture, SAVED / name)
-            if saved is not None and saved != receipt.groups():
-                sys.exit(f"Guest balance, ammo or loadout changed across restart. See {log}")
-            saved = receipt.groups()
+            return checked_log(log)
+
+        check_journey(launch, root / "Dorbit/Saved")
+        check_crew(launch, root / "Dorbit/Saved")
 
 
 def pair_command(endpoint, session, wingman, testing, pilots=2):
@@ -382,8 +435,13 @@ def main():
     parser.add_argument("--pilots", type=int, choices=(2, 10), help="Pilots for check-pair (default 2)")
     parser.add_argument("--certificate", help="Signing certificate thumbprint for the sign task")
     parser.add_argument("--small", action="store_true", help="Play at 1152 x 648")
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--journey", action="store_true", help="Check guest restart and gate travel in the editor")
+    checks.add_argument("--crew", action="store_true", help="Check campaign, Roll Call and escort in the editor")
     args = parser.parse_args()
     task = args.task
+    if (args.journey or args.crew) and task != "check":
+        parser.error("--journey and --crew are only available for check")
     if args.pilots is not None and task != "check-pair":
         parser.error("--pilots is only available for check-pair")
     if task == "server":
@@ -405,6 +463,9 @@ def main():
         export()
         return
     engine = engine_dir()
+    if args.journey or args.crew:
+        check_editor_journey(engine, args.crew)
+        return
     if task == "play":
         require_assets()
         display = ("-windowed", "-ResX=1152", "-ResY=648") if args.small else ("-fullscreen", *FULL_HD)
