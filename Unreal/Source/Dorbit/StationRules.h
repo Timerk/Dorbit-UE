@@ -10,6 +10,7 @@
 #include "Generators.h"
 #include "LaserBay.h"
 #include "Shipment.h"
+#include "ShipRefining.h"
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -86,7 +87,7 @@ enum class StationResult
     CatchingUp, FixedModule, Building, MaxLevel, NeedBasic, NeedOre, NoJob, Unbuilt,
     SkillMax, SkillLocked, ResearchCap, NeedPoint, NeedStock, NoSkills, HoldFull,
     MissingExtra, ExtraFitted, RobotStarted, RobotStopped, Repaired, CombatLock, UnavailableGenerator, SlotOccupied, NoGenerator, EmptySlot, RewardLaser,
-    InTransit, NoShipment, NoTransport, NoManifest, NoSpace, QueueFull
+    InTransit, NoShipment, NoTransport, NoManifest, NoSpace, QueueFull, NeedCargo, NoRecipe, NeedIngredients
 };
 
 inline std::uint32_t repairCost(double hull, std::uint32_t balance, double maximum = 116000.)
@@ -110,12 +111,38 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
     switch (action)
     {
     case StationAction::SellAll:
+    case StationAction::SellAmount:
+    case StationAction::SellResource:
     {
-        const auto value = cargoValue(profile.cargo);
+        Cargo sold{};
+        if (action == StationAction::SellAll)
+        {
+            if (manifest != Cargo{}) return Result::Invalid;
+            sold = profile.cargo;
+        }
+        else
+        {
+            const auto i = cargoSelection(action, manifest);
+            if (batches != 1 || i == manifest.size()) return Result::Invalid;
+            sold[i] = action == StationAction::SellResource ? profile.cargo[i] : manifest[i];
+            if (!sold[i] || sold[i] > profile.cargo[i]) return Result::NeedCargo;
+        }
+        const auto value = cargoValue(sold);
         if (!value) return Result::Empty;
         if (value > ProfileLimit - profile.credits) return Result::WalletFull;
         profile.credits += std::uint32_t(value);
-        profile.cargo = {};
+        for (std::size_t i = 0; i < sold.size(); ++i) profile.cargo[i] -= sold[i];
+        break;
+    }
+    case StationAction::Refine:
+    {
+        const auto i = cargoSelection(action, manifest);
+        if (batches != 1 || i == manifest.size() || manifest[i] > MaxRefineOrder) return Result::Invalid;
+        if (shipRecipe(i) == Cargo{}) return Result::NoRecipe;
+        const RefiningPlan plan(profile.cargo, i, manifest[i]);
+        if (!plan.possible) return Result::NeedIngredients;
+        for (std::size_t j = 0; j < plan.consumed.size(); ++j) profile.cargo[j] -= plan.consumed[j];
+        profile.cargo[i] += manifest[i];
         break;
     }
     case StationAction::BuyTern:

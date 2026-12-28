@@ -38,6 +38,9 @@ class GameRulesTest(unittest.TestCase):
     def test_shipments(self):
         self.run_rules("shipments")
 
+    def test_ship_refining(self):
+        self.run_rules("ship_refining")
+
     def test_foundry(self):
         self.run_rules("foundry_rules")
 

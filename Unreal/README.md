@@ -103,8 +103,9 @@ the player frame rate during approach, combat and return. Use only a disposable 
 ```powershell
 $env:DORBIT_TEST_ENDPOINT = '127.0.0.1:7777'
 py -3.12 -m unittest discover -s tests -p test_unreal_server.py
-# Optional longer flight to the radiation boundary and back
+# Optional timed shipment and longer flight to the radiation boundary
 $env:DORBIT_TEST_LONG = '1'
+py -3.12 -m unittest discover -s tests -p test_unreal_server.py -k test_refine_delivery
 py -3.12 -m unittest discover -s tests -p test_unreal_server.py -k test_repair_after_radiation
 Remove-Item Env:DORBIT_TEST_LONG
 py -3.12 Unreal/trial.py check-pair --endpoint $env:DORBIT_TEST_ENDPOINT
@@ -142,7 +143,7 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Cycle Pulse I through IV | T |
 | Fire a Kite at the selected contact or change its type | F to fire, K to cycle |
 | Load a Rook launcher or fire the loaded salvo | G, then G again. O cycles Rook S and H. U unloads. |
-| Cycle services, armory, Foundry, research, extras, generators, lasers and shipping | Tab while services are open |
+| Cycle services, armory, Foundry, research, extras, generators, lasers, shipping and cargo | Tab while services are open |
 | Hide or restore the HUD | H |
 | Orbit the Waymark for a closer look | C, then C or right mouse to return |
 | Cycle a navigation marker through nine destinations, then clear it | N |
@@ -275,6 +276,36 @@ during transit can put you over capacity on arrival. Sell cargo to make
 room for the next pickup. The HUD shows a five-second receipt when a
 shipment arrives in flight or at the station. The over-capacity warning
 stays visible until you clear the excess.
+
+## Cargo and shipboard refining
+
+Open services with B and press Tab eight times, or once from Shipping.
+You can use Cargo in flight or docked. Up and Down select a resource.
+Left and Right change the quantity by one, or ten with Shift. Home returns
+to one. End selects the quantity held. Shift+End selects the largest batch
+you can refine when ingredients are available.
+
+| Key | Action |
+| --- | --- |
+| 1 | Sell the selected quantity for the displayed credits |
+| 2 | Sell the entire stock of the selected resource in the hold |
+| 3 | Refine the selected quantity of the highlighted output |
+
+The main services panel still sells the entire hold with 1. Sales that
+exceed the credit limit leave the hold untouched. Refining trades cargo
+value for space. Each recipe produces one unit.
+
+| Output | Ingredients |
+| --- | --- |
+| Emberglass | 20 Cinderite and 10 Frostspar |
+| Jadesteel | 10 Frostspar and 20 Limespar |
+| Sunsteel | 10 Emberglass and 10 Jadesteel |
+
+Sunsteel uses the alloys you carry first. With nine of each alloy, the
+ship makes the missing pair from 20 Cinderite, 20 Frostspar and 20 Limespar.
+The panel shows how much cargo the batch will use and which alloys it
+will make along the way. A shortage cancels the entire order. Foundry
+stock and goods in transit become available only after delivery.
 
 ## Pilot research
 

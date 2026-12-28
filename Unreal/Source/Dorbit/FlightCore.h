@@ -2,6 +2,7 @@
 
 // Engine-independent Waymark motion. Positions and speeds use Unreal centimetres.
 #include "Cargo.h"
+#include "CollectorRobots.h"
 #include <cmath>
 #include <cstdint>
 
@@ -54,7 +55,8 @@ enum class StationAction : std::uint32_t
     StoreMender, StoreWatchdog, EnableWatchdog, DisableWatchdog,
     BuyGenerator = 116, FitGenerator = 130, StoreGenerator = 214, LastGenerator = 219,
     BuyLaser = 220, FitLaser = 225, StoreLaser = 245, LastLaser = 248, StoreRack, Dispatch, Express, FinishShipment,
-    BuyCreditRobot = 253, BuyAdvancedRobot = 256, LastRobot = 258
+    BuyCreditRobot = 253, BuyAdvancedRobot = 256, LastRobot = 258,
+    SellAmount, SellResource, Refine
 };
 
 inline bool collectorOrder(StationAction action)
@@ -64,7 +66,22 @@ inline bool collectorOrder(StationAction action)
 
 inline bool validOrderSize(StationAction action, std::uint32_t count)
 {
-    return count && count <= (collectorOrder(action) ? 1000000u : 10000u);
+    return count && count <= (collectorOrder(action) ? CollectorRobots::OrderLimit : 10000u);
+}
+
+// Cargo actions share the shipment fields. Exactly one entry names the
+// resource and amount. A whole-type sale uses 1 as the selection marker.
+inline std::size_t cargoSelection(StationAction action, const Cargo& manifest)
+{
+    auto selected = manifest.size();
+    for (std::size_t i = 0; i < manifest.size(); ++i)
+    {
+        if (!manifest[i]) continue;
+        if (selected != manifest.size() || (action == StationAction::SellResource && manifest[i] != 1))
+            return manifest.size();
+        selected = i;
+    }
+    return selected;
 }
 
 struct Input
@@ -87,8 +104,10 @@ struct Input
     {
         const bool shipping = action == std::uint32_t(StationAction::Dispatch) ||
             action == std::uint32_t(StationAction::Express);
-        return (shipping || manifest == Cargo{}) && version == Version &&
-            action <= std::uint32_t(StationAction::LastRobot) && (!action || request) &&
+        const bool cargo = action >= std::uint32_t(StationAction::SellAmount) && action <= std::uint32_t(StationAction::Refine);
+        if (cargo && (batches != 1 || cargoSelection(StationAction(action), manifest) == manifest.size())) return false;
+        return (shipping || cargo || manifest == Cargo{}) && version == Version &&
+            action <= std::uint32_t(StationAction::Refine) && (!action || request) &&
             validOrderSize(StationAction(action), batches) && pulse < 4 && weapon <= 9 && (!weapon || (press && !action)) &&
             sequence && forward >= -1 && forward <= 1 && right >= -1 && right <= 1 &&
             up >= -1 && up <= 1 && boost <= 1 && fire <= 1 && cruise <= 1 && evade <= 1 &&

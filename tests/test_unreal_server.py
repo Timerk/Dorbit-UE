@@ -128,6 +128,9 @@ class FlightServerTest(unittest.TestCase):
             pilot, _ = self.read(control)
             for args in (dict(manifest=(1,) * 8), dict(pulse=4), dict(weapon=10, press=1), dict(batches=0), dict(batches=10001), dict(weapon=1),
                          dict(action=253, request=1, transaction=1, batches=1000001),
+                         dict(action=259, request=1, transaction=1),
+                         dict(action=260, request=1, transaction=1, manifest=(2,) + (0,) * 7),
+                         dict(action=261, request=1, transaction=1, manifest=(1,) * 8),
                          dict(weapon=1, press=1, action=10, request=1, transaction=1)):
                 with self.connect() as peer:
                     peer.sendall(self.command(peer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0, **args))
@@ -318,13 +321,24 @@ class FlightServerTest(unittest.TestCase):
             self.assertEqual(ships[pilot][18], 1)
             self.assertEqual(self.fight[36:42], (3, 1, 2, 4500, 2, 0))
             self.assertEqual((self.fight[23], self.fight[31], self.fight[21]), (units, sale, views[0][21]))
-            for i in (2, 3):
+            # Sell one Cinderite, the rest of that type, then the remaining hold.
+            # Replaying each sale must leave all counters and credits unchanged.
+            ore = self.fight[183:]
+            one = (1,) + (0,) * 7
+            for i, action, order, sold, gain in [
+                (2, 259, 4, 1, 10), (3, 259, 4, 1, 10),
+                (4, 260, 5, ore[0], ore[0] * 10), (5, 260, 5, ore[0], ore[0] * 10),
+                (6, 1, 6, units, sale), (7, 1, 6, units, sale),
+            ]:
                 resumed.sendall(self.command(resumed, VERSION, i, 0, 0, 0, 0, 0, 0, 0, 0,
-                                             action=1, request=i, transaction=4, life=1))
+                                             action=action, request=i, transaction=order, life=1,
+                                             manifest=one if action != 1 else (0,) * 8))
                 for _ in range(5):
                     self.read(resumed)
-                self.assertEqual((self.fight[17], self.fight[23], self.fight[32]), (8750 + sale, 0, 4))
-                self.assertEqual(self.fight[34], i - 2)  # Ok, then Duplicate
+                self.assertEqual((self.fight[17], self.fight[23], self.fight[32]), (8750 + gain, units - sold, order))
+                self.assertEqual(self.fight[31], sale - gain)
+                self.assertEqual(self.fight[183:], (ore[0] - sold,) + ore[1:] if action != 1 else (0,) * 8)
+                self.assertEqual(self.fight[34], i % 2)  # Ok, then Duplicate
 
     def test_profile_requires_one_nonzero_stable_key(self):
         owner = self.connect()
@@ -457,7 +471,7 @@ class FlightServerTest(unittest.TestCase):
     def test_collector_orders_are_private_and_durable(self):
         key = os.urandom(16)
         with self.connect(key) as peer, self.connect() as observer:
-            # Fill Cinderite, queue both kinds and run two advanced Limespar robots.
+            # Fill Cinderite, queue both kinds and run an advanced Limespar robot.
             orders = [(253, 13, 1, 0, 14750), (256, 1, 2, 0, 9750),
                       (256, 1, 2, 1, 9750), (258, 2, 3, 8, 9750), (258, 1, 3, 0, 4750)]
             for i, (action, amount, order, result, balance) in enumerate(orders, 1):
@@ -485,6 +499,52 @@ class FlightServerTest(unittest.TestCase):
             self.read(peer)
             self.assertEqual(self.collectors, stored)
             self.assertEqual((self.fight[17], self.fight[32], self.fight[34]), (4750, 3, 1))
+
+    def test_cargo_rejections_leave_hold_and_foundry_untouched(self):
+        with self.connect() as peer:
+            for i, (action, index, amount, result) in enumerate([
+                (259, 0, 0xffffffff, 56), (260, 7, 1, 56), (261, 7, 1, 57),
+                (261, 6, 1, 58), (261, 3, 10000, 3),
+            ], 1):
+                order = [0] * 8
+                order[index] = amount
+                peer.sendall(self.command(peer, VERSION, i, 0, 0, 0, 0, 0, 0, 0, 0,
+                                          action=action, request=i, transaction=1, manifest=order))
+                for _ in range(5):
+                    self.read(peer)
+                self.assertEqual((self.fight[17], self.fight[32], self.fight[34]), (18000, 0, result))
+                self.assertEqual(self.fight[183:], (0,) * 8)
+                # Production may settle on a UTC minute during this test.
+                if i > 1 and self.fight[67] // 60 == minute:
+                    self.assertEqual(self.fight[68:76], stock)
+                minute, stock = self.fight[67] // 60, self.fight[68:76]
+
+    @unittest.skipUnless(os.getenv("DORBIT_TEST_LONG") == "1", "Wait for a one-minute ore shipment")
+    def test_refine_delivery_and_retry_after_reconnect(self):
+        key = os.urandom(16)
+        ore = (20, 10, 0, 0, 0, 0, 0, 0)
+        alloy = (0, 0, 0, 1, 0, 0, 0, 0)
+        with self.connect(key) as peer:
+            peer.sendall(self.command(peer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+                                      action=250, request=1, transaction=1, manifest=ore))
+            self.read(peer)
+            self.assertEqual(self.fight[172:180], ore)
+            self.assertEqual(self.fight[182] - self.fight[181], 60)
+            peer.shutdown(socket.SHUT_WR)
+            while peer.recv(4096):
+                pass
+        time.sleep(61)
+        for expected in (0, 1):
+            with self.connect(key) as peer:
+                peer.sendall(self.command(peer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+                                          action=261, request=1, transaction=2, manifest=alloy))
+                self.read(peer)
+                self.assertEqual((self.fight[17], self.fight[32], self.fight[34]), (18000, 2, expected))
+                self.assertEqual(self.fight[172:183], (0,) * 11)
+                self.assertEqual(self.fight[183:], alloy)
+                peer.shutdown(socket.SHUT_WR)
+                while peer.recv(4096):
+                    pass
 
     def test_foundry_transactions_survive_reconnect(self):
         key = os.urandom(16)
