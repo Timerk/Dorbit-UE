@@ -68,12 +68,16 @@ class FlightPackageTest(unittest.TestCase):
             trial.require_package()
 
     def test_package_requires_fleet_restart_and_all_seven_jumps(self):
+        def launch(args, **kwargs):
+            output = next(arg for arg in args if str(arg).startswith("-abslog="))
+            Path(output.removeprefix("-abslog=")).write_text("Started\n")
+
         first = "DORBIT_UPGRADE_OK returning=0 credits=135 rounds=9910 revision=20"
         resumed = first.replace("returning=0", "returning=1")
         route = resumed + "\nDORBIT_ROUTES_OK jumps=7 map=0\nDORBIT_ARENA_OK map=4 wave=1 active=3"
         with tempfile.TemporaryDirectory() as root, patch.object(trial, "WINDOWS", Path(root)), \
                 patch.object(trial, "SAVED", Path(root) / "Saved"), patch.object(trial, "require_package"), \
-                patch.object(trial.subprocess, "run"), patch.object(trial, "check_flight"), \
+                patch.object(trial.subprocess, "run", side_effect=launch), patch.object(trial, "check_flight"), \
                 patch.object(trial.shutil, "copyfile"), patch.object(trial, "check_capture") as capture, \
                 patch.object(trial, "checked_log") as log, patch("builtins.print"):
             crew = "DORBIT_CREW_OK returning=0 step=1 tracked=0 credits=18300 revision=1"
