@@ -95,7 +95,7 @@ The [roster](Source/Dorbit/MapOneContacts.h) uses the species order in
 indices 0 through 4. Zero clears the lock. The guest and server simulate
 one pilot inventory and weapon clock per pilot, with separate damage,
 contributors, attack warnings, loot and respawn for each enemy. Each laser
-request and rocket press names its own target and life. Protocol v16 uses
+request and rocket press names its own target and life. Protocol v16 used
 128-byte commands and 2,372-byte snapshots. The five contacts follow the
 owner's inventory and boost reserves. Both endpoints need matching builds.
 The roster is transient. Only the boosts require new profile fields.
@@ -148,8 +148,43 @@ P follows the current N marker through standard flight commands. The
 planner uses the 166 colliders, a 5.2 m clearance, 64 work units and a
 1.5 ms planning budget per step. The current controls have digital axes,
 so the pilot turns before applying thrust and brakes with short inputs.
-Godot can also apply fractional thrust. Moving contacts, story-specific
-arrival radii, gate traversal and route selection from the journal remain open.
+Godot can also apply fractional thrust. The campaign uses a tighter
+stopping distance for small fixed sites. Moving targets still need manual
+steering and each gate jump needs a pilot command.
+
+### Five connected sectors
+
+The [gate walkthrough](README.md#travel-between-sectors) covers solo and
+connected flight. [SectorRoutes](Source/Dorbit/SectorRoutes.h) keeps the
+Godot 8f50b76e map IDs 0, 1, 2, 3 and 7. The five two-way links are M1–M2,
+M2–M3, M2–M4, M3–M4 and M4–M5. Breadth-first search selects the next
+gate. The pilot starts each approach and confirms each jump.
+
+Protocol v17 added the sector ID and stabilization timer to each ship.
+Commands stayed at 128 bytes and snapshots grew to 2,452 bytes. Update both
+endpoints together. Action 270 sends the destination ID plus one in
+`batches`. The authority checks the current life, undocked state, direct
+link, 50 m range and 120-tick cooldown. A jump changes the pilot's life
+so buffered movement and weapon commands cannot carry into another sector.
+Gate travel kept profile v11. Sector and position are temporary.
+
+[SectorWorld](Source/Dorbit/SectorWorld.h) advances five encounters at
+60 Hz, including empty sectors. Each connection keeps its slot. Only ships
+and contacts in the owner's sector appear in its snapshot. The client
+registers scenery and collision for the visible sector and caches the
+other sectors it has visited. M2 through M5 share 96, 61, 53 and 113
+collision shapes respectively between the guest, prediction and server.
+The client reuses existing meshes and three enemy hulls for twelve species.
+Patrol homes are fixed. The HUD tracks at most three incoming bolts per
+enemy, including the centre and outer edges of an Overlord's five-shot fan.
+
+The [route checks](README.md#check-a-route) cover different parts of the
+journey. The packaged guest test places the ship at the gates and checks
+multi-leg selections after a save reload. The [portable tests](../tests/sector_routes.cpp)
+fly the outer legs and check all route pairs, arrival slots, isolation and
+rescue, including a boosted Pinhole and cargo on a parked Waymark. The two-pilot wire test flies from M1 to M2 and rejoins at M1.
+Saved sector re-entry, dedicated art and gate travel for
+the multiplayer test wingman remain open.
 
 ### Map One armory
 
@@ -235,8 +270,7 @@ Mixed Tern I through IV volleys, partial ammunition rejection and the
 reward-only Tern V have portable tests. A headless comparison against
 `equipment.gd` and `resource_boosts.gd` at 8f50b76e covered all 1,296
 four-slot arrangements at each of six Xeno Targeting levels. All 7,776
-unboosted alien damage totals matched. Gate payouts and engineering
-are still pending.
+unboosted alien damage totals matched. Engineering is still pending.
 
 ### Foundry shipments
 
@@ -245,11 +279,11 @@ pending manifest and authority timestamps. Profile v9 reads v1 through v8.
 The three additional cargo counters start empty for earlier pilots. Back up
 pilot files before upgrading. An older binary cannot read the new format.
 
-The current recipient is the Waymark. Like `skylab.gd`, the authority checks
+The initial recipient was the Waymark. Like `skylab.gd`, the authority checks
 free space at dispatch, subtracts stock once and delivers everything even if
 subsequent loot fills the hold. Normal orders use elapsed UTC time. Express
-delivery or finishing an order costs 125,000 CR. Premium transit times,
-multiple ships and direct trading remain pending. The portable
+delivery or finishing an order costs 125,000 CR. Premium transit times
+and direct trading remain pending. The portable
 [shipment tests](../tests/shipments.cpp) exercise both save kinds, including
 reopening a pending shipment and delivering while ammo debits are buffered.
 
@@ -322,7 +356,158 @@ replay and rescue, and migration and reload for both profile kinds.
 The two-pilot wire test spends cargo from the shared drop, checks the
 docked timer and private reserves, then retries after reconnecting.
 The packaged guest check replaces an Emberglass laser boost with Violetite
-and verifies the Jadesteel engine speed and remaining shots after restart.
+and verifies the Jadesteel engine speed before parking Waymark. The
+remaining shots and engine reserve are checked again after restart.
+
+### Shipyard and per-hull equipment
+
+[Shipyard controls](README.md#shipyard) cover all twelve models in
+Godot 8f50b76e catalog order. The guest and server use the same fitting
+and purchase rules. Profile v12 appends the active model, ownership mask,
+shipment destination, extra laser and generator slots, and parked
+loadouts to the v11 payload. Profiles v1 through v11 start on Waymark
+and keep their equipment, cargo, boosts and any incoming order. Back up
+profiles before upgrading both endpoints.
+
+Protocol v18 retains 128-byte inputs. Each 96-byte public ship record
+ends with the model index. Only the owner receives the Tern I total
+and shipyard, appended after the contact and target records. Each
+5,180-byte snapshot includes parked gear, holds and boosts. At 20 Hz
+this is 103,600 bytes per second per connection before TCP overhead.
+[The Python reader](flight_wire.py) serves both wire and load tests.
+The client checks ownership across the fleet and replays movement with
+the new fitted speed and engine reserve. Switching advances the life
+number so old inputs cannot fly the replacement. Purchase and switch
+actions use 271 through 294. Extra slots use 295 through 495. Existing
+slots keep their original commands.
+
+The [catalog tests](../tests/shipyard.cpp) cover every hull and the
+[services tests](../tests/shipyard_services.cpp) exercise both save kinds,
+15-slot fittings, combat, repairs, prediction and delivery to a parked
+ship. The wire test checks private loadouts and public models across
+reconnect. The packaged journey moves a laser to Pinhole and checks both
+ships after restart. All models still use the Waymark mesh, collision
+radius and camera. Engineering and additional extras remain open.
+
+### Campaign
+
+[CampaignCatalog.h](Source/Dorbit/CampaignCatalog.h) contains all 64 steps
+from Godot 8f50b76e. To regenerate it, run
+`py -3.12 tools/campaign.py PATH_TO_DORBIT_GIT --godot PATH_TO_GODOT`.
+The exporter reads selected scripts from the pinned commit. It writes the
+catalogue and requires no assets. The [flight guide](README.md#campaign)
+covers the controls.
+
+The guest and server process the same [Ledger](Source/Dorbit/CampaignRules.h).
+Station actions 500, 501 and 502 request delivery, a prologue skip and a
+Chapter 1 skip. They share the normal revision check. The authority
+determines the amount, location and reward. Combat supplies actual contributor
+kills and loot transfers. Movement supplies the current sector, velocity,
+facing and position at 60 Hz. The authority saves each durable checkpoint
+with the inventory before publishing it. Profile v13 appends four bytes for
+the mission, progress, final channel and a reserved byte. Earlier profiles
+start at step zero. Back up both profile kinds before upgrading.
+
+Protocol v19 keeps 128-byte inputs and the public map, gate cooldown and
+model fields of v18. After the private shipyard, the 5,192-byte
+snapshot ends with 12 private bytes for the campaign record, authority
+tick, uninterrupted scan ticks, channel and reserved byte. Only the owner
+sees this record. The client presents text radio from the published state
+and can review briefings and debriefings after a reconnect.
+
+[Rules tests](../tests/campaign.cpp) cover the catalogue, locations, counters,
+payouts and both endings. [Integration cases](../tests/campaign_play.cpp)
+reopen each profile kind after every mission, fly five opening objectives
+against Map One collision, exercise shared Scout credit and collection, and
+resolve kills against the actual sector rosters. The navigator flies every
+fixed checkpoint that offers guidance from each incoming gate, including
+36 in the outer sectors. The server test
+`test_comms_check_flight_survives_reconnect` verifies the first 300 CR
+reward, reconnect and second-pilot isolation.
+`test_campaign_private_and_durable` checks owner isolation and skip retries.
+
+The five patrol slots in each connected sector cover all mission kill targets.
+Godot's two extra reinforcement slots per sector, live interceptor waves,
+shared construction visuals and relay travel remain separate work. The
+journal reports the pilot's beacon and construction stages.
+
+### Offline escort
+
+The [guest wingman](Source/Dorbit/OfflineWingman.h) follows
+`offline_wingman.gd` and `wingman_brain.gd` at 8f50b76e. It uses a spare
+slot in the guest's sector simulation. The same 60 Hz flight, cover,
+weapon and health rules apply to both ships. The bot flies at 47 m/s
+with the starter 83 m/s boost and one Tern I. Its damage can draw fire
+but never counts toward a reward. Only the guest owns a profile.
+The dedicated server and connected clients never create this escort.
+The separate headless client in the pair check remains a regular pilot.
+
+The [flight switch](README.md#fly-with-the-offline-wingman) uses local
+game settings in place of the Godot preflight menu. The HUD reads local
+simulation state directly and interpolates between steps. Gate arrivals
+and regroups snap to a clear slot. The gallery, packaged upgrade and
+seven-jump return check leave the bot out of their scripted flights.
+The [portable tests](../tests/offline_wingman.cpp) exercise formation,
+escape, targeting, cover, rewards, rescue and the five-sector route.
+
+### Roll Call
+
+The [three journeys](README.md#roll-call) use the job IDs, local positions,
+timing, choices and payouts from Godot 8f50b76e. [RollCall.h](Source/Dorbit/RollCall.h)
+samples the authority's ship after movement and combat at 60 Hz. Only the
+tracked job in its own sector can advance. Rescue and bell timers, the last
+ring position and feedback reset on interrupted attempts. A wrong note or
+slow crossing leaves the completed steps intact. The journal and hunt share
+the same inventory and can advance alongside the job.
+
+Station actions 510–512 track, 513–515 pause, 516–518 choose outcome one
+and 519–521 choose outcome two. Add the job ID (0, 1 or 2) to each range's
+first number. The authority checks service at Outpost 01 and room for both
+rewards. It commits the ending, balances and revision together. A spent
+revision or a new request for an already resolved job cannot pay again.
+Profile v14 adds eight bytes after the campaign for tracking, three step
+counts, three endings and a reserved byte. Older records default to no
+tracked job. Protocol v20 appends the same fields and four activity bytes
+to the private view for a 5,204-byte snapshot. Inputs remain 128 bytes.
+
+[Portable tests](../tests/roll_call.cpp) follow `side_quests_test.gd` for
+both profile kinds. A flight circuit uses normal commands and collision
+fields through M1, M2 and M3, then returns through both gates for payouts.
+Patrols stay down for the circuit. The guest brings the escort. Separate
+cases test interrupted attempts, wrong notes, retries, migration and all
+eight endings. Run
+`python3 -m unittest discover -s tests -p test_rules.py -k roll_call`
+on Linux. The optional wire case `test_roll_call_private_and_durable`
+checks isolation and retries across a reconnect. The jump test tracks
+the M2 job through a gate and reconnect and verifies that the dedicated
+authority has no AI wingman. [The HUD](Source/Dorbit/RollCallHUD.h) uses
+projected markers, a flashing receiver and text logs. Recorded voices,
+audio cues and detailed 3D props are outside this source-only pass.
+
+### Galaxy Gates
+
+The [three gates](README.md#galaxy-gates) share one temporary arena in
+[SectorWorld](Source/Dorbit/SectorWorld.h). Vashar, Korrath and Sylith use
+map IDs 4, 5 and 6. The [run director](Source/Dorbit/GateRun.h) tracks
+entrants and lives across reconnects, scales waves at spawn and pays
+connected entrants once on victory. Closing the session ends the run.
+
+Profile v15 adds 36 bytes after Roll Call. Each gate uses 12 bytes for
+part count, operation state and progress. Profiles v1 through v14 start with empty
+stocks and all three operations available. Station actions 530–532 accept
+operations and 533–535 assemble gates, each in the order above. Action
+270 still handles entry and exit. Protocol v21 keeps 128-byte inputs
+and expands snapshots to 7,136 bytes for up to 20 contacts and a 72-byte
+gate view. Update both endpoints together.
+
+On Linux, run `python3 -m unittest discover -s tests -p test_rules.py -k galaxy_gates`.
+The [rule tests](../tests/galaxy_gates.cpp) cover parts, waves, escorts,
+abandonment and rewards. The [flight tests](../tests/gate_play.cpp) cover
+v14 migration, shared kill credit through rescue, re-entry and all three
+victories. The Python reader checks final-wave snapshots from the arena
+and M1. The optional [server test](../tests/test_unreal_server.py)
+`test_private_gate_operations_survive_reconnect` checks private operation
+state, rejected assemblies and reconnects.
 
 ### First comparison cases
 

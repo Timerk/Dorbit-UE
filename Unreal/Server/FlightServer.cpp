@@ -1,5 +1,6 @@
-// Map One flight authority for private development sessions on Linux x86-64.
+// Connected-sector flight authority for private development sessions on Linux x86-64.
 #include "../Source/Dorbit/FlightPrediction.h"
+#include "../Source/Dorbit/SectorWorld.h"
 #include "../Source/Dorbit/FlightTiming.h"
 #include "../Source/Dorbit/PilotAccount.h"
 #include <sys/stat.h>
@@ -62,7 +63,7 @@ struct Pilot
     long long totalMicros = 0, slowestMicros = 0;
     unsigned commits = 0;
 
-    bool settle(const SentinelPilot& state)
+    bool settle(SentinelPilot& state)
     {
         if (!account.ammunitionChanged(state) && !account.inventoryChanged(state) &&
             state.boosts.groups == account.profile.boosts.groups) return true;
@@ -77,7 +78,7 @@ struct Pilot
         return true;
     }
 
-    void leave(const SentinelPilot& state, bool flush = true)
+    void leave(SentinelPilot& state, bool flush = true)
     {
         if (joined && flush && !account.settle(state, true))
         {
@@ -102,6 +103,9 @@ struct Pilot
             if (n == 0) return false;
             filled += n;
             if (filled != sizeof(Input)) continue;
+            // A stale pre-transfer command may still name the prior roster.
+            // Combat checks ship life again before spending any ammunition.
+            if (partial.life == ship.life && !partial.valid(rosterSize(ship.map))) return false;
             if (!inputs.receive(partial)) return false;
             if (!joined && !join(*this, partial)) return false;
             if (std::memcmp(token, partial.profile, sizeof(token))) return false;
@@ -118,6 +122,7 @@ struct Pilot
         if (sent == sizeof(output))
         {
             output = snapshot;
+            restrictToSector(output, ship.map);
             output.owner = id;
             output.encounter = encounter;
             output.ack = inputs.ack;
@@ -131,7 +136,7 @@ struct Pilot
     }
 };
 
-Encounter battle;
+SectorWorld battle;
 Pilot pilots[Capacity];
 std::uint32_t nextId = 1;
 
@@ -146,8 +151,8 @@ bool join(Pilot& pilot, const Input& input)
     if (!pilot.account.open(std::string(directory) + filename, ProfileKind::Server)) return false;
     std::memcpy(pilot.token, key, sizeof(pilot.token));
     const auto index = int(&pilot - pilots);
-    battle.fight.bind(index, pilot.id);
-    pilot.account.equip(battle.fight.pilots[index], true);
+    battle.bind(index, pilot.id, {key[0], key[1], key[2], key[3]});
+    pilot.account.equip(battle.pilot(index), true);
     return true;
 }
 
@@ -184,15 +189,15 @@ int tick(int listener)
     {
         auto& pilot = pilots[i];
         if (pilot.socket < 0) continue;
-        if (!pilot.receive()) pilot.leave(battle.fight.pilots[i]);
+        if (!pilot.receive()) pilot.leave(battle.pilot(i));
         else if (pilot.joined)
         {
             commands[i] = pilot.inputs.consume(pilot.ship);
-            if (!pilot.account.request(commands[i], pilot.ship, battle.fight.pilots[i], i))
+            if (!pilot.account.request(commands[i], pilot.ship, battle.pilot(i), i, PilotAccount::now(), &battle.gates))
             {
                 // Publication may have succeeded before a durability error.
                 // Never flush the pre-transaction live reserves over it.
-                pilot.leave(battle.fight.pilots[i], false);
+                pilot.leave(battle.pilot(i), false);
             }
             else
             {
@@ -202,11 +207,14 @@ int tick(int listener)
         }
     }
     battle.advance(snapshot.ships, commands, {world, count});
+    static std::uint32_t storyTick = 0;
+    ++storyTick;
     for (int i = 0; i < Capacity; ++i)
     {
         if (!pilots[i].joined) continue;
+        pilots[i].account.progress(snapshot.ships[i], battle.pilot(i), storyTick);
         // Never publish a debit, pickup or reward before it reaches disk.
-        if (!pilots[i].settle(battle.fight.pilots[i]))
+        if (!pilots[i].settle(battle.pilot(i)))
         {
             std::fprintf(stderr, "Cannot commit pilot %u, stopping before snapshot publication\n", pilots[i].id);
             std::exit(1);
@@ -220,9 +228,13 @@ int tick(int listener)
     {
         auto& pilot = pilots[i];
         if (!pilot.joined) continue;
-        auto view = observe(battle.fight, i);
+        auto view = battle.view(i);
         pilot.account.describe(view);
-        if (!pilot.publish(snapshot, view)) pilot.leave(battle.fight.pilots[i]);
+        if (!pilot.publish(snapshot, view))
+        {
+            pilot.leave(battle.pilot(i));
+            battle.bind(i, 0);
+        }
     }
     return active;
 }
@@ -275,7 +287,7 @@ int main(int argc, char** argv)
         std::perror("Cannot open server profiles");
         return 1;
     }
-    battle.fight.seed(std::uint32_t(std::time(nullptr)));
+    battle.seed(std::uint32_t(std::time(nullptr)));
     sockaddr_in address{};
     address.sin_family = AF_INET;
     address.sin_port = htons(port);
@@ -310,5 +322,5 @@ int main(int argc, char** argv)
     }
     recordTick(0, 0.); // Flush the final window on orderly shutdown.
     for (int i = 0; i < Capacity; ++i)
-        if (pilots[i].socket >= 0) pilots[i].leave(battle.fight.pilots[i]);
+        if (pilots[i].socket >= 0) pilots[i].leave(battle.pilot(i));
 }

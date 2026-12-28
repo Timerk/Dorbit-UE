@@ -1,6 +1,8 @@
 #pragma once
 
-#include "MapOneContacts.h"
+#include "ContactTactics.h"
+#include "CampaignState.h"
+#include "RollCall.h"
 #include "Cargo.h"
 #include "Armory.h"
 #include "Research.h"
@@ -10,8 +12,9 @@
 #include <algorithm>
 #include <array>
 #include <random>
+#include <vector>
 
-// Map One contacts, 60 authority steps per second. Positions in cm.
+// One sector's contacts, 60 authority steps per second. Positions in cm.
 // Balance from Dorbit 8f50b76e (ship, alien, alien_attacks, session_combat).
 namespace DorbitFlight
 {
@@ -46,24 +49,40 @@ struct Bolt
 struct SentinelState
 {
     std::uint32_t id, life = 1, target = 0;
-    const ContactHome& home() const { return MapOneContacts[id - 1]; }
+    ContactHome base;
+    const ContactHome& home() const { return base; }
     const ContactStats& stats() const { return home().stats(); }
+    bool mapOne() const
+    {
+        return base.species == Species::Sentinel || base.species == Species::Scout || base.species == Species::Heavy;
+    }
+    bool openingGuard() const { return id == 1 && base.species == Species::Sentinel; }
+    bool limping() const { return base.species == Species::Grafter && shield <= 0.; }
     std::uint32_t mask() const { return 1u << (id - 1); }
     Vector position, velocity{}, facing{-1, 0, 0};
     double shield, hull;
     int respawn = 0, reload = 0, shieldDelay = 0, memory = 0, rest = 0;
-    std::uint32_t lastAttacker = 0;
+    std::uint32_t lastAttacker = 0, escortAttacker = 0;
     LancePhase phase = LancePhase::Idle;
     int phaseTicks = 0;
     double lanceCooldown = 90.;
     Vector course{}, bend{}, origin{}, direction{};
-    double travel = 0.; // Committed distance, then furthest remaining bolt.
-    std::array<Bolt, 3> bolts{};
+    double span = 0., travel = 0.; // Next lock and furthest in-flight bolt can overlap.
+    std::array<Bolt, 5> bolts{};
     std::array<std::uint32_t, Capacity> victims{};
     bool chargeHit = false;
+    int shotsLeft = 0;
+    ContactTactics tactics{};
+    GalaxyGates::Boss boss{};
+    bool flagship() const
+    {
+        return base.species == Species::Mothership || base.species == Species::Siegebreaker ||
+            base.species == Species::Ascendant;
+    }
     std::uint32_t shots = 0, launches = 0;
 
-    explicit SentinelState(std::uint32_t number) : id(number), position(home().position),
+    explicit SentinelState(std::uint32_t number) : SentinelState(number, MapOneContacts[number - 1]) {}
+    SentinelState(std::uint32_t number, ContactHome patrol) : id(number), base(patrol), position(home().position),
         shield(stats().shield), hull(stats().hull) {}
 
     bool aiming() const { return phase == LancePhase::WindUp || phase == LancePhase::Locked; }
@@ -74,6 +93,7 @@ struct SentinelState
 struct SentinelPilot
 {
     std::uint32_t id = 0, life = 0;
+    bool escort = false; // Authority only. A combatant without a pilot account or reward eligibility.
     double shield = 1000, hull = 116000;
     int respawn = 0, reload = 0, shieldDelay = 0;
     int exposure = 0; // Continuous ticks outside the sector, authority only.
@@ -81,7 +101,6 @@ struct SentinelPilot
     // Account pilots cache the fitted per-volley total. Bare gallery pilots
     // use the prototype Tern I fitting and count supplied to bind().
     double fittedDamage = 0.;
-    LaserBay bay{};
     ResourceBoosts boosts{};
     GeneratorStats baseStats{};
     Volley volley = Volley::Idle;
@@ -90,9 +109,18 @@ struct SentinelPilot
     Vector position{};
     Cargo cargo{};
     SentinelHunt hunt{};
+    Campaign::State campaign{};
+    RollCall::State jobs{};
+    GalaxyGates::Progress gates{};
+    GalaxyGates::Id victory = 0;
+    bool wonItem = false;
+    // Per-tick authority events. Each contact can die only once in one step.
+    std::array<Species, MaxContacts> defeated{};
+    std::uint32_t defeatedCount = 0, combatMap = 0, salvaged = 0;
     std::uint32_t points = 0;
     std::uint32_t contributed = 0; // One bit per active contact life, cleared on rebind or dock.
-    std::array<int, ContactCount> shares{};
+    std::uint32_t arenaContributed = 0; // Unresolved arena kills after rescue to M1.
+    std::array<int, MaxContacts> shares{};
     std::uint32_t shotTarget = 0, hitTarget = 0;
     std::array<std::uint32_t, 3> pulse{};
     RocketWeapons rockets{};
@@ -112,19 +140,24 @@ struct SentinelPilot
 
     void repairTick(bool docked, bool firing, bool locked)
     {
-        if (docked || firing || locked || respawn || !kit.model || hull >= skills.hull())
+        if (docked || firing || locked || respawn || !kit.model || hull >= maximumHull())
         {
             requested = repairing = false;
             return;
         }
         repairing = requested || kit.automatic();
         if (!repairing) return;
-        hull = std::fmin(skills.hull(), hull + TickSeconds * skills.hull() / kit.seconds(skills.bonus(Skill::Repairs)));
-        if (hull == skills.hull()) requested = repairing = false;
+        hull = std::fmin(maximumHull(), hull + TickSeconds * maximumHull() / kit.seconds(skills.bonus(Skill::Repairs)));
+        if (hull == maximumHull()) requested = repairing = false;
     }
     std::uint32_t handledPress = 0, hits = 0, missed = 0;
     RocketResult rocketResult = RocketResult::Idle;
     bool launched = false;
+    std::uint32_t model = Waymark;
+    std::array<std::uint32_t, MaxLasers> laserSlots{};
+
+    double maximumHull() const { return skills.hull(ShipCatalog[model].hull); }
+    std::uint32_t holdCapacity() const { return shipHold(model, skills); }
 };
 
 struct SentinelBox
@@ -133,18 +166,24 @@ struct SentinelBox
     Cargo cargo{};
     int ticks = 0;
     std::uint32_t source = 1;
+    GalaxyGates::Parts parts{};
+    unsigned units() const
+    {
+        return unsigned(cargoUnits(cargo)) + parts[0] + parts[1] + parts[2];
+    }
 };
 
 class SentinelRules
 {
 public:
-    std::array<SentinelState, ContactCount> enemies{
+    std::uint32_t sector = 0;
+    std::vector<SentinelState> enemies{
         SentinelState(1), SentinelState(2), SentinelState(3), SentinelState(4), SentinelState(5)};
     SentinelPilot pilots[Capacity]{};
     std::array<SentinelBox, 64> boxes{}; // Oldest first, zero ticks marks an unused entry.
 
     // The authority chooses a seed once per session. A copied fight replays the same rolls.
-    void seed(std::uint32_t value) { random.seed(value); }
+    void seed(std::uint32_t value) { random.seed(value); partRandom.seed(value ^ 0x7f43cb21u); }
 
     // Optional on join for a custom fitting. An ID change in step() otherwise
     // binds a fresh trial pilot. A zero ID disconnects and removes eligibility.
@@ -157,17 +196,32 @@ public:
         pilots[slot].multiplier = multiplier;
     }
 
+    // Both disengagement and a director spawning a new life retire old claims.
+    void clearCredit(const SentinelState& enemy, SentinelPilot* home)
+    {
+        for (int i = 0; i < Capacity; ++i)
+        {
+            pilots[i].contributed &= ~enemy.mask();
+            pilots[i].shares[enemy.id - 1] = 0;
+            if (home) home[i].arenaContributed &= ~enemy.mask();
+        }
+    }
+
     // Advance even with no pilots. The caller handles movement, input expiry
     // and returning rescued pilots to their berth when pilot.life increments.
     template<class Clear>
-    void step(const SentinelInput (&sampled)[Capacity], Clear&& clear, Field field = {}, bool gallery = false)
+    void step(const SentinelInput (&sampled)[Capacity], Clear&& clear, Field field = {}, bool gallery = false,
+        SentinelPilot* home = nullptr)
     {
         SentinelInput inputs[Capacity];
         std::copy_n(sampled, Capacity, inputs);
         for (int i = 0; i < Capacity; ++i)
             if (inputs[i].id != pilots[i].id) bind(i, inputs[i].id);
         // A pilot finishing rescue still has the wreck's position in this tick's input.
+        for (auto& pilot : pilots) pilot.defeatedCount = pilot.salvaged = 0;
         tickBoxes(inputs);
+        const bool arena = GalaxyGates::find(sector) != nullptr;
+        const double radius = arena ? GalaxyGates::ArenaRadius : MapOneRadius;
         for (int i = 0; i < Capacity; ++i)
         {
             auto& pilot = pilots[i];
@@ -185,7 +239,7 @@ public:
                     inputs[i].protectedZone = true;
                     pilot.rockets.unload();
                     ++pilot.life;
-                    pilot.hull = pilot.skills.hull();
+                    pilot.hull = pilot.maximumHull();
                     pilot.shield = pilot.generators.shield;
                     pilot.reload = pilot.shieldDelay = 0;
                 }
@@ -195,13 +249,13 @@ public:
             recover(pilot.shield, pilot.generators.shield, pilot.shieldDelay, pilot.generators.regenBonus);
             // sector.gd integrates a linear rate over this tick, starting
             // at 1% of max hull per second and adding 0.5% each second.
-            if (inputs[i].docked || (inputs[i].position - MapOneOrigin).squared() <= MapOneRadius * MapOneRadius)
+            if (inputs[i].docked || (inputs[i].position - MapOneOrigin).squared() <= radius * radius)
                 pilot.exposure = 0;
             else
             {
                 const double midpoint = (pilot.exposure + .5) * TickSeconds;
                 ++pilot.exposure;
-                hit(i, pilot.skills.hull() * (.01 + .005 * midpoint) * TickSeconds);
+                hit(i, pilot.maximumHull() * (.01 + .005 * midpoint) * TickSeconds);
             }
         }
 
@@ -218,10 +272,10 @@ public:
             if (enemy.reload) --enemy.reload;
             recover(enemy.shield, enemy.stats().shield, enemy.shieldDelay);
             if (enemy.memory) --enemy.memory;
-            if (enemy.target && nearest(enemy, inputs, gallery) < 0) reset(enemy, false);
+            if (enemy.target && nearest(enemy, inputs, gallery) < 0) reset(enemy, false, home);
         }
         for (int i = 0; i < Capacity; ++i)
-            if (pilots[i].id) tickRockets(pilots[i], inputs[i]);
+            if (pilots[i].id) tickRockets(pilots[i], inputs[i], home);
         for (int i = 0; i < Capacity; ++i)
         {
             if (!inputs[i].id || !inputs[i].fire) continue;
@@ -236,15 +290,16 @@ public:
             ++pilot.shots;
             pilot.shotTarget = locked->id;
             auto& reserve = pilot.boosts.groups[LaserBoost];
-            const double damage = reserve.remaining ? pilot.bay.damage(pilot.skills.bonus(Skill::Targeting), pilot.boosts) :
+            const double damage = reserve.remaining ? LaserBay::damage(pilot.laserSlots, pilot.skills.bonus(Skill::Targeting), pilot.boosts) :
                 pilot.fittedDamage > 0. ? pilot.fittedDamage : double(TernDamage) * pilot.lasers;
             reserve.consume(pilot.lasers);
-            strike(*locked, pilot, damage * (type ? int(type + 1) : pilot.multiplier));
+            strike(*locked, pilot, damage * (type ? int(type + 1) : pilot.multiplier), home);
         }
         for (auto& enemy : enemies)
         {
             if (enemy.respawn) continue;
             const int chosen = nearest(enemy, inputs, gallery);
+            Vector course{};
             if (chosen < 0)
             {
                 if (enemy.rest && !--enemy.rest) enemy.hull = enemy.stats().hull;
@@ -252,17 +307,18 @@ public:
             else
             {
                 enemy.rest = 1800;
+                if (!enemy.mapOne()) course = steer(enemy, inputs[chosen]);
                 retaliate(enemy, inputs, chosen, clear);
             }
-            if (enemy.id != 1) fly(enemy, chosen >= 0 ? &inputs[chosen] : nullptr, field);
+            if (!enemy.openingGuard()) fly(enemy, chosen >= 0 ? &inputs[chosen] : nullptr, field, course);
         }
         for (auto& enemy : enemies)
-            if ((waiting & enemy.mask()) && !--enemy.respawn) reset(enemy, true);
+            if (!arena && (waiting & enemy.mask()) && !--enemy.respawn) reset(enemy, true);
         patrolTime += TickSeconds;
     }
 
 private:
-    std::mt19937 random;
+    std::mt19937 random, partRandom;
     int collectClock = 0;
     double patrolTime = 0.;
 
@@ -290,6 +346,10 @@ private:
         for (std::size_t i = 0; i < cargo.size(); ++i)
             if (spec.maximum[i]) cargo[i] = roll(spec.minimum[i], spec.maximum[i]);
         *slot = {enemy.position, cargo, 180 * 60, enemy.id};
+        bool guaranteed = false;
+        for (const auto& pilot : pilots)
+            if ((pilot.contributed & enemy.mask()) && pilot.gates.guarantees(sector)) guaranteed = true;
+        slot->parts = GalaxyGates::rollParts(sector, spec.model, guaranteed, partRandom);
     }
 
     void collect(SentinelBox& box, const SentinelInput* inputs)
@@ -302,7 +362,7 @@ private:
             for (int i = 0; i < Capacity; ++i)
             {
                 auto& pilot = pilots[i];
-                if (!pilot.id || pilot.respawn || inputs[i].docked || cargoUnits(pilot.cargo) >= pilot.skills.hold())
+                if (!pilot.id || pilot.escort || pilot.respawn || inputs[i].docked || cargoUnits(pilot.cargo) >= pilot.holdCapacity())
                     continue;
                 const double distance = (inputs[i].position - box.position).squared();
                 if (distance < best || (distance == best && (!first || pilot.id < first->id)))
@@ -313,9 +373,10 @@ private:
             }
             if (!first) return;
             const auto before = first->cargo;
-            const auto capacity = first->skills.hold();
+            const auto capacity = first->holdCapacity();
             collectCargo(first->cargo, box.cargo, capacity);
             const auto bonus = first->skills.bonus(Skill::Salvage);
+            first->salvaged += std::uint32_t(cargoUnits(first->cargo) - cargoUnits(before));
             if (!bonus) continue;
             // Bonus ore belongs to the recipient and never drains the shared box.
             auto room = capacity - std::uint32_t(cargoUnits(first->cargo));
@@ -326,10 +387,11 @@ private:
                 const auto extra = scaled / 100 + (double(random()) / 4294967296. < double(scaled % 100) / 100.);
                 const auto taken = (std::min)(extra, room);
                 first->cargo[i] += taken;
+                first->salvaged += taken;
                 room -= taken;
             }
         }
-        box = {};
+        if (!box.units()) box = {};
     }
 
     void tickBoxes(const SentinelInput* inputs)
@@ -337,6 +399,12 @@ private:
         // resource_loot.gd checks pickup every 0.2 s, and keeps time while empty.
         if (collectClock < 12) ++collectClock;
         const bool pickup = collectClock == 12;
+        GalaxyGates::Collectors collectors{};
+        const bool parts = pickup && sector >= 1 && sector <= 3;
+        if (parts)
+            for (int i = 0; i < Capacity; ++i)
+                collectors[i] = {pilots[i].id, sector, inputs[i].position, pilots[i].gates, {},
+                    !pilots[i].respawn && !pilots[i].escort, inputs[i].docked};
         std::size_t next = 0;
         for (auto& box : boxes)
         {
@@ -345,6 +413,7 @@ private:
             else if (pickup)
             {
                 collectClock = 0;
+                if (parts) GalaxyGates::assign(box.parts, sector, box.position, collectors);
                 collect(box, inputs);
             }
             if (!box.ticks) continue;
@@ -355,6 +424,14 @@ private:
             }
             ++next;
         }
+        if (parts)
+            for (int i = 0; i < Capacity; ++i)
+            {
+                auto& collector = collectors[i];
+                auto& pilot = pilots[i];
+                if (collector.pending != GalaxyGates::Parts{} &&
+                    GalaxyGates::settle(collector, pilot.credits, pilot.points)) pilot.gates = collector.saved;
+            }
     }
 
     static void recover(double& shield, double full, int& delay, double bonus = 0.)
@@ -379,7 +456,7 @@ private:
         if (pilot.reload) return Volley::Reload;
         if (input.safe()) return Volley::Protection;
         if (input.driving) return Volley::Cruise;
-        if (pilot.lasers < 1 || pilot.lasers > int(WaymarkSlots) || pilot.multiplier < 1)
+        if (pilot.lasers < 1 || pilot.lasers > int(ShipCatalog[pilot.model].lasers) || pilot.multiplier < 1)
             return Volley::Unfitted;
         const Vector offset = enemy.position - input.position;
         const double distance = std::sqrt(offset.squared());
@@ -404,7 +481,8 @@ private:
         {
             const auto& pilot = pilots[i];
             if (!pilot.id || pilot.respawn || inputs[i].safe()) continue;
-            if ((enemy.id == 1 || gallery) && !(pilot.contributed & enemy.mask())) continue;
+            if ((enemy.openingGuard() || gallery) && !(pilot.contributed & enemy.mask()) &&
+                enemy.escortAttacker != pilot.id) continue;
             const double d2 = (inputs[i].position - enemy.position).squared();
             if (d2 < best)
             {
@@ -417,12 +495,14 @@ private:
         return chosen >= 0 ? chosen : fallback;
     }
 
-    void reset(SentinelState& enemy, bool respawn)
+    void reset(SentinelState& enemy, bool respawn, SentinelPilot* home = nullptr)
     {
         const auto old = enemy;
-        enemy = SentinelState(old.id);
-        enemy.life = old.life + 1;
-        if (!respawn || old.id == 1) enemy.position = old.position;
+        enemy = SentinelState(old.id, old.home());
+        // Only the director changes arena generations. Losing the last
+        // target during rescue must not detach the survivor from its wave.
+        enemy.life = GalaxyGates::find(sector) ? old.life : old.life + 1;
+        if (!respawn || old.openingGuard()) enemy.position = old.position;
         if (!respawn)
         {
             enemy.shield = old.shield;
@@ -431,23 +511,20 @@ private:
             enemy.reload = old.reload;
             enemy.rest = old.rest;
         }
-        for (auto& pilot : pilots)
-        {
-            pilot.contributed &= ~enemy.mask();
-            pilot.shares[enemy.id - 1] = 0;
-        }
+        clearCredit(enemy, home);
     }
 
-    void strike(SentinelState& enemy, SentinelPilot& pilot, double amount)
+    void strike(SentinelState& enemy, SentinelPilot& pilot, double amount, SentinelPilot* home)
     {
-        pilot.contributed |= enemy.mask();
+        if (pilot.escort) enemy.escortAttacker = pilot.id;
+        else pilot.contributed |= enemy.mask();
         enemy.lastAttacker = pilot.id;
         enemy.memory = 300;
         damage(enemy.shield, enemy.hull, enemy.shieldDelay, amount, .8);
-        if (enemy.hull == 0) award(enemy);
+        if (enemy.hull == 0) award(enemy, home);
     }
 
-    void tickRockets(SentinelPilot& pilot, const SentinelInput& input)
+    void tickRockets(SentinelPilot& pilot, const SentinelInput& input, SentinelPilot* home)
     {
         RocketFrame frame;
         frame.position = input.position;
@@ -470,7 +547,7 @@ private:
             {
                 ++pilot.hits;
                 pilot.hitTarget = event.target;
-                strike(*contact(event.target), pilot, event.damage);
+                strike(*contact(event.target), pilot, event.damage, home);
             }
             else ++pilot.missed;
         });
@@ -507,7 +584,7 @@ private:
         if (pilot.launched) reserve.consume(reserve.remaining - rack.boosted);
     }
 
-    void award(SentinelState& enemy)
+    void award(SentinelState& enemy, SentinelPilot* home)
     {
         enemy.respawn = enemy.stats().respawn;
         enemy.phase = LancePhase::Idle;
@@ -515,27 +592,39 @@ private:
         enemy.travel = 0;
         enemy.target = 0;
         enemy.bolts = {};
+        // Only the arena can also pay pilots back on M1. Never interpret
+        // their local contact IDs as arena contributions or vice versa.
+        std::array<SentinelPilot*, Capacity> contributors{};
+        int count = 0;
+        for (int i = 0; i < Capacity; ++i)
+        {
+            if (pilots[i].contributed & enemy.mask()) contributors[count++] = &pilots[i];
+            else if (home && (home[i].arenaContributed & enemy.mask())) contributors[count++] = &home[i];
+        }
+        if (!count) return; // An unaided escort earns no drop.
         dropBox(enemy);
         // All connected contributors, including those awaiting rescue. Rank
         // by peer ID, independent of slot order or which shot was lethal.
-        for (auto& pilot : pilots)
+        for (int i = 0; i < count; ++i)
         {
-            if (!(pilot.contributed & enemy.mask())) continue;
-            int count = 0, rank = 0;
-            for (const auto& other : pilots)
-            {
-                if (!(other.contributed & enemy.mask())) continue;
-                ++count;
-                if (other.id < pilot.id) ++rank;
-            }
+            auto& pilot = *contributors[i];
+            int rank = 0;
+            for (int j = 0; j < count; ++j)
+                if (contributors[j]->id < pilot.id) ++rank;
             const int pool = enemy.stats().reward;
-            pilot.share = pool / count + (rank < pool % count);
-            pilot.share += int(std::uint32_t(pilot.share) * pilot.skills.bonus(Skill::Bounty) / 100);
-            pilot.shares[enemy.id - 1] = pilot.share;
-            const auto share = static_cast<std::uint32_t>(pilot.share);
+            auto share = std::uint32_t(pool / count + (rank < pool % count));
+            share += share * pilot.skills.bonus(Skill::Bounty) / 100;
             pilot.credits = pilot.credits > ProfileLimit - share ? ProfileLimit : pilot.credits + share;
             ++pilot.kills;
-            if (enemy.home().species == Species::Sentinel && pilot.hunt.progress < pilot.hunt.required) ++pilot.hunt.progress;
+            // M1 has its own shares and campaign events for this tick.
+            if (home && (pilot.arenaContributed & enemy.mask()))
+                pilot.arenaContributed &= ~enemy.mask();
+            else
+            {
+                pilot.share = pilot.shares[enemy.id - 1] = int(share);
+                pilot.defeated[pilot.defeatedCount++] = enemy.home().species;
+                if (enemy.home().species == Species::Sentinel && pilot.hunt.progress < pilot.hunt.required) ++pilot.hunt.progress;
+            }
             pilot.hunt.settle(pilot.credits, pilot.points);
         }
         for (auto& pilot : pilots) pilot.contributed &= ~enemy.mask();
@@ -548,12 +637,13 @@ private:
         if (!pilot.hull)
         {
             pilot.respawn = 180;
+            if (pilot.escort) return; // The guest handles relaunch separately.
             pilot.credits = pilot.credits > 10 ? pilot.credits - 10 : 0;
             pilot.hunt.settle(pilot.credits, pilot.points);
         }
     }
 
-    // A fan shares one victim list. A charging Scout keeps moving after
+    // A fan shares one victim list. A charging ship keeps moving after
     // the first hit and needs a longer recovery when it strikes cover.
     template<class Clear>
     void travelAttack(SentinelState& enemy, const SentinelInput* inputs, Clear& clear)
@@ -592,7 +682,7 @@ private:
             }
             if (victim >= 0)
             {
-                enemy.victims[victim] = pilots[victim].id;
+                if (spec.attack == AttackKind::Fan) enemy.victims[victim] = pilots[victim].id;
                 if (charge) enemy.chargeHit = true;
                 else bolt.remaining = 0.;
                 hit(victim, spec.damage * spec.multiplier);
@@ -611,23 +701,44 @@ private:
         return std::fmax(0., std::sqrt(std::fmax(0., along * along + reach * reach - offset.squared())) - along);
     }
 
-    static void launch(SentinelState& enemy)
+    static void wind(SentinelState& enemy, const SentinelInput& pilot, int ticks)
     {
-        enemy.phase = enemy.home().species == Species::Scout ? LancePhase::Charging : LancePhase::Recovery;
+        enemy.phase = LancePhase::WindUp;
+        enemy.phaseTicks = ticks;
+        enemy.course = pilot.velocity;
+        enemy.bend = {};
+        const auto line = pilot.position - enemy.position;
+        if (line.squared() > 0.) enemy.direction = line * (1. / std::sqrt(line.squared()));
+    }
+
+    static void launch(SentinelState& enemy, const SentinelInput* marked)
+    {
+        const auto& spec = enemy.stats();
+        enemy.phase = spec.attack == AttackKind::Charge ? LancePhase::Charging : LancePhase::Recovery;
         enemy.phaseTicks = 36;
-        enemy.lanceCooldown = enemy.stats().cooldown;
+        enemy.lanceCooldown = spec.cooldown;
         enemy.victims = {};
         enemy.chargeHit = false;
-        enemy.bolts[0] = {enemy.origin, enemy.direction, enemy.travel};
-        if (enemy.home().species == Species::Heavy)
+        enemy.travel = std::fmax(enemy.travel, enemy.span);
+        enemy.bolts[spec.shots - enemy.shotsLeft] = {enemy.origin, enemy.direction, enemy.span};
+        if (spec.attack == AttackKind::Fan)
         {
             const auto aim = enemy.direction;
-            auto side = std::abs(aim.z) < .97 ? Vector{-aim.y, aim.x, 0} : Vector{0, -aim.z, aim.y};
-            side = side * (std::sin(.12) / std::sqrt(side.squared()));
-            enemy.bolts[1] = {enemy.origin, aim * std::cos(.12) + side, enemy.travel};
-            enemy.bolts[2] = {enemy.origin, aim * std::cos(.12) - side, enemy.travel};
+            // Preserve the trial Heavy's vertical spread at the poles.
+            const auto side = enemy.mapOne() && std::abs(aim.z) >= .97 ?
+                Vector{0., -aim.z, aim.y} * (1. / std::hypot(aim.z, aim.y)) : attackRight(aim);
+            for (int pair = 1; pair <= spec.bolts / 2; ++pair)
+            {
+                const auto forward = aim * std::cos(.12 * pair);
+                const auto across = side * std::sin(.12 * pair);
+                enemy.bolts[2 * pair - 1] = {enemy.origin, forward + across, enemy.span};
+                enemy.bolts[2 * pair] = {enemy.origin, forward - across, enemy.span};
+            }
         }
         ++enemy.launches;
+        // A Raider tracks the same pilot again for 0.45 s. Its first
+        // lance keeps flying independently throughout the second aim.
+        if (--enemy.shotsLeft > 0 && marked) wind(enemy, *marked, 27);
     }
 
     // alien_attacks.gd drift: continue the observed turn for at most a
@@ -671,7 +782,7 @@ private:
             enemy.phaseTicks = 24;
             enemy.origin = enemy.position;
             const double span = std::fmin(spec.reach + 12000., length + 7000.);
-            enemy.travel = enemy.home().species == Species::Scout ?
+            enemy.span = spec.attack == AttackKind::Charge ?
                 std::fmin(span, chargeRoom(enemy, enemy.direction)) : std::fmax(spec.reach, span);
         }
     }
@@ -683,28 +794,72 @@ private:
         return false;
     }
 
+    // alien_tactics.gd: the Custodian warns for two seconds, holds still
+    // and fires three ordinary lasers. Cover or a target change closes it.
+    template<class Clear>
+    void burst(SentinelState& enemy, const SentinelInput& input, int chosen, Clear& clear)
+    {
+        const auto& spec = enemy.stats();
+        const bool changed = enemy.target != input.id;
+        enemy.target = input.id;
+        if (!enemy.aiming() && enemy.reload) return;
+        const auto line = input.position - enemy.position;
+        const double distance = std::sqrt(line.squared());
+        if ((enemy.aiming() && changed) || distance < 10. || distance > spec.range ||
+            !clear(enemy.position, input.position))
+        {
+            enemy.phase = LancePhase::Idle;
+            enemy.phaseTicks = enemy.shotsLeft = 0;
+            return;
+        }
+        enemy.direction = line * (1. / distance);
+        if (!enemy.aiming())
+        {
+            enemy.phase = LancePhase::WindUp;
+            enemy.shotsLeft = spec.shots;
+            enemy.phaseTicks = enemy.reload = spec.windUp;
+            return;
+        }
+        if (--enemy.phaseTicks) return;
+        ++enemy.shots;
+        hit(chosen, spec.damage);
+        if (--enemy.shotsLeft)
+        {
+            enemy.phase = LancePhase::Locked;
+            enemy.phaseTicks = enemy.reload = spec.interval;
+        }
+        else
+        {
+            enemy.phase = LancePhase::Idle;
+            enemy.reload = spec.cooldown;
+        }
+    }
+
     template<class Clear>
     void retaliate(SentinelState& enemy, const SentinelInput* inputs, int chosen, Clear& clear)
     {
         const auto& spec = enemy.stats();
-        if (enemy.phase == LancePhase::WindUp)
+        if (spec.attack == AttackKind::Burst) return burst(enemy, inputs[chosen], chosen, clear);
+        if (enemy.phase == LancePhase::Charging) return travelAttack(enemy, inputs, clear);
+        if (enemy.travel > 0) travelAttack(enemy, inputs, clear);
+        if (enemy.aiming())
         {
+            int marked = -1;
             for (int i = 0; i < Capacity; ++i)
                 if (pilots[i].id == enemy.target && !pilots[i].respawn && !inputs[i].safe())
-                    return aim(enemy, inputs[i], pilots[i].generators);
+                    marked = i;
+            if (enemy.phase == LancePhase::Locked)
+            {
+                if (!--enemy.phaseTicks) launch(enemy, marked >= 0 ? &inputs[marked] : nullptr);
+                return;
+            }
+            if (marked >= 0) return aim(enemy, inputs[marked], pilots[marked].generators);
             // Do not transfer a departed pilot's warning to someone else.
             enemy.phase = LancePhase::Recovery;
             enemy.phaseTicks = 36;
             enemy.lanceCooldown = spec.cooldown;
             return;
         }
-        if (enemy.phase == LancePhase::Locked)
-        {
-            if (!--enemy.phaseTicks) launch(enemy);
-            return;
-        }
-        if (enemy.phase == LancePhase::Charging) return travelAttack(enemy, inputs, clear);
-        if (enemy.travel > 0) travelAttack(enemy, inputs, clear);
         if (enemy.phase == LancePhase::Recovery)
         {
             if (!--enemy.phaseTicks) enemy.phase = LancePhase::Idle;
@@ -715,33 +870,88 @@ private:
         const Vector position = inputs[chosen].position;
         const auto line = position - enemy.position;
         const double distance = std::sqrt(line.squared());
-        enemy.lanceCooldown -= enemy.lastAttacker ? (distance > spec.range ? 2. : 1.) : .25;
-        if (enemy.lanceCooldown <= 0)
+        if (spec.attack != AttackKind::Laser)
+            enemy.lanceCooldown -= enemy.lastAttacker ? (distance > spec.range ? 2. : 1.) : .25;
+        if (spec.attack != AttackKind::Laser && enemy.lanceCooldown <= 0)
         {
-            if (distance >= 2500 && distance <= spec.reach - 1500 && !threatened(enemy.target) &&
-                (enemy.home().species != Species::Scout || chargeRoom(enemy, line * (1. / distance)) >= 4500.) &&
+            if ((!enemy.flagship() || distance > spec.range) && distance >= 2500 && distance <= spec.reach - 1500 && !threatened(enemy.target) && !enemy.tactics.sidestep &&
+                (spec.attack != AttackKind::Charge || chargeRoom(enemy, line * (1. / distance)) >= 4500.) &&
                 clear(enemy.position, position))
             {
-                enemy.phase = LancePhase::WindUp;
-                enemy.phaseTicks = spec.windUp;
-                enemy.course = inputs[chosen].velocity;
-                enemy.bend = {};
-                enemy.direction = line * (1. / distance);
+                enemy.shotsLeft = spec.shots;
+                wind(enemy, inputs[chosen], spec.windUp);
                 return;
             }
             enemy.lanceCooldown = 15;
         }
-        if (!enemy.reload && distance >= 10 && distance <= spec.range && clear(enemy.position, position))
+        if (!enemy.reload && enemy.tactics.canFire && distance >= 10 && distance <= spec.range)
         {
-            enemy.reload = spec.interval;
+            if (!clear(enemy.position, position))
+            {
+                if (!enemy.mapOne() && !enemy.flagship() && !enemy.tactics.sidestep)
+                    enemy.tactics.sidestep = 90;
+                return;
+            }
+            enemy.reload = spec.interval * (enemy.limping() ? 2 : 1);
             ++enemy.shots;
             hit(chosen, spec.damage);
         }
     }
 
-    // Fixed patrols use the original map homes. Approach to weapons range,
-    // brake for a telegraph and fly back to patrol when the pilot disengages.
-    void fly(SentinelState& enemy, const SentinelInput* chosen, Field field) const
+    Vector steer(SentinelState& enemy, const SentinelInput& pilot) const
+    {
+        auto& tactics = enemy.tactics;
+        if (enemy.flagship())
+        {
+            tactics.focus = pilot.id;
+            const auto course = enemy.boss.steer(sector, enemy.hull, enemy.shield, pilot.position - enemy.position, pilot.velocity);
+            tactics.canFire = enemy.boss.canFire;
+            return course;
+        }
+        if (tactics.focus != pilot.id)
+        {
+            tactics = {};
+            tactics.focus = pilot.id;
+            tactics.wing = enemy.id % 2 ? 1. : -1.; // Godot IDs start at zero.
+        }
+        tactics.clock += TickSeconds;
+        // Chargers attacking one pilot take alternating lanes and keep
+        // clear of that pilot's nearest guard. Refresh every quarter second.
+        if ((enemy.stats().attack == AttackKind::Charge || enemy.home().species == Species::Shardling) &&
+            --tactics.formationDue <= 0)
+        {
+            tactics.formationDue = 15;
+            tactics.lane = 0;
+            tactics.screen = {};
+            double best = 32000. * 32000.;
+            int members = 1;
+            for (const auto& other : enemies)
+            {
+                if (other.id == enemy.id || other.respawn || other.tactics.focus != pilot.id) continue;
+                if (other.home().species == enemy.home().species)
+                {
+                    ++members;
+                    if (other.id < enemy.id)
+                    {
+                        if (!tactics.lane) tactics.clock = other.tactics.clock;
+                        ++tactics.lane;
+                    }
+                }
+                else
+                {
+                    const auto delta = other.position - enemy.position;
+                    if (delta.squared() >= best) continue;
+                    best = delta.squared();
+                    tactics.screen = delta;
+                }
+            }
+            tactics.wing = members > 1 ? (tactics.lane % 2 ? -1. : 1.) : (enemy.id % 2 ? 1. : -1.);
+        }
+        return tactics.steer(enemy.home(), enemy.position, pilot.position - enemy.position, pilot.velocity,
+            enemy.reload, patrolTime);
+    }
+
+    void fly(SentinelState& enemy, const SentinelInput* chosen, Field field, Vector course) const
     {
         const auto& spec = enemy.stats();
         if (enemy.aiming() || enemy.phase == LancePhase::Charging)
@@ -759,11 +969,14 @@ private:
             const auto offset = chosen->position - enemy.position;
             const double distance = std::sqrt(offset.squared());
             if (enemy.memory && distance > spec.range * .9) speed = spec.pursuit;
+            if (enemy.limping()) speed *= .5;
             const double leash = spec.leash * (enemy.memory ? 2. : 1.) - speed * speed / 4400. - 200.;
-            destination = home + (chosen->position - offset.limited(spec.range * .55) - home).limited(leash);
+            const auto goal = enemy.mapOne() ? chosen->position - offset.limited(spec.range * .55) : enemy.position + course;
+            destination = home + (goal - home).limited(leash);
         }
         const auto line = (chosen ? chosen->position : destination) - enemy.position;
         if (line.squared() > 1.) enemy.facing = line * (1. / std::sqrt(line.squared()));
+        if (chosen && enemy.flagship() && enemy.boss.aim.squared()) enemy.facing = enemy.boss.aim;
         const auto desired = (destination - enemy.position).limited(speed);
         enemy.velocity = enemy.velocity + (desired - enemy.velocity).limited(2200. * TickSeconds);
         field.move(enemy.position, enemy.velocity);

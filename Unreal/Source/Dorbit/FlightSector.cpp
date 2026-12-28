@@ -1,4 +1,6 @@
 #include "FlightSector.h"
+#include "SectorWorld.h"
+#include "PilotAccount.h"
 
 #include "FlightPilot.h"
 #include "FlightLink.h"
@@ -206,15 +208,11 @@ void AFlightSector::BuildSky()
     SkySurface = Sky->CreateDynamicMaterialInstance(0, TrialAsset<UMaterialInterface>(TEXT("M_Orbit")));
     // The same analytic shading on an opaque surface at the actual radius
     // occludes the far side of the orbital wreckage. The sky supplies the limb.
-    constexpr double BackdropScale = 4000. / 1200.;
-    Colony = Model(TEXT("/Engine/BasicShapes/Sphere.Sphere"),
-        MapPoint(FVector(-1900,1050,-3400) * BackdropScale), 2. * 1300. * BackdropScale);
+    Colony = Model(TEXT("/Engine/BasicShapes/Sphere.Sphere"), FVector::ZeroVector, 1.);
     Colony->SetCastShadow(false);
     Colony->SetMaterial(0, SkySurface);
-    const FVector SunDirection = FVector(-.414,-.792,.45).GetSafeNormal();
-    SkySurface->SetVectorParameterValue(TEXT("SunDirection"), DirectionColor(SunDirection));
-    auto* Sun = NewObject<UDirectionalLightComponent>(this);
-    Sun->SetWorldRotation((-SunDirection).Rotation());
+    Sun = NewObject<UDirectionalLightComponent>(this);
+    SetBackdrop(0);
     Sun->SetLightColor(FLinearColor(1.f,.828f,.658f));
     Sun->SetIntensity(6.6f);
     Sun->SetForwardShadingPriority(1);
@@ -276,8 +274,9 @@ void AFlightSector::BeginPlay()
     const bool bOffline = !FParse::Value(FCommandLine::Get(), TEXT("FlightServer="), Server);
     bJourney = bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitJourney"));
     bReturning = bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitReturn"));
-    BuildStation();
-    BuildField();
+    bCrewReturn = bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitCrewReturn"));
+    bCrew = bCrewReturn || (bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitCrew")));
+    CacheScenery(0);
     BuildDust();
     BuildSky();
     for (const auto& Home : DorbitFlight::MapOneContacts)
@@ -311,13 +310,35 @@ void AFlightSector::MoveTarget(uint32 Id, const FVector& Position, const FVector
 {
     auto* Unit = Contacts[Id - 1].Get();
     Unit->SetVisibility(bVisible);
-    if (Id == 1) Unit->SetWorldLocation(Position); // Keep the gallery's authored bank.
+    if (VisibleSector == 0 && Id == 1) Unit->SetWorldLocation(Position); // Keep the gallery's authored bank.
     else Unit->SetWorldLocationAndRotation(Position, Facing.Rotation());
+}
+
+void AFlightSector::RefreshContactModels()
+{
+    const int32 Count = int32(DorbitFlight::rosterSize(VisibleSector));
+    while (Contacts.Num() < Count)
+        Contacts.Add(Model(TEXT("Scout"), FVector::ZeroVector, 1.));
+    for (int32 I = 0; I < Contacts.Num(); ++I)
+    {
+        Contacts[I]->SetVisibility(false);
+        if (I >= Count) continue;
+        const auto& Stats = DorbitFlight::rosterSlot(VisibleSector, I).stats();
+        // The current cooked set has three hull silhouettes. Keep short
+        // range pursuers, gunships and heavy attackers distinguishable.
+        using Kind = DorbitFlight::AttackKind;
+        const TCHAR* MeshName = Stats.attack == Kind::Charge ? TEXT("Scout") :
+            Stats.attack == Kind::Fan || Stats.attack == Kind::Burst ? TEXT("Heavy") : TEXT("Sentinel");
+        auto* Mesh = TrialAsset<UStaticMesh>(MeshName);
+        bAssetsReady &= Mesh != nullptr;
+        Contacts[I]->SetStaticMesh(Mesh);
+        Contacts[I]->SetWorldScale3D(FVector(Stats.scale));
+    }
 }
 
 void AFlightSector::ResetTargets()
 {
-    for (auto& Unit : Contacts) Unit->SetVisibility(true);
+    for (int32 I = 0; I < Contacts.Num(); ++I) Contacts[I]->SetVisibility(!VisibleSector && I < int32(DorbitFlight::ContactCount));
     ClearCombatFX();
     ShotIndex = 0;
 }
@@ -402,7 +423,7 @@ void AFlightSector::FireLaser(uint32 Id, const FVector& Start, const FVector& En
 {
     ClearCombatFX();
     ImpactTarget = Id;
-    ImpactScale = DorbitFlight::MapOneContacts[Id - 1].stats().scale / 1.15;
+    ImpactScale = DorbitFlight::rosterSlot(VisibleSector, Id - 1).stats().scale / 1.15;
     Shield->SetWorldScale3D(FVector(9.3 * ImpactScale));
     bShowBeams = bLocalShot;
     ImpactNormal = (Start - End).GetSafeNormal();
@@ -604,14 +625,17 @@ void AFlightSector::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
     TimeInFlight += DeltaSeconds;
-    UpdateField();
-    for (int32 I = 0; I < Spinning.Num(); ++I)
+    if (VisibleSector == 0)
     {
-        const double Rate = (I % 2 ? .77 : -.56) * DeltaSeconds;
-        Spinning[I]->AddLocalRotation(FRotator(Rate * .56, Rate, Rate * .3));
+        UpdateField();
+        const double Phase = TimeInFlight * .37;
+        Contacts[0]->SetWorldRotation(FRotator(3 * FMath::Sin(Phase), 180 + 18 * FMath::Sin(Phase), -9 * FMath::Cos(Phase)));
+        for (int32 I = 0; I < Spinning.Num(); ++I)
+        {
+            const double Rate = (I % 2 ? .77 : -.56) * DeltaSeconds;
+            Spinning[I]->AddLocalRotation(FRotator(Rate * .56, Rate, Rate * .3));
+        }
     }
-    const double Phase = TimeInFlight * .37;
-    Contacts[0]->SetWorldRotation(FRotator(3 * FMath::Sin(Phase), 180 + 18 * FMath::Sin(Phase), -9 * FMath::Cos(Phase)));
     if (PulseAge < 3.f) UpdateCombatFX(PulseAge + DeltaSeconds);
     APlayerController* PC = GetWorld()->GetFirstPlayerController();
     if (SkySurface && PC && PC->PlayerCameraManager)
@@ -620,10 +644,12 @@ void AFlightSector::Tick(float DeltaSeconds)
         Drift(Camera, PC->PlayerCameraManager->GetCameraRotation(), DeltaSeconds);
         Sky->SetWorldLocation(Camera);
         const FVector Offset = (MapPoint(FVector::ZeroVector) - Camera) * .003;
-        SkySurface->SetVectorParameterValue(TEXT("PlanetOffset"), DirectionColor(FVector(3400,-1900,1050) + Offset));
-        SkySurface->SetVectorParameterValue(TEXT("MoonOffset"), DirectionColor(FVector(4600,855,1250) + Offset));
+        SkySurface->SetVectorParameterValue(TEXT("PlanetOffset"), DirectionColor((PlanetOffset + Offset) * PlanetScale));
+        SkySurface->SetVectorParameterValue(TEXT("MoonOffset"), DirectionColor(MoonOffset + Offset));
     }
     if (bTest) RunSmokeTest();
+    else if (bCrew) CheckCrew();
+    else if (bCheckRoutes) CheckRoutes();
     else if (bJourney || bReturning) CheckUpgrade();
 }
 
@@ -816,24 +842,33 @@ void AFlightSector::CheckUpgrade()
         Waiting = 14;
         ++SmokeStep;
     };
-    const bool bDone = View.lasers == 3 && View.revision == 16 &&
-        View.boosts.groups[DorbitFlight::LaserBoost].resource == DorbitFlight::FoundryBalance::Violetite &&
-        View.boosts.groups[DorbitFlight::LaserBoost].remaining == 10 &&
-        View.boosts.groups[DorbitFlight::EngineBoost].remaining >= 590 && Ship.speed == 4510 &&
+    const auto& Parked = View.yard.parked[DorbitFlight::Waymark];
+    const auto& Reserves = Parked.boosts.groups;
+    const bool bDone = View.revision == 20 && View.yard.active == 0 && Ship.model == 0 && Ship.speed == 3200 &&
+        View.lasers == 1 && View.owned == 3 && !View.stored && View.bay.slots[0] == 1 &&
+        Parked.lasers[0] == 1 && !Parked.lasers[1] && Parked.lasers[2] == 1 &&
+        Parked.cargo[6] == 1 && !View.cargo && !View.boosts.groups[DorbitFlight::EngineBoost].remaining &&
+        Reserves[DorbitFlight::LaserBoost].resource == DorbitFlight::FoundryBalance::Violetite &&
+        Reserves[DorbitFlight::LaserBoost].remaining == 10 && Reserves[DorbitFlight::EngineBoost].remaining >= 590 &&
         View.foundry.robots[1].count == 1 && View.foundry.robots[1].bonusPercent() == 1 &&
         View.foundry.started() && !View.foundry.enabled[1] && View.rounds >= 9906 && View.rounds <= 9922 &&
         View.pulse[0] == 200 && View.rockets[0] == 99 &&
         (bReturning || (View.rounds == 10000 - 2 * int(View.shots) && View.hits + View.missed == 1)) &&
         View.hunt.run == 3 && View.hunt.progress == 1 &&
-        View.credits >= 135 && View.cargo == 1 && View.hold[6] == 1 && !Ship.docked &&
-        (bReturning || (SmokeStep == 44 && View.credits == BeforeCargoSale + 50 &&
-            View.pilotHull == 116000 && View.pilotShield == 1000));
+        View.credits >= 135 && !Ship.docked && View.pilotHull == 104000 && !View.pilotShield &&
+        (bReturning || (SmokeStep == 51 && View.credits == BeforeCargoSale + 50));
     if (bDone || Pilot->bSaveError || JourneyTick > 3600 || (bReturning && JourneyTick > 120))
     {
         if (bDone && !Pilot->bSaveError)
         {
             UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_UPGRADE_OK returning=%d credits=%u rounds=%d revision=%u"),
                 int32(bReturning), View.credits, View.rounds, View.revision);
+            if (bReturning)
+            {
+                bCheckRoutes = true;
+                JourneyTick = SmokeStep = Waiting = 0;
+                return;
+            }
         }
         else
         {
@@ -850,6 +885,11 @@ void AFlightSector::CheckUpgrade()
             Pilot->ForecastOre == DorbitFlight::FoundryBalance::Sunsteel && Pilot->ForecastHour == 24)
         {
             const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Forecast.png"));
+            FScreenshotRequest::RequestScreenshot(File, false, false);
+        }
+        if (Waiting == 7 && SmokeStep == 46 && Pilot->Panel == EServicePanel::Shipyard)
+        {
+            const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Shipyard.png"));
             FScreenshotRequest::RequestScreenshot(File, false, false);
         }
         if (Waiting == 7 && SmokeStep == 43 && Pilot->Panel == EServicePanel::Boosts)
@@ -1086,7 +1126,7 @@ void AFlightSector::CheckUpgrade()
             // This isolated guest needs one of each alloy made from the same
             // 20 Frostspar. Leave five Cinderite for two different sales.
             DorbitFlight::Cargo Box{25, 20, 20, 9, 9};
-            DorbitFlight::collectCargo(Pilot->Solo->fight.pilots[0].cargo, Box);
+            DorbitFlight::collectCargo(Pilot->Solo->pilot(0).cargo, Box);
             BeforeCargoSale = View.credits;
             Key(EKeys::Up);
             Next(EKeys::Tab);
@@ -1115,7 +1155,7 @@ void AFlightSector::CheckUpgrade()
         if (View.revision == 13 && View.cargo == 1)
         {
             DorbitFlight::Cargo Box{0, 0, 0, 1, 1, 0, 0, 1};
-            DorbitFlight::collectCargo(Pilot->Solo->fight.pilots[0].cargo, Box);
+            DorbitFlight::collectCargo(Pilot->Solo->pilot(0).cargo, Box);
             Next(EKeys::Tab);
         }
         break;
@@ -1142,5 +1182,331 @@ void AFlightSector::CheckUpgrade()
             Next(EKeys::One);
         }
         break;
+    case 44:
+        if (View.revision == 16 && View.lasers == 3 && View.cargo == 1 && Ship.speed == 4510 &&
+            View.pilotHull == 116000 && View.pilotShield == 1000) Next(EKeys::Tab);
+        break;
+    case 45:
+        if (Pilot->Panel == EServicePanel::Shipyard && Pilot->ShipIndex == 0) Next(EKeys::One);
+        break;
+    case 46:
+        if (View.revision == 17 && View.yard.owns(0) && View.yard.active == DorbitFlight::Waymark) Next(EKeys::Tab);
+        break;
+    case 47:
+        // Store the second laser on Waymark, then fit that unit to Pinhole.
+        if (Pilot->Panel == EServicePanel::Lasers && Pilot->LaserSlot == 1) Next(EKeys::Three);
+        else { Key(EKeys::Tab); Waiting = 14; }
+        break;
+    case 48:
+        if (View.revision != 18 || View.stored != 1) break;
+        if (Pilot->Panel == EServicePanel::Shipyard) Next(EKeys::Two);
+        else { Key(EKeys::Tab); Waiting = 14; }
+        break;
+    case 49:
+        if (View.revision == 19 && View.yard.active == 0 && !View.lasers) Next(EKeys::Tab);
+        break;
+    case 50:
+        if (Pilot->Panel == EServicePanel::Services) Next(EKeys::Three);
+        break;
+    }
+}
+
+// This guest flies to Comms Check, tracks a job and jumps with the escort.
+void AFlightSector::CheckCrew()
+{
+    auto* PC = GetWorld()->GetFirstPlayerController();
+    auto* Pilot = PC ? Cast<AFlightPilot>(PC->GetPawn()) : nullptr;
+    if (!Pilot) return;
+    const auto& View = Pilot->Combat.View;
+    const auto& Story = View.campaign.state;
+    const int32 Tracked = View.jobs.state.tracked;
+    if (++JourneyTick > 1500 || Pilot->bSaveError || !Pilot->Escort || !Pilot->bCampaign)
+    {
+        UE_LOG(LogFlightTrial, Error, TEXT("Crew check failed stage=%d returning=%d step=%d tracked=%d revision=%u panel=%d"),
+            SmokeStep, int32(bCrewReturn), int32(Story.step), Tracked, View.revision, int32(Pilot->Panel));
+        UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, true);
+        return;
+    }
+    const auto Key = [&](FKey Name, bool bDown)
+    {
+        PC->InputKey(FInputKeyEventArgs::CreateSimulated(Name, bDown ? IE_Pressed : IE_Released, bDown ? 1.f : 0.f));
+    };
+    if (Waiting)
+    {
+        if (Waiting == 5 && CrewKey.IsValid())
+        {
+            Key(CrewKey, false);
+            CrewKey = FKey();
+        }
+        --Waiting;
+        return;
+    }
+    const auto Press = [&](FKey Name)
+    {
+        Key(Name, true);
+        CrewKey = Name;
+        ++SmokeStep;
+        Waiting = 5;
+    };
+    const auto Capture = [&](const TCHAR* Name)
+    {
+        FScreenshotRequest::RequestScreenshot(
+            FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / Name), false, false);
+        ++SmokeStep;
+        Waiting = 5;
+    };
+    const bool bSaved = Story.step == 1 && Tracked == DorbitFlight::RollCall::Rescue;
+    if (JourneyTick < 45 || Pilot->Action || !Pilot->Escort->flying()) return;
+    if (!bCrewReturn)
+    {
+        switch (SmokeStep)
+        {
+        case 0:
+            if (Story.step == 0 && Tracked == -1) Press(EKeys::L);
+            return;
+        case 1:
+            if (Pilot->bStation && Pilot->Panel == EServicePanel::Journal) Capture(TEXT("Journal.png"));
+            return;
+        case 2:
+            Press(EKeys::L);
+            return;
+        case 3:
+            if (!Pilot->bStation && Story.step == 0) Press(EKeys::Z);
+            return;
+        case 4:
+            if (Story.step == 1 && !Pilot->Drive.Navigator.enabled()) Press(EKeys::PageUp);
+            return;
+        case 5:
+            if (Pilot->bStation && Pilot->Panel == EServicePanel::RollCall) Press(EKeys::Three);
+            return;
+        case 6:
+            if (bSaved) Capture(TEXT("RollCall.png"));
+            return;
+        case 7:
+            Press(EKeys::PageUp);
+            return;
+        case 8:
+            if (Pilot->bStation) return;
+            DorbitFlight::SectorRoutes::place(Pilot->Drive.Ship, DorbitFlight::SectorRoutes::link(0, 1)->position);
+            Press(EKeys::J);
+            return;
+        case 9:
+            if (Pilot->Drive.Ship.map == 1 && VisibleSector == 1 && Pilot->Escort->ship.map == 1)
+                Capture(TEXT("CrewJump.png"));
+            return;
+        }
+    }
+    else if (!SmokeStep && bSaved && !Pilot->bStation && Pilot->Drive.Ship.map == 0 && Pilot->Escort->ship.map == 0)
+    {
+        Capture(TEXT("CrewReturn.png"));
+        return;
+    }
+    if (!SmokeStep) return;
+    if (!bSaved || Pilot->bStation || !Pilot->EscortMesh || !Pilot->EscortMesh->IsVisible()) return;
+    UE_LOG(LogFlightTrial, Display,
+        TEXT("DORBIT_CREW_OK returning=%d step=%d tracked=%d credits=%u revision=%u"),
+        int32(bCrewReturn), int32(Story.step), Tracked, View.credits, View.revision);
+    UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, true);
+}
+
+
+// Only the isolated return guest receives parts, after all economy checks.
+// Assembly, travel, the countdown and combat use the real authority.
+void AFlightSector::CheckArena(AFlightPilot* Pilot, APlayerController* PC)
+{
+    namespace Gates = DorbitFlight::GalaxyGates;
+    auto& Ship = Pilot->Drive.Ship;
+    const auto& View = Pilot->Combat.View;
+    const auto& Run = View.gate;
+    if (++JourneyTick > 1800 || !bReturning || !Pilot->Guest || !Pilot->Solo || Pilot->bSaveError || Ship.rescue)
+    {
+        UE_LOG(LogFlightTrial, Error, TEXT("Arena failed stage=%d map=%u phase=%u wave=%u result=%u"),
+            ArenaStep, Ship.map, uint32(Run.phase), Run.wave, View.result);
+        UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, true);
+        return;
+    }
+    if (Waiting)
+    {
+        if (CrewKey.IsValid())
+        {
+            PC->InputKey(FInputKeyEventArgs::CreateSimulated(CrewKey, IE_Released, 0.f));
+            CrewKey = FKey();
+        }
+        --Waiting;
+        return;
+    }
+    if (Pilot->Action || Ship.jumpCooldown) return;
+    const auto Press = [&](FKey Name)
+    {
+        PC->InputKey(FInputKeyEventArgs::CreateSimulated(Name, IE_Pressed, 1.f));
+        CrewKey = Name;
+        ++ArenaStep;
+        Waiting = 4;
+    };
+    switch (ArenaStep)
+    {
+    case 0:
+        // Let normal settlement persist the drop before assembly.
+        Pilot->Solo->pilot(0).gates.gates[0].parts = Gates::Catalog[0].cost;
+        Press(EKeys::B);
+        return;
+    case 1:
+        if (Pilot->bStation && Pilot->Panel == EServicePanel::Services) Press(EKeys::Nine);
+        return;
+    case 2:
+        if (Pilot->Panel == EServicePanel::Galaxy && Run.progress.gates[0].parts == Gates::Catalog[0].cost)
+            Press(EKeys::Two);
+        return;
+    case 3:
+        if (Run.openMap() == Gates::Vashar && !Run.progress.gates[0].parts && View.revision == 21)
+            Press(EKeys::Three);
+        return;
+    case 4:
+        if (!Pilot->bStation && Pilot->HasWaypoint())
+        {
+            DorbitFlight::SectorRoutes::place(Ship, Gates::Catalog[0].portal);
+            Press(EKeys::J);
+        }
+        return;
+    case 5:
+        if (Ship.map != Gates::Vashar || VisibleSector != Ship.map || Run.phase != Gates::Phase::Fighting ||
+            Run.wave != 1 || Run.pilots != 1 || Run.lives != Gates::Lives ||
+            !DorbitFlight::validRoster(View, Ship.map)) return;
+        int32 Active = 0;
+        for (uint32 I = 0; I < DorbitFlight::rosterSize(Ship.map); ++I)
+        {
+            const bool bAlive = !View.contacts[I].respawn;
+            if (Contacts[I]->IsVisible() != bAlive) return;
+            if (bAlive) ++Active;
+        }
+        if (Active != 3) return;
+        UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_ARENA_OK map=%u wave=%u active=%d"), Ship.map, Run.wave, Active);
+        FScreenshotRequest::RequestScreenshot(
+            FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Arena.png")), false, false);
+        ++ArenaStep;
+        Waiting = 5;
+        return;
+    }
+}
+
+// The standalone test puts the returning automation guest beside each
+// departure. Production input, jump validation, roster changes and sector
+// switching still run. The portable and wire suites cover the approach.
+void AFlightSector::CheckRoutes()
+{
+    using namespace DorbitFlight::SectorRoutes;
+    // Select M3, then M5, then home. Intermediate jumps must retain the
+    // final destination and point at the next gate without another M press.
+    struct FLeg { uint32 From, To, Goal; };
+    static constexpr FLeg Route[] = {
+        {0, 1, 2}, {1, 2, 2}, {2, 3, LastLight}, {3, LastLight, LastLight},
+        {LastLight, 3, 0}, {3, 1, 0}, {1, 0, 0}
+    };
+    auto* PC = GetWorld()->GetFirstPlayerController();
+    auto* Pilot = PC ? Cast<AFlightPilot>(PC->GetPawn()) : nullptr;
+    if (!Pilot) return;
+    if (SmokeStep == int32(UE_ARRAY_COUNT(Route)))
+    {
+        if (ArenaStep < 6 || (ArenaStep == 6 && Waiting))
+        {
+            CheckArena(Pilot, PC);
+            return;
+        }
+        ArenaStep = 7;
+        // After the real guest journey, preview the widest fitting panels.
+        // Freeze the pawn and change only its local HUD snapshot. The saved
+        // account and simulation still hold the Pinhole flown through the gates.
+        constexpr uint32 Longspan = DorbitFlight::shipModel("goliath");
+        static_assert(DorbitFlight::ShipCatalog[Longspan].lasers == DorbitFlight::MaxLasers);
+        static_assert(DorbitFlight::ShipCatalog[Longspan].generators == DorbitFlight::MaxGenerators);
+        Pilot->SetActorTickEnabled(false);
+        Pilot->Combat.View.yard.active = Longspan;
+        Pilot->Combat.View.yard.owned |= 1u << Longspan;
+        Pilot->bStation = true;
+        Pilot->LaserSlot = DorbitFlight::MaxLasers - 1;
+        Pilot->SlotIndex = DorbitFlight::MaxGenerators - 1;
+        Pilot->Panel = Waiting < 5 ? EServicePanel::Lasers : EServicePanel::Generators;
+        if (Waiting == 3 || Waiting == 8)
+        {
+            const TCHAR* File = Waiting == 3 ? TEXT("LongspanLasers.png") : TEXT("LongspanGenerators.png");
+            FScreenshotRequest::RequestScreenshot(
+                FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / File), false, false);
+        }
+        if (++Waiting >= 11) UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, true);
+        return;
+    }
+    const auto [From, To, Goal] = Route[SmokeStep];
+    auto& Ship = Pilot->Drive.Ship;
+    const auto& View = Pilot->Combat.View;
+    const auto& Parked = View.yard.parked[DorbitFlight::Waymark];
+    const bool bFleetIntact = View.revision == 20 && Ship.model == 0 && View.yard.active == Ship.model &&
+        Ship.speed == 3200 && View.lasers == 1 && View.bay.slots[0] == 1 && Parked.cargo[6] == 1 &&
+        Parked.boosts.groups[DorbitFlight::LaserBoost].remaining == 10 &&
+        Parked.boosts.groups[DorbitFlight::EngineBoost].remaining >= 590;
+    if (++JourneyTick > 1800 || Pilot->bSaveError || !bAssetsReady || Ship.rescue || !bFleetIntact)
+    {
+        UE_LOG(LogFlightTrial, Error, TEXT("Gate check failed leg=%d map=%u expected=%u visible=%u goal=%u marker=%d result=%u"),
+            SmokeStep, Ship.map, To, VisibleSector, Goal, Pilot->Waypoint, View.result);
+        UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, true);
+        return;
+    }
+    const auto Key = [&](FKey Name, bool bDown)
+    {
+        PC->InputKey(FInputKeyEventArgs::CreateSimulated(Name, bDown ? IE_Pressed : IE_Released, bDown ? 1.f : 0.f));
+    };
+    if (Waiting)
+    {
+        if (Waiting == 4)
+        {
+            Key(EKeys::M, false);
+            Key(EKeys::J, false);
+        }
+        --Waiting;
+        return;
+    }
+    const bool bGoalSelected = Pilot->DestinationIndex != INDEX_NONE && Sectors[Pilot->DestinationIndex].id == Goal;
+    if (Ship.map == From)
+    {
+        if (Ship.jumpCooldown || Pilot->Action) return;
+        if (!bGoalSelected)
+        {
+            Key(EKeys::M, true);
+            Waiting = 4;
+            return;
+        }
+        const auto* Gate = DorbitFlight::SectorRoutes::link(From, To);
+        if (!Gate || !Pilot->HasWaypoint()) return;
+        const FVector Point = Pilot->WaypointPosition();
+        if ((Gate->position - DorbitFlight::Vector{Point.X, Point.Y, Point.Z}).squared() > 1.) return;
+        place(Ship, Gate->position);
+        Key(EKeys::J, true);
+        Waiting = 4;
+        return;
+    }
+    if (Ship.map != To || VisibleSector != To || !Ship.jumpCooldown ||
+        Ship.life != View.life || View.result != uint32(DorbitFlight::StationResult::Ok) ||
+        nearby(To, Ship.position()) != DorbitFlight::SectorRoutes::link(To, From) ||
+        !protectedArea(To, Ship.position())) return;
+    if (To == Goal ? (Pilot->HasWaypoint() || Pilot->DestinationIndex != INDEX_NONE) :
+        (!bGoalSelected || !Pilot->HasWaypoint())) return;
+    const auto* Roster = DorbitFlight::sectorContacts(To);
+    for (uint32 Index = 0; Index < DorbitFlight::ContactCount; ++Index)
+        if (View.contacts[Index].species != (*Roster)[Index].species) return;
+    if (To != 0)
+    {
+        const auto& Facing = View.contacts[0].facing;
+        const FVector Expected = FVector(Facing.x, Facing.y, Facing.z).GetSafeNormal();
+        if (!Contacts[0]->GetForwardVector().Equals(Expected, 0.001)) return;
+    }
+
+    if (SmokeStep < 4)
+    {
+        const FString Name = FString::Printf(TEXT("Sector%d.png"), SmokeStep + 2);
+        FScreenshotRequest::RequestScreenshot(FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / Name), false, false);
+    }
+    if (++SmokeStep == int32(UE_ARRAY_COUNT(Route)))
+    {
+        UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_ROUTES_OK jumps=%d map=%u"), SmokeStep, Ship.map);
+        Waiting = JourneyTick = 0;
     }
 }

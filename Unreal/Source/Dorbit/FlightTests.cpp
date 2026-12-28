@@ -259,6 +259,20 @@ bool FFlightReplayTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Teleport snaps back"), Client.ship.x == Server.x && !Client.offset.squared());
     Client = {};
     TestTrue(TEXT("Fresh session forgets old inputs"), !Client.size && !Client.sequence && !Client.ship.id);
+    // A ship switch or gate jump changes life. A delayed pre-switch input
+    // must not move the replacement or restore its predecessor's speed.
+    Input OldThrust;
+    OldThrust.forward = 1;
+    Client.predict(OldThrust, {});
+    Ship Pinhole{1};
+    Pinhole.model = shipModel("phoenix");
+    Pinhole.life = 1;
+    Pinhole.speed = 3840;
+    const BoostReserve LastTick{FoundryBalance::Sunsteel, 1, 59};
+    TestTrue(TEXT("Reconcile a boosted Pinhole"), Client.reconcile(Pinhole, 0, {}, LastTick));
+    TestTrue(TEXT("Stale flight input only advances the engine clock"),
+        Client.ship.model == Pinhole.model && Client.ship.speed == 3200 && !Client.engine.remaining &&
+        !Client.ship.x && !Client.ship.vx && !Client.offset.squared());
     return true;
 }
 

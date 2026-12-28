@@ -1,5 +1,6 @@
 """Run the portable game-rule suites on Linux with no engine installation."""
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -8,7 +9,7 @@ import unittest
 
 @unittest.skipUnless(sys.platform == "linux", "Native Linux C++17 rule tests")
 class GameRulesTest(unittest.TestCase):
-    def run_rules(self, name):
+    def run_rules(self, name, snapshots=False):
         source = Path(__file__).resolve().with_name(name + ".cpp")
         with tempfile.TemporaryDirectory() as work:
             exe = Path(work) / name
@@ -16,9 +17,57 @@ class GameRulesTest(unittest.TestCase):
                             "-fno-exceptions", "-fno-rtti", source, "-o", exe],
                            cwd=work, check=True, timeout=90)
             args = [exe]
-            if name in ("flight_autopilot", "map_one_contacts"):
+            if name in ("flight_autopilot", "map_one_contacts", "campaign_play", "roll_call"):
                 args.append(source.parents[1] / "Unreal/Server/map1.colliders")
+            if snapshots:
+                packets = Path(work) / "snapshots.bin"
+                args.append(packets)
             subprocess.run(args, cwd=work, check=True, timeout=30)
+            if snapshots:
+                return packets.read_bytes()
+
+    def test_offline_wingman(self):
+        self.run_rules("offline_wingman")
+
+    def test_galaxy_gates(self):
+        self.run_rules("galaxy_gates")
+        from Unreal import flight_wire as wire
+
+        data = self.run_rules("gate_play", snapshots=True)
+        self.assertEqual(len(data), 6 * wire.SNAPSHOT_SIZE)
+        sender, reader = socket.socketpair()
+        with sender, reader:
+            reader.settimeout(2)
+            for arena, size, boss, wave in ((4, 13, 14, 7), (5, 16, 17, 8), (6, 20, 20, 9)):
+                for pilot in (3, 4):
+                    sender.sendall(data[:wire.SNAPSHOT_SIZE])
+                    data = data[wire.SNAPSHOT_SIZE:]
+                    owner, _, ships, _, contacts, _, _, _, jobs, gate = wire.snapshot(reader)
+                    self.assertEqual((owner, list(ships)), (pilot, [pilot]))
+                    self.assertEqual(ships[pilot][20], arena if pilot == 3 else 0)
+                    self.assertEqual(jobs[0], pilot - 2)
+                    self.assertEqual(gate[:9], (0, pilot - 3) + (0,) * 7)
+                    self.assertEqual(gate[9:], (arena, 2, 3, 1, wave, 0, 3, 1, 0))
+                    self.assertEqual(len(contacts), size if pilot == 3 else 5)
+                    if pilot == 3:
+                        self.assertEqual(contacts[-1][8:10], (size, boss))
+                        self.assertEqual(contacts[-1][11], 0)
+
+    def test_sector_geometry(self):
+        self.run_rules("sector_geometry")
+
+    def test_sector_routes(self):
+        self.run_rules("sector_routes")
+
+    def test_sector_enemies(self):
+        self.run_rules("sector_enemies")
+
+    def test_campaign(self):
+        self.run_rules("campaign")
+        self.run_rules("campaign_play")
+
+    def test_roll_call(self):
+        self.run_rules("roll_call")
 
     def test_autopilot(self):
         self.run_rules("flight_autopilot")
@@ -37,6 +86,12 @@ class GameRulesTest(unittest.TestCase):
 
     def test_research(self):
         self.run_rules("research_rules")
+
+    def test_shipyard(self):
+        self.run_rules("shipyard")
+
+    def test_shipyard_services(self):
+        self.run_rules("shipyard_services")
 
     def test_shipments(self):
         self.run_rules("shipments")

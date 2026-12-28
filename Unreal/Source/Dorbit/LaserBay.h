@@ -52,11 +52,13 @@ struct LaserBay
         }
         return required <= revision;
     }
-    double damage(std::uint32_t targeting, const ResourceBoosts& boosts = {}) const
+    template<std::size_t N>
+    static double damage(const std::array<std::uint32_t, N>& fitting, std::uint32_t targeting,
+        const ResourceBoosts& boosts = {})
     {
         double total = 0.;
         auto enhanced = boosts.groups[LaserBoost].remaining;
-        for (auto item : slots)
+        for (auto item : fitting)
         {
             if (!item || item > LaserCatalog.size()) continue;
             const auto& spec = LaserCatalog[item - 1];
@@ -65,6 +67,10 @@ struct LaserBay
             if (enhanced) --enhanced;
         }
         return total;
+    }
+    double damage(std::uint32_t targeting, const ResourceBoosts& boosts = {}) const
+    {
+        return damage(slots, targeting, boosts);
     }
 };
 static_assert(sizeof(LaserBay) == 32 && std::is_trivially_copyable<LaserBay>::value);

@@ -1,7 +1,10 @@
 #include "FlightLink.h"
+#include "SectorRoutes.h"
+#include "SectorGeometry.h"
 
 #include "FlightPilot.h"
 #include "FlightTiming.h"
+#include "PilotAccount.h"
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
@@ -140,7 +143,7 @@ FString FFlightLink::Status() const
     if (!Profile.IsValid()) return TEXT("Cannot open server profile key");
     if (!WarmupFrames && !Socket) return TEXT("Disconnected    /    Retrying connection");
     if (!World.owner) return TEXT("Connecting to flight server");
-    return FString::Printf(TEXT("Flight test    /    Pilot %u    /    %d online"), World.owner, Pilots);
+    return FString::Printf(TEXT("Flight test    /    Pilot %u    /    %d in sector"), World.owner, Pilots);
 }
 
 bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
@@ -148,42 +151,21 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
     if (Incoming.version != DorbitFlight::Version || !Incoming.owner ||
         (World.owner && Incoming.owner != World.owner)) return false;
     const auto& Fight = Incoming.encounter;
-    auto Finite = [](DorbitFlight::Point P)
+    uint32 MapId = DorbitFlight::SectorRoutes::None;
+    for (const auto& Ship : Incoming.ships)
     {
-        return FMath::IsFinite(P.x) && FMath::IsFinite(P.y) && FMath::IsFinite(P.z);
-    };
-    if (Fight.shotTarget > DorbitFlight::ContactCount || Fight.hitTarget > DorbitFlight::ContactCount ||
-        Fight.projectileTarget > DorbitFlight::ContactCount || (Fight.shots && !Fight.shotTarget) ||
-        (Fight.hits && !Fight.hitTarget) || (Fight.inFlight && (!Fight.projectileTarget || !Fight.projectileLife)))
-        return false;
-    for (uint32 I = 0; I < DorbitFlight::ContactCount; ++I)
-    {
-        const auto& Unit = Fight.contacts[I];
-        const auto& Home = DorbitFlight::MapOneContacts[I];
-        if (Unit.id != I + 1 || Unit.species != Home.species || !Unit.life ||
-            !Finite(Unit.position) || !Finite(Unit.facing) || !Finite(Unit.drop) ||
-            !(Unit.hull >= 0 && Unit.hull <= Home.stats().hull) ||
-            !(Unit.shield >= 0 && Unit.shield <= Home.stats().shield) ||
-            Unit.respawn > uint32(Home.stats().respawn) || Unit.phase > DorbitFlight::LancePhase::Charging ||
-            Unit.incoming > 7 || Unit.warning > uint32(Home.stats().windUp)) return false;
-        for (const auto& Bolt : Unit.bolts) if (!Finite(Bolt)) return false;
+        if (!Ship.id) continue;
+        if (!DorbitFlight::rosterSize(Ship.map) ||
+            Ship.jumpCooldown > DorbitFlight::SectorRoutes::StabilizingTicks ||
+            (MapId != DorbitFlight::SectorRoutes::None && MapId != Ship.map)) return false;
+        MapId = Ship.map;
     }
-    const auto starter = Fight.bay.count(1);
-    if (Fight.stored > DorbitFlight::ProfileLimit + 1 || Fight.revision > DorbitFlight::ProfileLimit ||
-        !Fight.bay.valid(Fight.stored + starter, starter, Fight.revision) ||
-        Fight.lasers != int32(Fight.bay.installed())) return false;
-    if (!Fight.boosts.valid(Fight.revision) || !Fight.generators.valid(Fight.revision) || !Fight.kit.valid(Fight.revision) || Fight.repairing > 1 ||
-        !Fight.skills.valid() || !Fight.foundry.valid() || !Finite(Fight.projectile) || Fight.inFlight > 20 || Fight.loaded > Fight.capacity || Fight.capacity > 5 ||
-        !Finite(Fight.target) || !Finite(Fight.bolt) || !Finite(Fight.drop) ||
+    if (!DorbitFlight::validRoster(Fight, MapId)) return false;
+    if (Fight.repairing > 1 || !DorbitFlight::finitePoint(Fight.projectile) || Fight.inFlight > 20 || Fight.loaded > Fight.capacity || Fight.capacity > 5 ||
+        !DorbitFlight::finitePoint(Fight.target) || !DorbitFlight::finitePoint(Fight.bolt) || !DorbitFlight::finitePoint(Fight.drop) ||
         !FMath::IsFinite(Fight.hull) || !FMath::IsFinite(Fight.shield) ||
         !FMath::IsFinite(Fight.pilotHull) || !FMath::IsFinite(Fight.pilotShield) ||
-        Fight.respawn < 0 || Fight.respawn > 720 || Fight.rescue < 0 || Fight.rescue > 180) return false;
-    const auto Stats = Fight.boosts.stats(Fight.generators.stats(
-        Fight.skills.bonus(DorbitFlight::Skill::Capacitors), Fight.skills.bonus(DorbitFlight::Skill::Harmonics)));
-    if (Fight.pilotShield < 0.f || Fight.pilotShield > float(Stats.shield)) return false;
-    const auto units = DorbitFlight::cargoUnits(Fight.hold);
-    if (!Fight.shipment.valid(Fight.revision, Fight.skills.hold(), Fight.foundry.lastUtc) ||
-        units > (Fight.shipment.sequence ? 1u : 2u) * Fight.skills.hold() || Fight.cargo != int32(units)) return false;
+        Fight.respawn < 0 || Fight.respawn > DorbitFlight::rosterSlot(MapId, 0).stats().respawn || Fight.rescue < 0 || Fight.rescue > 180) return false;
     const DorbitFlight::Ship* Self = nullptr;
     Pilots = 0;
     for (const auto& Ship : Incoming.ships)
@@ -195,16 +177,19 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
         ++Pilots;
         if (!FMath::IsFinite(Ship.budget) || Ship.budget < 0 || Ship.budget > DorbitFlight::TurnLimit ||
             FMath::Abs(Ship.pitch) > DorbitFlight::PitchLimit || FMath::Abs(Ship.yaw) > 180.f ||
-            Ship.speed < 3300 || Ship.speed > 11160 || Ship.energy < 0 || Ship.energy > 100 || Ship.boost > 1 || Ship.cruising > 1 || Ship.braking > 1 ||
-            Ship.burst > 18 || Ship.cooldown > 150 || Ship.velocity().squared() > 40000. * 40000.) return false;
+            Ship.model >= DorbitFlight::ShipCatalog.size() ||
+            Ship.speed < DorbitFlight::ShipCatalog[Ship.model].speed * 100 ||
+            Ship.speed > (DorbitFlight::ShipCatalog[Ship.model].speed + 10 * DorbitFlight::ShipCatalog[Ship.model].generators) * 120 ||
+            Ship.energy < 0 || Ship.energy > 100 || Ship.boost > 1 || Ship.cruising > 1 || Ship.braking > 1 ||
+            Ship.burst > 18 || Ship.cooldown > 150 || Ship.velocity().squared() > 60000. * 60000.) return false;
         if (Ship.id == Incoming.owner)
         {
-            if (Self || Ship.speed != Stats.speedCm()) return false;
+            if (Self || !DorbitFlight::validOwner(Fight, Ship)) return false;
             Self = &Ship;
         }
     }
     if (!Self || Self->life != Fight.life || Incoming.ack > SentThrough ||
-        !Owner.reconcile(*Self, Incoming.ack, Field, Fight.boosts.groups[DorbitFlight::EngineBoost])) return false;
+        !Owner.reconcile(*Self, Incoming.ack, DorbitFlight::sectorField(MapId, Field), Fight.boosts.groups[DorbitFlight::EngineBoost])) return false;
     if (bPairTest)
     {
         // Empty authority, wingman first. The player reconnects in slot one
@@ -301,7 +286,10 @@ void FFlightLink::CaptureFormation(AFlightPilot& Pilot, const UStaticMeshCompone
     if (FormationFrames == 20)
     {
         FImage Frame;
-        if (FImageUtils::LoadImage(*Probe, Frame) && IsFormationFrame(Frame, PlayerPixel, WingmanPixel) &&
+        TArray64<uint8> Encoded;
+        if (FFileHelper::LoadFileToArray(Encoded, *Probe) && !Encoded.IsEmpty() &&
+            FImageUtils::DecompressImage(Encoded.GetData(), Encoded.Num(), Frame) &&
+            IsFormationFrame(Frame, PlayerPixel, WingmanPixel) &&
             IFileManager::Get().Move(*Capture, *Probe))
         {
             bCaptured = true;
@@ -401,9 +389,9 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
         for (int32 Step = Drive.Steps(Seconds); Step > 0; --Step)
         {
             Command.evade = Drive.ConsumeEvade();
-            Drive.Guide(Command, Owner.ship, Field);
+            Drive.Guide(Command, Owner.ship, DorbitFlight::sectorField(Owner.ship.map, Field));
             const auto Before = Owner.ship.position() + Owner.offset;
-            const auto Sample = Owner.predict(Command, Field);
+            const auto Sample = Owner.predict(Command, DorbitFlight::sectorField(Owner.ship.map, Field));
             const auto Delta = Owner.ship.position() + Owner.offset - Before;
             Drive.StepDelta = FVector(Delta.x, Delta.y, Delta.z);
             Outgoing.Append(reinterpret_cast<const uint8*>(&Sample), sizeof(Sample));

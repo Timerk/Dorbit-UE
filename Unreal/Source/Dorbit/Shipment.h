@@ -5,7 +5,7 @@
 
 namespace DorbitFlight
 {
-// A single Waymark owns this hold. Keep the manifest separate until the
+// Shipyard records the recipient. Keep the manifest separate until the
 // shipment and the delivered cargo can be saved together.
 struct Shipment
 {

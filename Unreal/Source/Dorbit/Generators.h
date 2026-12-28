@@ -126,10 +126,12 @@ struct Generators
     }
 
     // Pass Research::bonus(Capacitors) and bonus(Harmonics) in whole percent.
-    GeneratorStats stats(std::uint32_t capacitors = 0, std::uint32_t harmonics = 0) const
+    template<std::size_t N>
+    static GeneratorStats stats(const std::array<std::uint32_t, N>& fitting, double speed,
+        std::uint32_t capacitors, std::uint32_t harmonics)
     {
-        GeneratorStats result;
-        for (auto model : slots)
+        GeneratorStats result{speed, speed + 42.};
+        for (auto model : fitting)
         {
             if (model == Empty) continue;
             if (model >= GeneratorCatalog.size()) return {};
@@ -147,6 +149,10 @@ struct Generators
             result.shield *= 1. + capacitors / 100.;
         }
         return result;
+    }
+    GeneratorStats stats(std::uint32_t capacitors = 0, std::uint32_t harmonics = 0) const
+    {
+        return stats(slots, GeneratorStats{}.speed, capacitors, harmonics);
     }
 };
 static_assert(sizeof(Generators) == 80 && std::is_trivially_copyable<Generators>::value);

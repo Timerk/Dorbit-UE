@@ -1,5 +1,8 @@
 #pragma once
 
+#include "SectorRoutes.h"
+
+#include "GateRun.h"
 #include "SentinelRules.h"
 #include "LaserBay.h"
 #include "Shipment.h"
@@ -61,6 +64,25 @@ struct ContactView
 
 // Owner-only inventory. Event counters let clients skip intermediate snapshots
 // without reapplying a volley or paying a reward on the client.
+struct CampaignView
+{
+    Campaign::State state{};
+    std::uint32_t tick = 0; // Authority clock for moving sites.
+    std::uint16_t scanning = 0;
+    Campaign::Channel channel = Campaign::Channel::Unset;
+    std::uint8_t reserved = 0;
+
+    bool valid() const
+    {
+        if (reserved || !state.valid()) return false;
+        if (!scanning) return channel == Campaign::Channel::Unset;
+        const auto* m = state.current();
+        return m && m->type == Campaign::Type::Scan && scanning < m->required * 60 &&
+            (m->site.choice ? channel == Campaign::Channel::Private || channel == Campaign::Channel::Public :
+                channel == Campaign::Channel::Unset);
+    }
+};
+
 struct EncounterView
 {
     Point target{Vector{7150, -1150, 300}}, drop, bolt;
@@ -92,9 +114,53 @@ struct EncounterView
     ResourceBoosts boosts{};
 
     // Keep the original opening-guard fields above for the tour and pair.
-    std::array<ContactView, ContactCount> contacts{};
+    std::array<ContactView, MaxContacts> contacts{};
     std::uint32_t shotTarget = 0, hitTarget = 0, projectileTarget = 0, projectileLife = 0;
+    std::uint32_t owned = 1; // Total Tern I units, including parked fittings.
+    Shipyard yard{};
+    CampaignView campaign{};
+    RollCall::View jobs{};
+    GalaxyGates::View gate{};
 };
+
+inline bool finitePoint(Point p)
+{
+    return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
+}
+
+// Active projectiles belong to this map. Historical shot and hit counters
+// can still name the last target on the far side of a jump.
+inline bool validRoster(const EncounterView& view, std::uint32_t map)
+{
+    const auto count = rosterSize(map);
+    if (!count) return false;
+    if (view.shotTarget > MaxContacts || view.hitTarget > MaxContacts ||
+        view.projectileTarget > count || (view.shots && !view.shotTarget) ||
+        (view.hits && !view.hitTarget) || (view.inFlight && (!view.projectileTarget || !view.projectileLife)))
+        return false;
+    const auto* arena = GalaxyGates::find(map);
+    for (std::uint32_t i = 0; i < MaxContacts; ++i)
+    {
+        const auto& unit = view.contacts[i];
+        if (i >= count)
+        {
+            if (unit.id || unit.loot) return false;
+            continue;
+        }
+        const auto home = rosterSlot(map, i);
+        if (arena &&
+            (bool(unit.respawn) != (unit.hull == 0) || (!unit.respawn && view.gate.phase != GalaxyGates::Phase::Fighting)))
+            return false;
+        if (unit.id != i + 1 || unit.species != home.species || !unit.life ||
+            !finitePoint(unit.position) || !finitePoint(unit.facing) || !finitePoint(unit.drop) ||
+            !(unit.hull >= 0 && unit.hull <= home.stats().hull) ||
+            !(unit.shield >= 0 && unit.shield <= home.stats().shield) ||
+            unit.respawn > std::uint32_t(home.stats().respawn) || unit.phase > LancePhase::Charging ||
+            unit.incoming > 7 || unit.warning > std::uint32_t(home.stats().windUp)) return false;
+        for (const auto& bolt : unit.bolts) if (!finitePoint(bolt)) return false;
+    }
+    return true;
+}
 
 inline EncounterView observe(const SentinelRules& fight, int slot)
 {
@@ -136,14 +202,17 @@ inline EncounterView observe(const SentinelRules& fight, int slot)
         current.warning = unit.target == self.id && unit.aiming() ? unit.phaseTicks : 0;
         current.share = self.shares[unit.id - 1];
         current.shots = unit.shots;
-        for (std::size_t i = 0; i < unit.bolts.size(); ++i)
+        // The wire has three markers. For an Overlord show the centre
+        // and both edges, falling back to surviving inner bolts.
+        for (std::size_t i = 0; i < 3; ++i)
         {
-            if (!unit.bolts[i].remaining) continue;
+            const auto& bolt = i && unit.bolts[i + 2].remaining ? unit.bolts[i + 2] : unit.bolts[i];
+            if (!bolt.remaining) continue;
             current.incoming |= 1u << i;
-            current.bolts[i] = unit.bolts[i].position;
+            current.bolts[i] = bolt.position;
         }
     }
-    std::array<double, ContactCount> nearest{};
+    std::array<double, MaxContacts> nearest{};
     for (const auto& box : fight.boxes)
     {
         if (!box.ticks) continue;
@@ -153,10 +222,10 @@ inline EncounterView observe(const SentinelRules& fight, int slot)
         {
             nearest[box.source - 1] = distance;
             source.drop = box.position;
-            source.loot = std::uint32_t(cargoUnits(box.cargo));
+            source.loot = std::uint32_t(box.units());
         }
         view.drop = box.position;
-        view.loot += int(cargoUnits(box.cargo));
+        view.loot += int(box.units());
     }
     view.volley = self.volley;
     view.phase = enemy.phase;
@@ -167,6 +236,7 @@ inline EncounterView observe(const SentinelRules& fight, int slot)
     view.exposure = self.exposure;
     view.hunt = self.hunt;
     view.points = self.points;
+    view.gate.progress = self.gates;
     view.boosts = self.boosts;
     view.pulse = self.pulse;
     const auto& rack = self.rockets;
@@ -198,20 +268,41 @@ struct Snapshot
     Ship ships[Capacity]{};
     EncounterView encounter{};
 };
-static_assert(sizeof(Input) == 128 && sizeof(Ship) == 84 && sizeof(ContactView) == 124);
-static_assert(offsetof(EncounterView, contacts) == 884 && sizeof(EncounterView) == 1520 && sizeof(Snapshot) == 2372);
+static_assert(sizeof(Input) == 128 && sizeof(Ship) == 96 && sizeof(ContactView) == 124);
+static_assert(offsetof(EncounterView, contacts) == 884 && offsetof(EncounterView, owned) == 3380);
+static_assert(offsetof(EncounterView, campaign) == 6068);
+static_assert(offsetof(EncounterView, jobs) == 6080);
+static_assert(offsetof(EncounterView, gate) == 6092);
+static_assert(sizeof(EncounterView) == 6164 && sizeof(Snapshot) == 7136);
 
 struct Encounter
 {
     SentinelRules fight;
     double phase = 0.;
     bool gallery = false; // Preserve the launch-pad encounter only for the original VFX capture route.
+    std::uint32_t map = 0;
+    bool sectorSet = false;
+
+    // Bind once at creation. Re-entering a sector must never recreate its enemies.
+    bool setSector(std::uint32_t requested)
+    {
+        if (sectorSet) return requested == map;
+        const auto* roster = sectorContacts(requested);
+        if (!roster) return false;
+        fight.sector = map = requested;
+        sectorSet = true;
+        for (std::uint32_t i = 0; i < ContactCount; ++i)
+            fight.enemies[i] = SentinelState(i + 1, (*roster)[i]);
+        return true;
+    }
 
     // The guest and the server call this once per physics tick. Replay is
     // movement-only: ammunition, kills and cargo cannot be applied twice.
-    void advance(Ship (&ships)[Capacity], const Input (&commands)[Capacity], Field field)
+    void advance(Ship (&ships)[Capacity], const Input (&commands)[Capacity], Field field,
+        const GalaxyGates::Run* run = nullptr, SentinelPilot* home = nullptr)
     {
-        if (!fight.enemies[0].respawn)
+        sectorSet = true;
+        if (!map && !fight.enemies[0].respawn)
         {
             phase += .37 * TickSeconds;
             fight.enemies[0].position = {(gallery ? 7150. : 23500.) + 850. * std::sin(phase), -1150. + 1300. * std::sin(phase * .72),
@@ -225,18 +316,23 @@ struct Encounter
             const auto& input = commands[i];
             const auto& pilot = fight.pilots[i];
             ship.speed = pilot.generators.speedCm();
-            simulate(ship, input, field, boostPercent(EngineBoost, pilot.boosts.groups[EngineBoost].resource));
+            simulate(ship, input, field, boostPercent(EngineBoost, pilot.boosts.groups[EngineBoost].resource),
+                pilot.escort ? pilot.generators.boost * 100. : 0.);
             actions[i] = {ship.id, ship.position(), rotate(ship, {1, 0, 0}),
                 input.fire && !ship.docked, input.encounter, input.life, ship.docked != 0, ship.cruising || ship.braking,
-                !gallery && protectedOnMapOne(ship.position()), input.pulse, input.weapon, input.press,
+                !gallery && (SectorRoutes::protectedArea(ship.map, ship.position()) ||
+                    (run && run->protects(ship.map, ship.position()))), input.pulse, input.weapon, input.press,
                 ship.velocity(), ship.boost != 0, input.target, input.rocketTarget, input.rocketLife};
         }
-        fight.step(actions, [field](Vector a, Vector b) { return clearSegment(field, a, b); }, field, gallery);
+        fight.step(actions, [field](Vector a, Vector b) { return clearSegment(field, a, b); }, field, gallery, home);
         for (int i = 0; i < Capacity; ++i)
         {
             auto& ship = ships[i];
             if (!ship.id) continue;
             auto& pilot = fight.pilots[i];
+            // A contributor can finish rescue on the same tick as a kill.
+            // Preserve the encounter ID before returning them to Map One.
+            pilot.combatMap = map;
             if (ship.life != pilot.life)
             {
                 ship = Ship{ship.id};
@@ -245,6 +341,7 @@ struct Encounter
                 ship.z = i / 2 * 800.f;
             }
             // Expiry follows movement and precedes combat, even while docked or in rescue.
+            ship.model = pilot.model;
             ship.speed = pilot.generators.speedCm();
             if (pilot.volley == Volley::Fired || pilot.launched || pilot.shieldDelay == 360) ship.locked = 300;
             // Resolve hits and launches first so a tick of damage can never heal.

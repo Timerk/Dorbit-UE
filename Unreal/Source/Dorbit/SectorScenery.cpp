@@ -1,0 +1,418 @@
+#include "FlightSector.h"
+#include "SectorGeometry.h"
+#include "GateNavigation.h"
+#include "Components/BoxComponent.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/SphereComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInstanceDynamic.h"
+
+namespace
+{
+constexpr double SkyScale = 4000. / 1200.;
+
+struct FSectorSky
+{
+    FVector Planet;
+    double Radius;
+    FVector SunAxis;
+    FLinearColor DustTint;
+};
+
+// SectorBackdrop's planet positions, sizes and sun rotations, in local space.
+FSectorSky SectorSky(uint32 Id)
+{
+    auto Axis = [](double Pitch, double Yaw) { return FRotator(-Pitch, 180. - Yaw, 0).Vector(); };
+    switch (Id)
+    {
+    case 1: return {{2000,1020,-3550}, 1350, Axis(-30,-35), {.11f,.062f,.018f}};
+    case 2: return {{-1830,570,-4290}, 865, Axis(-43,-4), {.12f,.032f,.012f}};
+    case 3: return {{-4450,935,-920}, 1350, Axis(-13,144), {.058f,.059f,.073f}};
+    case 4: return {{-1250,830,-3600}, 840, Axis(-15,35), {.094f,.018f,.16f}};
+    case 5: return {{1750,640,-3900}, 1550, Axis(-30,-25), {.16f,.046f,.008f}};
+    case 6: return {{-950,640,-3950}, 740, Axis(-18,20), {.015f,.13f,.12f}};
+    case 7: return {{-2327.5,855,-3610}, 1615, Axis(-29,103), {.012f,.092f,.065f}};
+    default: return {{-1900,1050,-3400}, 1300, FVector(-.414,-.792,.45).GetSafeNormal(), {}};
+    }
+}
+
+FVector ToScene(DorbitFlight::Vector V)
+{
+    return FVector(V.x, V.y, V.z);
+}
+
+FLinearColor AsColor(FVector V)
+{
+    return FLinearColor(V.X, V.Y, V.Z);
+}
+
+// Existing Map One kit. Blocks and cylinders are a metre across before scaling.
+constexpr const TCHAR* Frame = TEXT("Kit0394659ff");
+constexpr const TCHAR* Steel = TEXT("Kit08495a7ff");
+constexpr const TCHAR* Pearl = TEXT("Kit0c4cbd0ff");
+constexpr const TCHAR* Copper = TEXT("Kit0ad663dff");
+constexpr const TCHAR* Guide = TEXT("Kit050ffe680");
+constexpr const TCHAR* Amber = TEXT("Kit0ffe7a480");
+constexpr const TCHAR* Enamel = TEXT("Kit0468b9bf2");
+constexpr const TCHAR* Collar = TEXT("Kit1394659ff");
+constexpr const TCHAR* Rim = TEXT("Kit1d99642ff");
+constexpr const TCHAR* Ice = TEXT("Kit147eaff80");
+constexpr const TCHAR* Cone = TEXT("Kit38495a7ff");
+constexpr const TCHAR* Basalt[] = {TEXT("BasaltFragmentA"), TEXT("BasaltWedge"), TEXT("BasaltFragmentC")};
+
+struct FSectorAssembly
+{
+    TMap<FString, TArray<FTransform>> Batches;
+
+    void Add(const TCHAR* Mesh, FVector P, FVector Size, FQuat Q = FQuat::Identity)
+    {
+        Batches.FindOrAdd(Mesh).Emplace(Q, P, Size);
+    }
+
+    // Positions are UE centimetres. Dimensions are metres in UE axis order.
+    void Dress(const DorbitFlight::SectorGeometry::Piece& Piece, FVector P, int32 Index)
+    {
+        using DorbitFlight::SectorGeometry::Part;
+        const FVector S(Piece.size.z, Piece.size.x, Piece.size.y);
+        const FVector X = FVector::ForwardVector, Z = FVector::UpVector;
+        switch (Piece.part)
+        {
+        case Part::Rock:
+            Add(Basalt[Index % 3], P, FVector(2. * Piece.radius), FRotator(Index * 41., Index * 65., Index * 21.).Quaternion());
+            break;
+        case Part::Ore:
+            Add(Basalt[Index % 3], P, S);
+            break;
+        case Part::Mill:
+            Add(Cone, P, S);
+            for (double Side : {-1., 1.})
+                Add(Rim, P + Z * (Side * S.Z * 32.), FVector(S.X, S.Y, 7));
+            Add(Collar, P, FVector(S.X, S.Y, S.Z * .48));
+            Add(Ice, P, FVector(S.X * 1.01, S.Y * 1.01, 2));
+            break;
+        case Part::Trestle:
+            Add(Frame, P, S);
+            for (int32 I = -8; I <= 8; ++I)
+            {
+                const FVector Rail = P + FVector(0, I * 2600., 0);
+                Add(Copper, Rail, FVector(64, 5, 57));
+                Add(Amber, Rail + Z * 2650., FVector(65, 16, 2));
+            }
+            break;
+        case Part::Engine:
+        {
+            const FQuat Along = FRotationMatrix::MakeFromZ(X).ToQuat();
+            Add(Collar, P, FVector(S.Y * .9, S.Z * .9, S.X), Along);
+            for (double End : {-1., 1.})
+            {
+                Add(Rim, P + X * (End * 11000.), FVector(102, 102, 19), Along);
+                Add(Cone, P + X * (End * 13200.), FVector(96, 96, 24), Along);
+            }
+            break;
+        }
+        case Part::Dock:
+        case Part::Survey:
+        case Part::Keel:
+        case Part::Gantry:
+        {
+            const bool bArk = Piece.part == Part::Keel || Piece.part == Part::Gantry;
+            Add(bArk ? Pearl : Steel, P, S);
+            // Reinforcing ribs and navigation strips on both working faces.
+            const int32 Bays = FMath::Max(1, FMath::RoundToInt32(S.Y / 46.));
+            for (int32 I = 0; I < Bays; ++I)
+            {
+                const FVector Beam = P + FVector(0, ((I + .5) / Bays - .5) * S.Y * 100., 0);
+                Add(bArk ? Copper : Frame, Beam, FVector(S.X + 1, FMath::Min(6., S.Y * .2), S.Z + 1));
+            }
+            for (double Side : {-1., 1.})
+                Add(bArk ? Guide : Amber, P + FVector(Side * S.X * 50., 0, S.Z * 33.), FVector(1.5, S.Y * .85, 1));
+            break;
+        }
+        case Part::Spindle:
+            Add(Enamel, P, S * FVector(.65,.65,1.));
+            for (double Side : {-1., 1.})
+            {
+                const FQuat Tip = Side > 0 ? FQuat::Identity : FQuat(X, UE_DOUBLE_PI);
+                Add(Cone, P + Z * (Side * S.Z * 25.), S * FVector(1.,1.,.5), Tip);
+                Add(Ice, P + Z * (Side * S.Z * 4.), FVector(S.X, S.Y, S.Z * .012));
+            }
+            Add(Collar, P, FVector(S.X, S.Y, S.Z * .06));
+            break;
+        case Part::Boat:
+        {
+            Add(TEXT("Kit1c4cbd0ff"), P, S);
+            for (double Side : {-1., 1.})
+                Add(Rim, P + Z * (Side * 5400.), FVector(60, 60, 9));
+            Add(Ice, P + Z * 3200., FVector(59, 59, 4));
+            // Slender suspension cables between each lifeboat and its gantry.
+            const double Gap = (Piece.center.z > -1750 ? 147. : 243.) - 28. - Piece.center.y - S.Z * .5;
+            for (double Side : {-1., 1.})
+                Add(Copper, P + FVector(Side * 1500., 0, (S.Z + Gap) * 50.), FVector(2, 2, Gap));
+            break;
+        }
+        case Part::Ring:
+        {
+            // Radial plates with a continuous guide on the inside of each bore.
+            const FVector Radial = FVector(0, P.Y, P.Z).GetSafeNormal();
+            const FQuat Q = FRotationMatrix::MakeFromZX(Radial, X).ToQuat();
+            const double Width = FVector(0, P.Y, P.Z).Size() * .004;
+            Add(Frame, P, FVector(S.X, Width, 50), Q);
+            Add(Pearl, P, FVector(S.X + 2, Width * .82, 61), Q);
+            Add(Guide, P - Radial * 3120., FVector(12, Width, 3), Q);
+            break;
+        }
+        }
+    }
+};
+}
+
+void AFlightSector::SetBackdrop(uint32 MapId)
+{
+    const FSectorSky Theme = SectorSky(MapId);
+    const FVector Moon = MapId == 7 ? FVector(3020,1570,-4320) : FVector(-Theme.Planet.X * .45,1250,-4600);
+    // M_Orbit solves a fixed 1300 m sphere. Scale the whole eye-to-centre
+    // vector to keep the limb aligned with the actual opaque mesh in flight.
+    PlanetScale = 1300. / Theme.Radius;
+    PlanetOffset = FVector(-Theme.Planet.Z, Theme.Planet.X, Theme.Planet.Y);
+    MoonOffset = FVector(-Moon.Z, Moon.X, Moon.Y);
+    Colony->SetWorldLocation(MapPoint(Theme.Planet * SkyScale));
+    Colony->SetWorldScale3D(FVector(2. * Theme.Radius * SkyScale));
+    SkySurface->SetVectorParameterValue(TEXT("SunDirection"), AsColor(Theme.SunAxis));
+    Sun->SetWorldRotation((-Theme.SunAxis).Rotation());
+}
+
+void AFlightSector::GateEffects(const FTransform& Gate)
+{
+    const FVector P = Gate.GetLocation();
+    const FVector Axis = Gate.GetUnitAxis(EAxis::X);
+    auto* Aperture = Model(TEXT("/Engine/BasicShapes/Plane.Plane"), P, 25.2);
+    Aperture->SetWorldRotation(FRotationMatrix::MakeFromZ(Axis).Rotator());
+    Aperture->SetCastShadow(false);
+    auto* Energy = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Trial/M_Aperture.M_Aperture"));
+    Aperture->SetMaterial(0, Energy);
+    bAssetsReady &= Energy != nullptr;
+    for (int32 Side : {-1, 1})
+        Lamp(P + Axis * (Side * 515.), FLinearColor(.025f,.72f,1.f), 3100, 90000);
+}
+
+// Register the M1 portal independently of the cached station components.
+// Only the authority can open it. Arena exits belong to their own scenery.
+void AFlightSector::ShowRift(uint32 MapId)
+{
+    if (VisibleRift == MapId) return;
+    if (VisibleRift)
+        for (auto* Component : Rifts.FindChecked(VisibleRift)) Component->UnregisterComponent();
+    VisibleRift = MapId;
+    if (!MapId) return;
+    if (auto* Cached = Rifts.Find(MapId))
+    {
+        for (auto* Component : *Cached) Component->RegisterComponent();
+        return;
+    }
+    const auto Before = GetComponents();
+    const auto P = ToScene(DorbitFlight::GalaxyGates::find(MapId)->portal);
+    auto* Portal = Model(TEXT("TransitGate"), P, 1.);
+    Portal->SetWorldRotation(FRotationMatrix::MakeFromXZ(MapPoint(FVector::ZeroVector) - P, FVector::UpVector).Rotator());
+    GateEffects(Portal->GetComponentTransform());
+    auto& Added = Rifts.Add(MapId);
+    for (auto* Component : GetComponents())
+        if (!Before.Contains(Component) && Component->IsRegistered()) Added.Add(Component);
+}
+
+void AFlightSector::BuildDestination(uint32 MapId)
+{
+    const auto& Data = *DorbitFlight::SectorGeometry::layout(MapId);
+    FSectorAssembly Kit;
+    for (int32 I = 0; I < int32(Data.pieces.size()); ++I)
+    {
+        const auto& Piece = Data.pieces[I];
+        const auto& Hull = Data.shapes[I];
+        const FVector P = MapPoint(ToScene(Piece.center));
+        UShapeComponent* Shape;
+        if (Hull.radius > 0.)
+        {
+            auto* Ball = NewObject<USphereComponent>(this);
+            Ball->InitSphereRadius(Hull.radius);
+            Shape = Ball;
+        }
+        else
+        {
+            auto* Box = NewObject<UBoxComponent>(this);
+            Box->InitBoxExtent(ToScene(Hull.extent));
+            Shape = Box;
+        }
+        Shape->SetWorldLocation(P);
+        Shape->SetCollisionProfileName(TEXT("BlockAll"));
+        Shape->SetGenerateOverlapEvents(false);
+        Shape->RegisterComponent();
+        Kit.Dress(Piece, P, I);
+    }
+
+    const FVector Origin = MapPoint(FVector::ZeroVector);
+    for (const auto& Gate : DorbitFlight::SectorRoutes::Gates)
+    {
+        if (Gate.source != MapId) continue;
+        const FVector P = ToScene(Gate.position);
+        auto* Portal = Model(TEXT("TransitGate"), P, 1.);
+        Portal->SetWorldRotation(FRotationMatrix::MakeFromXZ(Origin - P, FVector::UpVector).Rotator());
+        GateEffects(Portal->GetComponentTransform());
+    }
+
+    const auto* ExitGate = DorbitFlight::GalaxyGates::portal(MapId, 0);
+    if (ExitGate)
+    {
+        const auto P = ToScene(ExitGate->position);
+        auto* Portal = Model(TEXT("TransitGate"), P, 1.);
+        Portal->SetWorldRotation(FRotationMatrix::MakeFromXZ(Origin - P, FVector::UpVector).Rotator());
+        GateEffects(Portal->GetComponentTransform());
+    }
+
+    // Work lamps at Kepler's cutters, Ashfall's cradle and Meridian's inner reeds.
+    if (!ExitGate) for (double Side : {-1., 1.})
+    {
+        for (double Face : {-1., 1.})
+        {
+            FVector At;
+            FLinearColor Hue(1.f,.14f,.02f);
+            switch (MapId)
+            {
+            case 1: At = FVector(-2100 + Side * 223, -496, -1480 + Face * 109); break;
+            case 2: At = FVector(Side > 0 ? 1708 : 1646, -580, 1910 + Face * 81); break;
+            case 3: At = FVector(-1750 + Side * 157, 638, 1850 + Face * 82); Hue = {.03f,.7f,.55f}; break;
+            default: At = FVector(Side * 170, 0, -1750 + Face * 405); Hue = {.1f,.7f,1.f}; break;
+            }
+            Lamp(MapPoint(At), Hue, 10800, 380000);
+            Beacon(MapPoint(At), Hue, 65);
+        }
+    }
+
+    const FSectorSky Theme = SectorSky(MapId);
+    // Keep scenery beyond the flight boundary. The closer dust banks are
+    // translucent and share the Map One volumetric material.
+    auto Distant = [this](const TCHAR* Name, FVector At, double Scale, FRotator Rotation)
+    {
+        auto* Mesh = Model(Name, MapPoint(At * SkyScale), Scale * SkyScale);
+        Mesh->SetWorldRotation(Rotation);
+        Mesh->SetCastShadow(false);
+    };
+    if (MapId == 1)
+    {
+        Distant(TEXT("OrbitalDebris"), Theme.Planet, Theme.Radius / 1300., FRotator(15,7,-12));
+        Distant(TEXT("Derelict"), {-1800,-520,-1320}, 2.8, FRotator(17,40,29));
+        Distant(TEXT("Derelict"), {1350,180,1500}, 1.5, FRotator(6,-34,14));
+    }
+    else if (MapId == 2)
+    {
+        Distant(TEXT("Derelict"), {-1950,-340,-980}, 4.5, FRotator(-19,36,-13));
+        Distant(TEXT("Debris0"), {-1800,-300,-980}, 1., FRotator(0,40,0));
+        Distant(TEXT("Gantry"), {1590,325,-1520}, 2., FRotator(12,65,41));
+    }
+    else if (MapId == 3)
+    {
+        Distant(TEXT("OrbitalDebris"), Theme.Planet, 1.1, FRotator(63,90,25));
+        Distant(TEXT("Gantry"), {-1500,-160,-2150}, 1., FRotator(0,90,0));
+    }
+    else
+    {
+        Distant(TEXT("Debris0"), {-1800,-300,-2100}, 1., FRotator::ZeroRotator);
+        Distant(TEXT("Debris1"), {1800,-300,-2100}, 1., FRotator::ZeroRotator);
+    }
+
+    FRandomStream Stream(4671 + MapId * 41);
+    for (int32 I = 0; I < 480; ++I)
+    {
+        const double Angle = Stream.FRand() * UE_DOUBLE_TWO_PI;
+        const double Range = Stream.FRandRange(1950.f, 2600.f);
+        const double Height = Stream.FRandRange(-640.f, -220.f) + FMath::Sin(2. * Angle) * 140.;
+        const FVector Location(Range * FMath::Cos(Angle), Height, Range * FMath::Sin(Angle));
+        const double Radius = I % 23 ? 5.5 + 59.5 * FMath::Square(Stream.FRand()) : Stream.FRandRange(90.f, 138.f);
+        Kit.Add(Basalt[I % 3], MapPoint(Location * SkyScale), FVector(2. * Radius * SkyScale), Stream.VRand().Rotation().Quaternion());
+    }
+    for (auto& Entry : Kit.Batches)
+    {
+        const FString& Name = Entry.Key;
+        const FString Asset = FString::Printf(TEXT("/Game/Trial/%s.%s"), *Name, *Name);
+        auto* Mesh = LoadObject<UStaticMesh>(nullptr, *Asset);
+        if (!Mesh)
+        {
+            UE_LOG(LogTemp, Error, TEXT("Missing sector mesh %s"), *Name);
+            bAssetsReady = false;
+            continue;
+        }
+        auto* Batch = NewObject<UInstancedStaticMeshComponent>(this);
+        Batch->SetStaticMesh(Mesh);
+        Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Batch->SetGenerateOverlapEvents(false);
+        Batch->SetCanEverAffectNavigation(false);
+        if (Name.StartsWith(TEXT("Basalt")))
+        {
+            const FString Solid = FString::Printf(TEXT("/Game/Trial/M_Solid_%s.M_Solid_%s"), *Name, *Name);
+            auto* Surface = LoadObject<UMaterialInterface>(nullptr, *Solid);
+            bAssetsReady &= Surface != nullptr;
+            Batch->SetMaterial(0, Surface);
+            // The rock pivots and dimensions vary. Fit each irregular mesh to
+            // its own collision bounds before applying its orientation.
+            const FBoxSphereBounds Bounds = Mesh->GetBounds();
+            for (FTransform& Pose : Entry.Value)
+            {
+                Pose.SetScale3D(Pose.GetScale3D() * 50. / Bounds.BoxExtent);
+                Pose.AddToTranslation(-Pose.TransformVector(Bounds.Origin));
+            }
+        }
+        Batch->AddInstances(Entry.Value, false, true, false);
+        Batch->RegisterComponent();
+    }
+
+    auto* CloudMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Trial/M_Dust.M_Dust"));
+    bAssetsReady &= CloudMaterial != nullptr;
+    Stream.Initialize(9203 + MapId * 67);
+    for (int32 I = 0; CloudMaterial && I < 16; ++I)
+    {
+        const FVector Axis = Stream.VRand() * FVector(1.,.35,1.);
+        const FVector Centre = MapPoint(Axis.GetSafeNormal() * Stream.FRandRange(350.f,1500.f) * SkyScale);
+        const FVector Radii = FVector(1.,.85,.54) * Stream.FRandRange(260.f,560.f) * SkyScale * 100.;
+        auto* Shell = Model(TEXT("/Engine/BasicShapes/Sphere.Sphere"), Centre, 1.);
+        Shell->SetWorldScale3D(Radii / 50.);
+        Shell->SetCastShadow(false);
+        auto* Cloud = Shell->CreateDynamicMaterialInstance(0, CloudMaterial);
+        Cloud->SetVectorParameterValue(TEXT("Centre"), AsColor(Centre));
+        Cloud->SetVectorParameterValue(TEXT("Radii"), AsColor(Radii));
+        Cloud->SetVectorParameterValue(TEXT("Tint"), Theme.DustTint);
+    }
+}
+
+void AFlightSector::CacheScenery(uint32 MapId)
+{
+    const auto Before = GetComponents();
+    if (MapId == 0)
+    {
+        BuildStation();
+        BuildField();
+    }
+    else BuildDestination(MapId);
+
+    auto& Added = Scenery.Add(MapId);
+    for (auto* Component : GetComponents())
+        if (!Before.Contains(Component) && Component->IsRegistered()) Added.Add(Component);
+}
+
+void AFlightSector::ShowSector(uint32 MapId)
+{
+    if (VisibleSector == MapId || (MapId != 0 && !DorbitFlight::SectorGeometry::layout(MapId))) return;
+
+    // Unregister removes lights, render proxies and physics together. The
+    // actor retains ownership, so revisiting a map reuses the same components.
+    for (auto* Component : Scenery.FindChecked(VisibleSector)) Component->UnregisterComponent();
+    if (auto* Cached = Scenery.Find(MapId))
+    {
+        for (auto* Component : *Cached) Component->RegisterComponent();
+    }
+    else CacheScenery(MapId);
+    VisibleSector = MapId;
+    RefreshContactModels();
+    SetBackdrop(MapId);
+    bHasEye = false;
+    DriftSpeed = FVector::ZeroVector;
+    ClearCombatFX();
+}
