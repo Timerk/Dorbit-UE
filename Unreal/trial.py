@@ -160,7 +160,7 @@ def check(engine):
                "-TestExit=Automation Test Queue Empty", f"-ReportExportPath={report}")
     results = json.loads((report / "index.json").read_text(encoding="utf-8-sig"))
     expected = {"Dorbit.Flight.Replay", "Dorbit.Flight.Waymark", "Dorbit.Flight.Sentinel", "Dorbit.Flight.MapOne",
-                "Dorbit.Flight.Wingman", "Dorbit.Flight.Navigation", "Dorbit.Flight.Menu",
+                "Dorbit.Flight.Wingman", "Dorbit.Flight.Navigation", "Dorbit.Flight.Menu", "Dorbit.Flight.Gamepad",
                 "Dorbit.Flight.FleetArt", "Dorbit.Flight.Cockpit", "Dorbit.Flight.ContactOverlay",
                 "Dorbit.Flight.Exhaust", "Dorbit.Flight.EquipmentFX", "Dorbit.Flight.Radio", "Dorbit.Trial.MeshDecode"}
     passed = {test["fullTestPath"] for test in results["tests"] if test["state"] == "Success"}

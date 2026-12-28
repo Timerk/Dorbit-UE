@@ -78,9 +78,9 @@ void FFlightLaunch::Joined()
         TEXT("Connected. Could not remember this address."));
 }
 
-FFlightLaunch::EAction FFlightLaunch::Poll(APlayerController& PC, bool bOnline, bool bCanResume)
+FFlightLaunch::EAction FFlightLaunch::Poll(APlayerController& PC, const FFlightGamepad& Pad, bool bOnline, bool bCanResume)
 {
-    const auto Pressed = [&](FKey Key) { return PC.WasInputKeyJustPressed(Key); };
+    const auto Pressed = [&](FKey Key) { return PC.WasInputKeyJustPressed(Key) || Pad.Navigate(Key); };
     if (Page == EPage::Connecting)
     {
         if (Pressed(EKeys::Escape) || Pressed(EKeys::Enter)) return EAction::Cancel;
@@ -127,11 +127,11 @@ FFlightLaunch::EAction FFlightLaunch::Poll(APlayerController& PC, bool bOnline, 
         }
         const FKey Numbers[] = {EKeys::Zero, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four,
             EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine};
-        const FKey Pad[] = {EKeys::NumPadZero, EKeys::NumPadOne, EKeys::NumPadTwo, EKeys::NumPadThree,
+        const FKey Keypad[] = {EKeys::NumPadZero, EKeys::NumPadOne, EKeys::NumPadTwo, EKeys::NumPadThree,
             EKeys::NumPadFour, EKeys::NumPadFive, EKeys::NumPadSix, EKeys::NumPadSeven, EKeys::NumPadEight, EKeys::NumPadNine};
         TCHAR Add = 0;
         for (int32 I = 0; I < 10; ++I)
-            if (Pressed(Numbers[I]) || Pressed(Pad[I])) Add = TCHAR('0' + I);
+            if (Pressed(Numbers[I]) || Pressed(Keypad[I])) Add = TCHAR('0' + I);
         if (!Row && (Pressed(EKeys::Period) || Pressed(EKeys::Decimal))) Add = '.';
         if (Add || Pressed(EKeys::Delete) || Pressed(EKeys::BackSpace))
         {
@@ -276,5 +276,8 @@ void AFlightHUD::DrawLaunch(const AFlightPilot& Pilot)
     if (Pilot.bSaveError) Text(TEXT("Guest save failed. Progress may be lost."), 52, 426, 328, Amber);
     else Text(Menu.Notice, 52, 426, 328, Amber);
     Box(52, 459, 328, 1, Tile);
+    if (Pilot.Menu.Pad.bActive)
+        Footer = Menu.Page == Page::Address ? TEXT("Type with keyboard     A Select     B Back") :
+            TEXT("D-pad    Select       A    Open       B    Back");
     Text(Footer, 52, 485, 328, Soft);
 }

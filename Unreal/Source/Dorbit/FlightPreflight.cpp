@@ -52,7 +52,7 @@ void AFlightPilot::PreflightOrder(uint32 Order)
 void AFlightPilot::PollPreflight(APlayerController& PC)
 {
     if (Menu.Poll(PC, false)) return;
-    const auto Pressed = [&](FKey Key) { return PC.WasInputKeyJustPressed(Key); };
+    const auto Pressed = [&](FKey Key) { return PC.WasInputKeyJustPressed(Key) || Menu.Pad.Navigate(Key); };
     const int32 Count = Escort ? 6 : 5;
     int32& Row = FirstFlight.Row;
     if (Pressed(EKeys::Up) || Pressed(EKeys::Down) || Pressed(EKeys::Tab))
@@ -126,11 +126,17 @@ void AFlightPilot::CoachFlight(APlayerController& PC, float Seconds)
         Fight.capacity && !Fight.loading && !Fight.launcherCooldown && Fight.rockets[Rook], bLoaded,
         !Ship.cooldown && Ship.energy >= 25.f && !Ship.cruising && !Ship.braking);
     unsigned Used = 0;
+    using G = DorbitFlight::Gamepad;
+    const auto& Pad = Menu.Pad;
+    const bool GamepadUsed[] = {!Pad.Look.IsNearlyZero(), FMath::Abs(Pad.Move.Y) > .3, FMath::Abs(Pad.Move.X) > .3,
+        Pad.Hit(G::Map), Pad.Tap(G::Start), Pad.HeldAction(G::Rise) || Pad.HeldAction(G::Descend), Pad.Tap(G::Start),
+        Pad.Hit(G::Evade), Pad.Hit(G::Rocket), Pad.Hit(G::Launcher), Pad.Hit(G::Launcher), Pad.Hit(G::Cruise), Pad.Tap(G::Start)};
+    static_assert(UE_ARRAY_COUNT(GamepadUsed) == FFirstFlight::Count);
     for (int32 I = 0; I < FFirstFlight::Count; ++I)
     {
         if (!(Eligible & FFirstFlight::Bit(I))) continue;
         const auto Pair = LessonKeys(I);
-        if (PC.IsInputKeyDown(LessonKey(Pair.Primary)) ||
+        if (GamepadUsed[I] || PC.IsInputKeyDown(LessonKey(Pair.Primary)) ||
             (Pair.Alternate.IsValid() && PC.IsInputKeyDown(LessonKey(Pair.Alternate))))
             Used |= FFirstFlight::Bit(I);
     }
@@ -174,7 +180,7 @@ void AFlightHUD::DrawPreflight(const AFlightPilot& Pilot)
         Box(BerthX, Y - 20, BerthWidth, 40, bFocus && bEnabled ? Amber : Tile);
         if (bFocus) Box(BerthX, Y - 20, 3, 40, Amber);
         Text(Name, BerthX + 12, Y, 163, !bEnabled ? Soft : bFocus ? Ink : White, .70f);
-        Text(Key, BerthX + 183, Y, 55, bFocus && bEnabled ? Ink : Ice, .51f);
+        Text(Pilot.Menu.Pad.bActive ? (bFocus ? TEXT("A") : TEXT("")) : Key, BerthX + 183, Y, 55, bFocus && bEnabled ? Ink : Ice, .51f);
     };
 
     // Leave the active hull framed in the centre of the live camera view.
@@ -195,8 +201,8 @@ void AFlightHUD::DrawPreflight(const AFlightPilot& Pilot)
     if (Pilot.Escort)
         Button(Companion, Pilot.Escort->enabled ? TEXT("Wingman bot on") : TEXT("Wingman bot off"), TEXT("Backspace"));
     Box(46, 450, 246, 1, Tile);
-    Text(TEXT("Up / Down    Select     Enter    Open"), 46, 469, 246, Soft);
-    Text(TEXT("F6    Help and settings"), 46, 491, 246, Soft);
+    Text(Pilot.Menu.Pad.bActive ? TEXT("D-pad    Select     A    Open") : TEXT("Up / Down    Select     Enter    Open"), 46, 469, 246, Soft);
+    Text(Pilot.Menu.Pad.bActive ? TEXT("Start    Help and settings") : TEXT("F6    Help and settings"), 46, 491, 246, Soft);
 
     Box(648, 26, 286, 245, Ink);
     Box(648, 26, 286, 3, Ice);
@@ -232,7 +238,7 @@ void AFlightHUD::DrawPreflight(const AFlightPilot& Pilot)
         Goal.TrimStartInline();
     }
     Box(668, 456, 246, 1, Tile);
-    Text(TEXT("In flight    /    F5    Controls and HUD"), 668, 485, 246, Ice);
+    Text(Pilot.Menu.Pad.bActive ? TEXT("In flight    /    Start    Controls and HUD") : TEXT("In flight    /    F5    Controls and HUD"), 668, 485, 246, Ice);
 }
 
 void AFlightHUD::DrawLesson(const AFlightPilot& Pilot, float Scale, float W, float H)
@@ -262,6 +268,16 @@ void AFlightHUD::DrawLesson(const AFlightPilot& Pilot, float Scale, float W, flo
         const auto Pair = LessonKeys(I);
         FString Keys = Pilot.LessonKey(Pair.Primary).GetDisplayName().ToString();
         if (Pair.Alternate.IsValid()) Keys += TEXT(" / ") + Pilot.LessonKey(Pair.Alternate).GetDisplayName().ToString();
+        if (Pilot.Menu.Pad.bActive)
+        {
+            using G = DorbitFlight::Gamepad;
+            const auto& Pad = Pilot.Menu.Pad;
+            const FString Buttons[] = {TEXT("RS"), TEXT("LS"), TEXT("LS"), Pad.Label(G::Map), TEXT("Start + L3"),
+                Pad.Label(G::Rise) + TEXT(" / ") + Pad.Label(G::Descend), TEXT("Start + RB"), Pad.Label(G::Evade),
+                Pad.Label(G::Rocket), Pad.Label(G::Launcher), Pad.Label(G::Launcher), Pad.Label(G::Cruise), TEXT("Start + Y")};
+            static_assert(UE_ARRAY_COUNT(Buttons) == FFirstFlight::Count);
+            Keys = Buttons[I];
+        }
         const float Left = X + Span * Slot++;
         const bool bUsed = (Lesson.Practised & FFirstFlight::Bit(I)) != 0;
         const FLinearColor Tint = bUsed ? Ice : FLinearColor(1.f, .54f, .17f);

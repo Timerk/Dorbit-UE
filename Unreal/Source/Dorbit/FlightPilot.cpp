@@ -524,9 +524,53 @@ void AFlightPilot::QueueRocket(uint32 Round)
     AimLife = AimTarget ? Combat.View.contacts[AimTarget - 1].life : 0;
 }
 
-void AFlightPilot::StationInput(APlayerController& PC)
+// Services already expose numbered orders on each panel. Translate only
+// inside this context so a numbered order never activates a quickslot.
+namespace
+{
+struct FServiceInput
+{
+    APlayerController& Player;
+    const FFlightGamepad& Pad;
+    bool bPanel, bRadio, bArmory;
+    using G = DorbitFlight::Gamepad;
+
+    bool IsInputKeyDown(FKey Key) const
+    {
+        return Player.IsInputKeyDown(Key) || (bPanel && Key == EKeys::LeftShift && Pad.Down(G::L3));
+    }
+
+    bool WasInputKeyJustPressed(FKey Key) const
+    {
+        if (Player.WasInputKeyJustPressed(Key)) return true;
+        if (!bPanel) return false;
+        if (Key == EKeys::Enter) return Pad.Tap(G::View);
+        if (Pad.Navigate(Key)) return true;
+        if (Key == EKeys::Tab) return Pad.Tap(G::LB) || Pad.Tap(G::RB);
+        if (Key == EKeys::Home) return Pad.Tap(G::X);
+        if (Key == EKeys::End) return Pad.Tap(G::Y);
+        if (Key == EKeys::Hyphen) return bRadio && Pad.ScrollX < 0;
+        if (Key == EKeys::Equals) return bRadio && Pad.ScrollX > 0;
+        if (Key == EKeys::T) return bArmory && Pad.ScrollX < 0;
+        if (Key == EKeys::K) return bArmory && Pad.ScrollX > 0;
+        if (Key == EKeys::O) return bArmory && Pad.ScrollY < 0;
+        if (Key == EKeys::U) return bArmory && Pad.ScrollY > 0;
+        static const FKey Numbers[] = {EKeys::Zero, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four,
+            EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine};
+        return Pad.Tap(G::A) && Key == Numbers[Pad.Digit];
+    }
+};
+}
+
+void AFlightPilot::StationInput(APlayerController& Player)
 {
     using namespace DorbitFlight;
+    using G = Gamepad;
+    auto& Pad = Menu.Pad;
+    if (!bStation || Pad.Tap(G::LB) || Pad.Tap(G::RB)) Pad.Digit = 1;
+    else Pad.Digit = (Pad.Digit + 10 + int32(Pad.Tap(G::RT)) - int32(Pad.Tap(G::LT))) % 10;
+    const FServiceInput PC{Player, Pad, bStation,
+        Panel == EServicePanel::Journal || Panel == EServicePanel::RollCall, Panel == EServicePanel::Armory};
     bBarClick = false;
     const bool bWasStation = bStation;
     if (bTrial && !Link) return;
@@ -572,8 +616,14 @@ void AFlightPilot::StationInput(APlayerController& PC)
         bForecast = bCollectors = false;
     // Consume quickslot clicks even while the previous order is pending.
     using QuickAction = FFlightDeck;
-    const auto Quick = !bTrial && !bWasStation && !bStation && !FirstFlight.InConsole() && !Drive.Ship.docked ?
-        Deck.Pressed(PC, FlightSlots(), !bHideHUD, bBarClick) : QuickAction::Empty;
+    auto Quick = QuickAction::Empty;
+    if (!bTrial && !bWasStation && !bStation && !FirstFlight.InConsole() && !Drive.Ship.docked)
+    {
+        const auto Slots = FlightSlots();
+        Quick = Deck.Pressed(Player, Slots, !bHideHUD, bBarClick);
+        for (int32 I : Slots)
+            if (Pad.Hit(G::Slot1 + I)) { Quick = QuickAction::EShortcut(Deck.Slots[I]); break; }
+    }
     if (Action || Weapon || Combat.View.rescue) return;
     const bool bFireKite = Combat.SelectAmmo(Quick, Drive.Ship.map, Pulse, Kite);
     // Services reserve the number row for orders, even after a binding swap.
@@ -598,8 +648,10 @@ void AFlightPilot::StationInput(APlayerController& PC)
     if (bStation && PC.WasInputKeyJustPressed(EKeys::Tab))
     {
         Panel = Panel >= EServicePanel::Count ? EServicePanel::Services :
-            EServicePanel((uint8(Panel) + 1) % uint8(EServicePanel::Count));
-        if (Panel == EServicePanel::Journal && !bCampaign) Panel = EServicePanel::Services;
+            EServicePanel((uint8(Panel) + uint8(EServicePanel::Count) + (Pad.Tap(G::LB) ? -1 : 1)) %
+                uint8(EServicePanel::Count));
+        if (Panel >= EServicePanel::Journal && !bCampaign)
+            Panel = Pad.Tap(G::LB) ? EServicePanel::Shipyard : EServicePanel::Services;
         if (Panel == EServicePanel::RollCall)
             JobBoard.select(Combat.View.jobs.state.tracked < 0 ? JobBoard.selected : Combat.View.jobs.state.tracked);
         JournalPage = Combat.View.campaign.state.step;
@@ -629,10 +681,10 @@ void AFlightPilot::StationInput(APlayerController& PC)
     if (bStation && Panel == EServicePanel::Services && PC.WasInputKeyJustPressed(EKeys::Nine))
         Panel = EServicePanel::Galaxy;
     if (PC.WasInputKeyJustPressed(EKeys::Enter)) Action = Drive.Ship.docked ? Launch : Dock;
-    else if (Quick == QuickAction::Repair || PC.WasInputKeyJustPressed(EKeys::R)) Action = Repair;
+    else if (Pad.Hit(G::RepairHull) || Quick == QuickAction::Repair || PC.WasInputKeyJustPressed(EKeys::R)) Action = Repair;
     else if (Quick == QuickAction::Watchdog && Combat.View.kit.controller)
         Action = uint32(Combat.View.kit.enabled ? StationAction::DisableWatchdog : StationAction::EnableWatchdog);
-    else if (!bStation && PC.WasInputKeyJustPressed(EKeys::J))
+    else if (!bStation && (Pad.Hit(G::Jump) || Pad.Hit(G::Relay) || PC.WasInputKeyJustPressed(EKeys::J)))
         Action = uint32(StationAction::Jump);
     else if (bStation && Panel == EServicePanel::Engineering)
     {
@@ -805,6 +857,11 @@ void AFlightPilot::StationInput(APlayerController& PC)
             Action = uint32(slotAction(true, LaserSlot, false, LaserIndex));
         if (PC.WasInputKeyJustPressed(EKeys::Three))
             Action = uint32(slotAction(true, LaserSlot, true));
+        if (Pad.Tap(G::X))
+        {
+            const auto Fit = shipLoadout(ownerProfile(Combat.View), Combat.View.yard.active);
+            Action = uint32(slotAction(true, LaserSlot, Fit.lasers[LaserSlot] != 0, LaserIndex));
+        }
     }
     else if (bStation && Panel == EServicePanel::Generators)
     {
@@ -819,6 +876,11 @@ void AFlightPilot::StationInput(APlayerController& PC)
             Action = uint32(slotAction(false, SlotIndex, false, GeneratorIndex));
         if (PC.WasInputKeyJustPressed(EKeys::Three))
             Action = uint32(slotAction(false, SlotIndex, true));
+        if (Pad.Tap(G::X))
+        {
+            const auto Fit = shipLoadout(ownerProfile(Combat.View), Combat.View.yard.active);
+            Action = uint32(slotAction(false, SlotIndex, Fit.generators[SlotIndex] != Generators::Empty, GeneratorIndex));
+        }
     }
     else if (bStation && Panel == EServicePanel::Extras)
     {
@@ -952,8 +1014,8 @@ void AFlightPilot::StationInput(APlayerController& PC)
     }
     else if (!Drive.Ship.docked && !Action)
     {
-        if (bFireKite || Quick == QuickAction::Single || PC.WasInputKeyJustPressed(Deck.Key(EKeys::F))) QueueRocket(Kite);
-        else if (Quick == QuickAction::Launcher || PC.WasInputKeyJustPressed(Deck.Key(EKeys::G))) QueueRocket(Rook);
+        if (Pad.Hit(G::Rocket) || bFireKite || Quick == QuickAction::Single || PC.WasInputKeyJustPressed(Deck.Key(EKeys::F))) QueueRocket(Kite);
+        else if (Pad.Hit(G::Launcher) || Quick == QuickAction::Launcher || PC.WasInputKeyJustPressed(Deck.Key(EKeys::G))) QueueRocket(Rook);
     }
     if (!Action) return;
     Combat.bAuto = false;
@@ -987,24 +1049,59 @@ void AFlightPilot::StationInput(APlayerController& PC)
 
 bool AFlightPilot::FlightControlsHeld(APlayerController& PC) const
 {
-    return FFlightMenu::ControlsHeld(PC) ||
+    return Menu.Pad.AnyHeld() || FFlightMenu::ControlsHeld(PC) ||
         Deck.Keys.ContainsByPredicate([&](const FKey& Key) { return PC.IsInputKeyDown(Key); });
 }
 
 void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
 {
     Menu.SampleFrames(FPlatformTime::Seconds());
+    using G = DorbitFlight::Gamepad;
+    auto& Pad = Menu.Pad;
+    Drive.Stick = {};
+    const bool bInFlight = !Menu.bOpen && !Deck.bOpen && !Deck.bReleasing && !MainMenu.Visible() &&
+        !MainMenu.bReleasing && !FirstFlight.InConsole() && !bStation && !Trade.open && !Chart.bOpen && !Chart.bRelease;
+    Pad.Sample(PC, Seconds, bInFlight);
     CoachFlight(PC, Seconds);
+    const bool bShortcuts = Menu.bOpen && !Menu.bReleasing && !Pad.bSettings && !MainMenu.Visible() &&
+        !FirstFlight.InConsole() && !bStation && !bTrial;
+    const bool bStory = bShortcuts && bCampaign && Pad.Tap(G::L3);
+    const bool bJob = bShortcuts && bCampaign && Pad.Tap(G::R3);
+    Pad.bTrade = bShortcuts && Link && Pad.Tap(G::LT);
+    const bool bDeck = bShortcuts && (Pad.Tap(G::RB) || Pad.Tap(G::RT));
+    if (bDeck)
+    {
+        Deck.Page = Pad.Tap(G::RB) ? FFlightDeck::Shortcuts : FFlightDeck::Instruments;
+        Deck.Row = 0;
+        Deck.bOpen = true;
+        Deck.Note.Empty();
+    }
+    if (bShortcuts && Pad.Tap(G::Y))
+    {
+        bHideHUD = false;
+        bStation = true;
+        Panel = EServicePanel::Services;
+        Pad.Digit = 1;
+    }
+    if (bShortcuts && Pad.Tap(G::LB) && !Action && !Weapon && !Combat.View.rescue)
+        PreflightOrder(Drive.Ship.docked ? DorbitFlight::Launch : DorbitFlight::Dock);
+    if (bShortcuts && !Link && Pad.Tap(G::LT)) ToggleEscort();
+    if (bDeck || bStory || bJob || Pad.bTrade || (bShortcuts && (Pad.Tap(G::Y) || Pad.Tap(G::LB))))
+    {
+        Menu.bOpen = false;
+        Pad.Pressed = 0;
+    }
     // A dock acknowledgement may arrive while editing. Allow the existing
     // editor to finish consuming input before returning it to services.
     const bool bEditing = !bTrial && (!bStation || Deck.bOpen || Deck.bReleasing) &&
         !FirstFlight.InConsole() && !Trade.open && !Chart.bOpen && !Chart.bRelease &&
-        !MainMenu.Visible() && !MainMenu.bReleasing && !Menu.bOpen && Deck.Poll(PC);
+        !MainMenu.Visible() && !MainMenu.bReleasing && !Menu.bOpen && Deck.Poll(PC, Pad, Seconds);
     const bool bLaunching = !bEditing && MainMenu.bEnabled && PollLaunch(PC, Seconds);
     // Keep draining a withdrawal even when a pending invite is acknowledged
     // after the main menu opens. Only the menu may consume input then.
     const bool bTrading = !bEditing && Link && Link->Ready() && (!Menu.bOpen || bLaunching) && TradeInput(PC, bLaunching);
-    const bool bFlightMenu = !bEditing && !bLaunching && !bTrading &&
+    const bool bPanelBack = (Chart.bOpen || bStation) && Pad.Tap(G::Start) && !Menu.bOpen;
+    const bool bFlightMenu = !bEditing && !bLaunching && !bTrading && !bPanelBack &&
         Menu.Poll(PC, !Chart.bOpen && !bStation && !Drive.Navigator.enabled());
     if (bFlightMenu && !Menu.bOpen && FlightControlsHeld(PC)) Menu.bOpen = Menu.bReleasing = true;
     const bool bMenu = bEditing || bLaunching || bTrading || bFlightMenu;
@@ -1014,7 +1111,7 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
     const bool bBerthPanel = FirstFlight.InConsole() && bStation;
     if (bBerthPanel && !bMenu) StationInput(PC);
     const bool bIdle = bMenu || bBerthPanel || PollChart(PC);
-    const bool bDrag = !bIdle && PC.IsInputKeyDown(EKeys::RightMouseButton);
+    const bool bDrag = !bIdle && !Pad.bActive && PC.IsInputKeyDown(EKeys::RightMouseButton);
     if (MouseOwner.Get() != &PC || bSteering != bDrag)
     {
         MouseOwner = &PC;
@@ -1031,10 +1128,11 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
             Mode.SetHideCursorDuringCapture(false);
             Mode.SetLockMouseToViewportBehavior(EMouseLockMode::LockOnCapture);
             PC.SetInputMode(Mode);
-            PC.SetShowMouseCursor(true);
+            PC.SetShowMouseCursor(!Pad.bActive);
             if (!Cursor.IsZero())
             {
                 PC.SetMouseLocation(FMath::RoundToInt(Cursor.X), FMath::RoundToInt(Cursor.Y));
+                Pad.ResetPointer();
             }
         }
     }
@@ -1044,6 +1142,7 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
         PendingLook += Menu.Look(PC.PlayerInput->GetRawKeyValue(EKeys::MouseX),
             PC.PlayerInput->GetRawKeyValue(EKeys::MouseY));
     }
+    if (!bDrag && PC.bShowMouseCursor == Pad.bActive) PC.SetShowMouseCursor(!Pad.bActive);
     if (bIdle)
     {
         Drive.CancelRoute();
@@ -1068,7 +1167,7 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
         bInspect = !bInspect;
         OrbitYaw = 28.f;
     }
-    if (bDrag) bInspect = false;
+    if (bDrag || (bInFlight && !Pad.Look.IsNearlyZero())) bInspect = false;
     if (bInspect && !Menu.bReducedMotion) OrbitYaw = FMath::Fmod(OrbitYaw + 15.f * Seconds, 360.f);
     StationInput(PC);
     if (!Link && bTrial && PC.WasInputKeyJustPressed(EKeys::R))
@@ -1107,6 +1206,8 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
         Waypoint = Stops.IsValidIndex(Next) ? Stops[Next] : INDEX_NONE;
     }
     const bool bTab = PC.WasInputKeyJustPressed(EKeys::Tab);
+    const bool bCyclePad = Pad.Hit(G::Cycle);
+    const bool bReticle = bCyclePad || Pad.Hit(G::Reticle);
     const bool bClick = !bBarClick && !bDrag && PC.WasInputKeyJustPressed(EKeys::LeftMouseButton);
     if (!bStation && !Drive.Ship.docked && (!Link || Link->Ready()) && !Combat.View.rescue)
     {
@@ -1124,34 +1225,58 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
             }
         }
         FVector2D Mouse;
-        if (bTab || (bClick && PC.GetMousePosition(Mouse.X, Mouse.Y)))
+        const bool bPointer = !bDrag && !bReticle && PC.GetMousePosition(Mouse.X, Mouse.Y);
+        if (bReticle || (bTab && !bPointer))
+        {
+            int32 W, H;
+            PC.GetViewportSize(W, H);
+            Mouse = FVector2D(W * .5, H * .5);
+            if (!bCyclePad || Pad.CycleAge > 3.) Pad.Visited.Reset();
+            Pad.CycleAge = 0.;
+        }
+        if (bTab || bReticle || (bClick && bPointer))
         {
             uint32 Pick = 0;
-            double Best = 0.;
+            double Best = 0., FallbackDistance = 0.;
+            uint32 Fallback = 0;
             for (uint32 I = 0; I < Count; ++I)
             {
                 const uint32 Id = ((Combat.Selected ? Combat.Selected : Combat.Focus - 1) + I) % Count + 1;
                 FVector2D Screen;
                 float Radius;
                 if (!Combat.CanLock(Drive.Ship.map, Id) || !ProjectContact(PC, Id, Screen, Radius)) continue;
-                if (bTab)
-                {
-                    Pick = Id;
-                    break;
-                }
                 const double Distance = FVector2D::Distance(Mouse, Screen);
-                if (Distance <= Radius && (!Pick || Distance < Best))
+                if (bCyclePad)
+                {
+                    if (Id != Combat.Selected && (!Fallback || Distance < FallbackDistance))
+                    {
+                        Fallback = Id;
+                        FallbackDistance = Distance;
+                    }
+                    if (Id == Combat.Selected || Pad.Visited.Contains(Id)) continue;
+                }
+                if ((bTab || bCyclePad || Distance <= Radius) && (!Pick || Distance < Best))
                 {
                     Best = Distance;
                     Pick = Id;
                 }
             }
+            if (!Pick && bCyclePad) { Pick = Fallback; Pad.Visited.Reset(); }
+            if (bCyclePad && Pick) Pad.Visited.Add(Pick);
             if (Pick) SelectTarget(Pick);
+            else if ((bClick || bReticle) && !bTab && !bCyclePad)
+            {
+                if (Chart.Selection.Key.kind == DorbitFlight::Navigation::Kind::Hostile) ClearTracking();
+                Combat.Selected = 0;
+                Combat.bAuto = false;
+            }
         }
     }
-    if (!bStation && !Drive.Ship.docked && PC.WasInputKeyJustPressed(Deck.Key(EKeys::SpaceBar))) ToggleFire();
+    if (!bStation && !Drive.Ship.docked && (Pad.Hit(G::Fire) || PC.WasInputKeyJustPressed(Deck.Key(EKeys::SpaceBar)))) ToggleFire();
 
     FRotator Facing = GetActorRotation();
+    if (bInFlight && !Drive.Ship.docked && !Combat.View.rescue)
+        PendingLook += Pad.Look * FMath::RadiansToDegrees(double(Seconds));
     const double Limit = FMath::RadiansToDegrees(1.48);
     PendingLook.Y = FMath::Clamp(Facing.Pitch + PendingLook.Y, -Limit, Limit) - Facing.Pitch;
     const FVector2D Turn = PendingLook * (1.0 - FMath::Exp(-Seconds / 0.065));
@@ -1161,10 +1286,15 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
     Facing.Roll = 0.0;
     SetActorRotation(Facing);
 
-    const FVector Axes(
+    FVector Axes(
         PC.IsInputKeyDown(Deck.Key(EKeys::W)) - PC.IsInputKeyDown(Deck.Key(EKeys::S)),
         PC.IsInputKeyDown(Deck.Key(EKeys::D)) - PC.IsInputKeyDown(Deck.Key(EKeys::A)),
         PC.IsInputKeyDown(Deck.Key(EKeys::E)) - PC.IsInputKeyDown(Deck.Key(EKeys::Q)));
+    if (bInFlight && Pad.bActive && !Drive.Ship.docked && !Combat.View.rescue)
+    {
+        Axes += FVector(Pad.Move.Y, Pad.Move.X, int32(Pad.HeldAction(G::Rise)) - int32(Pad.HeldAction(G::Descend)));
+        Drive.Stick = {Axes.X, Axes.Y, Axes.Z};
+    }
     const FVector Input = Axes.GetClampedToMaxSize(1.0);
     DorbitFlight::Input Command;
     Command.forward = int8(Axes.X);
@@ -1173,23 +1303,26 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
     const bool bShift = PC.IsInputKeyDown(EKeys::LeftShift) || PC.IsInputKeyDown(EKeys::RightShift);
     const bool bFollow = bShift && PC.WasInputKeyJustPressed(EKeys::P) && !bStation && !bTrial;
     Chart.bChord = bFollow || (bShift && Chart.bChord);
-    Command.boost = bShift && !Chart.bChord;
-    Command.cruise = PC.IsInputKeyDown(Deck.Key(EKeys::V)) && !Combat.bAuto;
+    Command.boost = (bShift && !Chart.bChord) || Pad.HeldAction(G::Boost);
+    if (Combat.bAuto || Drive.Ship.rescue || Drive.Ship.docked || (Pad.CruiseAge > 1. && Axes.Size() < .1))
+        Pad.bCruise = false;
+    Command.cruise = (Pad.bCruise || PC.IsInputKeyDown(Deck.Key(EKeys::V))) && !Combat.bAuto;
     Command.yaw = float(FRotator::NormalizeAxis(Facing.Yaw));
     Command.pitch = float(Facing.Pitch);
-    Drive.BufferEvade(PC.WasInputKeyJustPressed(Deck.Key(EKeys::X)), !Link || Link->Ready());
+    Drive.BufferEvade(Pad.Hit(G::Evade) || PC.WasInputKeyJustPressed(Deck.Key(EKeys::X)), !Link || Link->Ready());
     if (bStation || Drive.Ship.docked)
     {
+        Drive.Stick = {};
         Command.forward = Command.right = Command.up = 0;
         Command.boost = Command.cruise = 0;
         Drive.EvadeRequest = 0;
     }
-    const bool bManual = !Axes.IsNearlyZero() || bDrag || Command.boost || PC.IsInputKeyDown(Deck.Key(EKeys::V)) ||
+    const bool bManual = !Axes.IsNearlyZero() || !Pad.Look.IsNearlyZero() || Pad.Hit(G::Evade) || bDrag || Command.boost || PC.IsInputKeyDown(Deck.Key(EKeys::V)) ||
         PC.IsInputKeyDown(Deck.Key(EKeys::X)) || PC.WasInputKeyJustPressed(EKeys::Escape);
     const bool bAvailable = !bManual && !bStation && !Drive.Ship.docked && !Combat.View.rescue &&
         !Action && !bSaveError && (!Link || Link->Ready());
     if (!bAvailable) Drive.CancelRoute();
-    else if (bCampaign && PC.WasInputKeyJustPressed(EKeys::PageDown))
+    else if (bCampaign && (bJob || PC.WasInputKeyJustPressed(EKeys::PageDown)))
     {
         const auto Goal = DorbitFlight::RollCall::instruments(Combat.View.jobs, Drive.Ship);
         if (Drive.Navigator.enabled()) Drive.CancelRoute();
@@ -1205,7 +1338,7 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
             bInspect = false;
         }
     }
-    else if (bCampaign && PC.WasInputKeyJustPressed(EKeys::Z))
+    else if (bCampaign && (bStory || PC.WasInputKeyJustPressed(EKeys::Z)))
     {
         const auto Goal = DorbitFlight::Campaign::marker(Combat.View, Drive.Ship);
         if (Drive.Navigator.enabled()) Drive.CancelRoute();
@@ -1222,7 +1355,7 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
             bInspect = false;
         }
     }
-    else if (PC.WasInputKeyJustPressed(EKeys::P))
+    else if (Pad.Hit(G::Autopilot) || PC.WasInputKeyJustPressed(EKeys::P))
     {
         bool bAcquired = !bFollow;
         if (bFollow)
@@ -1598,7 +1731,13 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
     // Outpost reinforcements leave the roster at the end of an assault.
     const uint32 NewCount = View.contactCount(Drive.Ship.map);
     if (Combat.Focus > NewCount) Combat.Focus = 1;
-    if (Combat.Selected && (!HasTarget() || View.life != Old.life ||
+    // A living patrol resets its encounter generation when retreat starts.
+    // Retain its identity, but never send fire across the reset. HasTarget()
+    // remains false during the protected return to the patrol route.
+    const bool bWithdrawn = Combat.Selected && Combat.Selected <= NewCount && !View.rescue &&
+        View.life == Old.life && View.contacts[Combat.Selected - 1].returning;
+    if (bWithdrawn) Combat.bAuto = false;
+    else if (Combat.Selected && (!HasTarget() || View.life != Old.life ||
         View.contacts[Combat.Selected - 1].life != Old.contacts[Combat.Selected - 1].life))
     {
         Combat.Selected = 0;
@@ -2095,16 +2234,39 @@ void AFlightHUD::DrawHUD()
         DrawLesson(*Pilot, Scale, W, H);
         Labels.Emplace(FVector2D(W * .5f - 330, H - 290), FVector2D(W * .5f + 330, H - 238));
     }
+    using G = DorbitFlight::Gamepad;
+    const auto& Pad = Pilot->Menu.Pad;
     const auto KeyText = [&](FKey K)
     {
+        if (Pad.bActive)
+        {
+            if (K == EKeys::SpaceBar) return Pad.Label(G::Fire);
+            if (K == EKeys::F) return Pad.Label(G::Rocket);
+            if (K == EKeys::G) return Pad.Label(G::Launcher);
+            if (K == EKeys::Q) return Pad.Label(G::Descend);
+            if (K == EKeys::E) return Pad.Label(G::Rise);
+            if (K == EKeys::X) return Pad.Label(G::Evade);
+            if (K == EKeys::V) return Pad.Label(G::Cruise);
+            if (K == EKeys::Y) return Pad.Label(G::Cycle);
+            if (K == EKeys::W || K == EKeys::S || K == EKeys::A || K == EKeys::D) return FString(TEXT("LS"));
+        }
         return Pilot->bStation ? K.GetDisplayName().ToString() : Deck.Caption(K);
     };
     const bool bCanEvade = !Drive.Ship.cooldown && Drive.Ship.energy >= 25.f && !Drive.Ship.cruising && !Drive.Ship.braking;
-    if (!Deck.Hidden[FFlightDeck::Tips] && Pilot->bStation)
+    if ((!Deck.Hidden[FFlightDeck::Tips] || Pad.bActive) && Pilot->bStation)
     {
         const auto Tips = Deck.Position(FFlightDeck::Tips, {Left, H - 54}, {W - 2*Left, 28}, W,H);
-        Label(TEXT("Tab    Next service       Esc    Close services"), Tips.X, Tips.Y + 14, White, KeyFont);
-        if (Pilot->bCampaign && (Pilot->Panel == EServicePanel::Journal || Pilot->Panel == EServicePanel::RollCall))
+        if (Pad.bActive)
+        {
+            const TCHAR* Extra = Pilot->Panel == EServicePanel::Lasers || Pilot->Panel == EServicePanel::Generators ?
+                TEXT("X   Fit / store") : Pilot->Panel == EServicePanel::Armory ? TEXT("RS   T / K / O / U") :
+                Pilot->Panel == EServicePanel::Journal || Pilot->Panel == EServicePanel::RollCall ?
+                TEXT("RS   Volume     X   Replay") : TEXT("X Y   Home End");
+            Label(FString::Printf(TEXT("A   Order %d    /    LT RT   Change number     LB RB   Page     L3   Shift     %s     View   Dock / launch     B   Back"),
+                Pad.Digit, Extra), Tips.X, Tips.Y + 14, Ice, KeyFont);
+        }
+        else Label(TEXT("Tab    Next service       Esc    Close services"), Tips.X, Tips.Y + 14, White, KeyFont);
+        if (!Pad.bActive && Pilot->bCampaign && (Pilot->Panel == EServicePanel::Journal || Pilot->Panel == EServicePanel::RollCall))
         {
             const bool bRecords = Pilot->Panel == EServicePanel::Journal && DorbitFlight::Expedition::index(Drive.Ship.map) >= 0;
             Label(FString::Printf(TEXT("Home    Replay / stop      - / +    Radio %d%%%s%s"), Pilot->Radio.Level,
@@ -2126,14 +2288,14 @@ void AFlightHUD::DrawHUD()
             Next += Label(Key, Next+8, Strip.Y+48, White, KeyFont) + 24;
             Next += Label(Action, Next, Strip.Y+48, bReady ? Muted : Amber, LabelFont) + 20;
         };
-        Hint(TEXT("RMB"), TEXT("Steer"));
-        Hint(TEXT("Tab"), TEXT("Target"));
+        Hint(Pad.bActive ? TEXT("RS") : TEXT("RMB"), TEXT("Steer"));
+        Hint(Pad.bActive ? Pad.Label(G::Cycle) : FString(TEXT("Tab")), TEXT("Target"));
         Hint(KeyText(EKeys::SpaceBar), TEXT("Fire"));
-        Hint(TEXT("Shift"), TEXT("Boost"));
+        Hint(Pad.bActive ? Pad.Label(G::Boost) : FString(TEXT("Shift")), TEXT("Boost"));
         Hint(KeyText(EKeys::X), bCanEvade ? TEXT("Evade") : TEXT("Evade off"), bCanEvade);
         Hint(KeyText(EKeys::V), TEXT("Cruise"));
-        if (!Pilot->bTrial && !Drive.Ship.docked) Hint(TEXT("M"), TEXT("Map"));
-        Hint(TEXT("Esc"), TEXT("Menu"));
+        if (!Pilot->bTrial && !Drive.Ship.docked) Hint(Pad.bActive ? Pad.Label(G::Map) : FString(TEXT("M")), TEXT("Map"));
+        Hint(Pad.bActive ? TEXT("Start") : TEXT("Esc"), TEXT("Menu"));
         FString Extra = FString::Printf(TEXT("%s%s%s%s Thrust    %s/%s Down/up    %s Orbit    %s HUD    P %s"),
             *KeyText(EKeys::W), *KeyText(EKeys::A), *KeyText(EKeys::S), *KeyText(EKeys::D),
             *KeyText(EKeys::Q), *KeyText(EKeys::E), *KeyText(EKeys::C), *KeyText(EKeys::H),
@@ -2142,6 +2304,10 @@ void AFlightHUD::DrawHUD()
         else Extra += TEXT("    Alt+M Sector    Alt+N Marker    F5 Cockpit");
         Extra += TEXT("    F6 Help");
         if (Pilot->MainMenu.bEnabled) Extra += TEXT("    F7 Main menu");
+        if (Pad.bActive)
+            Extra = FString::Printf(TEXT("LS Thrust    %s/%s Down/up    %s Rocket    %s Launcher    %s Autopilot    %s Jump    %s Repair"),
+                *KeyText(EKeys::Q), *KeyText(EKeys::E), *KeyText(EKeys::F), *KeyText(EKeys::G),
+                *Pad.Label(G::Autopilot), *Pad.Label(G::Jump), *Pad.Label(G::RepairHull));
         Label(Extra, Strip.X+454, Strip.Y+12, Muted, LabelFont, .5f);
     }
     if (!Deck.Hidden[FFlightDeck::Performance] && Pilot->Menu.bPerformance && Pilot->Menu.FPS)
@@ -3196,7 +3362,11 @@ void AFlightHUD::DrawHUD()
                 return Y;
             };
             const auto Objective = Story::objective(State, Fight.campaign.scanning * DorbitFlight::TickSeconds);
-            const auto FlightKey = [&](FKey Key) { return std::string(TCHAR_TO_UTF8(*Deck.Caption(Key))); };
+            const auto FlightKey = [&](FKey Key)
+            {
+                const FString Text = Pad.bActive ? KeyText(Key) : Deck.Caption(Key);
+                return std::string(TCHAR_TO_UTF8(*Text));
+            };
             const auto Guide = Current ? Story::instructions(*Current, int32(Drive.Ship.map),
                 {FlightKey(EKeys::W), FlightKey(EKeys::A), FlightKey(EKeys::D), FlightKey(EKeys::SpaceBar)}) : std::string();
             namespace Side = DorbitFlight::RollCall;
@@ -3862,7 +4032,7 @@ void AFlightHUD::DrawHUD()
     if (Focus.returning)
     {
         Label(ContactName + TEXT("   /   RETURNING"), TargetRight, TargetBase - 29, Muted, KeyFont, 1.f);
-        Label(TEXT("Unavailable    /    Tab for next"), TargetRight, TargetBase, White, LabelFont, 1.f);
+        Label(TEXT("Unavailable    /    Tab to target"), TargetRight, TargetBase, White, LabelFont, 1.f);
         return;
     }
     if (Focus.respawn && Arena)
@@ -3877,12 +4047,12 @@ void AFlightHUD::DrawHUD()
             if (FPlatformTime::Seconds() < Combat.InterceptReceiptUntil)
                 Label(FString::Printf(TEXT("%s DESTROYED    +%u CR"), *ContactName, Focus.share),
                     TargetRight, TargetBase - 29, Amber, KeyFont, 1.f);
-            Label(TEXT("Target down    /    Tab for next"), TargetRight, TargetBase, White, LabelFont, 1.f);
+            Label(TEXT("Target down    /    Tab to target"), TargetRight, TargetBase, White, LabelFont, 1.f);
             return;
         }
         Label(ContactName + TEXT(" DESTROYED") + (Focus.share ? FString::Printf(TEXT("   +%u CR"), Focus.share) : FString()),
             TargetRight, TargetBase - 29, Amber, KeyFont, 1.f);
-        Label(FString::Printf(TEXT("Respawn %u s    Kills %u    /    Tab for next"), (Focus.respawn + 59) / 60,
+        Label(FString::Printf(TEXT("Respawn %u s    Kills %u    /    Tab to target"), (Focus.respawn + 59) / 60,
             Fight.kills), TargetRight, TargetBase, White, LabelFont, 1.f);
         return;
     }

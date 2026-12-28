@@ -35,6 +35,7 @@ void FFlightMenu::Load(const FString& SettingsPath)
 {
     *this = {};
     Path = SettingsPath;
+    Pad.Load(Path);
     if (Path.IsEmpty() || !FPaths::FileExists(Path)) return;
     FConfigFile File;
     File.Read(Path);
@@ -115,7 +116,8 @@ void FFlightMenu::SampleFrames(double Now)
 
 bool FFlightMenu::RequestsMainMenu(APlayerController& PC) const
 {
-    if (PC.WasInputKeyJustPressed(EKeys::F7)) return true;
+    if (Pad.bSettings) return false;
+    if ((bOpen && Pad.Tap(DorbitFlight::Gamepad::View)) || PC.WasInputKeyJustPressed(EKeys::F7)) return true;
     if (!bOpen || bReleasing || !PC.WasInputKeyJustPressed(EKeys::LeftMouseButton)) return false;
     int32 W = 0, H = 0;
     PC.GetViewportSize(W, H);
@@ -137,8 +139,15 @@ bool FFlightMenu::ControlsHeld(APlayerController& PC)
 
 bool FFlightMenu::Poll(APlayerController& PC, bool bEscapeOpens)
 {
-    const auto Pressed = [&](FKey Key) { return PC.WasInputKeyJustPressed(Key); };
-    const bool bToggle = Pressed(EKeys::F6);
+    using G = DorbitFlight::Gamepad;
+    if (bOpen && Pad.bSettings) { Pad.Configure(PC); return true; }
+    if (bOpen && !bReleasing && (Pad.Tap(G::X) || PC.WasInputKeyJustPressed(EKeys::Tab)))
+    {
+        Pad.bSettings = true;
+        return true;
+    }
+    const auto Pressed = [&](FKey Key) { return PC.WasInputKeyJustPressed(Key) || (bOpen && Pad.Navigate(Key)); };
+    const bool bToggle = Pressed(EKeys::F6) || Pad.Tap(G::Start) || (!bOpen && Pad.bDisconnected);
     const bool bEscape = Pressed(EKeys::Escape);
     if (!bOpen)
     {
@@ -187,7 +196,7 @@ bool FFlightMenu::Poll(APlayerController& PC, bool bEscapeOpens)
     {
         // Edge-triggered actions are consumed even on the last menu frame.
         // Level-triggered controls must be released before we hand them back.
-        bReleasing = ControlsHeld(PC);
+        bReleasing = ControlsHeld(PC) || Pad.AnyHeld();
         bOpen = bReleasing;
     }
     else if (Direction && Row != Resume)
@@ -224,6 +233,34 @@ void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
     DrawRect(FLinearColor(0, .003f, .008f, .68f), 0, 0, Canvas->SizeX, Canvas->SizeY);
     Box(28, 17, 904, 506, Navy);
     Box(28, 17, 904, 3, Ice);
+    const auto& Pad = Menu.Pad;
+    using G = DorbitFlight::Gamepad;
+    if (Pad.bSettings)
+    {
+        Text(TEXT("Controller"), 52, 50, 250, White, 0, .96f);
+        Text(TEXT("LB / RB    Page      D-pad    Select or adjust      A    Bind"), 906, 50, 570, Ice, 1);
+        const int32 Count = G::Actions + 4;
+        const int32 First = FMath::Clamp(Pad.Row - 5, 0, Count - 12);
+        for (int32 I = First; I < First + 12; ++I)
+        {
+            const bool Focus = I == Pad.Row;
+            const float Y = 102 + (I - First) * 31;
+            Box(52, Y - 14, 854, 28, Focus ? Ice : Tile);
+            const TCHAR* Name = I == 0 ? TEXT("Steering sensitivity") : I == 1 ? TEXT("Stick dead zone") :
+                I == 2 ? TEXT("Invert vertical steering") : I == Count - 1 ? TEXT("Reset controller defaults") :
+                FFlightGamepad::Name(I - 3);
+            FString Value;
+            if (I <= 1) Value = FString::Printf(TEXT("%d%%"), I == 0 ? Pad.Settings.sensitivity : Pad.Settings.deadZone);
+            else if (I == 2) Value = Pad.Settings.invert ? TEXT("On") : TEXT("Off");
+            else if (I < Count - 1) Value = Focus && Pad.bCapture ? TEXT("Press a button") : Pad.Label(I - 3);
+            Text(Name, 68, Y, 460, Focus ? Navy : White);
+            Text(Value, 890, Y, 300, Focus ? Navy : Ice, 1);
+        }
+        Text(Pad.bSaveFailed ? TEXT("Save failed. Controller changes apply for this session.") :
+            Pad.bCapture ? TEXT("Press a button or hold the modifier and press a button. Start or Esc cancels.") :
+            TEXT("Occupied buttons swap. Start, B or Esc returns to settings."), 52, 491, 854, Amber);
+        return;
+    }
     Text(TEXT("Flight menu"), 52, 50, 250, White, 0, .96f);
     Text(Pilot.Link ? TEXT("Online   /   Flight continues") :
         Pilot.MainMenu.Visible() ? TEXT("Main menu   /   Settings and controls") : TEXT("Solo   /   Flight continues"),
@@ -231,14 +268,14 @@ void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
     if (Pilot.MainMenu.bEnabled && !Pilot.MainMenu.Visible())
     {
         Box(MainX, MainY, MainWidth, MainHeight, Tile);
-        Text(TEXT("F7    Main menu"), MainX + MainWidth * .5f, MainY + MainHeight * .5f, MainWidth - 16.f, Ice, .5f);
+        Text(Pad.bActive ? TEXT("View    Main menu") : TEXT("F7    Main menu"), MainX + MainWidth * .5f, MainY + MainHeight * .5f, MainWidth - 16.f, Ice, .5f);
     }
     if (Pilot.Link || Pilot.Solo)
         Text(FString::Printf(TEXT("Hull %.0f     Shield %.0f"), Pilot.Combat.View.pilotHull, Pilot.Combat.View.pilotShield),
             906, 65, 380, White, 1);
     Box(52, 81, 854, 1, Tile);
     Text(TEXT("SETTINGS"), 52, 96, 180, Ice);
-    Text(TEXT("CONTROLS"), 472, 96, 250, Ice);
+    Text(Pad.bActive ? TEXT("X    CONTROLLER SETTINGS") : TEXT("Tab    CONTROLLER SETTINGS"), 472, 96, 430, Ice);
     const TCHAR* Names[] = {TEXT("Mouse sensitivity"), TEXT("Invert vertical look"), TEXT("Effects volume"),
         TEXT("Engine ambience"), TEXT("Mute all"), TEXT("Night mode"), TEXT("Reduce motion"),
         TEXT("HUD contrast"), TEXT("Show FPS"),
@@ -247,7 +284,7 @@ void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
     const FString Values[] = {FString::Printf(TEXT("%d%%"), Menu.LookPercent), OnOff(Menu.bInvert),
         FString::Printf(TEXT("%d%%"), Menu.EffectsPercent), FString::Printf(TEXT("%d%%"), Menu.AmbiencePercent),
         OnOff(Menu.bMuted), OnOff(Menu.bNight), OnOff(Menu.bReducedMotion),
-        OnOff(Menu.bSolidText), OnOff(Menu.bPerformance), TEXT("Enter")};
+        OnOff(Menu.bSolidText), OnOff(Menu.bPerformance), Pad.bActive ? TEXT("A") : TEXT("Enter")};
     static_assert(UE_ARRAY_COUNT(Names) == FFlightMenu::Count && UE_ARRAY_COUNT(Values) == FFlightMenu::Count);
     for (int32 I = 0; I < FFlightMenu::Count; ++I)
     {
@@ -282,39 +319,68 @@ void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
         Text(Action, 636, Y, 270, White);
         Y += 20.f;
     };
-    Help(Key(EKeys::W) + TEXT(" ") + Key(EKeys::A) + TEXT(" ") + Key(EKeys::S) + TEXT(" ") + Key(EKeys::D) +
-        TEXT(" / ") + Key(EKeys::Q) + TEXT(" ") + Key(EKeys::E), TEXT("Move   /   Descend, climb"));
-    Help(TEXT("Hold right mouse"), TEXT("Steer"));
-    Help(TEXT("Shift / ") + Key(EKeys::V) + TEXT(" / ") + Key(EKeys::X), TEXT("Boost   /   Cruise   /   Evade"));
-    Help(TEXT("Click / Tab / ") + Key(EKeys::Y), TEXT("Lock   /   Cycle   /   Browse"));
-    Help(Key(EKeys::SpaceBar) + TEXT(" / ") + Key(EKeys::T), TEXT("Auto fire   /   Cycle Pulse"));
-    Help(Pilot.bTrial ? TEXT("N   /   P") : TEXT("Alt+N   /   P"), TEXT("Marker   /   Autopilot on or off"));
-    Help(Key(EKeys::H) + TEXT(" / ") + Key(EKeys::C), TEXT("HUD   /   Inspect ship"));
-    if (Pilot.bTrial && !Pilot.Link)
+    if (Pad.bActive)
     {
-        Help(TEXT("1 to 5   /   R"), TEXT("Tour stops   /   Reset"));
+        Help(TEXT("LS / RS"), TEXT("Thrust and strafe / Steer"));
+        Help(Pad.Label(G::Rise) + TEXT(" / ") + Pad.Label(G::Descend), TEXT("Rise / Descend"));
+        Help(Pad.Label(G::Boost) + TEXT(" / ") + Pad.Label(G::Cruise) + TEXT(" / ") + Pad.Label(G::Evade),
+            TEXT("Boost / Cruise / Evade"));
+        Help(Pad.Label(G::Cycle) + TEXT(" / ") + Pad.Label(G::Reticle), TEXT("Cycle / Select at reticle"));
+        Help(Pad.Label(G::Fire) + TEXT(" / ") + Pad.Label(G::Rocket) + TEXT(" / ") + Pad.Label(G::Launcher),
+            TEXT("Auto fire / Rocket / Launcher"));
+        Help(Pad.Label(G::Jump) + TEXT(" / ") + Pad.Label(G::Relay), TEXT("Gate / Relay"));
+        Help(Pad.Label(G::RepairHull) + TEXT(" / ") + Pad.Label(G::Autopilot), TEXT("Repair / Autopilot"));
+        Help(Pad.Label(G::Map) + TEXT(" / ") + Pad.Label(G::Discoveries), TEXT("Map / Discoveries"));
+        Help(Pad.Label(G::Modifier), TEXT("Hold for second function"));
+        if (!Pilot.MainMenu.Visible() && !Pilot.FirstFlight.InConsole() && !Pilot.bTrial && !Pilot.bStation)
+        {
+            Help(TEXT("IN THIS MENU"), TEXT(" "));
+            Help(TEXT("RB / RT"), TEXT("Quickslots / HUD layout"));
+            Help(TEXT("Y / LB"), TEXT("Services / Dock or launch"));
+            if (Pilot.bCampaign) Help(TEXT("L3 / R3"), TEXT("Campaign / Job route"));
+            if (Pilot.Link) Help(TEXT("LT"), TEXT("Trade"));
+            else if (Pilot.Escort) Help(TEXT("LT"), TEXT("Toggle wingman"));
+        }
     }
     else
     {
-        Help(Key(EKeys::F) + TEXT(" / ") + Key(EKeys::K), TEXT("Fire Kite   /   Cycle Kite"));
-        Help(Key(EKeys::G) + TEXT(" / ") + Key(EKeys::O) + TEXT(" / ") + Key(EKeys::U),
-            TEXT("Load or fire Rook   /   Type   /   Unload"));
-        Help(TEXT("M or F4 / N / F5"), TEXT("Map / Discoveries / Cockpit"));
-        Help(TEXT("Shift + P"), TEXT("Follow locked target"));
-        Help(TEXT("Alt+M   /   J"), TEXT("Sector   /   Use gate or relay"));
-        Help(TEXT("Enter   /   R"), TEXT("Dock or launch   /   Repair"));
-        Help(TEXT("B or I   /   Tab"), TEXT("Services   /   Next panel"));
-        if (Pilot.bCampaign)
+        Help(Key(EKeys::W) + TEXT(" ") + Key(EKeys::A) + TEXT(" ") + Key(EKeys::S) + TEXT(" ") + Key(EKeys::D) +
+            TEXT(" / ") + Key(EKeys::Q) + TEXT(" ") + Key(EKeys::E), TEXT("Move   /   Descend, climb"));
+        Help(TEXT("Hold right mouse"), TEXT("Steer"));
+        Help(TEXT("Shift / ") + Key(EKeys::V) + TEXT(" / ") + Key(EKeys::X), TEXT("Boost   /   Cruise   /   Evade"));
+        Help(TEXT("Click / Tab / ") + Key(EKeys::Y), TEXT("Lock   /   Nearest   /   Browse"));
+        Help(Key(EKeys::SpaceBar) + TEXT(" / ") + Key(EKeys::T), TEXT("Auto fire   /   Cycle Pulse"));
+        Help(Pilot.bTrial ? TEXT("N   /   P") : TEXT("Alt+N   /   P"), TEXT("Marker   /   Autopilot on or off"));
+        Help(Key(EKeys::H) + TEXT(" / ") + Key(EKeys::C), TEXT("HUD   /   Inspect ship"));
+        if (Pilot.bTrial && !Pilot.Link)
         {
-            Help(TEXT("L   /   Z"), TEXT("Journal   /   Campaign route"));
-            Help(TEXT("PgUp   /   PgDn"), TEXT("Roll Call   /   Job route"));
+            Help(TEXT("1 to 5   /   R"), TEXT("Tour stops   /   Reset"));
         }
-        if (Pilot.Link) Help(TEXT("F8"), TEXT("Trade with another pilot"));
-        else if (Pilot.Escort) Help(TEXT("Backspace"), TEXT("Toggle AI wingman"));
+        else
+        {
+            Help(Key(EKeys::F) + TEXT(" / ") + Key(EKeys::K), TEXT("Fire Kite   /   Cycle Kite"));
+            Help(Key(EKeys::G) + TEXT(" / ") + Key(EKeys::O) + TEXT(" / ") + Key(EKeys::U),
+                TEXT("Load or fire Rook   /   Type   /   Unload"));
+            Help(TEXT("M or F4 / N / F5"), TEXT("Map / Discoveries / Cockpit"));
+            Help(TEXT("Shift + P"), TEXT("Follow locked target"));
+            Help(TEXT("Alt+M   /   J"), TEXT("Sector   /   Use gate or relay"));
+            Help(TEXT("Enter   /   R"), TEXT("Dock or launch   /   Repair"));
+            Help(TEXT("B or I   /   Tab"), TEXT("Services   /   Next panel"));
+            if (Pilot.bCampaign)
+            {
+                Help(TEXT("L   /   Z"), TEXT("Journal   /   Campaign route"));
+                Help(TEXT("PgUp   /   PgDn"), TEXT("Roll Call   /   Job route"));
+            }
+            if (Pilot.Link) Help(TEXT("F8"), TEXT("Trade with another pilot"));
+            else if (Pilot.Escort) Help(TEXT("Backspace"), TEXT("Toggle AI wingman"));
+        }
+        Help(TEXT("Esc"), TEXT("Close panel or cancel route"));
     }
-    Help(TEXT("Esc"), TEXT("Close panel or cancel route"));
     Box(52, 475, 854, 1, Tile);
-    if (Menu.bReleasing)
+    if (Pad.bActive)
+        Text(Menu.bReleasing ? TEXT("Release buttons and centre sticks to return") :
+            TEXT("D-pad    Select or change      A    Activate      B or Start    Return"), 480, 498, 845, Ice, .5f);
+    else if (Menu.bReleasing)
         Text(TEXT("Release movement, Shift, fire, Enter and mouse buttons to return"), 480, 498, 845, Amber, .5f);
     else
     {

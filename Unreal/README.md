@@ -1,5 +1,9 @@
 # Dorbit · Five-sector flight trial
 
+See [Xbox-style controls](CONTROLLER.md) for flight, menus, rebinding and
+controller testing limits. The [acceptance record](ACCEPTANCE.md) tracks
+what still needs verification in the migration.
+
 Fly the Waymark or one of eleven other hulls through M1 / Outpost 01 in Unreal Engine 5.9. This local Windows prototype uses the starting state of the sector. The launch pad, Twin Tidal Docks, hunting lane, Outer Patrol gate, survey sites and Aegis Array share the Godot map's coordinates. This port starts from [the standalone flight prototype](https://github.com/Timerk/Dorbit/tree/63c4bf1a23cbf1573df11f3d0f3beb84cd9bbbc6/Unreal).
 
 The [migration plan](MIGRATION.md) tracks the full port. The Windows build
@@ -682,7 +686,7 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Boost | Shift with thrust. Boost resumes above one energy. |
 | Cruise drive | Hold V with thrust. Release to brake. Shift takes priority. |
 | Evasive burst | X with strafe or climb, default right. Costs 25 energy with a 2.5 s cooldown. |
-| Cycle visible contacts or select a specific ship | Tab or left click |
+| Target the visible contact closest to the pointer (screen center while steering) | Tab. Click a ship to select or empty space to clear the lock. |
 | Release the lock and browse patrols, interceptors and fleet attackers | Y |
 | Toggle tracking lasers | Space |
 | Cycle Pulse I through IV | T |
@@ -1155,7 +1159,8 @@ change updates the model for other pilots as well.
 
 Choose a marker with Alt+N and press P to engage. Autopilot plots around the
 station and rocks, brakes at corners and uses cruise on long clear legs.
-It aims to stop within 50 m of Outpost 01 or 20 m of another marker. Use
+It aims for 50 m at Outpost 01, 45 m at defense emitters and 20 m at
+ordinary markers, with one metre of stopping tolerance. Use
 manual thrust, steering, boost, evade, cruise, Esc or P to take control.
 Changing markers and opening services also cancel the route. If the HUD
 reports a blocked route, steer clear of nearby solids before trying again.

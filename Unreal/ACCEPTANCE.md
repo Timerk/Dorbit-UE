@@ -19,8 +19,8 @@ a player can reach it through the ordinary interface.
 | Item | Evidence at 1c381bc unless marked otherwise | Remaining verification |
 | --- | --- | --- |
 | First launch, pilot introduction, pause and return | Packaged menu, guest and return checks, seven launches in total | Ordinary progression and controller equivalents |
-| Steering, navigation, map controls, interruptions | Keyboard route from M1 to M4 via M2, staged emitter arrival | Drag, wheel, recovery, continuous braking, two views and another lane |
-| Controller | Godot b2c22a9b is the reference | Mapping, prompts, focus, editing, devices and flight |
+| Steering, navigation, map controls, interruptions | [PR 34](https://github.com/Timerk/Dorbit-UE/pull/34), 5da1e3c. Editor input from 778 m to Alpha, D and mouse interruption on Bravo, P resumed. Each stopped at 45.98 m with ≥18.90 m conservative destination clearance. Two views, chart drag, 1.20× wheel zoom, reset and M4 route retained. | Repeat in package. This route does not establish avoidance of intervening emitters on arbitrary paths. |
+| Controller | [Controls and limits](CONTROLLER.md) against Godot b2c22a9b. The bounded menu suite uses simulated controller and pointer input. | Test physical identity, reconnect, pacing, partial thrust and controller-only play. |
 | Campaign, story, radio and choices | Staged crew and intercept, campaign rules and voice catalog | 64 ordered missions, persistence and both endings, separate rules and UI evidence |
 | Economy, progression, Foundry, fitting and trading | Staged packaged purchase, saved revision 20, engineering and utility purchases, Linux rules | Earn and spend through ordinary play, reconnect, rollback and inventory reconciliation |
 | Hunt, survival, ships and encounters | Packaged hunt, shields, damage, death and rescue, twelve gallery ships | Ordinary journey, every roster, recovery and loss evidence |
