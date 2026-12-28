@@ -13,6 +13,8 @@
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/FileHelper.h"
 #include "Sound/SoundWaveProcedural.h"
+#include "Tasks/Task.h"
+#include <atomic>
 
 namespace FlightRadio
 {
@@ -113,34 +115,39 @@ bool FFlightRadio::CheckVoiceBank(double& LongestLineMs)
 }
 #endif
 
-bool FFlightRadio::Play(const UObject* Context, const FString& Id)
+struct FDecodedRadioLine
 {
-    if (!Context || bMuted || !Level || !FApp::CanEverRenderAudio() || Id.Len() > 96) return false;
     TArray<uint8> Samples;
     FSoundQualityInfo Info;
-    if (!DecodeLine(Id, Samples, Info)) return false;
+    bool bSuccess = false;
+    std::atomic<bool> Ready{false};
+};
+
+bool FFlightRadio::Play(const UObject* Context, const FString& Id)
+{
+    if (!Context || bMuted || !Level || !FApp::CanEverRenderAudio() ||
+        Id.Len() > 96 || !FlightRadio::Catalog().Contains(Id)) return false;
     Stop();
-    auto* Wave = NewObject<USoundWaveProcedural>();
-    Wave->NumChannels = Info.NumChannels;
-    Wave->SetSampleRate(Info.SampleRate);
-    Wave->Duration = Info.Duration;
-    Wave->bLooping = false;
-    Wave->QueueAudio(Samples.GetData(), Samples.Num());
-    auto* Player = UGameplayStatics::SpawnSound2D(Context, Wave, Level * .01f);
-    if (!Player) return false;
-    Player->StopDelayed(Info.Duration + .1f);
-    Voice = Player;
     Current = Id;
+    Decoding = MakeShared<FDecodedRadioLine, ESPMode::ThreadSafe>();
+    // A worker owns only the requested ID and its private result. A hold,
+    // warning or session reset drops our reference without waiting on I/O.
+    UE::Tasks::Launch(UE_SOURCE_LOCATION, [Line = Decoding, Id]()
+    {
+        Line->bSuccess = DecodeLine(Id, Line->Samples, Line->Info);
+        Line->Ready.store(true, std::memory_order_release);
+    }, UE::Tasks::ETaskPriority::BackgroundNormal);
     return true;
 }
 
-bool FFlightRadio::IsPlaying() const
+bool FFlightRadio::IsBusy() const
 {
-    return Voice.IsValid() && Voice->IsPlaying();
+    return Decoding.IsValid() || (Voice.IsValid() && Voice->IsPlaying());
 }
 
 void FFlightRadio::Stop()
 {
+    Decoding.Reset();
     if (auto* Player = Voice.Get()) Player->Stop();
     Voice.Reset();
     Current.Reset();
@@ -314,9 +321,23 @@ void FFlightRadio::Tick(const UObject* Context, bool bHeld, bool bMute)
 {
     bMuted = bMute;
     if (bMute || !Level) { Clear(); return; }
-    if (IsPlaying())
+    if (IsBusy())
     {
-        if (bHeld) Interrupt();
+        if (bHeld && !bManual) { Interrupt(); return; }
+        if (!Decoding || !Decoding->Ready.load(std::memory_order_acquire)) return;
+        const auto Line = MoveTemp(Decoding);
+        if (!Context || !Line->bSuccess) { Stop(); return; }
+        // Only the game thread creates and touches the sound objects.
+        auto* Wave = NewObject<USoundWaveProcedural>();
+        Wave->NumChannels = Line->Info.NumChannels;
+        Wave->SetSampleRate(Line->Info.SampleRate);
+        Wave->Duration = Line->Info.Duration;
+        Wave->bLooping = false;
+        Wave->QueueAudio(Line->Samples.GetData(), Line->Samples.Num());
+        auto* Player = UGameplayStatics::SpawnSound2D(Context, Wave, Level * .01f);
+        if (!Player) { Stop(); return; }
+        Player->StopDelayed(Line->Info.Duration + .1f);
+        Voice = Player;
         return;
     }
     Current.Reset();
@@ -345,6 +366,28 @@ bool FFlightRadioTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("Reject unrelated files"), Bank.Contains(TEXT("../signal")) || Bank.Contains(TEXT("scan")));
     TestTrue(TEXT("Last Light uses map 7"), Bank.Contains(TEXT("archive_31")) && Bank.Contains(TEXT("memory_7")));
     FFlightRadio Receiver;
+    auto Deferred = MakeShared<FDecodedRadioLine, ESPMode::ThreadSafe>();
+    Receiver.Current = TEXT("roll_0_brief");
+    Receiver.Decoding = Deferred;
+    Receiver.Tick(nullptr, true, false);
+    TestTrue(TEXT("A hold requeues even before decoding finishes"), !Receiver.IsBusy() &&
+        Receiver.Pending.Num() == 1 && Receiver.Pending[0] == TEXT("roll_0_brief"));
+    Receiver.Clear();
+    Deferred->Ready.store(true);
+    Receiver.Tick(nullptr, false, false);
+    TestTrue(TEXT("Late completion cannot cross a session reset"), !Receiver.IsBusy() &&
+        Receiver.Current.IsEmpty() && Receiver.Pending.IsEmpty());
+    Receiver.Current = TEXT("roll_0_brief");
+    Receiver.Decoding = Deferred;
+    Receiver.Tick(nullptr, false, false);
+    TestTrue(TEXT("A failed decode releases the line"), !Receiver.IsBusy() && Receiver.Current.IsEmpty());
+    Receiver.Current = TEXT("roll_0_brief");
+    Receiver.Decoding = MakeShared<FDecodedRadioLine, ESPMode::ThreadSafe>();
+    Receiver.Listen({TEXT("archive_0")});
+    TestTrue(TEXT("Manual replay replaces a pending decode"), !Receiver.IsBusy() &&
+        Receiver.Pending.Num() == 1 && Receiver.Pending[0] == TEXT("roll_0_brief") &&
+        Receiver.Manual.Num() == 1 && Receiver.Manual[0] == TEXT("archive_0"));
+    Receiver.Clear();
     EncounterView Old{}, New{};
     New.expedition.state.archive = 1;
     Receiver.Observe(Old, New, true, false);

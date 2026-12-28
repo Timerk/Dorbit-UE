@@ -81,6 +81,19 @@ public:
 #endif
     }
 
+    bool lookup(const std::string& id, TradeStore::Key& key) const
+    {
+#ifdef DORBIT_PRIVATE_ONLY
+        (void)id; (void)key;
+        return false;
+#else
+        const auto found = pilots.find(id);
+        if (found == pilots.end()) return false;
+        key = found->second.key;
+        return true;
+#endif
+    }
+
     bool begin(Challenge& challenge) const
     {
 #ifdef DORBIT_PRIVATE_ONLY

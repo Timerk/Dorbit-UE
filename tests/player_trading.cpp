@@ -184,6 +184,9 @@ void recovery()
             auto stale = journal;
             ++stale.pilots[1].before.credits;
             assert(store.commit(stale) == Outcome::Failed);
+            auto altered = journal;
+            altered.pilots[0].after.premium = !altered.pilots[0].before.premium;
+            assert(store.commit(altered) == Outcome::Failed);
             // Block journal publication before any profile can be changed.
             fs::create_directory(pending);
             assert(store.commit(journal) == Outcome::Failed);

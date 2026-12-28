@@ -35,6 +35,76 @@ class ScenePreparationTest(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 trial.check_motion(Path("Engine"))
 
+    def test_fleet_motion_requires_named_clips_and_fresh_full_hd_frames(self):
+        names = ("Pinhole", "Waymark", "Longwake", "Crosswind", "Ballast", "Farreach",
+                 "Breakline", "Parallax", "Longspan", "Havenframe", "Watchpost", "Driftward")
+        clips = [f"LogFlightTrial: Display: DORBIT_FLEET_CLIP {name} frames=30" for name in names]
+        sites = ("FerryTransponder", "Lifeboat", "SlingRing", "BellTower", "Memorial")
+        shots = [f"LogFlightTrial: Display: DORBIT_FLEET_SITE {name}" for name in sites]
+        receipt = "\n".join([*clips, *shots, "DORBIT_FLEET_OK hulls=12"])
+        with tempfile.TemporaryDirectory() as work, patch.object(trial, "SAVED", Path(work)), \
+                patch.object(trial, "require_assets"), patch.object(trial, "build"), \
+                patch.object(trial, "engine_dir", return_value=Path("Engine")), \
+                patch.object(trial.sys, "argv", ["trial.py", "check", "--fleet-motion"]), \
+                patch.object(trial.time, "time", return_value=42), patch.object(trial.time, "time_ns") as clock:
+            def launch(*args, timeout):
+                self.assertEqual(args[1], ROOT / "tools/background.py")
+                self.assertEqual(timeout, 600)
+                for flag in ("-game", "-DorbitSmoke", "-unattended", "-RenderOffscreen", "-UseFixedTimeStep",
+                             "-FPS=60", "-ResX=1920", "-ResY=1080", f"-DorbitFleetMotion={clock.return_value}"):
+                    self.assertIn(flag, args)
+                self.assertNotIn("-FlightServer=", str(args))
+                log = Path(next(arg[8:] for arg in args if str(arg).startswith("-abslog=")))
+                log.write_text(result)
+                if result == receipt:
+                    frames = Path(work) / f"Fleet-{clock.return_value}"
+                    for i, name in enumerate(names):
+                        for frame in range(30):
+                            (frames / f"{i:02d}-{name}-{frame:03d}.png").write_bytes(image)
+                    for site in sites:
+                        (stills / f"{site}.png").write_bytes(image)
+                    if fault:
+                        fault(frames / "11-Driftward-029.png")
+
+            with patch.object(trial, "run", side_effect=launch), patch("builtins.print"):
+                for i, result in enumerate(("", receipt.replace("Waymark", "Pinhole"),
+                                            receipt.replace("frames=30", "frames=300", 1),
+                                            receipt.replace("hulls=12", "hulls=120"),
+                                            receipt.replace(shots[0], ""),
+                                            receipt.replace(shots[-1], shots[1]),
+                                            receipt + "\n" + clips[0])):
+                    clock.return_value = i
+                    with self.subTest(result=result), self.assertRaisesRegex(SystemExit, "Fleet motion"):
+                        trial.main()
+                result = receipt
+                image = bytes(16) + struct.pack(">II", 1920, 1080) + bytes(4096)
+                faults = ((lambda path: path.unlink(), "Driftward"),
+                          (lambda path: path.with_name("unexpected.png").write_bytes(image), "unexpected.png"),
+                          (lambda path: trial.os.utime(path, (1, 1)), "stale"),
+                          (lambda path: path.write_bytes(bytes(4096)), "1920 x 1080"),
+                          (lambda _: (stills / "FerryTransponder.png").unlink(), "FerryTransponder"),
+                          (lambda _: (stills / "extra.png").write_bytes(image), "extra.png"),
+                          (lambda _: trial.os.utime(stills / "Memorial.png", (1, 1)), "stale"),
+                          (lambda _: (stills / "SlingRing.png").write_bytes(bytes(4096)), "1920 x 1080"))
+                for i, (fault, error) in enumerate(faults, 10):
+                    clock.return_value = i
+                    stills = Path(work) / f"RollCall-{i}"
+                    with self.subTest(error=error), self.assertRaisesRegex(SystemExit, error):
+                        trial.main()
+                fault = None
+                clock.return_value = 20
+                stills = Path(work) / "RollCall-20"
+                trial.main()
+                with self.assertRaises(FileExistsError):
+                    trial.main()
+
+    def test_fleet_motion_is_exclusive_and_editor_only(self):
+        with patch.object(trial, "engine_dir") as engine, patch.object(trial.sys, "stderr"):
+            for args in (["check-package"], ["play"], ["check", "--motion"], ["check", "--journey"]):
+                with patch.object(trial.sys, "argv", ["trial.py", *args, "--fleet-motion"]), self.assertRaises(SystemExit):
+                    trial.main()
+            engine.assert_not_called()
+
     def test_logged_import_error_is_fatal_even_with_zero_exit(self):
         result = trial.subprocess.CompletedProcess([], 0, stdout=b"ERROR: missing resource")
         with patch.object(export_scene.subprocess, "run", return_value=result), \

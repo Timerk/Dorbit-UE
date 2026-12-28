@@ -1356,6 +1356,12 @@ void AFlightPilot::Fly(DorbitFlight::Input Command, float Seconds)
     if (Escort) UpdateEscort(Seconds);
     auto View = Solo->view(0);
     if (Guest) Guest->describe(View);
+    else if (bTrial)
+    {
+        // The gallery has no guest profile to describe its hull or Roll Call sites.
+        View.yard.active = Drive.Ship.model;
+        View.jobs.state = Solo->pilot(0).jobs;
+    }
     PresentCombat(View);
 }
 
@@ -1734,8 +1740,8 @@ void AFlightPilot::Tick(float DeltaSeconds)
             FVector Eye;
             FRotator Facing;
             PC->GetPlayerViewPoint(Eye, Facing);
-            EquipmentFX->Update(*Sector, *HullMesh, View, !Link && Solo ? &Solo->pilot(0).rockets : nullptr,
-                Eye, DeltaSeconds, Menu.bReducedMotion);
+            EquipmentFX->Update(*Sector, *HullMesh, View, Eye, DeltaSeconds, Menu.bReducedMotion,
+                Link ? Link->Snapshot().owner : 0u, Drive.Ship.map);
         }
         else if (EquipmentFX) EquipmentFX->Clear();
 #if WITH_EDITOR
@@ -2058,6 +2064,7 @@ void AFlightHUD::DrawHUD()
     // space keeps it pointing the right way behind the ship and during orbit.
     const auto Bearing = [&](const FVector& Point, FLinearColor Color, float Inset)
     {
+        if (Pilot->bStation) return;
         FVector Eye;
         FRotator View;
         PC->GetPlayerViewPoint(Eye, View);
@@ -2083,7 +2090,7 @@ void AFlightHUD::DrawHUD()
 
     // Project navigation cues after laying out the radio, mission and radar.
     // Even a translucent panel must not let a label bleed through its text.
-    enum class EMark { Route, Goal, Memory, Aim, Wing };
+    enum class EMark { Route, Goal, Memory, Aim, BearingOnly };
     struct FMark
     {
         EMark Kind;
@@ -2242,7 +2249,7 @@ void AFlightHUD::DrawHUD()
                     if (Pilot->ClearSight(Origin, Where))
                         FriendlyTag(Where, TEXT("Wingman   /   AI"), Violet);
                 }
-                else Marks.Add(FMark{EMark::Wing, Where, Violet, 60.f, {}});
+                else Marks.Add(FMark{EMark::BearingOnly, Where, Violet, 60.f, {}});
             }
         }
         // Leave the upper-right journal and job instruments unobstructed.
@@ -2289,7 +2296,13 @@ void AFlightHUD::DrawHUD()
     {
         const bool bAway = Drive.Ship.map || (Drive.Ship.position() - DorbitFlight::Outpost01).squared() >
             DorbitFlight::OutpostRadius * DorbitFlight::OutpostRadius;
-        if (Introduction >= DorbitFlight::Campaign::index("beacon_parts") || Fight.repairing)
+        // B closes the journal. Keep the active repair status, but leave
+        // routine docking and service hints to the flight and service HUD.
+        const bool bReading = Pilot->bStation && Pilot->Panel == EServicePanel::Journal;
+        if (bReading && Fight.repairing)
+            Label(Fight.kit.automatic() ? TEXT("Watchdog repairing hull") :
+                TEXT("Mender repairing hull   /   R to stop outside Outpost 01"), Left, 102, White, KeyFont);
+        else if (!bReading && (Introduction >= DorbitFlight::Campaign::index("beacon_parts") || Fight.repairing))
             Label(Drive.Ship.docked ? TEXT("Docked   /   Enter to launch   /   B for services") :
             bAway && Fight.repairing ? (Fight.kit.automatic() ? TEXT("Watchdog repairing hull   /   B for services") :
                 TEXT("Mender repairing hull   /   R to stop outside Outpost 01")) :
@@ -2553,8 +2566,9 @@ void AFlightHUD::DrawHUD()
                     Lab.stock[I], Pilot->Manifest[I], Order.manifest[I], Fight.hold[I]),
                     X + (I / 4) * 584.f, Y + 38 + (I % 4) * 28.f, bSelected ? Amber : White, LabelFont);
             }
-            Label(FString::Printf(TEXT("Transport %s    /    %u units selected    /    %u s trip    /    To %s in %u s"),
-                bPower ? TEXT("online") : TEXT("offline"), Units, Units ? DorbitFlight::Shipment::duration(Units) : 0u,
+            Label(FString::Printf(TEXT("Transport %s%s    /    %u units    /    %u s trip    /    To %s in %u s"),
+                bPower ? TEXT("online") : TEXT("offline"), Fight.premium ? TEXT(" (Premium)") : TEXT(""),
+                Units, Units ? DorbitFlight::Shipment::duration(Units, Fight.premium != 0) : 0u,
                 UTF8_TO_TCHAR(DorbitFlight::ShipCatalog[Order.sequence ? Fight.yard.recipient : Fight.yard.active].name),
                 Order.sequence ? Order.arrival - Lab.lastUtc : 0u), X, Y + 158, Ice, LabelFont);
             Label(TEXT("Home clears all    /    End fills with selected ore    /    Express and finish each cost 125,000 CR"),
@@ -3103,7 +3117,7 @@ void AFlightHUD::DrawHUD()
                     Label(TEXT("Return to a sector to resume surveying."), Board, Y + 250, Muted, LabelFont);
                 else
                 {
-                    Label(TEXT("Your local survey    /    N select    P plot"), Board, Y + 250, Ice, KeyFont);
+                    Label(TEXT("Local survey    /    N select    /    P plot in flight"), Board, Y + 250, Ice, KeyFont);
                     for (int32 I = 0; I < Field::Hub; ++I)
                     {
                         const bool bKnown = (Log.state.archive & Field::State::bit(SectorSlot, I)) != 0;
@@ -3124,14 +3138,14 @@ void AFlightHUD::DrawHUD()
                     }
                     else if (Log.state.search(SectorSlot))
                     {
-                        Label(TEXT("Lost memory    /    N select search area    P plot"), Board, Y + 474, Gold, KeyFont);
+                        Label(TEXT("Lost memory    /    N select search area    /    P plot in flight"), Board, Y + 474, Gold, KeyFont);
                         Lines(UTF8_TO_TCHAR(Memory.hint), Board, Y + 508, 540, White);
                         Label(TEXT("Pass within 20 m of the gold fragments."), Board, Y + 590, Muted, LabelFont);
                     }
                     else
                     {
                         Lines(TEXT("Hold within 42 m for 3 seconds to scan. Two archives reveal a memory search area. Survey four signals for repeat circuits at an online facility."), Board, Y + 482, 540, Muted);
-                        Label(TEXT("J    Jump within 65 m of either online endpoint"), Board, Y + 596, Ice, LabelFont);
+                        Label(TEXT("In flight    /    J to jump within 65 m of either online endpoint"), Board, Y + 596, Ice, LabelFont);
                     }
                 }
             }
@@ -3201,7 +3215,14 @@ void AFlightHUD::DrawHUD()
             if (!Pilot->bStation)
             {
                 if (!Drive.Ship.docked && !Fight.rescue)
-                    Side::DrawSites(Jobs, Info, Drive.Ship, *PC, Scale, W, H, KeyFont, Label, Stroke, Bearing);
+                {
+                    // Reserve the radio and target panels before placing off-screen job arrows.
+                    const auto QueueBearing = [&](const FVector& Point, FLinearColor Tint, float Inset)
+                    {
+                        Marks.Add(FMark{EMark::BearingOnly, Point, Tint, Inset, {}});
+                    };
+                    Side::DrawSites(Jobs, Info, Drive.Ship, *PC, Scale, W, H, KeyFont, Label, Stroke, QueueBearing);
+                }
                 if (Fight.campaign.intercept)
                 {
                     const auto& Alert = Story::Steps[Fight.campaign.intercept - 1];
@@ -3357,7 +3378,7 @@ void AFlightHUD::DrawHUD()
     {
         if (Pilot->bStation) break;
         FVector2D Pixel;
-        if (Mark.Kind == EMark::Wing || !PC->ProjectWorldLocationToScreen(Mark.Point, Pixel, true) ||
+        if (Mark.Kind == EMark::BearingOnly || !PC->ProjectWorldLocationToScreen(Mark.Point, Pixel, true) ||
             Pixel.X < 28 * Scale || Pixel.X > (W - 28) * Scale ||
             Pixel.Y < 68 * Scale || Pixel.Y > (H - 190) * Scale)
         {
@@ -3743,6 +3764,17 @@ bool FContactOverlayTest::RunTest(const FString& Parameters)
     FVector2D Caption;
     TestFalse(TEXT("Leave the objective card clear of a distant Heavy"),
         Place({1885,238}, 17., {133,16}, {1920,1080}, Mission, Caption));
+    // M3 gate arrival and Harbinger barrier at 1080p.
+    FBounds Speed;
+    Speed.Emplace(FVector2D(54,914), FVector2D(462,1006));
+    TestTrue(TEXT("Keep the Marauder centred above the speed gauge"),
+        Place({160,953}, 20., {96,16}, {1920,1080}, Speed, Caption) && Caption.X == 160. && Caption.Y + 16. < 914.);
+    FBounds Barrier;
+    Barrier.Emplace(FVector2D(35,401), FVector2D(643,613));
+    Barrier.Emplace(FVector2D(832,311), FVector2D(1114,595));
+    TestTrue(TEXT("Fit a short drone tag between the radio and the Harbinger"),
+        Place({766,503}, 24., {80,16}, {1920,1080}, Barrier, Caption) &&
+        Caption.X - 80. > 643. && Caption.X + 80. < 832.);
     TestTrue(TEXT("Loot clears the blast core"),
         Place({1007,504}, 57., {133,16}, {1920,1080}, Mission, Caption) && Caption.Y + 16. < 447.);
     TestFalse(TEXT("Keep the M2 gate caption out of the mission text"), Clear({1660,158}, {95,12}, Mission));
@@ -3751,6 +3783,30 @@ bool FContactOverlayTest::RunTest(const FString& Parameters)
     FVector2D BearingTip;
     TestTrue(TEXT("Shift a covered bearing inward along its ray"),
         FindBearing({960,540}, {1,0}, 914., Mission, BearingTip) && BearingTip.X < 1570. && BearingTip.Y == 540.);
+
+    FBounds Crowded;
+    Crowded.Emplace(FVector2D(960,512), FVector2D(1874,568));
+    TestTrue(TEXT("Use the clear outer margin without changing the bearing"),
+        FindBearing({960,540}, {1,0}, 914., Crowded, BearingTip) &&
+        BearingTip.X > 1874. && BearingTip.X <= 1904. && BearingTip.Y == 540. &&
+        Clear(BearingTip - FVector2D(7,0), FVector2D(14.), Crowded));
+    Crowded.Reset();
+    Crowded.Emplace(FVector2D(960,512), FVector2D(1429,568));
+    Crowded.Emplace(FVector2D(1463,512), FVector2D(1920,568));
+    TestTrue(TEXT("Use a narrow gap between regular samples"),
+        FindBearing({960,540}, {1,0}, 914., Crowded, BearingTip) && BearingTip.Y == 540. &&
+        Clear(BearingTip - FVector2D(7,0), FVector2D(14.), Crowded));
+    Crowded.Emplace(FVector2D(1429,512), FVector2D(1463,568));
+    TestFalse(TEXT("Never cover a panel or imply a different heading"),
+        FindBearing({960,540}, {1,0}, 914., Crowded, BearingTip));
+
+    Crowded.Reset();
+    Crowded.Emplace(FVector2D(960,540), FVector2D(1920,930));
+    Crowded.Emplace(FVector2D(960,1025), FVector2D(1920,1058));
+    TestTrue(TEXT("Diagonal fallback stays on its ray and clears the footer"),
+        FindBearing({960,540}, {.6,.8}, 415., Crowded, BearingTip) &&
+        FMath::IsNearlyEqual(.8 * (BearingTip.X - 960.), .6 * (BearingTip.Y - 540.), .001) &&
+        Clear(BearingTip - FVector2D(4.2,5.6), FVector2D(14.), Crowded));
 
     FBounds Runs;
     Runs.Emplace(FVector2D(30,40), FVector2D(90,60));

@@ -13,9 +13,10 @@ struct Shipment
     Cargo manifest{};
     std::uint32_t sequence = 0, departure = 0, arrival = 0;
 
-    static std::uint32_t duration(std::uint32_t units)
+    static std::uint32_t duration(std::uint32_t units, bool premium = false)
     {
-        return units < 30 ? 60 : units * 2;
+        const auto base = units < 30 ? 30u : units;
+        return premium ? base : base * 2;
     }
     // Delivery is the only way an accepted order leaves transit. The
     // next snapshot may already show a different order, or a cargo sale.
@@ -27,8 +28,11 @@ struct Shipment
     {
         const auto units = cargoUnits(manifest);
         if (!sequence) return !units && !arrival && !departure;
-        return sequence <= revision && units && units <= capacity && departure && departure <= utc &&
-            arrival > utc && arrival - departure == duration(std::uint32_t(units));
+        if (sequence > revision || !units || units > capacity || !departure || departure > utc || arrival <= utc)
+            return false;
+        // An offline change to Premium affects only future dispatches.
+        const auto elapsed = arrival - departure;
+        return elapsed == duration(std::uint32_t(units)) || elapsed == duration(std::uint32_t(units), true);
     }
     void deliver(Cargo& cargo)
     {

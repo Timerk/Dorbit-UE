@@ -7,7 +7,7 @@ import struct
 import time
 
 
-VERSION = 0x1D425244
+VERSION = 0x1E425244
 INPUT = struct.Struct("<IIbbbBffII")
 HEADER = struct.Struct("<III")
 SHIP = struct.Struct("<I10f13I")
@@ -43,7 +43,11 @@ ASSAULT = struct.Struct("<8B2H8B")
 ASSAULT_OFFSET = ENGINEERING_OFFSET + ENGINEERING.size
 UTILITIES_OFFSET = ASSAULT_OFFSET + ASSAULT.size
 UTILITIES = struct.Struct("<4I48B")
-SNAPSHOT_SIZE = UTILITIES_OFFSET + UTILITIES.size
+# v30 adds the owner's individual trajectories and Foundry transit flag.
+PROJECTILE = struct.Struct("<3fIIHBB")
+PROJECTILE_OFFSET = UTILITIES_OFFSET + UTILITIES.size
+PREMIUM_OFFSET = PROJECTILE_OFFSET + 20 * PROJECTILE.size
+SNAPSHOT_SIZE = PREMIUM_OFFSET + 4
 
 
 def command(key, *args, fire=0, encounter=0, life=0, action=0, request=0, transaction=0,
@@ -55,7 +59,7 @@ def command(key, *args, fire=0, encounter=0, life=0, action=0, request=0, transa
         encounter if rocket_life is None else rocket_life)
 
 
-def snapshot(peer, deadline=None, *, engineering=False, utilities=False):
+def snapshot(peer, deadline=None, *, engineering=False, utilities=False, projectiles=False, premium=False):
     packet = bytearray()
     while len(packet) < SNAPSHOT_SIZE:
         if deadline is not None and time.monotonic() >= deadline:
@@ -102,11 +106,29 @@ def snapshot(peer, deadline=None, *, engineering=False, utilities=False):
     limits = (6, 4, 5, 7, 3, 6, 12, 15, 180, 600, 100, 100, 100, 100, 100, 100, 1, 1)
     if any(value > limit for value, limit in zip(assault, limits)):
         raise ValueError("Invalid Outpost assault record")
+    active = view[62]
+    if active > 20:
+        raise ValueError("Too many rockets")
+    shots = []
+    for i in range(active):
+        shot = PROJECTILE.unpack_from(packet, PROJECTILE_OFFSET + i * PROJECTILE.size)
+        target, life, age, index, width = shot[3:]
+        if (not all(math.isfinite(v) for v in shot[:3]) or not 1 <= target <= count or not life or
+                age > 480 or not index < width <= 5):
+            raise ValueError("Invalid rocket trajectory")
+        shots.append(shot)
+    flag, = struct.unpack_from("<I", packet, PREMIUM_OFFSET)
+    if flag > 1:
+        raise ValueError("Invalid transport flag")
     result = owner, ack, ships, view, contacts, targets, yard, campaign, jobs, gate, hunts, trade, field, assault
     if engineering:
         result += (grades,)
     if utilities:
         result += (UTILITIES.unpack_from(packet, UTILITIES_OFFSET),)
+    if projectiles:
+        result += (shots,)
+    if premium:
+        result += (flag,)
     return result
 
 

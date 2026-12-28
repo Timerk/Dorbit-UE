@@ -211,6 +211,47 @@ bool restoreConstruction()
     return closedir(profiles) == 0 && ok;
 }
 
+// Only called with the issued store locked and no pending trade. Loading the
+// record directly avoids creating pilots, advancing the Foundry or paying hunts.
+int setPremium(const char* id, const char* mode)
+{
+    TradeStore::Key key{};
+    if (!registry.lookup(id, key))
+    {
+        std::fprintf(stderr, "Unknown issued pilot ID\n");
+        return 1;
+    }
+    const auto path = TradeStore::path(directory, key);
+    struct stat status{};
+    StationStorage::Record record{};
+    record.kind = ProfileKind::Server;
+    const ProfileFile file{path.c_str(), record.kind};
+    if (lstat(path.c_str(), &status) || !S_ISREG(status.st_mode) || file.load(record.profile) != StationResult::Ok)
+    {
+        std::fprintf(stderr, "Expected an existing, valid issued profile. Sign in once before enabling Premium.\n");
+        return 1;
+    }
+    // Replacement uses a private temporary file owned by the caller.
+    if (status.st_uid != geteuid())
+    {
+        std::fprintf(stderr, "Run this command as the server account that owns the profile.\n");
+        return 1;
+    }
+    const unsigned enabled = !std::strcmp(mode, "on");
+    if (record.profile.premium != enabled)
+    {
+        record.profile.premium = enabled;
+        record.checksum = record.digest();
+        if (StationStorage::publish(path.c_str(), record, true) != StationResult::Ok)
+        {
+            std::fprintf(stderr, "Cannot confirm Premium change. Check the profile before restarting.\n");
+            return 1;
+        }
+    }
+    std::printf("Premium %s for %s. Existing deliveries keep their arrival times.\n", mode, id);
+    return 0;
+}
+
 bool join(Pilot& pilot, const TradeStore::Key& key)
 {
     if (key == TradeStore::Key{}) return false;
@@ -371,6 +412,7 @@ int main(int argc, char** argv)
     const char* map = "map1.colliders";
     long port = 7777;
     bool selected = false;
+    bool maintenance = false;
     for (int i = 1; i < argc; i += 2)
     {
         if (i + 1 == argc) return 2;
@@ -383,6 +425,14 @@ int main(int argc, char** argv)
             issued = !std::strcmp(argv[i], "--pilots") || !std::strcmp(argv[i], "--test-pilots");
             if (!std::strncmp(argv[i], "--test-", 7)) opening = PilotStart::Automation;
             directory = argv[i+1];
+        }
+        else if (!std::strcmp(argv[i], "--premium"))
+        {
+            // Standalone: DorbitServer --pilots DIR --premium ID on|off
+            if (argc != 6 || i != 3 || !issued || opening != PilotStart::Standard ||
+                (std::strcmp(argv[5], "on") && std::strcmp(argv[5], "off"))) return 2;
+            maintenance = true;
+            break;
         }
         else if (!std::strcmp(argv[i], "--map")) map = argv[i+1];
         else if (!std::strcmp(argv[i], "--port"))
@@ -400,7 +450,7 @@ int main(int argc, char** argv)
         return 2;
     }
 #endif
-    if (!loadWorld(map))
+    if (!maintenance && !loadWorld(map))
     {
         std::fprintf(stderr, "Missing or invalid Map One collision file %s\n", map);
         return 1;
@@ -421,9 +471,11 @@ int main(int argc, char** argv)
         return 2;
     }
     TradeStore::Store store(directory);
-    if (!store.openAndRecover())
+    if (!(maintenance ? store.lockForMaintenance() : store.openAndRecover()))
     {
-        std::fprintf(stderr, "Cannot lock server profiles or recover pending trade\n");
+        std::fprintf(stderr, "%s\n", maintenance ?
+            "Stop the authority and recover any pending trade before changing Premium" :
+            "Cannot lock server profiles or recover pending trade");
         return 1;
     }
     if (!registry.open(directory, issued))
@@ -431,6 +483,7 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "Check --pilots directory, registry contents and permissions. Private mode requires a separate directory.\n");
         return 1;
     }
+    if (maintenance) return setPremium(argv[4], argv[5]);
     if (!restoreConstruction())
     {
         std::fprintf(stderr, "Cannot restore shared construction. Check server profile files.\n");

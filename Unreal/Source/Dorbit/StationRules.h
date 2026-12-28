@@ -66,13 +66,14 @@ struct StationProfile
     Expedition::State expedition{};
     Engineering::State engineering{};
     Utilities::State utilities{};
+    std::uint32_t premium = 0;
 
     Campaign::Ledger ledger() { return {campaign, credits, points, cargo, foundry}; }
 
     bool valid() const
     {
-        return expedition.valid() && gates.valid() && jobs.valid() && campaign.valid() && ammo <= ProfileLimit && foundry.valid() && Hunts::valid(*this) &&
-            points <= 1000000 && validShipyard(*this);
+        return premium <= 1 && expedition.valid() && gates.valid() && jobs.valid() && campaign.valid() &&
+            ammo <= ProfileLimit && foundry.valid() && Hunts::valid(*this) && points <= 1000000 && validShipyard(*this);
     }
 };
 
@@ -477,7 +478,7 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         const bool express = action == StationAction::Express;
         const auto fee = express ? Shipment::Fee : 0u;
         if (profile.credits < fee) return Result::InsufficientCredits;
-        const auto delay = express ? 0u : Shipment::duration(std::uint32_t(units));
+        const auto delay = express ? 0u : Shipment::duration(std::uint32_t(units), profile.premium != 0);
         if (utc > UINT32_MAX - delay) return Result::Invalid;
         profile.credits -= fee;
         for (std::size_t i = 0; i < manifest.size(); ++i) lab.stock[i] -= manifest[i];
@@ -665,7 +666,7 @@ inline std::uint32_t digestBytes(const unsigned char* bytes, size_t count)
 
 struct Record
 {
-    std::uint32_t magic = 0x50524244, version = 20; // DBRP
+    std::uint32_t magic = 0x50524244, version = 21; // DBRP
     ProfileKind kind;
     StationProfile profile;
     std::uint32_t checksum = 0;
@@ -676,7 +677,7 @@ struct Record
         return digestBytes(bytes, sizeof(Record) - sizeof(checksum));
     }
 };
-static_assert(sizeof(StationProfile) == 5484 && sizeof(Record) == 5500);
+static_assert(sizeof(StationProfile) == 5488 && sizeof(Record) == 5504);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, hunt) == 64);
 
 using Result = StationResult;
@@ -697,7 +698,8 @@ static_assert(offsetof(Record, profile) + offsetof(StationProfile, hunts) == 344
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, expedition) == 3500);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, engineering) == 3552);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, utilities) == 5432);
-static_assert(offsetof(Record, checksum) == 5496);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, premium) == 5496);
+static_assert(offsetof(Record, checksum) == 5500);
 // Verify old records at their exact length before extending them in memory.
 // V1 ended at cargo, v2 at research points and v3 at the armory. V4 added industry, v5 research and v6 repair gear.
 inline Result decode(const unsigned char* data, size_t count, Record& record)
@@ -707,7 +709,7 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
         std::memcpy(&record, data, count);
         return Result::Ok;
     }
-    constexpr std::size_t lengths[] = {0, 56, 80, 128, 288, 300, 324, 404, 436, 492, 672, 720, 3404, 3408, 3416, 3452, 3504, 3552, 3556, 5436};
+    constexpr std::size_t lengths[] = {0, 56, 80, 128, 288, 300, 324, 404, 436, 492, 672, 720, 3404, 3408, 3416, 3452, 3504, 3552, 3556, 5436, 5500};
     if (count < lengths[1] || count >= sizeof(Record)) return Result::Corrupt;
     std::uint32_t checksum;
     const auto payload = count - sizeof(checksum);
@@ -720,13 +722,21 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
     std::memcpy(dest, data, 52);
     if (!record.version || record.version >= sizeof(lengths) / sizeof(lengths[0]) ||
         count != lengths[record.version]) return Result::Corrupt;
-    if (record.version >= 10)
+    auto upgrade = [&]()
     {
-        // Versions 10 through 19 are unchanged prefixes. New fields keep their defaults.
-        std::memcpy(dest, data, payload);
+        // Before v21 only full-length trips could be on disk.
+        const auto& job = record.profile.shipment;
+        if (job.sequence && job.arrival - job.departure != Shipment::duration(std::uint32_t(cargoUnits(job.manifest))))
+            return Result::Corrupt;
         record.version = Record{}.version;
         record.checksum = record.digest();
         return Result::Ok;
+    };
+    if (record.version >= 10)
+    {
+        // Versions 10 through 20 are unchanged prefixes. New fields keep their defaults.
+        std::memcpy(dest, data, payload);
+        return upgrade();
     }
     const std::size_t cargoEnd = record.version < 9 ? 52 : 64;
     if (cargoEnd == 64) std::memcpy(dest + 52, data + 52, 12);
@@ -740,9 +750,7 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
         if (!p.fitted || p.fitted > WaymarkSlots) return Result::Corrupt;
         for (std::size_t i = 0; i < p.bay.slots.size(); ++i) p.bay.slots[i] = i < p.fitted ? 1u : 0u;
     }
-    record.version = Record{}.version;
-    record.checksum = record.digest();
-    return Result::Ok;
+    return upgrade();
 }
 #ifdef _WIN32
 inline std::wstring widePath(const char* path)
@@ -888,6 +896,10 @@ struct ProfileFile
         const auto read = load(disk);
         if (read != Result::Ok) return read;
         if (std::memcmp(&disk, &current, sizeof(disk)) != 0) return Result::Stale;
+        // Entitlements are changed only by the stopped authority's operator.
+        if (next.premium != current.premium) return Result::Invalid;
+        if (next.shipment.sequence && next.shipment.sequence == current.shipment.sequence &&
+            std::memcmp(&next.shipment, &current.shipment, sizeof(Shipment))) return Result::Invalid;
         // A stale pilot snapshot must never reopen a paid objective or
         // change the ending. One flight tick can advance several objectives.
         const auto& before = current.campaign;

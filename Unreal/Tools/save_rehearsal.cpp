@@ -8,7 +8,7 @@
 namespace Rehearsal
 {
 using namespace DorbitFlight;
-static_assert(StationStorage::Record{}.version == 20);
+static_assert(StationStorage::Record{}.version == 21);
 
 struct Reader
 {
@@ -229,8 +229,8 @@ const char* convert(std::istream& source, ProfileKind& kind, StationProfile& p)
     Reader in{source};
     p = {};
     std::string mode;
-    if (!in.tag("rehearsal-v20") || !(source >> mode) || (mode != "guest" && mode != "server") ||
-        !in.number(p.credits) || !in.number(p.revision)) return "pilot";
+    if (!in.tag("rehearsal-v21") || !(source >> mode) || (mode != "guest" && mode != "server") ||
+        !in.number(p.credits) || !in.number(p.revision) || !in.number(p.premium) || p.premium > 1) return "pilot";
     kind = mode == "guest" ? ProfileKind::Offline : ProfileKind::Server;
     if (!in.tag("ammo") || !in.number(p.ammo) || !in.array(p.arms.pulse) ||
         !in.array(p.arms.rockets)) return "ammunition";

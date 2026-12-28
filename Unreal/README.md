@@ -64,6 +64,18 @@ at 30 FPS to inspect the lock, impacts, debris and boost with the HUD
 visible. Use the separate pair check for frame pacing because capturing
 an image every other tick stalls the renderer.
 
+Run `py -3.12 Unreal/trial.py check --fleet-motion` to compare all twelve
+player hulls on the same departure. The private editor flight uses the
+in-memory gallery, with the normal chase camera and HUD. It checks each
+hull, bank, boost and exhaust layout and saves 30 Full HD frames per ship
+under `Unreal/Saved/Fleet-*/`. Play the 360 PNGs in filename order at 30 FPS
+to compare the engine trails and camera framing. Allow about 1.2 GB per run.
+The same run saves five Full HD stills in `Unreal/Saved/RollCall-*/`.
+They show the M1 ferry transponder and lifeboat, the first M2 sling ring,
+and an M3 bell tower before the memorial lights connect all three towers.
+The gallery places the Waymark near each site with the flight HUD visible
+and leaves your guest profile and cockpit settings untouched.
+
 Run `py -3.12 Unreal/trial.py check --route-motion` for the guest upgrade,
 restart and seven jumps with five extra one-second clips. In the new
 `Unreal/Saved/Route-*/` directory, play frames 000–029 for Outer Patrol,
@@ -158,7 +170,7 @@ Use disposable pilots and a private network. Keep the previous client,
 matching server binary, collider file and release identifier together.
 Record the wire and profile versions for both releases. A staged update
 needs compatible versions or a separately tested conversion. The
-[Godot import rehearsal](SAVE_REHEARSAL.md) writes anonymous v20 test
+[Godot import rehearsal](SAVE_REHEARSAL.md) writes anonymous v21 test
 profiles with per-copy upgrades and per-hull utilities. Keep these
 separate from issued pilots.
 
@@ -610,10 +622,10 @@ through each other. On the first run, graphics pipeline compilation can
 slow startup or delay shutdown. The client predicts its own movement, replays up to two seconds of
 unacknowledged input after correction and smooths the model and camera over
 120 ms. Corrections above 10 m snap. Remote ships ease toward positions projected up to 50 ms ahead. The
-v29 protocol uses 128-byte inputs and 9,920-byte snapshots. Rebuild both
+v30 protocol uses 128-byte inputs and 10,404-byte snapshots. Rebuild both
 ends together, including clients using issued pilot files. Back up profiles before upgrading.
-Profile v20 writes 5,500-byte records and reads v1 through v19. Older
-pilots start without the four new utilities. Gear from before v19 starts
+Profile v21 writes 5,504-byte records and reads v1 through v20. Earlier
+profiles start with Premium off. Pre-v20 pilots start without the four utilities. Gear from before v19 starts
 at factory level. Existing pilots keep their equipment,
 campaign, Roll Call jobs, gate stocks and active hunts with their original terms.
 Pre-v17 profiles start with empty survey records. Pre-v18 profiles have no recovered memories. If a trade is pending,
@@ -768,6 +780,7 @@ The journal also plays local archive entries with **5–8** and the
 recovered memory with **9**. The server supplies progress and the client
 chooses the matching recording.
 
+A background worker reads and decodes each requested line.
 Automatic dialogue waits while you are docked or have a panel open.
 An interrupted line starts over when you resume flight. A completed
 objective clears its old briefing from the automatic queue.
@@ -1182,6 +1195,8 @@ snapshots, reject an immediate return and reconnect at home.
 Fresh pilots also carry 100 Kite I rockets. Select a contact and press F.
 Kites home on the current target life and have a two-second cooldown.
 Their accuracy and damage vary by type. The newest rocket has a HUD marker.
+The flight view draws each active round, including overlapping Kite
+and Rook launches at different contacts, online and offline.
 A hit can earn kill credit even without firing the lasers.
 
 Press B then Tab for the armory. T, K and O cycle the ammunition types.
@@ -1249,6 +1264,21 @@ power. Allow two seconds per unit with a minimum of one minute. You can
 fly or disconnect while you wait. Each pilot can have one shipment in transit.
 It goes to the ship active at dispatch, even if you switch before arrival.
 Shipping identifies its destination and the shipyard marks the recipient.
+
+The operator can enable **Premium** for an issued pilot who has already
+joined. This halves the time for future standard shipments to one second
+per unit with a 30-second minimum. Shipping shows the pilot's rate.
+Changing the setting leaves the current order and express fees alone.
+
+Stop the Linux server and back up the pilot directory. Sign in as the
+server account that owns the profile. From the build directory, run
+the following command using the same directory and ID you
+used for access. Use `off` to restore the normal rate. Restart the server
+with its usual arguments.
+
+```sh
+./DorbitServer --pilots "$data" --premium alex on
+```
 
 Shift + 2 sends the selected goods immediately. Shift + 3 brings an existing
 shipment home early. **Either command costs 125,000 CR.** All eight

@@ -3,13 +3,14 @@
 #include "CoreMinimal.h"
 
 class UAudioComponent;
+struct FDecodedRadioLine;
 namespace DorbitFlight { struct EncounterView; }
 
 // One local receiver. A snapshot can choose story progress, never a path.
 struct FFlightRadio
 {
     bool Play(const UObject* Context, const FString& Id);
-    bool IsPlaying() const;
+    bool IsBusy() const;
 #if !UE_BUILD_SHIPPING
     static bool CheckVoiceBank(double& LongestLineMs);
 #endif
@@ -27,6 +28,7 @@ private:
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FFlightRadioTest;
 #endif
+    TSharedPtr<FDecodedRadioLine, ESPMode::ThreadSafe> Decoding;
     TWeakObjectPtr<UAudioComponent> Voice;
     TArray<FString> Pending, Manual;
     FString Current, ReplayId;

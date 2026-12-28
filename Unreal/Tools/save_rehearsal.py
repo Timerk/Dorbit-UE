@@ -209,7 +209,7 @@ def normalize(pilot, version, runs):
     if "skylab" not in pilot:
         require(version < 7 and "premium" not in pilot and "uridium" not in pilot, "missing Foundry")
     else:
-        require(pilot.get("premium") is False, "unsupported premium transport or missing flag")
+        require(type(pilot.get("premium")) is bool, "missing or invalid premium flag")
         require(("uridium" in pilot) == (version < 6), "industry wallet schema mismatch")
         if version < 6:
             pilot["credits"] = whole(pilot["credits"] + 100 * whole(pilot.pop("uridium")))
@@ -363,7 +363,7 @@ def rows(pilot, version, kind):
     gear = pilot["equipment"]
     ships = gear["ships"]
     revision = whole(gear["revision"])
-    yield "rehearsal-v20", kind, pilot["credits"], revision
+    yield "rehearsal-v21", kind, pilot["credits"], revision, int(pilot.get("premium", False))
     yield "ammo", *ammo(pilot["ammo"])
     yield from progress(gear)
     yield "industry", int("skylab" in pilot)

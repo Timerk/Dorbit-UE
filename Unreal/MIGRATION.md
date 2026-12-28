@@ -263,9 +263,8 @@ The authority resolves salvos and tracks kills, supplies and cooldowns.
 The HUD shows the newest projectile. The v3 trial profile reads v1 and
 v2 records and initializes the original 100 starter Kite I rounds. Reverting
 to an older build requires restoring a matching profile backup. The
-launcher shows individual local rounds and a short spread for the newest
-network salvo. The owner snapshot omits the other active rounds, so the
-network spread is an estimate and never determines hits.
+launcher draws each active round using the position, target, age and fan
+slot from the owner's snapshot. Only the authority decides hits.
 
 ### Foundry production
 
@@ -354,8 +353,8 @@ pilot files before upgrading. An older binary cannot read the new format.
 The initial recipient was the Waymark. Like `skylab.gd`, the authority checks
 free space at dispatch, subtracts stock once and delivers everything even if
 subsequent loot fills the hold. Normal orders use elapsed UTC time. Express
-delivery or finishing an order costs 125,000 CR. Premium transit times
-remain pending. Direct trades use the private server. The portable
+delivery or finishing an order costs 125,000 CR. An operator can halve future
+shipment times for an issued pilot. Existing orders keep their arrival time. Direct trades use the private server. The portable
 [shipment tests](../tests/shipments.cpp) exercise both save kinds, including
 reopening a pending shipment and delivering while ammo debits are buffered.
 
@@ -829,6 +828,22 @@ Sentinel and a live Overlord fan from these C++ snapshots. Run
 `python3 -m unittest discover -s tests -p test_rules.py -k patrol_homes`
 on Linux to check both ends without launching the game.
 
+### Per-round flight and operator shipment times
+
+Protocol v30 keeps 128-byte commands. The private snapshot grows from
+9,920 to 10,404 bytes. At offset 9,920, twenty 24-byte records hold
+XYZ in centimetres, target ID, encounter number, age in ticks, fan
+index and count. The first `inFlight` entries are active. A pilot
+can see overlapping launches without receiving any damage or hit rolls.
+The last word at 10,400 carries that owner's Premium flag. Update both
+endpoints together.
+
+Profile v21 adds a 32-bit Premium flag at offset 5,496 and moves the
+checksum to 5,500. Earlier pilots default to normal travel times.
+The [shipping guide](README.md#shipping) explains the offline operator
+command. Recover pending trades with the old build and back up the
+stopped store before upgrading. Rollback requires the matching backup.
+
 ### First comparison cases
 
 We ran selected Godot 4.7.2 methods at `8f50b76e` and the portable
@@ -879,7 +894,7 @@ possible so balance values have one source during the transition.
 ### Before calling gameplay complete
 
 - Run the [offline import rehearsal](SAVE_REHEARSAL.md) with synthetic
-  server and guest copies in separate v20 stores. Check per-copy grades, utility
+  server and guest copies in separate v21 stores. Check per-copy grades, utility
   settings, expanded slots, shipment capacity, mission
   choices, timed jobs, combat replay and relay reconstruction across pilots.
   Repeat the import to detect duplicate grants. The rehearsal uses anonymous

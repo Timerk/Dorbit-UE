@@ -2,6 +2,7 @@
 
 #include "../Source/Dorbit/StationRules.h"
 #include <sys/file.h>
+#include <sys/stat.h>
 
 namespace DorbitFlight
 {
@@ -45,7 +46,7 @@ struct Journal
             pilots[0].key == pilots[1].key || checksum != digest()) return false;
         for (const auto& entry : pilots)
             if (entry.key == Key{} || !entry.before.valid() || !entry.after.valid() ||
-                entry.after.revision <= entry.before.revision) return false;
+                entry.after.premium != entry.before.premium || entry.after.revision <= entry.before.revision) return false;
         return true;
     }
 };
@@ -59,6 +60,12 @@ class Store
     int directory = -1;
     const std::string root;
     const std::string pending;
+
+    bool lock()
+    {
+        directory = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        return directory >= 0 && !flock(directory, LOCK_EX | LOCK_NB);
+    }
 
     bool matches(const Journal& journal, bool recovering) const
     {
@@ -95,10 +102,17 @@ public:
     Store& operator=(const Store&) = delete;
     ~Store() { if (directory >= 0) close(directory); }
 
+    // A one-pilot maintenance command must never install a trade or
+    // change a profile referenced by its journal.
+    bool lockForMaintenance()
+    {
+        struct stat status{};
+        return lock() && lstat(pending.c_str(), &status) != 0 && errno == ENOENT;
+    }
+
     bool openAndRecover()
     {
-        directory = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-        if (directory < 0 || flock(directory, LOCK_EX | LOCK_NB)) return false;
+        if (!lock()) return false;
         FILE* file = std::fopen(pending.c_str(), "rb");
         if (!file) return errno == ENOENT;
         Journal journal{};

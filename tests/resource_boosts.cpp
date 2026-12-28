@@ -4,6 +4,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 
 namespace
 {
@@ -161,6 +162,88 @@ void combat()
     REQUIRE(rack.pending[1].damage == 2600. && rack.pending[2].damage == 2600. && rack.pending[3].damage == 2000.);
     step();
     REQUIRE(!pilot.launched && rack.pendingCount == 4);
+}
+
+void rocketViews()
+{
+    Encounter scene;
+    REQUIRE(scene.setSector(0));
+    auto& fight = scene.fight;
+    fight.bind(0, 1);
+    auto& rack = fight.pilots[0].rockets;
+    const auto& first = fight.enemies[0];
+    const auto& second = fight.enemies[1];
+    RocketFrame frame;
+    frame.position = (first.position + second.position) * .5;
+    frame.targetPosition = first.position;
+    frame.target = first.id;
+    frame.encounter = first.life;
+    frame.life = fight.pilots[0].life;
+    std::mt19937 random(73);
+    REQUIRE(rack.fireSingle(frame, random) == RocketResult::Fired);
+    rack.tick(frame, [&](unsigned, unsigned, Vector& end) { end = first.position; return true; },
+        [](const RocketResolution&) { REQUIRE(false); });
+    REQUIRE(rack.equip(3));
+    rack.ammo[4] = rack.loaded = 3;
+    frame.targetPosition = second.position;
+    frame.target = second.id;
+    frame.encounter = second.life;
+    REQUIRE(rack.activate(frame, random) == RocketResult::Fired);
+    const auto view = observe(fight, 0);
+    REQUIRE(validRoster(view, 0) && view.inFlight == 4 && view.projectileTarget == second.id);
+    REQUIRE(view.projectiles[0].age == 1 && view.projectiles[3].age == 0);
+    for (unsigned i = 0; i < view.inFlight; ++i)
+    {
+        const auto& row = view.projectiles[i];
+        const auto& shot = rack.pending[i];
+        REQUIRE(row.tracks(view.contacts) && row.target == shot.target && row.encounter == shot.encounter);
+        REQUIRE(row.index == shot.index && row.count == shot.count && row.age == shot.age);
+        REQUIRE(row.position.x == float(shot.position.x) && row.position.y == float(shot.position.y) &&
+            row.position.z == float(shot.position.z));
+    }
+    // A laser can destroy the target after this tick's rocket pass.
+    auto stale = view;
+    stale.contacts[0].respawn = 1;
+    stale.contacts[0].hull = stale.contacts[0].shield = 0;
+    REQUIRE(validRoster(stale, 0) && !stale.projectiles[0].tracks(stale.contacts));
+    stale = view;
+    ++stale.contacts[1].life;
+    REQUIRE(validRoster(stale, 0) && stale.projectiles[0].tracks(stale.contacts));
+    REQUIRE(!stale.projectiles[1].tracks(stale.contacts));
+
+    const auto reject = [&](auto change)
+    {
+        auto bad = view;
+        change(bad);
+        REQUIRE(!validRoster(bad, 0));
+    };
+    reject([](auto& v) { v.inFlight = UINT32_MAX; });
+    reject([](auto& v) { v.projectiles[0].target = 0; });
+    reject([](auto& v) { v.projectiles[0].target = WorldContacts + 1; });
+    reject([](auto& v) { v.projectiles[0].encounter = 0; });
+    reject([](auto& v) { v.projectiles[0].position.z = std::numeric_limits<float>::quiet_NaN(); });
+    reject([](auto& v) { v.projectiles[0].age = 481; });
+    reject([](auto& v) { v.projectiles[0].count = 0; });
+    reject([](auto& v) { v.projectiles[1].count = 6; });
+    reject([](auto& v) { v.projectiles[1].index = 3; });
+    reject([](auto& v) { v.projectiles[4] = v.projectiles[0]; });
+    reject([](auto& v) { ++v.projectile.x; });
+    reject([](auto& v) { ++v.projectileLife; });
+    reject([](auto& v) { v.projectileTarget = 1; });
+    // Resolve only the middle round. Remaining fan indices must not
+    // collapse or fan out again when a packet skips the launch tick.
+    rack.pending[2].position = second.position;
+    rack.tick(frame, [&](unsigned target, unsigned, Vector& end)
+    {
+        end = target == first.id ? first.position : second.position;
+        return true;
+    }, [](const RocketResolution&) {});
+    const auto partial = observe(fight, 0);
+    REQUIRE(validRoster(partial, 0) && partial.inFlight == 3 && partial.projectiles[0].age == 2);
+    REQUIRE(partial.projectiles[1].index == 0 && partial.projectiles[2].index == 2 && partial.projectiles[2].count == 3);
+    rack.pendingCount = 0;
+    const auto empty = observe(fight, 0);
+    REQUIRE(validRoster(empty, 0) && !empty.inFlight && !empty.projectileTarget);
 }
 
 void movement()
@@ -336,6 +419,7 @@ int main()
 {
     orders();
     combat();
+    rocketViews();
     movement();
     persistence(ProfileKind::Offline);
     persistence(ProfileKind::Server);

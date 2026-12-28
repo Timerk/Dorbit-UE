@@ -278,6 +278,10 @@ void AFlightSector::BeginPlay()
     bMenuCheck = FParse::Param(FCommandLine::Get(), TEXT("DorbitMenu"));
     FString Server;
     const bool bOffline = !FParse::Value(FCommandLine::Get(), TEXT("FlightServer="), Server);
+#if WITH_EDITOR
+    bFleetMotion = bOffline && bTest && FApp::IsUnattended() &&
+        FParse::Value(FCommandLine::Get(), TEXT("DorbitFleetMotion="), MotionRun) && MotionRun > 0;
+#endif
     bJourney = bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitJourney"));
     bReturning = bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitReturn"));
     if (bReturning && FApp::IsUnattended())
@@ -1085,8 +1089,197 @@ void AFlightSector::CheckLaunchMenu()
     }
 }
 
+#if WITH_EDITOR
+// Use the same Roll Call state, sector geometry and chase camera as flight.
+// Only the initial mission progress and the approach pose are scripted.
+bool AFlightSector::CheckRollCallShot(AFlightPilot& Pilot, APlayerController& PC, int32 Shot)
+{
+    namespace Q = DorbitFlight::RollCall;
+    const auto At = [](DorbitFlight::Vector P) { return FVector(P.x, P.y, P.z); };
+    const FVector Bell = At(Q::Towers[1]) - FVector(0,0,3600);
+    const FVector FirstSpan = (At(Q::Towers[0]) + At(Q::Towers[1])) * .5 - FVector(0,0,3600);
+    const FVector Choir = (At(Q::Towers[0]) + At(Q::Towers[2])) * .5 - FVector(0,8250,3600);
+    struct FShot
+    {
+        const TCHAR* Name;
+        int32 Job, Step;
+        FVector Focus, Approach; // Local centre in cm and pilot offset in metres.
+        double Yaw, Pitch;
+        int32 Instances;
+    };
+    const FShot Views[] = {
+        {TEXT("FerryTransponder"), Q::Rescue, 0, At(Q::Signals[0]), {-39,-12,19}, 16,-3, 15},
+        {TEXT("Lifeboat"), Q::Rescue, 1, At(Q::Signals[1]), {-14,-7,4}, 32,-6, 9},
+        {TEXT("SlingRing"), Q::Run, 0, At(Q::Rings[0]), At(Q::ringNormal(0)) * -123., 29,5, 400},
+        {TEXT("BellTower"), Q::Bells, 0, Bell, {-64,-18,3}, 23,-3, 54},
+        {TEXT("Memorial"), Q::Bells, Q::Length[Q::Bells], Choir, {0,330,145}, 8,4, 98}
+    };
+    if (Shot < 0 || Shot >= int32(UE_ARRAY_COUNT(Views))) return false;
+    const auto& Site = Views[Shot];
+    const bool bMemorial = Site.Step == Q::Length[Site.Job];
+    const int32 Tick = MotionTick++;
+    if (Tick == 0)
+    {
+        Pilot.ResetFlight();
+        auto& Jobs = Pilot.Solo->pilot(0).jobs;
+        Jobs.steps[Site.Job] = uint8(Site.Step);
+        if (bMemorial) Jobs.endings[Site.Job] = 1; // Connect the families.
+        else Jobs.tracked = int8(Site.Job);
+        if (!Jobs.valid()) return false;
+        const FVector Start = Site.Focus + Site.Approach * 100.;
+        Pilot.TourPose(Start, (Site.Focus - Start).Rotation() + FRotator(Site.Pitch, Site.Yaw, 0.));
+        Pilot.Drive.Ship.map = uint32(Site.Job);
+    }
+    if (Tick == 4)
+    {
+        FAssetCompilingManager::Get().FinishAllCompilation();
+        for (auto* Part : Mission.Parts)
+            for (auto* Material : Part->GetMaterials())
+                if (Material) Material->GetBaseMaterial()->EnsureIsComplete();
+        IStreamingManager::Get().StreamAllResources(10.f);
+    }
+    if (Tick == 24)
+    {
+        // Check for geometry at the real destination. The course has an open
+        // centre, and the memorial adds a band halfway along the first span.
+        const FVector Anchor = bMemorial ? FirstSpan : Site.Focus;
+        const double Radius = Site.Job == Q::Run ? Q::RingRadius + 300. : 0.;
+        bool bAtSite = false;
+        int32 Instances = 0;
+        for (auto* Part : Mission.Parts)
+        {
+            if (!Part->IsRegistered() || !Part->IsVisible() || !Part->GetStaticMesh()) return false;
+            Instances += Part->GetInstanceCount();
+            for (int32 I = 0; I < Part->GetInstanceCount() && !bAtSite; ++I)
+            {
+                FTransform Pose;
+                if (!Part->GetInstanceTransform(I, Pose, true)) return false;
+                bAtSite = FMath::Abs(FVector::Dist(Pose.GetLocation(), Anchor) - Radius) < 1.;
+            }
+        }
+        FVector2D Pixel = FVector2D::ZeroVector;
+        const bool bInView = PC.ProjectWorldLocationToScreen(Site.Focus, Pixel, true);
+        const bool bBlocked = GetWorld()->LineTraceTestByChannel(PC.PlayerCameraManager->GetCameraLocation(),
+            Site.Focus, ECC_Visibility, FCollisionQueryParams(SCENE_QUERY_STAT(RollCallSight), false, &Pilot));
+        if (!bAtSite || Instances != Site.Instances || VisibleSector != uint32(Site.Job) ||
+            Pilot.Drive.Ship.map != VisibleSector || !Pilot.HullMesh->IsVisible() || !bInView ||
+            Pixel.X < 400 || Pixel.X > 1200 || Pixel.Y < 220 || Pixel.Y > 680 || bBlocked)
+        {
+            UE_LOG(LogFlightTrial, Error, TEXT("%s sector %u, instances %d/%d, anchor %d, pixel %.1f %.1f, blocked %d"),
+                Site.Name, uint32(VisibleSector), Instances, Site.Instances, int32(bAtSite), Pixel.X, Pixel.Y, int32(bBlocked));
+            return false;
+        }
+        const FString File = FString::Printf(TEXT("RollCall-%lld/%s.png"), MotionRun, Site.Name);
+        FScreenshotRequest::RequestScreenshot(
+            FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / File), false, false);
+    }
+    if (Tick != 27) return true;
+    UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_FLEET_SITE %s"), Site.Name);
+    MotionTick = 0;
+    ++SmokeStep;
+    if (Shot + 1 == int32(UE_ARRAY_COUNT(Views)))
+    {
+        UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_FLEET_OK hulls=%d"), int32(DorbitFlight::ShipCatalog.size()));
+        bTest = false;
+        UKismetSystemLibrary::QuitGame(this, &PC, EQuitPreference::Quit, true);
+    }
+    return true;
+}
+
+void AFlightSector::CheckFleetMotion()
+{
+    using namespace DorbitFlight;
+    auto* PC = GetWorld()->GetFirstPlayerController();
+    auto* Pilot = PC ? Cast<AFlightPilot>(PC->GetPawn()) : nullptr;
+    auto Fail = [this](const TCHAR* Reason)
+    {
+        UE_LOG(LogFlightTrial, Error, TEXT("Fleet motion failed on hull %d tick %d: %s"), SmokeStep, MotionTick, Reason);
+        bTest = false;
+        FPlatformMisc::RequestExit(false);
+    };
+    if (TimeInFlight > 25.f) return Fail(TEXT("timeout"));
+    if (!Pilot || TimeInFlight < 1.f) return;
+    if (!bAssetsReady || !Pilot->bTrial || !Pilot->Solo || Pilot->Guest || Pilot->Link ||
+        !Pilot->Menu.Path.IsEmpty() || !Pilot->Deck.Path.IsEmpty()) return Fail(TEXT("gallery unavailable"));
+
+    const auto* HUD = Cast<AFlightHUD>(PC->GetHUD());
+    if (!HUD || !HUD->bShowHUD || Pilot->IsHUDHidden() || Pilot->IsInspecting() ||
+        !PC->PlayerCameraManager || PC->GetViewTarget() != Pilot) return Fail(TEXT("missing HUD or chase camera"));
+    const uint32 Index = uint32(SmokeStep);
+    if (Index >= ShipCatalog.size())
+    {
+        if (!CheckRollCallShot(*Pilot, *PC, SmokeStep - int32(ShipCatalog.size())))
+            Fail(TEXT("missing or obstructed Roll Call site"));
+        return;
+    }
+    const auto& Spec = ShipCatalog[Index];
+    const FString Name = UTF8_TO_TCHAR(Spec.name);
+    const auto Key = [PC](FKey Code, bool bDown)
+    {
+        PC->InputKey(FInputKeyEventArgs::CreateSimulated(Code, bDown ? IE_Pressed : IE_Released, bDown ? 1.f : 0.f));
+    };
+    const int32 Tick = MotionTick++;
+    if (Tick == 0)
+    {
+        // Reset the in-memory gallery for an identical departure. The normal
+        // simulation and PresentCombat select the model, camera and exhaust.
+        Pilot->ResetFlight();
+        auto& Local = Pilot->Solo->pilot(0);
+        Local.model = Index;
+        Local.hull = Local.maximumHull();
+        Local.lasers = FMath::Min(Local.lasers, int32(Spec.lasers));
+        Local.generators = Generators::stats(std::array<uint32, 1>{Generators::WardI}, Spec.speed, 0, 0);
+        Local.shield = Local.generators.shield;
+    }
+    if (Tick == 4)
+    {
+        // The initial shader warmup only visits the starting Waymark.
+        FAssetCompilingManager::Get().FinishAllCompilation();
+        for (auto* Material : Pilot->HullMesh->GetMaterials())
+            if (Material) Material->GetBaseMaterial()->EnsureIsComplete();
+        IStreamingManager::Get().StreamAllResources(10.f);
+        Key(EKeys::W, true);
+    }
+    if (Tick == 26) Key(EKeys::D, true);
+    if (Tick == 40) Key(EKeys::LeftShift, true);
+    if (Tick == 60) Key(EKeys::D, false);
+    if (Tick == 80)
+    {
+        Key(EKeys::LeftShift, false);
+        Key(EKeys::W, false);
+    }
+
+    // One second at 30 Hz, with two simulation steps per frame. Leave
+    // extra ticks for the final readback and key releases before resetting.
+    if (Tick >= 20 && Tick < 80 && Tick % 2 == 0)
+    {
+        const UStaticMesh* Mesh = Pilot->HullMesh->GetStaticMesh();
+        if (!Mesh || Mesh->GetName() != Name || !Pilot->HullMesh->IsVisible() ||
+            Pilot->Combat.View.yard.active != Index || Pilot->Drive.Ship.model != Index ||
+            Pilot->SpeedMetres() < 1.f) return Fail(TEXT("expected moving hull"));
+        const int32 Ports = GetExhausts(Index).Num();
+        if (!Ports || Ports > Jets.Num()) return Fail(TEXT("invalid exhaust count"));
+        for (int32 I = 0; I < Jets.Num(); ++I)
+            if (Jets[I]->IsVisible() != (I < Ports)) return Fail(TEXT("incorrect nozzle visibility"));
+        if (Tick == 54 && (!Pilot->Drive.Ship.boost || Throttle < .8f || Pilot->VerticalFov < 67.f ||
+            FMath::Abs(Pilot->HullMesh->GetRelativeRotation().Roll) < 3.)) return Fail(TEXT("missing bank or boost"));
+        const FString File = FString::Printf(TEXT("Fleet-%lld/%02d-%s-%03d.png"),
+            MotionRun, SmokeStep, *Name, (Tick - 20) / 2);
+        FScreenshotRequest::RequestScreenshot(
+            FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / File), false, false);
+    }
+    if (Tick != 82) return;
+    UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_FLEET_CLIP %s frames=30"), *Name);
+    MotionTick = 0;
+    ++SmokeStep;
+}
+#endif
+
 void AFlightSector::RunSmokeTest()
 {
+#if WITH_EDITOR
+    if (bFleetMotion) return CheckFleetMotion();
+#endif
     APlayerController* PC = GetWorld()->GetFirstPlayerController();
     AFlightPilot* Pilot = PC ? Cast<AFlightPilot>(PC->GetPawn()) : nullptr;
     // Sample the rendered hunt and boost at 30 Hz from a fixed 60 Hz
