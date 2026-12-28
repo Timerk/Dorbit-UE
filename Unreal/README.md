@@ -244,7 +244,9 @@ Shift + 2 sends the selected goods immediately. Shift + 3 brings an existing
 shipment home early. **Either command costs 125,000 CR.** All eight
 resources can be sold with 1 on the main services panel. Loot collected
 during transit can put you over capacity on arrival. Sell cargo to make
-room for the next pickup.
+room for the next pickup. The HUD shows a five-second receipt when a
+shipment arrives in flight or at the station. The over-capacity warning
+stays visible until you clear the excess.
 
 ## Pilot research
 

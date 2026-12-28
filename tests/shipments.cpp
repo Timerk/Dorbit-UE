@@ -40,13 +40,17 @@ void orders()
     p.skills.levels[std::size_t(Skill::Compression)] = 5;
     REQUIRE(apply(Action::Dispatch, {0, 500}) == Result::Ok);
     REQUIRE(p.shipment.arrival == 1100 && p.foundry.stock[1] == 700);
+    const auto pending = p.shipment;
+    REQUIRE(!Shipment{}.deliveredUnits(pending) && !pending.deliveredUnits(p.shipment));
     REQUIRE(apply(Action::Dispatch, {1}) == Result::InTransit);
     REQUIRE(apply(Action::ResetSkills) == Result::InTransit);
     REQUIRE(apply(Action::FinishShipment) == Result::Ok && p.credits == 101470 && p.cargo[1] == 500);
+    REQUIRE(pending.deliveredUnits(p.shipment) == 500);
     REQUIRE(apply(Action::ResetSkills) == Result::HoldFull);
     REQUIRE(apply(Action::SellAll) == Result::Ok && apply(Action::ResetSkills) == Result::Ok);
     REQUIRE(p.credits == 11470 && p.skills.hold() == 400);
     REQUIRE(apply(Action::Dispatch, {0, 1}) == Result::Ok && p.shipment.arrival == 160);
+    REQUIRE(pending.deliveredUnits(p.shipment) == 500); // New order in the next snapshot.
     REQUIRE(apply(Action::FinishShipment) == Result::InsufficientCredits);
 }
 
@@ -85,6 +89,7 @@ void timedDelivery(const std::string& path, ProfileKind kind)
     REQUIRE(rejoined.settle(pilot));
     REQUIRE(rejoined.request({}, ship, pilot, 0, 1300));
     REQUIRE(!rejoined.profile.shipment.sequence && cargoUnits(pilot.cargo) == 800);
+    REQUIRE(job.deliveredUnits(rejoined.profile.shipment) == 400);
     REQUIRE(pilot.cargo[0] == 600 && pilot.cargo[1] == 200);
     REQUIRE(rejoined.request(cmd, ship, pilot, 0, 1301) && rejoined.result == Result::Duplicate);
     StationProfile disk;

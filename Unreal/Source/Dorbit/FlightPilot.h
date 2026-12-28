@@ -123,6 +123,8 @@ private:
     uint32 Weapon = 0, Press = 0, AimLife = 0;
     double WeaponUntil = 0.;
     double MessageUntil = 0., PayoutUntil = 0.;
+    double DeliveryUntil = 0.;
+    uint32 DeliveredUnits = 0;
     FString HuntReceipt;
     void StationInput(APlayerController& PC);
     FVector2D PendingLook = FVector2D::ZeroVector;

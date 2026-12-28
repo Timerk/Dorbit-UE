@@ -147,7 +147,7 @@ power, refinery priorities and catch-up at UTC boundaries. One tick processes
 up to 64 production intervals per pilot, with a shortcut for stable inventories.
 The v4 profile reads v1 through v3 and checkpoints production with purchases
 and other inventory writes. Back up profiles before upgrading. The private
-protocol introduced this in v9. Collector robots and forecasts are still pending.
+protocol introduced this in v9. Collector robots remain pending.
 
 A headless Godot 4.7.2 comparison at 8f50b76e matched all 360
 inventory, power use and tie-break snapshots. The probes started at
@@ -199,6 +199,8 @@ unboosted alien damage totals matched. Gate payouts, engineering and
 resource modifiers are still pending.
 
 ### Foundry shipments
+
+The read-only production forecast is a separate migration step.
 
 Protocol v14 sends the requested quantities and returns the owner's hold,
 pending manifest and authority timestamps. Profile v9 reads v1 through v8.

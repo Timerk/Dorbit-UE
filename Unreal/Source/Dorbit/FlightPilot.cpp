@@ -561,6 +561,7 @@ void AFlightPilot::Fly(DorbitFlight::Input Command, float Seconds)
             Action = Request = Transaction = Weapon = Press = 0;
             WeaponUntil = 0.;
             PayoutUntil = 0.;
+            DeliveryUntil = 0.;
             bStation = false;
         }
         else if (!FFlightLink::IsWingman()) PresentCombat(Link->Encounter());
@@ -609,9 +610,19 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
             View.points > Old.points ? View.points - Old.points : 0u);
         PayoutUntil = FPlatformTime::Seconds() + 5.;
     }
-    if ((Action == uint32(DorbitFlight::StationAction::Dispatch) ||
-         Action == uint32(DorbitFlight::StationAction::Express)) && View.handled == Request &&
-        View.result == uint32(DorbitFlight::StationResult::Ok)) Manifest = {};
+    uint32 Delivered = Old.shipment.deliveredUnits(View.shipment);
+    const bool bExpress = Action == uint32(DorbitFlight::StationAction::Express);
+    if ((Action == uint32(DorbitFlight::StationAction::Dispatch) || bExpress) &&
+        View.handled == Request && View.result == uint32(DorbitFlight::StationResult::Ok))
+    {
+        if (bExpress) Delivered += uint32(DorbitFlight::cargoUnits(Manifest));
+        Manifest = {};
+    }
+    if (Delivered)
+    {
+        DeliveredUnits = Delivered;
+        DeliveryUntil = FPlatformTime::Seconds() + 5.;
+    }
     if (Action && (View.handled >= Request || View.life != Old.life)) Action = 0;
     if (View.life != Old.life)
     {
@@ -931,6 +942,8 @@ void AFlightHUD::DrawHUD()
         Fight.pilotShield, Pilot->Pulse ? int32(Fight.pulse[Pilot->Pulse - 1]) : Fight.rounds), Left, 44, White, KeyFont);
     Label(FString::Printf(TEXT("%u CR     Cargo %d / %u     Lasers %d"), Fight.credits, Fight.cargo,
         Fight.skills.hold(), Fight.lasers), Left, 72, Ice, LabelFont);
+    if (Fight.cargo > int32(Fight.skills.hold()))
+        Label(TEXT("Over capacity    /    Sell cargo to resume pickups"), Left + 470, 72, Amber, KeyFont);
     if (Pilot->bSaveError)
     {
         Label(TEXT("Guest save unavailable   /   Flight paused"), W * .5f, 130, Amber, KeyFont, .5f);
@@ -1209,6 +1222,9 @@ void AFlightHUD::DrawHUD()
         }
         if (FPlatformTime::Seconds() < Pilot->PayoutUntil)
             Label(Pilot->HuntReceipt, Left, Pilot->bStation ? 492.f : 194.f, Ice, KeyFont);
+        if (FPlatformTime::Seconds() < Pilot->DeliveryUntil)
+            Label(FString::Printf(TEXT("Foundry shipment delivered    +%u"), Pilot->DeliveredUnits),
+                Left, Pilot->bStation ? 522.f : 338.f, Ice, KeyFont);
         if (Pilot->Action || (Fight.handled && FPlatformTime::Seconds() < Pilot->MessageUntil))
         {
             using DorbitFlight::StationResult;

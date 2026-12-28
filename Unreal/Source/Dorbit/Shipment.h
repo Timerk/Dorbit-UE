@@ -17,6 +17,12 @@ struct Shipment
     {
         return units < 30 ? 60 : units * 2;
     }
+    // Delivery is the only way an accepted order leaves transit. The
+    // next snapshot may already show a different order, or a cargo sale.
+    std::uint32_t deliveredUnits(const Shipment& next) const
+    {
+        return sequence && sequence != next.sequence ? std::uint32_t(cargoUnits(manifest)) : 0u;
+    }
     bool valid(std::uint32_t revision, std::uint32_t capacity, std::uint32_t utc) const
     {
         const auto units = cargoUnits(manifest);
