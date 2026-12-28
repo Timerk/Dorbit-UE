@@ -16,11 +16,22 @@ inline bool Clear(FVector2D At, FVector2D Half, const FBounds& Reserved)
 // Keep the arrow on its true bearing when a panel covers the screen edge.
 inline bool FindBearing(FVector2D Centre, FVector2D Direction, double Length, const FBounds& Reserved, FVector2D& Tip)
 {
-    for (double Reach = Length; Reach > 96.; Reach -= 24.)
+    const auto Fits = [&](double Reach)
     {
         Tip = Centre + Direction * Reach;
-        if (Clear(Tip - Direction * 7., FVector2D(14.), Reserved)) return true;
-    }
+        return Clear(Tip - Direction * 7., FVector2D(14.), Reserved);
+    };
+    for (double Reach = Length; Reach > 96.; Reach -= 24.)
+        if (Fits(Reach)) return true;
+
+    // Only on a crowded ray, use the outer margin and gaps between the
+    // normal steps. Keep the whole arrow on screen and the reticle clear.
+    // If even this ray is covered, never slide sideways onto a false bearing.
+    const double Edge = FMath::Max(FMath::Abs(Direction.X) / (Centre.X - 16.),
+        FMath::Abs(Direction.Y) / (Centre.Y - 16.));
+    if (Edge <= 0.) return false;
+    for (double Reach = 1. / Edge; Reach > 96.; Reach -= 6.)
+        if (Fits(Reach)) return true;
     return false;
 }
 

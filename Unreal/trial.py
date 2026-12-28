@@ -190,6 +190,7 @@ def check_motion(engine):
 # reported by the running editor as well as the actual files on disk.
 FLEET = ("Pinhole", "Waymark", "Longwake", "Crosswind", "Ballast", "Farreach",
          "Breakline", "Parallax", "Longspan", "Havenframe", "Watchpost", "Driftward")
+ROLL_CALL_SITES = ("FerryTransponder", "Lifeboat", "SlingRing", "BellTower", "Memorial")
 
 
 def check_fleet_motion(engine):
@@ -197,21 +198,26 @@ def check_fleet_motion(engine):
     build(engine)
     run_id = time.time_ns()
     frames = SAVED / f"Fleet-{run_id}"
+    sites = SAVED / f"RollCall-{run_id}"
     frames.mkdir(parents=True)
+    sites.mkdir()
     started = time.time()
     log = editor_job(engine, "FleetMotion", "-game", "-DorbitSmoke", f"-DorbitFleetMotion={run_id}",
                      "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60", timeout=600)
     receipts = [f"DORBIT_FLEET_CLIP {name} frames=30" for name in FLEET]
+    receipts.extend(f"DORBIT_FLEET_SITE {name}" for name in ROLL_CALL_SITES)
     receipts.append(f"DORBIT_FLEET_OK hulls={len(FLEET)}")
-    if re.findall(r"DORBIT_FLEET_(?:CLIP|OK)\b[^\r\n]*", log) != receipts:
-        sys.exit("Fleet motion did not complete all twelve clips in catalog order")
+    if re.findall(r"DORBIT_FLEET_(?:CLIP|SITE|OK)\b[^\r\n]*", log) != receipts:
+        sys.exit("Fleet motion did not complete twelve clips and five Roll Call sites in order")
     expected = [f"{i:02d}-{name}-{frame:03d}.png"
                 for i, name in enumerate(FLEET) for frame in range(30)]
-    actual = {path.name for path in frames.iterdir()}
-    if actual != set(expected):
-        sys.exit(f"Unexpected or missing fleet frames: {sorted(actual ^ set(expected))[:5]}")
-    check_images(frames, expected, started)
+    for folder, names in ((frames, expected), (sites, [f"{name}.png" for name in ROLL_CALL_SITES])):
+        errors = {path.name for path in folder.iterdir()} ^ set(names)
+        if errors:
+            sys.exit(f"Unexpected or missing images in {folder}: {sorted(errors)[:5]}")
+        check_images(folder, names, started)
     print("Twelve one-second flight clips at 30 frames per second in", frames)
+    print("Five Roll Call close-ups in", sites)
 
 
 def check_flight(log, saved, started, output=None):

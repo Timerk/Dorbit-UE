@@ -192,7 +192,8 @@ class PilotAccessTest(unittest.TestCase):
                 if ack:
                     break
             self.assertEqual((ack, view[32:35]), (1, (1, 1, 0)))
-            order = view[172:183]
+            # The full owner snapshot includes all 48 collector fields.
+            order = view[220:231]
             self.assertEqual(order[:9], ore + (1,))
             self.assertEqual(order[10] - order[9], 400)
         before = contents()
@@ -200,7 +201,7 @@ class PilotAccessTest(unittest.TestCase):
         self.assertEqual(profile.read_bytes()[:5496], before[profile][:5496])
         with self.authority():
             _, snapshot = self.login(self.first, premium=True)
-            self.assertEqual((snapshot[-1], snapshot[3][172:183]), (0, order))
+            self.assertEqual((snapshot[-1], snapshot[3][220:231]), (0, order))
 
     def test_interop_duplicate_and_rotation(self):
         (self.directory / "automation-only").mkdir()

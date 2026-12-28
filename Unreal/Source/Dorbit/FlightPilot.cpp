@@ -1356,7 +1356,12 @@ void AFlightPilot::Fly(DorbitFlight::Input Command, float Seconds)
     if (Escort) UpdateEscort(Seconds);
     auto View = Solo->view(0);
     if (Guest) Guest->describe(View);
-    else if (bTrial) View.yard.active = Drive.Ship.model; // The gallery has no saved shipyard.
+    else if (bTrial)
+    {
+        // The gallery has no guest profile to describe its hull or Roll Call sites.
+        View.yard.active = Drive.Ship.model;
+        View.jobs.state = Solo->pilot(0).jobs;
+    }
     PresentCombat(View);
 }
 
@@ -2058,6 +2063,7 @@ void AFlightHUD::DrawHUD()
     // space keeps it pointing the right way behind the ship and during orbit.
     const auto Bearing = [&](const FVector& Point, FLinearColor Color, float Inset)
     {
+        if (Pilot->bStation) return;
         FVector Eye;
         FRotator View;
         PC->GetPlayerViewPoint(Eye, View);
@@ -2083,7 +2089,7 @@ void AFlightHUD::DrawHUD()
 
     // Project navigation cues after laying out the radio, mission and radar.
     // Even a translucent panel must not let a label bleed through its text.
-    enum class EMark { Route, Goal, Memory, Aim, Wing };
+    enum class EMark { Route, Goal, Memory, Aim, BearingOnly };
     struct FMark
     {
         EMark Kind;
@@ -2242,7 +2248,7 @@ void AFlightHUD::DrawHUD()
                     if (Pilot->ClearSight(Origin, Where))
                         FriendlyTag(Where, TEXT("Wingman   /   AI"), Violet);
                 }
-                else Marks.Add(FMark{EMark::Wing, Where, Violet, 60.f, {}});
+                else Marks.Add(FMark{EMark::BearingOnly, Where, Violet, 60.f, {}});
             }
         }
         // Leave the upper-right journal and job instruments unobstructed.
@@ -3208,7 +3214,14 @@ void AFlightHUD::DrawHUD()
             if (!Pilot->bStation)
             {
                 if (!Drive.Ship.docked && !Fight.rescue)
-                    Side::DrawSites(Jobs, Info, Drive.Ship, *PC, Scale, W, H, KeyFont, Label, Stroke, Bearing);
+                {
+                    // Reserve the radio and target panels before placing off-screen job arrows.
+                    const auto QueueBearing = [&](const FVector& Point, FLinearColor Tint, float Inset)
+                    {
+                        Marks.Add(FMark{EMark::BearingOnly, Point, Tint, Inset, {}});
+                    };
+                    Side::DrawSites(Jobs, Info, Drive.Ship, *PC, Scale, W, H, KeyFont, Label, Stroke, QueueBearing);
+                }
                 if (Fight.campaign.intercept)
                 {
                     const auto& Alert = Story::Steps[Fight.campaign.intercept - 1];
@@ -3364,7 +3377,7 @@ void AFlightHUD::DrawHUD()
     {
         if (Pilot->bStation) break;
         FVector2D Pixel;
-        if (Mark.Kind == EMark::Wing || !PC->ProjectWorldLocationToScreen(Mark.Point, Pixel, true) ||
+        if (Mark.Kind == EMark::BearingOnly || !PC->ProjectWorldLocationToScreen(Mark.Point, Pixel, true) ||
             Pixel.X < 28 * Scale || Pixel.X > (W - 28) * Scale ||
             Pixel.Y < 68 * Scale || Pixel.Y > (H - 190) * Scale)
         {
@@ -3769,6 +3782,30 @@ bool FContactOverlayTest::RunTest(const FString& Parameters)
     FVector2D BearingTip;
     TestTrue(TEXT("Shift a covered bearing inward along its ray"),
         FindBearing({960,540}, {1,0}, 914., Mission, BearingTip) && BearingTip.X < 1570. && BearingTip.Y == 540.);
+
+    FBounds Crowded;
+    Crowded.Emplace(FVector2D(960,512), FVector2D(1874,568));
+    TestTrue(TEXT("Use the clear outer margin without changing the bearing"),
+        FindBearing({960,540}, {1,0}, 914., Crowded, BearingTip) &&
+        BearingTip.X > 1874. && BearingTip.X <= 1904. && BearingTip.Y == 540. &&
+        Clear(BearingTip - FVector2D(7,0), FVector2D(14.), Crowded));
+    Crowded.Reset();
+    Crowded.Emplace(FVector2D(960,512), FVector2D(1429,568));
+    Crowded.Emplace(FVector2D(1463,512), FVector2D(1920,568));
+    TestTrue(TEXT("Use a narrow gap between regular samples"),
+        FindBearing({960,540}, {1,0}, 914., Crowded, BearingTip) && BearingTip.Y == 540. &&
+        Clear(BearingTip - FVector2D(7,0), FVector2D(14.), Crowded));
+    Crowded.Emplace(FVector2D(1429,512), FVector2D(1463,568));
+    TestFalse(TEXT("Never cover a panel or imply a different heading"),
+        FindBearing({960,540}, {1,0}, 914., Crowded, BearingTip));
+
+    Crowded.Reset();
+    Crowded.Emplace(FVector2D(960,540), FVector2D(1920,930));
+    Crowded.Emplace(FVector2D(960,1025), FVector2D(1920,1058));
+    TestTrue(TEXT("Diagonal fallback stays on its ray and clears the footer"),
+        FindBearing({960,540}, {.6,.8}, 415., Crowded, BearingTip) &&
+        FMath::IsNearlyEqual(.8 * (BearingTip.X - 960.), .6 * (BearingTip.Y - 540.), .001) &&
+        Clear(BearingTip - FVector2D(4.2,5.6), FVector2D(14.), Crowded));
 
     FBounds Runs;
     Runs.Emplace(FVector2D(30,40), FVector2D(90,60));

@@ -86,6 +86,7 @@ private:
     void RunSmokeTest();
 #if WITH_EDITOR
     void CheckFleetMotion();
+    bool CheckRollCallShot(AFlightPilot& Pilot, APlayerController& PC, int32 Shot);
     bool bFleetMotion = false;
 #endif
     void CheckLaunchMenu();

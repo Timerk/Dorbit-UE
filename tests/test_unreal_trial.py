@@ -39,7 +39,9 @@ class ScenePreparationTest(unittest.TestCase):
         names = ("Pinhole", "Waymark", "Longwake", "Crosswind", "Ballast", "Farreach",
                  "Breakline", "Parallax", "Longspan", "Havenframe", "Watchpost", "Driftward")
         clips = [f"LogFlightTrial: Display: DORBIT_FLEET_CLIP {name} frames=30" for name in names]
-        receipt = "\n".join([*clips, "DORBIT_FLEET_OK hulls=12"])
+        sites = ("FerryTransponder", "Lifeboat", "SlingRing", "BellTower", "Memorial")
+        shots = [f"LogFlightTrial: Display: DORBIT_FLEET_SITE {name}" for name in sites]
+        receipt = "\n".join([*clips, *shots, "DORBIT_FLEET_OK hulls=12"])
         with tempfile.TemporaryDirectory() as work, patch.object(trial, "SAVED", Path(work)), \
                 patch.object(trial, "require_assets"), patch.object(trial, "build"), \
                 patch.object(trial, "engine_dir", return_value=Path("Engine")), \
@@ -59,6 +61,8 @@ class ScenePreparationTest(unittest.TestCase):
                     for i, name in enumerate(names):
                         for frame in range(30):
                             (frames / f"{i:02d}-{name}-{frame:03d}.png").write_bytes(image)
+                    for site in sites:
+                        (stills / f"{site}.png").write_bytes(image)
                     if fault:
                         fault(frames / "11-Driftward-029.png")
 
@@ -66,6 +70,8 @@ class ScenePreparationTest(unittest.TestCase):
                 for i, result in enumerate(("", receipt.replace("Waymark", "Pinhole"),
                                             receipt.replace("frames=30", "frames=300", 1),
                                             receipt.replace("hulls=12", "hulls=120"),
+                                            receipt.replace(shots[0], ""),
+                                            receipt.replace(shots[-1], shots[1]),
                                             receipt + "\n" + clips[0])):
                     clock.return_value = i
                     with self.subTest(result=result), self.assertRaisesRegex(SystemExit, "Fleet motion"):
@@ -75,13 +81,19 @@ class ScenePreparationTest(unittest.TestCase):
                 faults = ((lambda path: path.unlink(), "Driftward"),
                           (lambda path: path.with_name("unexpected.png").write_bytes(image), "unexpected.png"),
                           (lambda path: trial.os.utime(path, (1, 1)), "stale"),
-                          (lambda path: path.write_bytes(bytes(4096)), "1920 x 1080"))
+                          (lambda path: path.write_bytes(bytes(4096)), "1920 x 1080"),
+                          (lambda _: (stills / "FerryTransponder.png").unlink(), "FerryTransponder"),
+                          (lambda _: (stills / "extra.png").write_bytes(image), "extra.png"),
+                          (lambda _: trial.os.utime(stills / "Memorial.png", (1, 1)), "stale"),
+                          (lambda _: (stills / "SlingRing.png").write_bytes(bytes(4096)), "1920 x 1080"))
                 for i, (fault, error) in enumerate(faults, 10):
                     clock.return_value = i
+                    stills = Path(work) / f"RollCall-{i}"
                     with self.subTest(error=error), self.assertRaisesRegex(SystemExit, error):
                         trial.main()
                 fault = None
                 clock.return_value = 20
+                stills = Path(work) / "RollCall-20"
                 trial.main()
                 with self.assertRaises(FileExistsError):
                     trial.main()

@@ -70,7 +70,11 @@ in-memory gallery, with the normal chase camera and HUD. It checks each
 hull, bank, boost and exhaust layout and saves 30 Full HD frames per ship
 under `Unreal/Saved/Fleet-*/`. Play the 360 PNGs in filename order at 30 FPS
 to compare the engine trails and camera framing. Allow about 1.2 GB per run.
-The check leaves your guest profile and cockpit settings untouched.
+The same run saves five Full HD stills in `Unreal/Saved/RollCall-*/`.
+They show the M1 ferry transponder and lifeboat, the first M2 sling ring,
+and an M3 bell tower before the memorial lights connect all three towers.
+The gallery places the Waymark near each site with the flight HUD visible
+and leaves your guest profile and cockpit settings untouched.
 
 Run `py -3.12 Unreal/trial.py check --route-motion` for the guest upgrade,
 restart and seven jumps with five extra one-second clips. In the new
@@ -776,6 +780,7 @@ The journal also plays local archive entries with **5–8** and the
 recovered memory with **9**. The server supplies progress and the client
 chooses the matching recording.
 
+A background worker reads and decodes each requested line.
 Automatic dialogue waits while you are docked or have a panel open.
 An interrupted line starts over when you resume flight. A completed
 objective clears its old briefing from the automatic queue.

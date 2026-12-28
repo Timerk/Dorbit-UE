@@ -171,6 +171,7 @@ void FIssuedFlightCheck::CheckAudio(AFlightPilot& Pilot)
     double Signal;
     if (bVoice && VoiceCheck == EVoiceCheck::Begin)
     {
+        Pilot.Radio.Tick(&Pilot, false, false);
         if (!Meter->HeardBriefing()) return;
         Pilot.Radio.Tick(&Pilot, true, false);
         VoiceCheck = EVoiceCheck::Hold;
@@ -183,12 +184,16 @@ void FIssuedFlightCheck::CheckAudio(AFlightPilot& Pilot)
         if (!Meter->Read(Peak, Signal, 9.)) return;
         if (Signal >= 2.) return Finish(TEXT("Radio continued playing under the menu"));
         Pilot.Radio.Tick(&Pilot, false, false);
-        if (!Pilot.Radio.IsPlaying()) return Finish(TEXT("Held voice was lost"));
+        if (!Pilot.Radio.IsBusy()) return Finish(TEXT("Held voice was lost"));
         VoiceCheck = EVoiceCheck::Replay;
         return;
     }
     // Pauses in a spoken line can exceed the meter's silence threshold.
-    if (bVoice && Pilot.Radio.IsPlaying()) return;
+    if (bVoice)
+    {
+        Pilot.Radio.Tick(&Pilot, false, false);
+        if (Pilot.Radio.IsBusy()) return;
+    }
     if (!Meter->Read(Peak, Signal)) return;
     if (bVoice)
     {
