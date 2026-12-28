@@ -192,7 +192,28 @@ victory rewards, a later defeat and a 600-second jam. Review
 `HarbingerBarrier.png`, `HarbingerExposed.png`, `OutpostVictory.png`
 and `OutpostDefeat.png`. Both package checks require these images too.
 
+### Check both campaign endings
+
+Run `py -3.12 Unreal/trial.py check-package --campaign`. The two private
+desktop launches use separate temporary profiles for each channel. The
+first completes missions 1–46 on each profile. The second reopens them
+at Night Shift and completes 47–64, then verifies each saved choice and
+its final radio text. Look for ordered `DORBIT_MISSION` lines and
+`DORBIT_STORY_OK` for Public and Private in both logs under
+`Unreal/Saved/Campaign-<run number>/`.
+
+The script sends ordinary flight and station commands to the packaged
+offline authority at fixed simulation steps. It starts with the normal
+guest balance, uses seed 701, earns purchases from hunts and flies the
+routes with the wingman. It neither places the ship at objectives nor
+grants mission progress. This checks simulation, save files and story
+text. It bypasses player controls and rendering for the campaign steps.
+Use the menu, guest, crew and outpost flights to test the interface.
+
 ### Rehearse a release and rollback
+
+Use the [isolated release rehearsal](RELEASE_REHEARSAL.md) for executable
+replacement, saved progress, synthetic imports and rollback verification.
 
 Use disposable pilots and a private network. Keep the previous client,
 matching server binary, collider file and release identifier together.

@@ -17,12 +17,13 @@ class GameRulesTest(unittest.TestCase):
                             "-fno-exceptions", "-fno-rtti", source, "-o", exe],
                            cwd=work, check=True, timeout=90)
             args = [exe]
-            if name in ("flight_autopilot", "map_one_contacts", "patrol_homes", "campaign_play", "roll_call", "expedition", "story_intercepts", "station_assault"):
+            if name in ("flight_autopilot", "map_one_contacts", "patrol_homes", "campaign_play", "campaign_journey",
+                        "roll_call", "expedition", "story_intercepts", "station_assault"):
                 args.append(source.parents[1] / "Unreal/Server/map1.colliders")
             if snapshots:
                 packets = Path(work) / "snapshots.bin"
                 args.append(packets)
-            subprocess.run(args, cwd=work, check=True, timeout=30)
+            subprocess.run(args, cwd=work, check=True, timeout=120 if name == "campaign_journey" else 30)
             if snapshots:
                 return packets.read_bytes()
 
@@ -97,6 +98,7 @@ class GameRulesTest(unittest.TestCase):
     def test_campaign(self):
         self.run_rules("campaign")
         self.run_rules("campaign_play")
+        self.run_rules("campaign_journey")
 
     def test_station_assault(self):
         from Unreal import flight_wire as wire

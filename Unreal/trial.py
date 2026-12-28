@@ -419,6 +419,36 @@ def check_crew(launch, captures, output=None):
         check_images(captures, names, started, output or SAVED)
 
 
+def check_campaign_log(log, resume):
+    channels = ("Public", "Private")
+    receipts = re.findall(r"DORBIT_STORY_OK channel=(\w+) resume=(\d+)\b", log)
+    if receipts != [(channel, str(int(resume))) for channel in channels]:
+        sys.exit("Missing campaign save or debrief. See the story log.")
+    for channel in channels:
+        rows = re.findall(rf"DORBIT_MISSION {channel} (\d+) (\w+) tick=(\d+)\b", log)
+        expected = range(47, 65) if resume else range(1, 47)
+        if [int(row[0]) for row in rows] != list(expected):
+            sys.exit(f"Incomplete or out-of-order campaign for {channel}.")
+        print(channel, rows[0][1], "through", rows[-1][1], rows[-1][2], "simulated ticks")
+
+
+def check_campaign():
+    """Run the cooked authority twice against the same disposable saves."""
+    require_package()
+    run_id = time.time_ns()
+    folder = SAVED / f"Campaign-{run_id}"
+    folder.mkdir(parents=True)
+    with tempfile.TemporaryDirectory(prefix="DorbitStory-") as directory:
+        root = Path(directory) / "Windows"
+        shutil.copytree(WINDOWS, root, ignore=shutil.ignore_patterns("*.pdb", "Saved"))
+        for resume in (False, True):
+            extra = ["-DorbitResumeCampaign"] if resume else []
+            log = package_job(root, folder, "CampaignReturn" if resume else "CampaignFresh",
+                              "-DorbitCrew", "-DorbitStoryCheck", "-windowed", *FULL_HD,
+                              f"-DorbitJourneyId={run_id}", f"-DorbitCampaignRun={run_id}", *extra)
+            check_campaign_log(log, resume)
+
+
 def check_approach_motion():
     """Keep the rendered approach outside the disposable pilot's save directory."""
     require_package()
@@ -774,6 +804,7 @@ def main():
     checks.add_argument("--route-motion", action="store_true", help="Run the journey with five 30 Hz arrival clips")
     checks.add_argument("--outpost", action="store_true", help="Check engineering, utility controls and a live assault")
     checks.add_argument("--approach-motion", action="store_true", help="Record two autopilot approaches with check-package")
+    checks.add_argument("--campaign", action="store_true", help="Run both 64-mission campaign paths with check-package")
     checks.add_argument("--crew", action="store_true", help="Check hunts, campaign, Roll Call and escort in the editor")
     checks.add_argument("--menu", action="store_true", help="Check launch, connection settings and guest resume")
     checks.add_argument("--issued", choices=("accepted", "rejected"),
@@ -782,10 +813,13 @@ def main():
                         help="Check guest resume through the native menu with a disposable loopback issued pilot")
     args = parser.parse_args()
     task = args.task
-    if args.approach_motion:
+    if args.campaign or args.approach_motion:
         if task != "check-package" or args.installed is not None or args.pilots is not None:
-            parser.error("--approach-motion requires check-package without --installed or --pilots")
-        check_approach_motion()
+            parser.error("Use check-package without --installed or --pilots for campaign or approach recordings")
+        if args.campaign:
+            check_campaign()
+        else:
+            check_approach_motion()
         return
     if args.installed is not None and task != "check-package":
         parser.error("--installed is only available for check-package")
