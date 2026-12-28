@@ -1256,8 +1256,10 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
             Drive.Target = {Stop.X, Stop.Y, Stop.Z};
             Drive.EvadeRequest = 0;
             const bool bPin = Waypoint == FFlightChart::Dynamic;
+            // The rotating emitter extends 23 m below its origin. Stop outside
+            // the entire assembly, with room for a hull inside the 70 m repair zone.
             Drive.Navigator.start(Drive.Ship, Waypoint, Waypoint == 0 || (bPin && Chart.Selection.bStation),
-                bPin ? Chart.Selection.Range : 2000.);
+                bPin ? Chart.Selection.Range : IsEmitter(Waypoint) ? 4500. : 2000.);
             PendingLook = FVector2D::ZeroVector;
             bInspect = false;
         }
@@ -1778,6 +1780,13 @@ void AFlightPilot::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
     const FVector Pivot = bInspect ? Origin : Origin +
         Facing.RotateVector(FVector(0, -119. - 360. * (1. - Departure), 252));
     FVector Desired = Pivot - OutResult.Rotation.Vector() * (bInspect ? 870.0 : 1060.0);
+#if !UE_BUILD_SHIPPING
+    if (bClearanceView)
+    {
+        Desired = Origin + Facing.RotateVector(FVector(2050., -5600., 2150.));
+        OutResult.Rotation = (Origin + Facing.Vector() * 2050. - Desired).Rotation();
+    }
+#endif
     if (FirstFlight.InConsole() && !bStation)
     {
         Desired = Origin + Facing.RotateVector(FVector(-920., -640., 420.));

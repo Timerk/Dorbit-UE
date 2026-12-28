@@ -107,6 +107,9 @@ private:
     void CheckDefense(AFlightPilot& Pilot, APlayerController* PC, TFunctionRef<void(const TCHAR*)> Capture);
     uint32 DefenseCredits = 0;
     int32 SiegeTicks = 0;
+    void CheckApproach(AFlightPilot& Pilot, APlayerController& PC);
+    int32 ApproachStep = 0, ApproachTicks = 0;
+    double ClosestGap = 1.e9, PeakSpeed = 0., Heading = 0.;
 #endif
     bool bCrew = false, bCrewReturn = false;
     FKey CrewKey;

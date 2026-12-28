@@ -306,6 +306,8 @@ void AFlightSector::BeginPlay()
         FParse::Value(FCommandLine::Get(), TEXT("DorbitRouteMotion="), MotionRun);
     bCrewReturn = bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitCrewReturn"));
     bCrew = bCrewReturn || (bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitCrew")));
+    if (bCrew && FApp::IsUnattended() && FParse::Param(FCommandLine::Get(), TEXT("DorbitOutpost")))
+        FParse::Value(FCommandLine::Get(), TEXT("DorbitApproach="), MotionRun);
     CacheScenery(0);
     UpdateConstruction({}, false);
     BuildDust();
@@ -1179,10 +1181,36 @@ void AFlightSector::CheckLaunchMenu()
     case 49:
         Key(EKeys::F4, false);
         bAssetsReady &= Pilot->Chart.bOpen && !Pilot->Chart.bJournal && !Pilot->Chart.bNetwork;
+        PC->SetMouseLocation(1100, 500);
+        Key(EKeys::MouseScrollUp);
         break;
-    case 50: Key(EKeys::M); break;
-    case 51: Key(EKeys::M, false); break;
+    case 50:
+        Key(EKeys::MouseScrollUp, false);
+        bAssetsReady &= FMath::IsNearlyEqual(Pilot->Chart.Zoom, 1.2, .001);
+        Key(EKeys::LeftMouseButton);
+        break;
+    case 51:
+        bAssetsReady &= Pilot->Chart.bPressed;
+        PC->SetMouseLocation(1220, 560);
+        break;
     case 52:
+        UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_CHART_INPUT zoom=%.2f yaw=%.2f drag=%d"),
+            Pilot->Chart.Zoom, Pilot->Chart.Yaw, int32(Pilot->Chart.bRotating));
+        bAssetsReady &= Pilot->Chart.bRotating && Pilot->Chart.Yaw > 0.;
+        Key(EKeys::LeftMouseButton, false);
+        Capture(TEXT("ChartDrag.png"));
+        break;
+    case 53:
+        bAssetsReady &= Pilot->Chart.bOpen && !Pilot->Chart.bPressed && Pilot->DestinationIndex == 3;
+        Key(EKeys::Home);
+        break;
+    case 54:
+        Key(EKeys::Home, false);
+        bAssetsReady &= Pilot->Chart.Zoom == 1. && Pilot->Chart.Yaw < 0.;
+        Key(EKeys::M);
+        break;
+    case 55: Key(EKeys::M, false); break;
+    case 56:
         if (bAssetsReady && !Pilot->Chart.bOpen && Pilot->Chart.bRevealed && !Menu.Visible() &&
             !Pilot->Link && !Pilot->bSaveError)
         {
@@ -2086,7 +2114,8 @@ void AFlightSector::CheckCrew()
     const auto& View = Pilot->Combat.View;
     const auto& Story = View.campaign.state;
     const int32 Tracked = View.jobs.state.tracked;
-    if (++JourneyTick > 1500 || Pilot->bSaveError || !Pilot->Escort || !Pilot->bCampaign)
+    const bool bOutpost = FParse::Param(FCommandLine::Get(), TEXT("DorbitOutpost"));
+    if (++JourneyTick > (bOutpost ? 4500 : 1500) || Pilot->bSaveError || !Pilot->Escort || !Pilot->bCampaign)
     {
         UE_LOG(LogFlightTrial, Error, TEXT("Crew check failed stage=%d returning=%d step=%d tracked=%d revision=%u panel=%d"),
             SmokeStep, int32(bCrewReturn), int32(Story.step), Tracked, View.revision, int32(Pilot->Panel));
@@ -2124,7 +2153,7 @@ void AFlightSector::CheckCrew()
         Waiting = 5;
     };
 #if !UE_BUILD_SHIPPING
-    if (!bCrewReturn && FParse::Param(FCommandLine::Get(), TEXT("DorbitOutpost")))
+    if (!bCrewReturn && bOutpost)
         return CheckOutpost(*Pilot, PC, Press, Capture);
 #endif
     // Only after capturing and checking the unchanged return profile, fly
@@ -2411,9 +2440,9 @@ void AFlightSector::CheckOutpost(AFlightPilot& Pilot, APlayerController* PC, TFu
         Waiting = 12;
         return;
     }
-    if (!Pilot.HasWaypoint() || !Pilot.WaypointPosition().Equals(SelectedPoint)) return;
     if (SmokeStep == 20)
     {
+        if (!Pilot.HasWaypoint() || !Pilot.WaypointPosition().Equals(SelectedPoint)) return;
         FVector2D Pixel;
         float Radius;
         if (!PC->PlayerCameraManager || !PC->ProjectWorldLocationToScreen(BeaconPoint, Pixel, true) ||
@@ -2422,23 +2451,13 @@ void AFlightSector::CheckOutpost(AFlightPilot& Pilot, APlayerController* PC, TFu
             !Pilot.ProjectContact(*PC, Scout.id, Pixel, Radius) || Pixel.X < 650) return;
         return Capture(TEXT("Assault.png"));
     }
-    // Start the real approach inside its arrival radius. The guidance must
-    // still identify the emitter after the navigator switches itself off.
-    if (Pilot.Drive.Navigator.status() == FlightAutopilot::Status::Off)
-    {
-        SectorRoutes::place(Craft, SelectedEmitter.point - Vector{1600., 0., 0.});
-        Pilot.SetActorRotation(FRotator::ZeroRotator);
-        Press(EKeys::P);
-        --SmokeStep;
-        return;
-    }
-    if (Pilot.Drive.Navigator.enabled() || Pilot.Drive.Navigator.status() != FlightAutopilot::Status::Arrived ||
-        Grade != Engineering::MaxLevel + 1 || Fit.enabled != Utilities::Ammo) return;
+    if (Grade != Engineering::MaxLevel + 1 || Fit.enabled != Utilities::Ammo) return;
+    CheckApproach(Pilot, *PC);
+    if (SmokeStep != 22) return;
     UE_LOG(LogFlightTrial, Display,
         TEXT("DORBIT_OUTPOST_OK hunter=%u quartermaster=1 credits=%u revision=%u wave=%u scouts=%u lane=%d arrived=%s"),
         Engineering::level(Grade), View.credits, View.revision, Event.wave, Event.left, Lane + 1,
         UTF8_TO_TCHAR(SelectedEmitter.name));
-    Capture(TEXT("DefenseArrival.png"));
 }
 
 void AFlightSector::CheckDefense(AFlightPilot& Pilot, APlayerController* PC, TFunctionRef<void(const TCHAR*)> Capture)

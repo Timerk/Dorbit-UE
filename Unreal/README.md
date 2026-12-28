@@ -163,9 +163,20 @@ the ship beside the first wave. It checks the debits, controller state
 and sight lines to the attacked emitter and a live Scout. Inspect the fresh
 1920 × 1080 captures `Engineering.png` and `Utilities.png` under `Unreal/Saved/`.
 In `Assault.png` the selected emitter must differ from the attacked lane.
-The check places the ship within 16 m of the selection and presses P.
-Verify that `DefenseArrival.png` shows Arrived and the selected name.
-Look for `DORBIT_OUTPOST_OK` in the DorbitOutpost log.
+P flies from the broadside to Alpha during the Charlie attack. Alt+N
+selects Bravo. D interrupts the second approach, a right-button drag
+steers manually, then P resumes. No ship placement occurs between
+the broadside and the second stop. Compare `DefenseArrival.png` and
+`BravoArrival.png` with `AlphaSide.png` and `BravoSide.png`. The latter
+pair uses a diagnostic camera. Look for two `DORBIT_STOP` lines and
+`DORBIT_APPROACH_OK`. Each gap is a lower bound in metres from the
+rendered hull's bounding sphere to a 24 m envelope around the destination.
+
+Run `py -3.12 Unreal/trial.py check-package --approach-motion` to capture
+both legs at 30 frames per simulated second. The frame sequence under
+`Unreal/Saved/Approach-<run number>/` includes the diagnostic camera cuts.
+The test uses simulated Unreal input events on a private desktop.
+Watch the result at 1× with the HUD visible. Measure performance separately.
 
 The same test then follows the defense through all four waves and a
 second attack through defeat. The isolated pilot gets stronger shots

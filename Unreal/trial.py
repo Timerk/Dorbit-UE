@@ -419,6 +419,30 @@ def check_crew(launch, captures, output=None):
         check_images(captures, names, started, output or SAVED)
 
 
+def check_approach_motion():
+    """Keep the rendered approach outside the disposable pilot's save directory."""
+    require_package()
+    run_id = time.time_ns()
+    folder = SAVED / f"Approach-{run_id}"
+    folder.mkdir(parents=True)
+    with tempfile.TemporaryDirectory(prefix="DorbitApproach-") as directory:
+        root = Path(directory) / "Windows"
+        shutil.copytree(WINDOWS, root, ignore=shutil.ignore_patterns("*.pdb", "Saved"))
+        frames = root / "Dorbit/Saved" / folder.name
+        frames.mkdir(parents=True)
+        started = time.time()
+        log = package_job(root, folder, "Approach", "-DorbitOutpost", "-DorbitCrew",
+                          f"-DorbitJourneyId={run_id}", f"-DorbitApproach={run_id}",
+                          "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60")
+        match = re.search(r"DORBIT_APPROACH_OK frames=(\d+) interrupted=1 steering=1\b", log)
+        if (not match or not 1 <= int(match[1]) <= 2250 or
+                re.findall(r"DORBIT_STOP lane=(\w+)", log) != ["Alpha", "Bravo"] or
+                "DORBIT_DEFENSE_OK" not in log):
+            sys.exit("Incomplete two-lane approach. See the Approach log.")
+        check_images(frames, (f"Frame-{i:04d}.png" for i in range(int(match[1]))), started, folder)
+    print(match[1], "frames at 30 frames per second in", folder)
+
+
 def check_outpost(engine):
     require_assets()
     build(engine)
@@ -439,6 +463,9 @@ def check_outpost_result(log, captures, started, output=None):
     check_images(captures, ("Engineering.png", "Utilities.png", "Assault.png", "DefenseArrival.png", "AssaultWave2.png",
                             "AssaultWave3.png", "Harbinger.png", "HarbingerBarrier.png", "HarbingerExposed.png",
                             "OutpostVictory.png", "OutpostDefeat.png"), started, output)
+    # Older installed packages used for rollback have only the staged arrival.
+    if "DORBIT_APPROACH_OK" in log:
+        check_images(captures, ("AlphaSide.png", "BravoArrival.png", "BravoSide.png"), started, output)
 
 
 def check_menu(engine):
@@ -455,6 +482,8 @@ def check_menu_result(log, captures, started, output=None):
         sys.exit("Main menu did not complete. See the DorbitMenu log.")
     check_images(captures, ("MainMenu.png", "Connection.png", "Preflight.png", "FirstFlight.png",
                             "Cockpit.png", "Quickslots.png", "SectorChart.png", "NetworkChart.png", "NetworkRoute.png", "Discovery.png", "Radar.png"), started, output)
+    if "DORBIT_CHART_INPUT" in log:
+        check_images(captures, ("ChartDrag.png",), started, output)
 
 
 def check_editor_journey(engine, crew=False, route_motion=False):
@@ -744,6 +773,7 @@ def main():
     checks.add_argument("--journey", action="store_true", help="Check guest restart and gate travel in the editor")
     checks.add_argument("--route-motion", action="store_true", help="Run the journey with five 30 Hz arrival clips")
     checks.add_argument("--outpost", action="store_true", help="Check engineering, utility controls and a live assault")
+    checks.add_argument("--approach-motion", action="store_true", help="Record two autopilot approaches with check-package")
     checks.add_argument("--crew", action="store_true", help="Check hunts, campaign, Roll Call and escort in the editor")
     checks.add_argument("--menu", action="store_true", help="Check launch, connection settings and guest resume")
     checks.add_argument("--issued", choices=("accepted", "rejected"),
@@ -752,6 +782,11 @@ def main():
                         help="Check guest resume through the native menu with a disposable loopback issued pilot")
     args = parser.parse_args()
     task = args.task
+    if args.approach_motion:
+        if task != "check-package" or args.installed is not None or args.pilots is not None:
+            parser.error("--approach-motion requires check-package without --installed or --pilots")
+        check_approach_motion()
+        return
     if args.installed is not None and task != "check-package":
         parser.error("--installed is only available for check-package")
     if args.issued and task not in ("check", "check-package"):
