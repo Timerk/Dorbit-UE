@@ -148,7 +148,9 @@ contracts. The remaining captures are `Journal.png`, `RollCall.png`, `CrewJump.p
 `CrewReturn.png` in `Unreal/Saved/`. After that restart check, the test
 places the ship near a lost memory, verifies the 2,000 CR and two research
 points, then stages the First Light encounter. Inspect `LostMemory.png`
-and `FirstLight.png` for the signal and the extra contact. The test guest
+and `FirstLight.png` for the signal and the extra contact. In `DefenseScan.png`,
+verify the Far dish scan meter and AIM marker remain visible alongside
+the M1 defense warning after the pilot stops tracking Roll Call. The test guest
 and wingman setting are isolated from your game.
 
 Run `py -3.12 Unreal/trial.py check --outpost` for one unattended editor
@@ -914,8 +916,8 @@ the fleet. Only damage that removes shield or hull earns wave credit.
    the fleet passes by. Docking, repair and the protected berth stay open.
 2. **Alt+N** cycles Alpha, Bravo and Charlie. **P** flies to the selected
    emitter. The HUD marks threatened lanes with **>**. On M1 the defense
-   temporarily takes the campaign objective panel unless you're tracking a
-   Roll Call job. **L** still opens the campaign and radio log. Use **Y** to browse
+   uses the destination panel, leaving the campaign and scans visible.
+   During autopilot it moves to the right to preserve route guidance. Use **Y** to browse
    bearings, **Tab** or a click to lock, **Space** to toggle lasers and
    **F** or **G** for rockets. Stop the bombardment before all three fail.
    Each surviving emitter regains 25% of full integrity between waves.

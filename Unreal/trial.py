@@ -414,7 +414,7 @@ def check_crew(launch, captures, output=None):
         saved = receipt.groups()
         if returning and not re.search(r"DORBIT_INTERCEPT_OK memory=1 contacts=6\b", content):
             sys.exit("Campaign intercept or memory recovery did not complete.")
-        names = ("CrewReturn.png", "LostMemory.png", "FirstLight.png") if returning else (
+        names = ("CrewReturn.png", "LostMemory.png", "FirstLight.png", "DefenseScan.png") if returning else (
             "HuntBoard.png", "HuntsDocked.png", "HuntsFlight.png", "Journal.png", "RollCall.png", "CrewJump.png")
         check_images(captures, names, started, output or SAVED)
 

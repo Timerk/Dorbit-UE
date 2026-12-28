@@ -290,7 +290,7 @@ class InstalledPackageTest(unittest.TestCase):
                                      "LongspanLasers", "LongspanGenerators")),
             ("DorbitCrew", crew.format(0), ("HuntBoard", "HuntsDocked", "HuntsFlight", "Journal", "RollCall", "CrewJump")),
             ("DorbitCrewReturn", crew.format(1) + "\nDORBIT_INTERCEPT_OK memory=1 contacts=6",
-             ("CrewReturn", "LostMemory", "FirstLight")),
+             ("CrewReturn", "LostMemory", "FirstLight", "DefenseScan")),
             ("DorbitMenu", "DORBIT_MENU_OK invalid_port=1 guest=1 resumed=1 preflight=1 cockpit=1 chart=1",
              ("MainMenu", "Connection", "Preflight", "FirstFlight", "Cockpit", "Quickslots", "SectorChart", "NetworkChart", "NetworkRoute", "Discovery", "Radar")),
             ("DorbitOutpost", "DORBIT_OUTPOST_OK hunter=1 quartermaster=1 credits=17750 revision=4 wave=1 scouts=3 lane=1\n"

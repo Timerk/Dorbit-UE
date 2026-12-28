@@ -2259,7 +2259,24 @@ void AFlightHUD::DrawHUD()
                 Label(Pilot->SurveyReceipt, W * .5f, 110, Ice, LabelFont, .5f);
         }
     }
-    if (bNavigating && !Pilot->bStation && !Pilot->bSaveError)
+    // Keep campaign cues live during a defense. The assault takes the
+    // destination slot unless the pilot is actively following a route.
+    const auto& Assault = Fight.assault;
+    const bool bDefensePlate = Pilot->bCampaign && !Pilot->bStation && !Drive.Ship.map &&
+        !Drive.Ship.rescue && !Drive.Navigator.enabled() && !Pilot->bSaveError &&
+        Assault.visible(Fight.campaign.state.step) && Assault.phase >= DorbitFlight::Assault::Phase::Warning &&
+        Assault.phase <= DorbitFlight::Assault::Phase::Interval;
+    if (bDefensePlate)
+    {
+        const float X = W * .5f - 249.f;
+        const float Y = FPlatformTime::Seconds() < Pilot->SurveyUntil ? 134.f : 96.f;
+        FlightPanel(X,Y,498,116);
+        Stroke({X,Y+8},{X,Y+108},Orange,3.f);
+        Label(DorbitFlight::Assault::headline(Assault), X+18, Y+23, Amber, KeyFont);
+        Label(DorbitFlight::Assault::strengths(Assault), X+18, Y+57, White, LabelFont);
+        Label(TEXT("> Attack lane    /    Alt+N emitter    P approach    Tab lock"), X+18, Y+89, Ice, LabelFont);
+    }
+    else if (bNavigating && !Pilot->bStation && !Pilot->bSaveError)
     {
         using RouteStatus = DorbitFlight::FlightAutopilot::Status;
         const TCHAR* Status = nullptr;
@@ -2438,14 +2455,7 @@ void AFlightHUD::DrawHUD()
             FString::Printf(TEXT("Enter to dock   /   B for services   /   R repair %u CR"),
                 DorbitFlight::repairCost(Fight.pilotHull, Fight.credits, MaximumHull)), InfoX,
                 Pilot->bStation ? 102.f : Base - 166, Pilot->bStation ? White : Amber, KeyFont, AlignInfo);
-        const auto& Assault = Fight.assault;
-        // A live M1 defense takes the objective slot until the fighting ends.
-        // Keep explicit Roll Call tracking, service screens and remote alerts intact.
-        const bool bDefenseObjective = Pilot->bCampaign && !Pilot->bStation && !Drive.Ship.map &&
-            Fight.jobs.state.tracked < 0 && Assault.visible(Fight.campaign.state.step) &&
-            Assault.phase >= DorbitFlight::Assault::Phase::Warning &&
-            Assault.phase <= DorbitFlight::Assault::Phase::Interval;
-        if (!bDefenseObjective && Assault.visible(Fight.campaign.state.step))
+        if (!bDefensePlate && Assault.visible(Fight.campaign.state.step))
         {
             Label(DorbitFlight::Assault::headline(Assault), InfoX, Pilot->bStation ? 130.f : 444.f, Amber, KeyFont, AlignInfo);
             if (!Pilot->bStation && !Drive.Ship.map && Assault.phase <= DorbitFlight::Assault::Phase::Interval)
@@ -3302,21 +3312,14 @@ void AFlightHUD::DrawHUD()
                     Stroke({X,56}, {X+SideSign*8,50}, Orange, 3.f);
                 }
                 Stroke({X+22,63}, {X+28,38}, Orange, 2.f);
-                Label(TEXT("O B J E C T I V E"), X+36, 50, White, KeyFont);
+                Label(bDefensePlate ? TEXT("C A M P A I G N") : TEXT("O B J E C T I V E"), X+36, 50, White, KeyFont);
                 Stroke({X+22,68}, {X+453,68}, Rim, 1.f);
                 Stroke({X+453,68}, {X+466,60}, Rim, 1.f);
                 Label(TEXT("PgUp    /    Roll Call"), X+466, 50, Side::Tint, KeyFont, 1.f);
-                if (bDefenseObjective)
-                {
-                    Label(DorbitFlight::Assault::headline(Assault), X, 99, Gold, KeyFont);
-                    Label(DorbitFlight::Assault::strengths(Assault), X, 130, White, LabelFont);
-                    Label(TEXT("> Attack lane    /    Alt+N emitter    P approach    Tab lock"), X, 160, Ice, LabelFont);
-                    Label(TEXT("L    /    Campaign and radio log"), X, 204, Muted, LabelFont);
-                }
-                else Label(Current ? FString::Printf(TEXT("L    /    %02d of 64    /    %s"), int32(State.step) + 1,
+                Label(Current ? FString::Printf(TEXT("L    /    %02d of 64    /    %s"), int32(State.step) + 1,
                     UTF8_TO_TCHAR(Current->title)) : FString(TEXT("L    /    Campaign complete    /    Radio log")),
                     X, 103, Gold, KeyFont);
-                if (Current && !bDefenseObjective)
+                if (Current)
                 {
                     float Row = Lines(UTF8_TO_TCHAR(Objective.c_str()), X, 132, 472, White);
                     Row = Lines(UTF8_TO_TCHAR(Guide.c_str()), X, Row + 4, 472, Muted);
@@ -3381,7 +3384,7 @@ void AFlightHUD::DrawHUD()
                     const auto* Warning = Alert.site.intercept ? Alert.site.warning : "Scout inbound. Follow the gold bearing.";
                     Lines(UTF8_TO_TCHAR(Warning), Left, 464, 564, White);
                 }
-                else if (!bDefenseObjective && FPlatformTime::Seconds() < Pilot->RadioUntil && !Pilot->Transmission.IsEmpty())
+                else if (FPlatformTime::Seconds() < Pilot->RadioUntil && !Pilot->Transmission.IsEmpty())
                 {
                     const auto& Rows = Wrap(Pilot->Transmission, 564.f);
                     // A single snapshot can settle several missions. Keep the
@@ -3515,6 +3518,15 @@ void AFlightHUD::DrawHUD()
         Pilot->Panel == EServicePanel::Hunts)) return;
     if (Drive.Ship.docked || !Combat.bAnchored) return;
     const auto& Focus = Fight.contacts[Combat.Focus - 1];
+    if (!Pilot->bStation && GetWorld()->GetTimeSeconds() < Combat.RocketReportUntil)
+    {
+        // This is a salvo total. Reserve a steady position before placing
+        // contact labels so the receipt cannot follow a surviving target.
+        const float Y = H - (Pilot->FirstFlight.Showing ? 316.f : 258.f);
+        FlightPanel(W*.5f-172, Y-16, 344, 32);
+        Label(FString::Printf(TEXT("ROCKETS    /    %u HIT    %u MISSED OR LOST"),
+            Combat.RocketHits, Combat.RocketLosses), W*.5f, Y, Ice, KeyFont, .5f);
+    }
     if (!Pilot->bStation && !Fight.rescue)
     {
         const FVector2D Sight(W*.5, H*.5);
@@ -3792,12 +3804,6 @@ void AFlightHUD::DrawHUD()
         FVector2D At;
         if (ContactPixel(Pilot->EquipmentFX->CaptionPosition.GetValue(), At))
             ContactCaption(At, FString::Printf(TEXT("ROCKET  /  %02u"), Fight.projectileTarget), 64.);
-    }
-    if (GetWorld()->GetTimeSeconds() < Combat.RocketReportUntil)
-    {
-        const FString Result = FString::Printf(TEXT("ROCKETS    /    %u HIT    %u MISSED OR LOST"),
-            Combat.RocketHits, Combat.RocketLosses);
-        ContactCaption({W * .5, H - 318.}, Result, 12.);
     }
 
     // Reserve ships, incoming fire and identification cards before salvage.

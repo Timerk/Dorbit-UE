@@ -2165,6 +2165,31 @@ void AFlightSector::CheckCrew()
                 Capture(TEXT("FirstLight.png"));
             return;
         case 6:
+        {
+            // After verifying the tracked job and intercept, stage a shared
+            // defense warning during the guest's real Far dish scan. Another
+            // pilot can already have commissioned the outpost in this sector.
+            auto& World = *Pilot->Solo;
+            auto& Live = World.pilot(0);
+            Live.jobs.tracked = -1;
+            const auto Axis = Mission::flightPoint(Mission::Hubs[0]) - Ship.position();
+            const auto Facing = FVector(Axis.x, Axis.y, Axis.z).Rotation();
+            Ship.yaw = float(Facing.Yaw + 6.);
+            Ship.pitch = float(Facing.Pitch);
+            Pilot->SetActorRotation(FRotator(Ship.pitch, Ship.yaw, 0.));
+            DorbitFlight::Ship Ships[DorbitFlight::Capacity]{Ship};
+            std::mt19937 Random(24);
+            for (int I = 0; I < DorbitFlight::Assault::FirstDelay && !World.assault.active(); ++I)
+                World.assault.advance(World.fight(0), Ships, World.gates.keys, Live.defender(), true, false, Random);
+            ++SmokeStep;
+            return;
+        }
+        case 7:
+            if (View.assault.phase == DorbitFlight::Assault::Phase::Warning && Tracked < 0 &&
+                Story.step == FirstLight && View.campaign.scanning >= 60)
+                Capture(TEXT("DefenseScan.png"));
+            return;
+        case 8:
             UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_INTERCEPT_OK memory=1 contacts=%u"),
                 View.contacts[DorbitFlight::ContactCount].id);
             UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, true);
