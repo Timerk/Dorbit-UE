@@ -141,8 +141,8 @@ class FlightServerTest(unittest.TestCase):
             raise TimeoutError("Server did not release the flight session")
 
     def read(self, peer):
-        owner, self.ack, ships, view, self.contacts, self.targets, yard, self.story, self.jobs, self.gate = (
-            flight_wire.snapshot(peer))
+        (owner, self.ack, ships, view, self.contacts, self.targets, yard,
+         self.story, self.jobs, self.gate, self.hunts, _) = flight_wire.snapshot(peer)
         # Per collector: two queues, twelve activation times, count and kind mask.
         self.collectors = [view[i:i + 16] for i in (125, 141, 157)]
         self.terns, self.active, self.owned, self.recipient = yard[:4]
@@ -297,6 +297,13 @@ class FlightServerTest(unittest.TestCase):
                          dict(action=530, request=1, transaction=1, batches=2),
                          dict(action=535, request=1, transaction=1, manifest=(1,) * 8),
                          dict(action=536, request=1, transaction=1),
+                         dict(action=539, request=1, transaction=1),
+                         dict(action=540, request=1, transaction=1, batches=2),
+                         dict(action=563, request=1, transaction=1, batches=0),
+                         dict(action=564, request=1, transaction=1),
+                         dict(action=599, request=1, transaction=1),
+                         dict(action=603, request=1, transaction=1, batches=2),
+                         dict(action=606, request=1, transaction=1),
                          dict(weapon=1, press=1, action=10, request=1, transaction=1)):
                 with self.connect() as peer:
                     peer.sendall(self.command(peer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0, **args))
@@ -624,6 +631,37 @@ class FlightServerTest(unittest.TestCase):
                 self.assertEqual((self.story[0], self.fight[17]), (step, credits))
             self.assertEqual((self.fight[32], self.fight[41]), (2, 7))
 
+    def test_hunt_board_private_and_durable(self):
+        key = os.urandom(16)
+        with self.connect(key) as peer, self.connect() as observer:
+            for i, action in enumerate((540, 541, 551, 542, 540), 1):
+                peer.sendall(self.command(peer, VERSION, i, 0, 0, 0, 0, 0, 0, 0, 0,
+                                          action=action, request=i, transaction=min(i, 4)))
+                for _ in range(4):
+                    self.read(peer)
+                self.assertEqual((self.fight[32], self.fight[33]), (min(i, 3), i))
+            saved = {1: (1, 0, 3, 900, 1), 0: (2, 0, 2, 4500, 2), 11: (3, 0, 1, 100000, 6)}
+            self.assertEqual(self.hunts, saved)
+            observer.sendall(self.command(observer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
+            _, ships = self.read(observer)
+            self.assertEqual(len(ships), 2)
+            self.assertEqual(self.hunts, {})
+            peer.shutdown(socket.SHUT_WR)
+            while peer.recv(4096):
+                pass
+        with self.connect(key) as peer:
+            for i, (action, sequence, run) in enumerate(((552, 3, 1), (552, 4, 1),
+                                                         (540, 5, 1), (552, 6, 1)), 1):
+                peer.sendall(self.command(peer, VERSION, i, 0, 0, 0, 0, 0, 0, 0, 0,
+                                          action=action, request=i, transaction=sequence, batches=run))
+                for _ in range(4):
+                    self.read(peer)
+                if i == 2:
+                    del saved[1]
+                if i == 3:
+                    saved[1] = (5, 0, 3, 900, 1)
+                self.assertEqual((self.fight[32], self.fight[17], self.hunts), (min(sequence, 5), 18000, saved))
+
     def test_roll_call_private_and_durable(self):
         key = os.urandom(16)
         with self.connect() as other, self.connect(key) as peer:
@@ -713,6 +751,10 @@ class FlightServerTest(unittest.TestCase):
             for seq in range(start, stop, 3):
                 for i, peer in enumerate(peers):
                     kwargs = combat[i] if combat else {}
+                    if seq == 32:
+                        kwargs = dict(action=540, request=2, transaction=2)
+                    elif seq == 62 and not i:
+                        kwargs = dict(action=551, request=3, transaction=3)
                     peer.sendall(b"".join(self.command(
                         peer, VERSION, j, int(j < 167), 0, 0, 0, -7 if j < 242 else 20,
                         8 if j < 242 else -8, int(j < 167), 0, **kwargs) for j in range(seq, seq + 3)))
@@ -748,6 +790,8 @@ class FlightServerTest(unittest.TestCase):
         for i, peer in enumerate(peers):
             self.read(peer)
             self.assertEqual(self.fight[16:18], (1, 18050))
+            self.assertEqual(self.hunts[1], (2, 1, 3, 900, 1))
+            self.assertEqual(11 in self.hunts, not i)
             self.assertEqual(self.fight[43], 100 - self.fight[15])
             total += self.fight[15]
             self.assertEqual(self.fight[60] + self.fight[61], 1 - i)

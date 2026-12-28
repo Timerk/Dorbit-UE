@@ -33,13 +33,13 @@ class TrafficTest(unittest.TestCase):
         with patch.object(wire.socket, "create_connection", side_effect=peers):
             return wire.fly_traffic("127.0.0.1:7777", player, deadline or time.monotonic() + 10)
 
-    def test_v21_record_boundaries_and_separate_locks(self):
+    def test_v23_record_boundaries_and_separate_locks(self):
         command = wire.command(bytes(16), wire.VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
                                encounter=7, target=2, rocket_target=3, rocket_life=9)
-        self.assertEqual((wire.VERSION, len(command)), (0x15425244, 128))
+        self.assertEqual((wire.VERSION, len(command)), (0x17425244, 128))
         self.assertEqual(struct.unpack_from("<3I", command, 116), (2, 3, 9))
         data = packet(1, 1, 0)
-        self.assertEqual(len(data), 7136)
+        self.assertEqual(len(data), 7308)
         struct.pack_into("<3I", data, 1844, 4, 599, 59)  # Final engine reserve.
         struct.pack_into("<I", data, 1856 + 4 * 124 + 32, 5)
         struct.pack_into("<4I", data, 4336, 2, 3, 3, 9)
@@ -49,8 +49,13 @@ class TrafficTest(unittest.TestCase):
         struct.pack_into("<4BIHBB", data, 7040, 63, 0, 0, 0, 910, 220, 2, 0)
         struct.pack_into("<b7Bb3B", data, 7052, 2, 2, 5, 1, 2, 1, 0, 0, 0, 27, 0, 0)
         struct.pack_into("<18I", data, 7064, *range(18))
-        _, _, ships, view, contacts, targets, yard, campaign, jobs, gate = wire.snapshot(peer_with(data))
+        struct.pack_into("<5I", data, 1116, 3, 1, 2, 4500, 2)
+        struct.pack_into("<13I", data, 7136, 0, 1, 11, 5, 2, 3, 900, 1, 9, 0, 1, 100000, 6)
+        struct.pack_into("<12II12BI12B10I", data, 7188, *range(48))
+        _, _, ships, view, contacts, targets, yard, campaign, jobs, gate, hunts, trade = wire.snapshot(peer_with(data))
+        self.assertEqual(trade, tuple(range(48)))
         self.assertEqual(gate, tuple(range(18)))
+        self.assertEqual(hunts, {0: (3, 1, 2, 4500, 2), 1: (5, 2, 3, 900, 1), 11: (9, 0, 1, 100000, 6)})
         self.assertEqual(jobs, (2, 2, 5, 1, 2, 1, 0, 0, 0, 27, 0, 0))
         self.assertEqual(ships[1][20:], (7, 42, 8))
         self.assertEqual(yard[:4], (15, 8, 258, 1))
@@ -59,6 +64,18 @@ class TrafficTest(unittest.TestCase):
         self.assertEqual(view[-3:], (4, 599, 59))
         self.assertEqual(contacts[4][8], 5)
         self.assertEqual(targets, (2, 3, 3, 9))
+
+    def test_gate_rosters_keep_the_same_private_offsets(self):
+        for sector, count in ((4, 13), (5, 16), (6, 20)):
+            data = packet(1, 1, 0)
+            struct.pack_into("<I", data, 96, sector)
+            struct.pack_into("<I", data, 1856 + (count - 1) * 124 + 32, count)
+            struct.pack_into("<I", data, 4336, count)
+            struct.pack_into("<I", data, 7064, 17)
+            struct.pack_into("<5I", data, 1116, 5, 1, 2, 4500, 2)
+            result = wire.snapshot(peer_with(data))
+            self.assertEqual((len(result[4]), result[4][-1][8], result[5][0]), (count,) * 3)
+            self.assertEqual((result[9][0], result[10]), (17, {0: (5, 1, 2, 4500, 2)}))
 
     def test_isolated_clients_turn_and_send_three_inputs_per_snapshot(self):
         peers = [peer_with(packet(i, 3, 7000), packet(i, 6, 1000)) for i in range(3, 11)]

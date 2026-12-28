@@ -26,7 +26,7 @@ inline std::string instructions(const Mission& m, int map)
     }
     switch (m.type)
     {
-    case Type::Contract: return "Open services with B and press 5 to accept the Sentinel hunt.";
+    case Type::Contract: return "Press B, then 8 for hunts. Choose with Up or Down and accept with 5.";
     case Type::LabUpgrade: return std::string("B, then Tab twice for Foundry. Select ") +
         (std::string_view(m.kind) == "basic" ? "Basic" : "a raw ore collector after Basic reaches level 2") +
         ". Press 1 to build or 2 for instant construction.";

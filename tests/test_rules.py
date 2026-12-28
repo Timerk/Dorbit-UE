@@ -42,7 +42,7 @@ class GameRulesTest(unittest.TestCase):
                 for pilot in (3, 4):
                     sender.sendall(data[:wire.SNAPSHOT_SIZE])
                     data = data[wire.SNAPSHOT_SIZE:]
-                    owner, _, ships, _, contacts, _, _, _, jobs, gate = wire.snapshot(reader)
+                    owner, _, ships, _, contacts, _, _, _, jobs, gate, *_ = wire.snapshot(reader)
                     self.assertEqual((owner, list(ships)), (pilot, [pilot]))
                     self.assertEqual(ships[pilot][20], arena if pilot == 3 else 0)
                     self.assertEqual(jobs[0], pilot - 2)
@@ -65,6 +65,9 @@ class GameRulesTest(unittest.TestCase):
     def test_campaign(self):
         self.run_rules("campaign")
         self.run_rules("campaign_play")
+
+    def test_hunt_board(self):
+        self.run_rules("hunt_board")
 
     def test_roll_call(self):
         self.run_rules("roll_call")
@@ -122,3 +125,6 @@ class GameRulesTest(unittest.TestCase):
 
     def test_account(self):
         self.run_rules("pilot_account")
+
+    def test_player_trading(self):
+        self.run_rules("player_trading")

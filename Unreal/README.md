@@ -130,6 +130,7 @@ the player frame rate during approach, combat and return. Use only a disposable 
 ```powershell
 $env:DORBIT_TEST_ENDPOINT = '127.0.0.1:7777'
 py -3.12 -m unittest discover -s tests -p test_unreal_server.py
+py -3.12 -m unittest discover -s tests -p test_player_trading.py
 # Optional timed shipment and longer flight to the radiation boundary
 $env:DORBIT_TEST_LONG = '1'
 py -3.12 -m unittest discover -s tests -p test_unreal_server.py -k test_refine_delivery
@@ -188,9 +189,9 @@ through each other. On the first run, graphics pipeline compilation can
 slow startup or delay shutdown. The client predicts its own movement, replays up to two seconds of
 unacknowledged input after correction and smooths the model and camera over
 120 ms. Corrections above 10 m snap. Remote ships ease toward positions projected up to 50 ms ahead. The
-v21 protocol requires matching builds. Back up profiles before upgrading.
-Profile v15 reads v1 through v14. Existing pilots keep their equipment,
-campaign progress and Roll Call jobs and start with empty gate stocks.
+v23 protocol requires matching builds. Back up profiles before upgrading.
+Profile v16 reads v1 through v15. Existing pilots keep their equipment,
+campaign, Roll Call jobs, gate stocks and any Sentinel hunt with its original terms.
 The encounter and uncollected boxes reset on server shutdown.
 Saved inventory persists. The server
 does not read or write Godot accounts or saves.
@@ -219,7 +220,7 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Cycle Pulse I through IV | T |
 | Fire a Kite at the selected contact or change its type | F to fire, K to cycle |
 | Load a Rook launcher or fire the loaded salvo | G, then G again. O cycles Rook S and H. U unloads. |
-| Cycle services, armory, Foundry, research, extras, generators, lasers, shipping, cargo, boosts, shipyard, campaign and Roll Call | Tab while services are open |
+| Cycle services, armory, Foundry, research, extras, generators, lasers, shipping, cargo, boosts, shipyard, campaign, Roll Call and hunts | Tab while services are open |
 | Hide or restore the HUD | H |
 | Orbit the active ship for a closer look | C, then C or right mouse to return |
 | Toggle the offline AI wingman | Backspace, in flight or docked |
@@ -234,9 +235,11 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Dock at Outpost 01 or launch | Enter |
 | Repair while undocked | R. Outpost service costs up to 15 CR. Beyond 120 m, start or stop a fitted Mender. |
 | Open or close services | B or I. Esc closes. |
+| Trade with another connected pilot | F8 opens the trade panel. F8 or Esc closes and requests cancellation. |
 | Sell cargo, buy a Tern I laser, fit it, buy 100 Pulse I rounds | 1, 2, 3, 4 in services |
 | Accept or abandon the Sentinel hunt | 5 or 6 in services |
 | Open the shipyard | 7 in services |
+| Open the [hunt board](#hunt-board) | 8 in services. Up and Down select a target. Right cycles active hunts. |
 | Open Galaxy Gates | 9 in services |
 | Close the standalone window | Alt+F4 |
 
@@ -257,7 +260,7 @@ or disconnecting clears the current scan timer.
    space in the hold. Keep five Cinderite for Beacon Parts. Return within
    120 m of Outpost 01, slow to 8 m/s or less, wait five seconds after a
    hit and press **L**, then **1** to deliver. Scan the approach beacon.
-   Accept a Sentinel contract with B then 5. An active hunt also counts.
+   Accept any hunt with B then 8. An active hunt also counts.
 3. Follow the journal through Foundry, Research and Shipping. Start the
    Basic upgrade before upgrading a collector. Wait for the core to finish
    or rush it. Only successful new orders count. If a returning pilot has
@@ -304,7 +307,7 @@ cannot take cargo or spend your rounds.
 
 Press **Page Up** in flight or at the station. Pick any of the three jobs
 with Up and Down, press **3**, then close the board. Green bearings take
-priority while tracking. Your campaign and Sentinel hunt still progress.
+priority while tracking. Your campaign and active hunts still progress.
 Switch or pause with **3** to keep finished steps. Only one job listens
 for flight activity at a time. Your board and recordings are private.
 
@@ -341,6 +344,47 @@ without losing your current tracking.
 Both rewards must fit. Make room and retry if needed. Reopen the board to
 read recovered transmissions and each outcome. Resolve all three cases for
 the last entry, then revisit the bells to see your memorial.
+
+## Trade with a pilot
+
+Connect two people to the same private server. Open **F8** in flight or
+while docked. You can trade across sectors. The panel stops manual flight,
+autopilot and automatic fire. The world keeps moving.
+
+1. Select an available pilot with Up or Down and press **1** to invite.
+   The other pilot opens F8 and presses **1** to join.
+2. Select credits or a model with Up or Down. Left and Right remove or add
+   one unit. For credits, hold Shift for steps of 100 or Ctrl for 100,000.
+   End selects your whole wallet on the credits row. Home clears the draft.
+   Press **3** to return to the last offer the server accepted.
+3. Offer up to 12 stored lasers, generators, launchers or extras and any
+   affordable credits. Fitted gear on every hull stays reserved. Press **1**
+   to send changes. A pilot may offer nothing to receive a gift.
+4. Review both columns and press **2** to confirm. Your controls lock.
+   Changing either offer clears both confirmations. The second confirmation
+   saves the exchange. Esc requests cancellation and closes the
+   panel. If the second confirmation reaches the server first, the trade
+   completes. Check the result on the HUD before starting another trade.
+
+Offers expire after two minutes without trade activity. Disconnecting,
+losing a ship, changing ship life or inventory revision, or spending credits
+needed for the offer cancels both sides. Flying outside the station
+radius alone has no effect. Solo guests cannot trade.
+
+### Recover a trade
+
+Keep the Linux profile directory private, on a local filesystem supporting
+hard links, directory sync and exclusive locks. Back it up as a whole with
+the server stopped. A durable `trade.pending` records both profiles before
+either individual save changes. If saving fails, the server stops. Fix
+storage access or space and restart **the same build** with the same
+directory. It completes pending writes before listening. Reconnect and
+check both inventories before repeating any interrupted request.
+
+Never delete the pending record or restore just one profile. If recovery
+reports a conflict or corruption, keep a copy of the directory and inspect
+it offline. A second authority holding the directory lock also prevents
+startup. The journal and temporary files contain private identity keys.
 
 ## Keep an upgrade
 
@@ -619,7 +663,7 @@ crash can restore up to five seconds of time.
 
 Open services with B, press Tab three times, then use Up and Down to
 select one of eleven skills. Press 1 to learn the next level. Earn research
-points by finishing a Sentinel contract. Each level spends one point and
+points by finishing any hunt. Each level spends one point and
 the indicated Foundry materials. Turn off the Sunsteel Refinery while
 saving the first 50 Emberglass and 50 Jadesteel. Turn it back on for
 later levels, which also require Sunsteel and Violetite.
@@ -709,13 +753,40 @@ enemy types and three backdrops. Run state and loose loot stay in memory.
 The server saves each pilot before publishing a victory. A disk failure
 between profile writes can leave only some winners paid.
 
-## Sentinel contract
+## Hunt board
 
-Open services with B and press 5 to accept. Contribute to two Sentinel
-kills for an automatic 4,500 CR and 2 research points on top of the normal
-kill rewards. The HUD shows progress. A full wallet delays the reward until
-there is room. Press 6 in services to abandon the current run without a fee.
-Progress and rewards survive rejoining. Spend points in [pilot research](#pilot-research).
+Press **B**, then **8** while docked or in flight. Use **Up** and **Down**
+to choose a target, **5** to accept and **6** to abandon the selected run.
+**Right** jumps to the next active hunt. **Tab** returns to services, where
+5 and 6 still act directly on the Sentinel hunt. Close with B or Esc.
+
+Track up to **three different targets** on the HUD. You can accept any
+offer from any sector. Travel to the patrol listed on the board and
+damage a matching ship before it dies. Each connected contributor gets
+one kill toward their hunt, even during rescue. The normal bounty splits
+among contributors and a single cargo box drops. Loot pickup gives no
+hunt progress. An unassisted bot kill gives neither progress nor loot.
+
+| Sector | Target | Kills | Credits | Research points |
+| --- | --- | ---: | ---: | ---: |
+| M1 | Scout | 3 | 900 | 1 |
+| M1 | Sentinel | 2 | 4,500 | 2 |
+| M1 | Heavy | 1 | 30,000 | 4 |
+| M2 | Skirmisher | 4 | 6,000 | 2 |
+| M2 | Raider | 2 | 10,500 | 3 |
+| M3 | Marauder | 4 | 18,000 | 3 |
+| M3 | Warden | 2 | 31,000 | 4 |
+| M4 | Ravager | 3 | 42,000 | 4 |
+| M4 | Overlord | 2 | 60,000 | 5 |
+| M5 | Needle | 3 | 72,000 | 5 |
+| M5 | Grafter | 2 | 85,000 | 5 |
+| M5 | Custodian | 1 | 100,000 | 6 |
+
+The final kill pays the full contract reward automatically on top of your
+bounty share. A full wallet keeps that run pending in its slot until the
+credits fit. Abandoning is free and forfeits its progress or pending reward.
+Hunts survive ship changes, jumps and reconnects. You can repeat a paid
+or abandoned hunt from zero. Spend points in [pilot research](#pilot-research).
 
 ## Tour
 

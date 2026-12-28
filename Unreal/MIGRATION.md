@@ -132,15 +132,39 @@ origin. Tests cover six directions, increasing damage, a return inside,
 rescue and repair costs. Press R to repair while undocked near Outpost 01.
 Field repair uses a separate robot beyond the station radius.
 
-### First hunting contract
+### Hunting contracts
 
-The opening Sentinel offer mirrors `hunting_contracts.gd` including
-shared kills, saved terms, abandonment and delayed payout. Hunts were
-introduced in v2 of the trial profile. Back up profiles before upgrading.
-To downgrade, restore a matching backup after closing the newer build.
+[HuntBoard.h](Source/Dorbit/HuntBoard.h) follows `hunting_contracts.gd`
+at 8f50b76e. The [board](README.md#hunt-board) lists twelve offers in
+payment order. Only the authority credits matching contributors, after
+splitting the normal bounty. The target species comes from the sector
+roster. Last Light is M5 on the board and map 7 on the wire. The existing
+drop and pickup rules run once per contact death, independent of contracts.
+The HUD uses a text roster and combat statistics in place of model previews.
 
-Both Sentinels advance the same offer. Scout and Heavy kills pay their own
-bounties. Other offers and three simultaneous hunts remain open.
+Station actions 540 through 551 accept offers in board order. Actions 552
+through 563 abandon them. The original 8 and 9 select Sentinel. An
+acceptance snapshots the terms under the next station revision. Abandon
+orders carry that run ID in the batches field in addition to the next
+transaction revision. Replaying a prior request cannot cancel a new run.
+A completed reward stays pending if it would exceed the credit cap.
+Settlement checks each run in offer order, including after spending and
+on profile open. Research retains the existing one-million-point cap.
+
+Profile v16 keeps the original five words for slot zero and appends three
+species IDs and two more five-word runs after the gate stocks. The new fields
+default to zero, so v2 through v15 keep their Sentinel run and v1 starts
+empty. Each saved run keeps its own progress, objective, credits and
+research. Protocol v22 appends the same 52 bytes to the private encounter
+view. Snapshots are 7,188 bytes and commands remain 128 bytes. Back up
+profiles before upgrading and restore the matching backup to downgrade.
+
+[Portable tests](../tests/hunt_board.cpp) cover both profile kinds,
+all offers, shared damage, loot, Last Light travel, stale writes, malformed
+runs, migration and pending payouts. Run
+`python3 -m unittest discover -s tests -p test_rules.py -k hunt_board`
+on Linux. The optional wire tests `test_hunt_board_private_and_durable`
+and `test_two_scouts_and_independent_rocket_lock` check a live authority.
 
 ### Map One navigation
 
@@ -503,11 +527,40 @@ gate view. Update both endpoints together.
 On Linux, run `python3 -m unittest discover -s tests -p test_rules.py -k galaxy_gates`.
 The [rule tests](../tests/galaxy_gates.cpp) cover parts, waves, escorts,
 abandonment and rewards. The [flight tests](../tests/gate_play.cpp) cover
-v14 migration, shared kill credit through rescue, re-entry and all three
-victories. The Python reader checks final-wave snapshots from the arena
+v14 migration, shared kill credit through rescue, simultaneous arena and
+M1 kills, re-entry and all three victories. The Python reader checks final-wave snapshots from the arena
 and M1. The optional [server test](../tests/test_unreal_server.py)
 `test_private_gate_operations_survive_reconnect` checks private operation
 state, rejected assemblies and reconnects.
+
+### Player trading
+
+Protocol v23 appends a 120-byte owner-only trade view after the hunts
+in the v22 snapshot (7,308 bytes total). The 128-byte input reuses the request
+counter, reviewed version in the transaction field and eight manifest
+words. Actions 600 through 605 list pilots, invite, join, offer, confirm
+and cancel. Invitations name a public connection ID. Later requests carry
+a random 128-bit session token. Offers add credits and twelve sorted,
+one-based model bytes, padded with zeroes. The order follows lasers,
+generators, Rook launchers and repair extras.
+
+The [authority](Server/PlayerTrading.h) checks both participants after
+combat settlement and before publishing. The [store](Server/TradeStore.h)
+commits both profiles in a single synced journal, then replaces and syncs
+both profile files before clearing it. Recovery verifies the checksum and
+requires each saved profile to match its before or after image.
+
+Profile v16 counts interchangeable stored units by model. Godot uses
+per-item IDs and settings. Watchdog enablement here belongs to the hull.
+Both inventory revisions advance by the total number of units sent in
+both directions, or one for credits alone. This covers both removing a
+starter and acquiring its replacement under the shipyard checks. A trade
+that makes room for a pending hunt pays it in the same journal entry.
+The live pilot receives the updated balance, research and cleared slots.
+[Linux tests](../tests/player_trading.cpp) cover rule checks, stale sessions,
+draft edits and interrupted writes. The [wire tests](../tests/test_player_trading.py)
+use three real connections to check privacy, revisions, disconnects, slot
+reuse, refitting and reloading.
 
 ### First comparison cases
 

@@ -844,6 +844,7 @@ void AFlightSector::CheckUpgrade()
     };
     const auto& Parked = View.yard.parked[DorbitFlight::Waymark];
     const auto& Reserves = Parked.boosts.groups;
+    const auto* Hunt = DorbitFlight::Hunts::find(View, DorbitFlight::Species::Sentinel);
     const bool bDone = View.revision == 20 && View.yard.active == 0 && Ship.model == 0 && Ship.speed == 3200 &&
         View.lasers == 1 && View.owned == 3 && !View.stored && View.bay.slots[0] == 1 &&
         Parked.lasers[0] == 1 && !Parked.lasers[1] && Parked.lasers[2] == 1 &&
@@ -854,7 +855,7 @@ void AFlightSector::CheckUpgrade()
         View.foundry.started() && !View.foundry.enabled[1] && View.rounds >= 9906 && View.rounds <= 9922 &&
         View.pulse[0] == 200 && View.rockets[0] == 99 &&
         (bReturning || (View.rounds == 10000 - 2 * int(View.shots) && View.hits + View.missed == 1)) &&
-        View.hunt.run == 3 && View.hunt.progress == 1 &&
+        Hunt && Hunt->run == 3 && Hunt->progress == 1 &&
         View.credits >= 135 && !Ship.docked && View.pilotHull == 104000 && !View.pilotShield &&
         (bReturning || (SmokeStep == 51 && View.credits == BeforeCargoSale + 50));
     if (bDone || Pilot->bSaveError || JourneyTick > 3600 || (bReturning && JourneyTick > 120))
@@ -921,12 +922,12 @@ void AFlightSector::CheckUpgrade()
     case 1: if (Ship.docked) Next(EKeys::Two); break;
     case 2: if (View.stored) Next(EKeys::Three); break;
     case 3:
-        if (View.lasers == 2 && !View.hunt.run)
+        if (View.lasers == 2 && !Hunt)
         {
             Key(EKeys::Five);
             Waiting = 14;
         }
-        else if (View.hunt.run) Next(EKeys::Enter);
+        else if (Hunt) Next(EKeys::Enter);
         break;
     case 4:
         if (!Ship.docked) { Key(EKeys::W); ++SmokeStep; }

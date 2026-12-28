@@ -6,7 +6,7 @@ import struct
 import time
 
 
-VERSION = 0x15425244
+VERSION = 0x17425244
 INPUT = struct.Struct("<IIbbbBffII")
 HEADER = struct.Struct("<III")
 SHIP = struct.Struct("<I10f13I")
@@ -18,6 +18,7 @@ YARD = struct.Struct("<4I11I9I" + "54I" * 12)
 CAMPAIGN = struct.Struct("<4BIHBB")
 ROLL_CALL = struct.Struct("<b7Bb3B")
 GATE = struct.Struct("<18I")
+TRADE = struct.Struct("<12II12BI12B10I")
 CAPACITY = 10
 VIEW_OFFSET = HEADER.size + SHIP.size * CAPACITY
 CONTACT_OFFSET = VIEW_OFFSET + ENCOUNTER.size
@@ -26,7 +27,10 @@ YARD_OFFSET = TARGET_OFFSET + TARGETS.size
 STORY_OFFSET = YARD_OFFSET + YARD.size
 JOBS_OFFSET = STORY_OFFSET + CAMPAIGN.size
 GATE_OFFSET = JOBS_OFFSET + ROLL_CALL.size
-SNAPSHOT_SIZE = GATE_OFFSET + GATE.size
+HUNTS_OFFSET = GATE_OFFSET + GATE.size
+HUNTS = struct.Struct("<3I5I5I")
+TRADE_OFFSET = HUNTS_OFFSET + HUNTS.size
+SNAPSHOT_SIZE = TRADE_OFFSET + TRADE.size
 
 
 def command(key, *args, fire=0, encounter=0, life=0, action=0, request=0, transaction=0,
@@ -59,8 +63,14 @@ def snapshot(peer, deadline=None):
     yard = YARD.unpack_from(packet, YARD_OFFSET)
     campaign = CAMPAIGN.unpack_from(packet, STORY_OFFSET)
     jobs = ROLL_CALL.unpack_from(packet, JOBS_OFFSET)
+    view = ENCOUNTER.unpack_from(packet, VIEW_OFFSET)
+    extra = HUNTS.unpack_from(packet, HUNTS_OFFSET)
+    # The first run still occupies the original Sentinel words.
+    runs = view[36:41], extra[3:8], extra[8:]
+    hunts = {kind: terms for kind, terms in zip(extra[:3], runs) if terms[0]}
     gate = GATE.unpack_from(packet, GATE_OFFSET)
-    return owner, ack, ships, ENCOUNTER.unpack_from(packet, VIEW_OFFSET), contacts, targets, yard, campaign, jobs, gate
+    trade = TRADE.unpack_from(packet, TRADE_OFFSET)
+    return owner, ack, ships, view, contacts, targets, yard, campaign, jobs, gate, hunts, trade
 
 
 class TrafficPilot:

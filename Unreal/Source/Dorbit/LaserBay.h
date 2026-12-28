@@ -35,8 +35,10 @@ struct LaserBay
     std::uint32_t installed() const { return WaymarkSlots - count(0); }
     bool valid(std::uint32_t starterTotal, std::uint32_t starterFitted, std::uint32_t revision) const
     {
-        if (!starterTotal || count(1) != starterFitted || starterFitted > starterTotal) return false;
-        std::uint64_t required = starterTotal - 1;
+        if (count(1) != starterFitted || starterFitted > starterTotal) return false;
+        // A stored starter may be traded away. Its removal and transfer
+        // each cost a revision, just as acquiring an extra unit does.
+        std::uint64_t required = starterTotal ? starterTotal - 1 : 1;
         for (std::uint32_t i = 0; i < owned.size(); ++i)
         {
             if (count(i + 2) > owned[i]) return false;

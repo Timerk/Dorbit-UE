@@ -4,6 +4,7 @@
 #include "CampaignState.h"
 #include "RollCall.h"
 #include "Cargo.h"
+#include "HuntBoard.h"
 #include "Armory.h"
 #include "Research.h"
 #include "RepairKit.h"
@@ -108,7 +109,8 @@ struct SentinelPilot
     int share = 0;
     Vector position{};
     Cargo cargo{};
-    SentinelHunt hunt{};
+    Hunts::Run hunt{};
+    Hunts::Slots hunts{};
     Campaign::State campaign{};
     RollCall::State jobs{};
     GalaxyGates::Progress gates{};
@@ -623,9 +625,9 @@ private:
             {
                 pilot.share = pilot.shares[enemy.id - 1] = int(share);
                 pilot.defeated[pilot.defeatedCount++] = enemy.home().species;
-                if (enemy.home().species == Species::Sentinel && pilot.hunt.progress < pilot.hunt.required) ++pilot.hunt.progress;
+                if (auto* run = Hunts::find(pilot, enemy.home().species); run && !run->ready()) ++run->progress;
             }
-            pilot.hunt.settle(pilot.credits, pilot.points);
+            Hunts::settle(pilot);
         }
         for (auto& pilot : pilots) pilot.contributed &= ~enemy.mask();
     }
@@ -639,7 +641,7 @@ private:
             pilot.respawn = 180;
             if (pilot.escort) return; // The guest handles relaunch separately.
             pilot.credits = pilot.credits > 10 ? pilot.credits - 10 : 0;
-            pilot.hunt.settle(pilot.credits, pilot.points);
+            Hunts::settle(pilot);
         }
     }
 

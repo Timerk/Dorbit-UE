@@ -23,6 +23,7 @@ inline StationProfile ownerProfile(const EncounterView& view)
     p.revision = view.revision;
     p.cargo = view.hold;
     p.hunt = view.hunt;
+    p.hunts = view.hunts;
     p.points = view.points;
     p.arms = {view.pulse, view.rockets, view.racks, view.capacity == 3 ? 1u : view.capacity == 5 ? 2u : 0u};
     p.foundry = view.foundry;
@@ -84,6 +85,12 @@ struct PilotAccount
         if (result == StationResult::Missing) result = store.create(profile);
         if (result != StationResult::Ok) return false;
         production = profile.foundry;
+        auto next = profile;
+        if (Hunts::settle(next))
+        {
+            result = store.commit(profile, next);
+            if (result != StationResult::Ok) return false;
+        }
         return true;
     }
 
@@ -100,6 +107,7 @@ struct PilotAccount
         pilot.multiplier = 1;
         pilot.cargo = profile.cargo;
         pilot.hunt = profile.hunt;
+        pilot.hunts = profile.hunts;
         pilot.campaign = profile.campaign;
         pilot.jobs = profile.jobs;
         pilot.gates = profile.gates;
@@ -138,6 +146,9 @@ struct PilotAccount
     // reconnects replay these events. A partial scan lives only in this session.
     void progress(const Ship& ship, SentinelPilot& pilot, std::uint32_t tick)
     {
+        // Check the live slots every tick before the server tests for
+        // inventory changes. Spending can make room between kills.
+        Hunts::settle(pilot);
         flightTick = tick;
         Campaign::Ledger book{pilot.campaign, pilot.credits, pilot.points, pilot.cargo, production};
         book.collect(pilot.salvaged);
@@ -145,7 +156,7 @@ struct PilotAccount
             book.kill(int(pilot.combatMap), ContactCatalog[std::uint32_t(pilot.defeated[i])].model);
         pilot.defeatedCount = pilot.salvaged = 0;
         book.tick(scan, int(ship.map), ship, flightTick, pilot.reload * TickSeconds);
-        book.contract(pilot.hunt.run != 0);
+        book.contract(Hunts::count(pilot) != 0);
         attempt.sample(pilot.jobs, ship, tick);
     }
 
@@ -157,7 +168,8 @@ struct PilotAccount
     bool inventoryChanged(const SentinelPilot& pilot) const
     {
         return pilot.credits != profile.credits || pilot.cargo != profile.cargo ||
-            pilot.hunt.run != profile.hunt.run || pilot.hunt.progress != profile.hunt.progress ||
+            std::memcmp(&pilot.hunt, &profile.hunt, sizeof(pilot.hunt)) ||
+            std::memcmp(&pilot.hunts, &profile.hunts, sizeof(pilot.hunts)) ||
             pilot.points != profile.points || pilot.campaign != profile.campaign ||
             pilot.jobs != profile.jobs || pilot.gates != profile.gates || pilot.victory;
     }
@@ -195,6 +207,7 @@ struct PilotAccount
         next.boosts = pilot.boosts;
         next.cargo = pilot.cargo;
         next.hunt = pilot.hunt;
+        next.hunts = pilot.hunts;
         next.points = pilot.points;
         next.campaign = pilot.campaign;
         next.jobs = pilot.jobs;
@@ -233,6 +246,8 @@ struct PilotAccount
             else if (bootstrap && !save(checkpoint())) return false;
         }
         if (wait) --wait;
+        // The server reviews trades after both pilots have settled this tick.
+        if (tradeAction(input.action)) return true;
         if (!input.action || input.request <= handled || input.life != ship.life) return true;
         handled = input.request;
         const StationVisit visit{ship.docked != 0, !pilot.respawn, (360 - pilot.shieldDelay) / 60.};
@@ -296,7 +311,7 @@ struct PilotAccount
             {
                 auto next = checkpoint();
                 next.credits -= repairCost(pilot.hull, next.credits, pilot.maximumHull());
-                next.hunt.settle(next.credits, next.points);
+                Hunts::settle(next);
                 ++next.revision;
                 if (!save(next)) return false;
                 equip(pilot);
