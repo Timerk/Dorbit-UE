@@ -68,10 +68,12 @@ private:
     void RunSmokeTest();
     void CheckUpgrade();
     void CheckRoutes();
+    void CheckArena(class AFlightPilot* Pilot, APlayerController* PC);
     void CheckCrew();
     bool bCrew = false, bCrewReturn = false;
     FKey CrewKey;
     bool bCheckRoutes = false;
+    int32 ArenaStep = 0;
     bool bJourney = false, bReturning = false, bEvading = false;
     int32 JourneyTick = 0, Waiting = 0, RouteTest = 0;
     uint32 BeforeCargoSale = 0;

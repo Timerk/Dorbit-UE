@@ -1,5 +1,6 @@
 #include "FlightSector.h"
 #include "SectorWorld.h"
+#include "PilotAccount.h"
 
 #include "FlightPilot.h"
 #include "FlightLink.h"
@@ -1309,6 +1310,85 @@ void AFlightSector::CheckCrew()
 }
 
 
+// Only the isolated return guest receives parts, after all economy checks.
+// Assembly, travel, the countdown and combat use the real authority.
+void AFlightSector::CheckArena(AFlightPilot* Pilot, APlayerController* PC)
+{
+    namespace Gates = DorbitFlight::GalaxyGates;
+    auto& Ship = Pilot->Drive.Ship;
+    const auto& View = Pilot->Combat.View;
+    const auto& Run = View.gate;
+    if (++JourneyTick > 1800 || !bReturning || !Pilot->Guest || !Pilot->Solo || Pilot->bSaveError || Ship.rescue)
+    {
+        UE_LOG(LogFlightTrial, Error, TEXT("Arena failed stage=%d map=%u phase=%u wave=%u result=%u"),
+            ArenaStep, Ship.map, uint32(Run.phase), Run.wave, View.result);
+        UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, true);
+        return;
+    }
+    if (Waiting)
+    {
+        if (CrewKey.IsValid())
+        {
+            PC->InputKey(FInputKeyEventArgs::CreateSimulated(CrewKey, IE_Released, 0.f));
+            CrewKey = FKey();
+        }
+        --Waiting;
+        return;
+    }
+    if (Pilot->Action || Ship.jumpCooldown) return;
+    const auto Press = [&](FKey Name)
+    {
+        PC->InputKey(FInputKeyEventArgs::CreateSimulated(Name, IE_Pressed, 1.f));
+        CrewKey = Name;
+        ++ArenaStep;
+        Waiting = 4;
+    };
+    switch (ArenaStep)
+    {
+    case 0:
+        // Let normal settlement persist the drop before assembly.
+        Pilot->Solo->pilot(0).gates.gates[0].parts = Gates::Catalog[0].cost;
+        Press(EKeys::B);
+        return;
+    case 1:
+        if (Pilot->bStation && Pilot->Panel == EServicePanel::Services) Press(EKeys::Nine);
+        return;
+    case 2:
+        if (Pilot->Panel == EServicePanel::Galaxy && Run.progress.gates[0].parts == Gates::Catalog[0].cost)
+            Press(EKeys::Two);
+        return;
+    case 3:
+        if (Run.openMap() == Gates::Vashar && !Run.progress.gates[0].parts && View.revision == 21)
+            Press(EKeys::Three);
+        return;
+    case 4:
+        if (!Pilot->bStation && Pilot->HasWaypoint())
+        {
+            DorbitFlight::SectorRoutes::place(Ship, Gates::Catalog[0].portal);
+            Press(EKeys::J);
+        }
+        return;
+    case 5:
+        if (Ship.map != Gates::Vashar || VisibleSector != Ship.map || Run.phase != Gates::Phase::Fighting ||
+            Run.wave != 1 || Run.pilots != 1 || Run.lives != Gates::Lives ||
+            !DorbitFlight::validRoster(View, Ship.map)) return;
+        int32 Active = 0;
+        for (uint32 I = 0; I < DorbitFlight::rosterSize(Ship.map); ++I)
+        {
+            const bool bAlive = !View.contacts[I].respawn;
+            if (Contacts[I]->IsVisible() != bAlive) return;
+            if (bAlive) ++Active;
+        }
+        if (Active != 3) return;
+        UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_ARENA_OK map=%u wave=%u active=%d"), Ship.map, Run.wave, Active);
+        FScreenshotRequest::RequestScreenshot(
+            FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Arena.png")), false, false);
+        ++ArenaStep;
+        Waiting = 5;
+        return;
+    }
+}
+
 // The standalone test puts the returning automation guest beside each
 // departure. Production input, jump validation, roster changes and sector
 // switching still run. The portable and wire suites cover the approach.
@@ -1327,6 +1407,12 @@ void AFlightSector::CheckRoutes()
     if (!Pilot) return;
     if (SmokeStep == int32(UE_ARRAY_COUNT(Route)))
     {
+        if (ArenaStep < 6 || (ArenaStep == 6 && Waiting))
+        {
+            CheckArena(Pilot, PC);
+            return;
+        }
+        ArenaStep = 7;
         // After the real guest journey, preview the widest fitting panels.
         // Freeze the pawn and change only its local HUD snapshot. The saved
         // account and simulation still hold the Pinhole flown through the gates.
@@ -1421,6 +1507,6 @@ void AFlightSector::CheckRoutes()
     if (++SmokeStep == int32(UE_ARRAY_COUNT(Route)))
     {
         UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_ROUTES_OK jumps=%d map=%u"), SmokeStep, Ship.map);
-        Waiting = 0;
+        Waiting = JourneyTick = 0;
     }
 }

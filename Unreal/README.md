@@ -24,7 +24,8 @@ reads cooked content and packaged layout data without an editor, Python,
 Godot or a source checkout. `check-package` copies the game outside the
 checkout, launches the top-level executable on a private desktop and verifies
 both gallery encounters, the flight tour and 18 fresh Full HD captures.
-It also checks an upgrade, a ship change, a restart and seven gate jumps.
+It also checks an upgrade, a ship change, a restart, seven sector jumps
+and entry into the Vashar Rift.
 
 For a quicker check before cooking, run
 `py -3.12 Unreal/trial.py check --journey`. This opens two unattended
@@ -819,6 +820,11 @@ boosts and cargo, the shared ammunition and the robot with Solar off.
 The returning pilot then jumps from M1 through M2, M3 and M4 to M5 and
 back via M4 and M2. The check places the ship at each departure gate,
 uses normal jump controls and saves `Sector2.png` through `Sector5.png`.
+After the last jump, the check gives this automation guest 20 Vashar parts.
+It assembles the gate from the services panel, marks the portal and moves
+the ship to the departure point. It then jumps, waits for the countdown
+and verifies the three active enemies in the first wave against the
+visible ships. Inspect `Arena.png` for the arena scenery and wave display.
 
 The check command runs Unreal automation tests and a bounded game on a private Windows desktop. It checks 24 rock collisions, two kills, boost, braking, camera and HUD controls, a respawn, reset and five tour arrivals. It checks the dimensions and freshness of eighteen 1920 × 1080 captures under `Unreal/Saved`. The flight test simulates the keyboard controls. Mouse handling and frame pacing need a hands-on playtest.
 

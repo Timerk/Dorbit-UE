@@ -155,7 +155,7 @@ void DrawSites(const State& Data, const Guide& Info, const Ship& Pilot, APlayerC
         {
             const auto Normal = ringNormal(I), Axis = FlightPath::perpendicular(Normal);
             const auto Other = FlightPath::cross(Normal, Axis);
-            FVector2D Last;
+            FVector2D Last = FVector2D::ZeroVector;
             bool bVisible = false;
             for (int32 J = 0; J <= 32; ++J)
             {

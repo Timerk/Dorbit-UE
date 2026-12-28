@@ -260,8 +260,10 @@ def check_journey(launch, captures):
                 sys.exit("Guest balance, ammo or loadout changed across restart.")
             if not re.search(r"DORBIT_ROUTES_OK jumps=7 map=0\b", content):
                 sys.exit("Sector route did not complete. See the DorbitReturn log.")
+            if not re.search(r"DORBIT_ARENA_OK map=4 wave=1 active=3\b", content):
+                sys.exit("Gate arena did not complete. See the DorbitReturn log.")
             names = [f"Sector{sector}.png" for sector in range(2, 6)]
-            names.extend(["LongspanLasers.png", "LongspanGenerators.png"])
+            names.extend(["Arena.png", "LongspanLasers.png", "LongspanGenerators.png"])
         else:
             saved = receipt.groups()
             names = ("Forecast.png", "Collectors.png", "Cargo.png", "Boosts.png", "Shipyard.png")

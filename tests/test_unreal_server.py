@@ -70,7 +70,7 @@ class FlightPackageTest(unittest.TestCase):
     def test_package_requires_fleet_restart_and_all_seven_jumps(self):
         first = "DORBIT_UPGRADE_OK returning=0 credits=135 rounds=9910 revision=20"
         resumed = first.replace("returning=0", "returning=1")
-        route = resumed + "\nDORBIT_ROUTES_OK jumps=7 map=0"
+        route = resumed + "\nDORBIT_ROUTES_OK jumps=7 map=0\nDORBIT_ARENA_OK map=4 wave=1 active=3"
         with tempfile.TemporaryDirectory() as root, patch.object(trial, "WINDOWS", Path(root)), \
                 patch.object(trial, "SAVED", Path(root) / "Saved"), patch.object(trial, "require_package"), \
                 patch.object(trial.subprocess, "run"), patch.object(trial, "check_flight"), \
@@ -83,13 +83,16 @@ class FlightPackageTest(unittest.TestCase):
             self.assertEqual([call.args[0].name for call in capture.call_args_list], [
                 "Forecast.png", "Collectors.png", "Cargo.png", "Boosts.png", "Shipyard.png",
                 "Sector2.png", "Sector3.png", "Sector4.png", "Sector5.png",
-                "LongspanLasers.png", "LongspanGenerators.png", "Journal.png", "RollCall.png",
+                "Arena.png", "LongspanLasers.png", "LongspanGenerators.png", "Journal.png", "RollCall.png",
                 "CrewJump.png", "CrewReturn.png"])
             for bad in (returning.replace("step=1", "step=0"), returning.replace("tracked=0", "tracked=-1"),
                         returning.replace("credits=18300", "credits=18600"), returning.replace("revision=1", "revision=2")):
                 log.side_effect = ["", first, route, crew, bad]
                 with self.subTest(receipt=bad), self.assertRaisesRegex(SystemExit, "Campaign"):
                     trial.check_package()
+            log.side_effect = ["", first, route.replace("active=3", "active=2")]
+            with self.assertRaisesRegex(SystemExit, "Gate arena"):
+                trial.check_package()
             log.side_effect = ["", first, route.replace("jumps=7", "jumps=6")]
             with self.assertRaisesRegex(SystemExit, "Sector route"):
                 trial.check_package()
