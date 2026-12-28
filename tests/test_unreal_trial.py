@@ -64,11 +64,12 @@ class TrialLauncherTest(unittest.TestCase):
     def test_journey_rejects_bad_restart_receipts(self):
         first = "DORBIT_UPGRADE_OK returning=0 credits=177 rounds=9906 revision=20"
         resumed = first.replace("returning=0", "returning=1")
-        route = resumed + "\nDORBIT_ROUTES_OK jumps=7 map=0"
+        route = resumed + "\nDORBIT_ROUTES_OK jumps=7 map=0\nDORBIT_ARENA_OK map=4 wave=1 active=3"
         with patch.object(trial, "check_capture") as capture:
             trial.check_journey(lambda mode: first if mode == "DorbitJourney" else route, trial.SAVED)
-            self.assertEqual(capture.call_count, 11)
+            self.assertEqual(capture.call_count, 12)
             for bad in (resumed, route.replace("177", "178"), route.replace("9906", "9908"),
+                        route.replace("wave=1", "wave=2"), route.replace("active=3", "active=30"),
                         route.replace("map=0", "map=01"), route.replace("returning=1", "returning=0")):
                 with self.subTest(receipt=bad), self.assertRaises(SystemExit):
                     trial.check_journey(lambda mode: first if mode == "DorbitJourney" else bad, trial.SAVED)
