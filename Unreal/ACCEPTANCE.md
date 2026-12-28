@@ -19,15 +19,41 @@ a player can reach it through the ordinary interface.
 | Item | Evidence at 1c381bc unless marked otherwise | Remaining verification |
 | --- | --- | --- |
 | First launch, pilot introduction, pause and return | Packaged menu, guest and return checks, seven launches in total | Ordinary progression and controller equivalents |
-| Steering, navigation, map controls, interruptions | [PR 34](https://github.com/Timerk/Dorbit-UE/pull/34), 5da1e3c. Editor input from 778 m to Alpha, D and mouse interruption on Bravo, P resumed. Each stopped at 45.98 m with ≥18.90 m conservative destination clearance. Two views, chart drag, 1.20× wheel zoom, reset and M4 route retained. | Repeat in package. This route does not establish avoidance of intervening emitters on arbitrary paths. |
-| Controller | [Controls and limits](CONTROLLER.md) against Godot b2c22a9b. The bounded menu suite uses simulated controller and pointer input. | Test physical identity, reconnect, pacing, partial thrust and controller-only play. |
-| Campaign, story, radio and choices | Staged crew and intercept, campaign rules and voice catalog | 64 ordered missions, persistence and both endings, separate rules and UI evidence |
-| Economy, progression, Foundry, fitting and trading | Staged packaged purchase, saved revision 20, engineering and utility purchases, Linux rules | Earn and spend through ordinary play, reconnect, rollback and inventory reconciliation |
+| Steering, navigation, map controls, interruptions | [PR 34](https://github.com/Timerk/Dorbit-UE/pull/34), 5da1e3c. Editor input from 778 m to Alpha, D and mouse interruption on Bravo, P resumed. Each stopped at 45.98 m with ≥18.90 m conservative destination clearance. Two views, chart drag, 1.20× wheel zoom, reset and M4 route retained. | Reproduced both stops and interruptions in the packaged check below. This route does not establish avoidance of intervening emitters on arbitrary paths. |
+| Controller | [Controls and limits](CONTROLLER.md) against Godot b2c22a9b. At 4146ea6 the editor and packaged menu tests passed simulated pad navigation and retargeting. Moving the pointer alone restored the cursor. See the combined test build below. | Test physical identity, reconnect, pacing, partial thrust and controller-only play. |
+| Campaign, story, radio and choices | Packaged guest commands completed 64 missions in order twice. Both endings and a restart at mission 47 passed. Staged crew and intercept, voice catalog | Verify the on-screen experience across the journey and accessible dialogue playback |
+| Economy, progression, Foundry, fitting and trading | Staged packaged purchase, saved revision 20, engineering and utility purchases, Linux rules | The guest command test earns and spends from zero. Verify interface, reconnect, rollback and inventory reconciliation |
 | Hunt, survival, ships and encounters | Packaged hunt, shields, damage, death and rescue, twelve gallery ships | Ordinary journey, every roster, recovery and loss evidence |
-| Network, five sectors, gates and assaults | Seven staged jumps, arena, four-wave victory, defeat and relay jam | Ordinary cross-sector progress, all gates and reconnection away from home |
+| Network, five sectors, gates and assaults | Seven staged jumps, arena, four-wave victory, defeat and relay jam | Each campaign path made 21 jumps. Verify all gate outcomes and reconnection away from home |
 | Offline, multiplayer, settings and audio | Guest saves and wingman, issued sessions on earlier builds, one rendered client in pair runs | Candidate persistence, settings, audio output, disconnect and rejoin, adverse network |
-| Install, update, rollback, migration and restoration | Staging on prior builds, synthetic save tests | Isolated candidate rehearsal with digest checks, server and guest reload |
+| Install, update, rollback, migration and restoration | Synthetic baseline migration and restoration. All 41 files verified after update, rollback and reinstall on Windows | Launch reinstalled copy and repeat server and guest reload on the candidate |
 | Acceptance | PR-level reviews only | Independent full-phase decision on the tested candidate |
+
+### Combined controller and campaign test build
+
+Built the Windows package from controller revision `4146ea6` plus the
+non-shipping campaign harness in this change. The harness adds a separate
+unattended entry point. The controller checks used the regular menu path.
+The editor and package both recorded `DORBIT_POINTER pad=0 cursor=1`,
+followed by `DORBIT_MENU_OK` with both pad and retarget set. The package
+also flew the two emitter approaches with the HUD, and ran all four waves
+through barrier removal, victory, defeat and relay interference.
+
+Run `py -3.12 Unreal/trial.py check-package --campaign` after packaging.
+With patrol seed 701, both pilots reached Clear to Depart after 65,612
+steps. A second process reopened each guest and took another 39,040 steps
+through Open Channel. Each pilot used 21 jumps, survived eight rescues,
+made 26 kills and finished in Watchpost with 779,912 credits and 92 RP.
+Mission reports and the four fresh and returning completion markers are
+in the two Campaign logs. Each checkpoint checks the on-disk campaign
+position and balances. The simulated pilot reads the owner view and issues
+flight and station commands directly. It does not navigate the menus,
+listen to the dialogue or exercise a physical controller.
+
+Use the [release rehearsal](RELEASE_REHEARSAL.md) for private staging.
+The first reinstall met a directory lock after rollback. A bounded retry
+and a regression test for restoration after a persistent failure were
+added before the successful second run.
 
 ## Phase 2 · Visual quality
 

@@ -7,6 +7,7 @@
 #endif
 #include "SectorWorld.h"
 #include "PilotAccount.h"
+#include "PackagedCampaign.h"
 
 #include "FlightPilot.h"
 #include "FlightLink.h"
@@ -2151,6 +2152,17 @@ void AFlightSector::CheckCrew()
     auto* PC = GetWorld()->GetFirstPlayerController();
     auto* Pilot = PC ? Cast<AFlightPilot>(PC->GetPawn()) : nullptr;
     if (!Pilot) return;
+#if !UE_BUILD_SHIPPING
+    if (FParse::Param(FCommandLine::Get(), TEXT("DorbitStoryCheck")))
+    {
+        bCrew = false;
+        if (!Pilot->bCrewCheck || !Pilot->Guest || Pilot->Link || Pilot->bSaveError ||
+            !DorbitFlight::checkPackagedCampaign({Pilot->Shapes.GetData(), Pilot->Shapes.Num()}))
+            UE_LOG(LogFlightTrial, Error, TEXT("Packaged campaign check failed"));
+        UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, true);
+        return;
+    }
+#endif
     const auto& View = Pilot->Combat.View;
     const auto& Story = View.campaign.state;
     const int32 Tracked = View.jobs.state.tracked;

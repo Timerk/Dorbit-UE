@@ -22,6 +22,19 @@ SPEC.loader.exec_module(trial)
 
 
 class ScenePreparationTest(unittest.TestCase):
+    def test_campaign_requires_two_ordered_paths_across_relaunch(self):
+        for resume, steps in [(False, range(1, 47)), (True, range(47, 65))]:
+            log = ""
+            for channel in ("Public", "Private"):
+                log += "".join(f"DORBIT_MISSION {channel} {i} name tick={i * 12}\n" for i in steps)
+                log += f"DORBIT_STORY_OK channel={channel} resume={int(resume)}\n"
+            with patch("builtins.print"):
+                trial.check_campaign_log(log, resume)
+                for bad in (log + log, log.replace("Private", "Public"), log.replace("Public ", "", 1),
+                            log.replace(f"resume={int(resume)}", "resume=2")):
+                    with self.assertRaises(SystemExit):
+                        trial.check_campaign_log(bad, resume)
+
     def test_packaged_approach_requires_both_stops_and_every_frame(self):
         receipt = ("DORBIT_STOP lane=Alpha\nDORBIT_STOP lane=Bravo\n"
                    "DORBIT_APPROACH_OK frames=2 interrupted=1 steering=1\nDORBIT_DEFENSE_OK")
