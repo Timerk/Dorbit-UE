@@ -1,5 +1,6 @@
 """Build, import, test or play the Map One flight trial."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,7 @@ READY = TRIAL / ".ready"
 SCENE = REPO / "build/ue59/scene"
 ARCHIVE = REPO / "build/ue59/standalone"
 WINDOWS = ARCHIVE / "Windows"
+GAME_EXE = Path("Dorbit/Binaries/Win64/Dorbit.exe")
 FULL_HD = ("-ResX=1920", "-ResY=1080")
 # Keep this profile local to the multiplayer launcher. The solo build retains its original settings.
 PAIR_GRAPHICS = ("-ForceDPCVars=r.ScreenPercentage=70,r.Streaming.PoolSize=512,"
@@ -90,6 +92,18 @@ def build(engine):
 
 def sign_modules(thumbprint):
     """Sign only the two local Development DLLs, using an existing Windows user certificate."""
+    modules = [PROJECT / f"Binaries/Win64/UnrealEditor-{name}.dll" for name in ("Dorbit", "DorbitEditor")]
+    if not all(module.is_file() for module in modules):
+        sys.exit("Build both Development modules before signing.")
+    sign_files(thumbprint, modules)
+
+
+def sign_package(thumbprint):
+    require_package()
+    sign_files(thumbprint, [WINDOWS / GAME_EXE, WINDOWS / "Dorbit.exe"])
+
+
+def sign_files(thumbprint, files):
     if not re.fullmatch(r"[a-fA-F0-9]{40}", thumbprint or ""):
         sys.exit("Specify the 40 hexadecimal digits of the code signing certificate thumbprint.")
     sdk = Path(os.environ["ProgramFiles(x86)"]) / "Windows Kits/10/bin"
@@ -97,13 +111,10 @@ def sign_modules(thumbprint):
     if not tools:
         sys.exit("Install Windows SDK Signing Tools for Desktop Apps.")
     tool = max(tools, key=lambda p: tuple(map(int, p.parents[1].name.split("."))))
-    modules = [PROJECT / f"Binaries/Win64/UnrealEditor-{name}.dll" for name in ("Dorbit", "DorbitEditor")]
-    if not all(module.is_file() for module in modules):
-        sys.exit("Build both Development modules before signing.")
     # /sha1 selects the certificate in CurrentUser/My. The file digest uses SHA-256.
-    run(tool, "sign", "/s", "My", "/sha1", thumbprint, "/fd", "SHA256", *modules)
-    for module in modules:
-        run(tool, "verify", "/pa", module)
+    run(tool, "sign", "/s", "My", "/sha1", thumbprint, "/fd", "SHA256", *files)
+    for path in files:
+        run(tool, "verify", "/pa", path)
 
 
 def prepare(engine):
@@ -231,8 +242,24 @@ def build_server(zig=None):
     print("Server", binary)
 
 
+def diagnose_startup(root, log):
+    if log.is_file() and log.stat().st_size:
+        return
+    game = root / GAME_EXE
+    print(f"No Unreal startup log at {log}. Check Windows events and antivirus history for {game}.",
+          file=sys.stderr, flush=True)
+    try:
+        digest = hashlib.sha256()
+        with game.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        print("Game SHA-256", digest.hexdigest(), file=sys.stderr, flush=True)
+    except OSError as error:
+        print(f"Cannot read game executable: {error}", file=sys.stderr, flush=True)
+
+
 def require_package():
-    for path in ("Dorbit.exe", "Dorbit/Binaries/Win64/Dorbit.exe", "Dorbit/Content/Paks/Dorbit-Windows.utoc",
+    for path in ("Dorbit.exe", GAME_EXE, "Dorbit/Content/Paks/Dorbit-Windows.utoc",
                  "Dorbit/Content/Paks/Dorbit-Windows.ucas", "Dorbit/Content/Paks/Dorbit-Windows.pak"):
         if not (WINDOWS / path).is_file() or not (WINDOWS / path).stat().st_size:
             sys.exit(f"Missing {path}. Run the package task first.")
@@ -339,10 +366,16 @@ def check_package():
         shutil.copytree(WINDOWS, root, ignore=shutil.ignore_patterns("*.pdb", "Saved"))
         started = time.time()
         print("Packaged flight log", log, flush=True)
-        subprocess.run([sys.executable, REPO / "tools/background.py", root / "Dorbit.exe",
-                        "-unattended", "-NoSound", "-NoSplash", "-NoCrashDialog", "-RenderOffscreen",
-                        "-DorbitSmoke", "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60",
-                        f"-abslog={log}"], cwd=root, check=True, timeout=600)
+        try:
+            subprocess.run([sys.executable, REPO / "tools/background.py", root / "Dorbit.exe",
+                            "-unattended", "-NoSound", "-NoSplash", "-NoCrashDialog", "-RenderOffscreen",
+                            "-DorbitSmoke", "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60",
+                            f"-abslog={log}"], cwd=root, check=True, timeout=600)
+            if not log.is_file() or not log.stat().st_size:
+                raise OSError(f"Missing or empty game log: {log}")
+        except (OSError, subprocess.SubprocessError):
+            diagnose_startup(root, log)
+            raise
         check_flight(checked_log(log), root / "Dorbit/Saved", started)
 
         def launch(mode):
@@ -360,7 +393,7 @@ def check_package():
 
 def pair_command(endpoint, session, wingman, testing, pilots=2):
     name = "Wingman" if wingman else "Player"
-    args = [WINDOWS / "Dorbit/Binaries/Win64/Dorbit.exe", "Dorbit", "-NoSplash", "-Multiprocess",
+    args = [WINDOWS / GAME_EXE, "Dorbit", "-NoSplash", "-Multiprocess",
             f"-FlightServer={endpoint}", f"-UserDir={(session if testing else SAVED / 'LocalPair') / name}", f"-abslog={session / (name + '.log')}"]
     if testing or wingman:
         args = [sys.executable, REPO / "tools/background.py", *args, "-unattended", "-NoSound", "-NoCrashDialog"]
@@ -396,14 +429,17 @@ def fly_pair(endpoint, testing, pilots=2):
     wingman = subprocess.Popen(pair_command(endpoint, session, True, testing, pilots),
                                cwd=WINDOWS, env=pair_env, stdout=subprocess.DEVNULL)
     traffic = set()
+    log = session / "Wingman.log"
+    startup_log = log
     try:
-        log = session / "Wingman.log"
         deadline = time.monotonic() + 90
         while not log.exists() or "Joined as pilot" not in log.read_text(encoding="utf-8-sig", errors="replace"):
             if wingman.poll() is not None or time.monotonic() >= deadline:
+                diagnose_startup(WINDOWS, log)
                 sys.exit(f"Wingman could not connect to {endpoint}. See {log}")
             time.sleep(.25)
         print("Wingman connected. Starting player.", flush=True)
+        startup_log = session / "Player.log"
         command = pair_command(endpoint, session, False, testing, pilots)
         if testing and pilots == 10:
             player = subprocess.Popen(command, cwd=WINDOWS, env=pair_env, stdout=subprocess.DEVNULL)
@@ -425,6 +461,9 @@ def fly_pair(endpoint, testing, pilots=2):
             return
         if wingman.wait(timeout=60):
             sys.exit(f"Wingman failed. See {log}")
+    except (OSError, subprocess.SubprocessError, RuntimeError):
+        diagnose_startup(WINDOWS, startup_log)
+        raise
     finally:
         stop_client(wingman)
 
@@ -463,12 +502,12 @@ def check_pair_logs(session, started, pilots, traffic):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("task", choices=["export", "build", "sign", "prepare", "check", "play",
+    parser.add_argument("task", choices=["export", "build", "sign", "sign-package", "prepare", "check", "play",
                                           "package", "check-package", "server", "server-map", "check-pair", "play-pair"])
     parser.add_argument("--zig", help="Path to Zig for a static Linux x86-64 server build")
     parser.add_argument("--endpoint", default="127.0.0.1:7777", help="IPv4:port for pairs or check --issued")
     parser.add_argument("--pilots", type=int, choices=(2, 10), help="Pilots for check-pair (default 2)")
-    parser.add_argument("--certificate", help="Signing certificate thumbprint for the sign task")
+    parser.add_argument("--certificate", help="Signing certificate thumbprint for sign or sign-package")
     parser.add_argument("--small", action="store_true", help="Play at 1152 x 648")
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--journey", action="store_true", help="Check guest restart and gate travel in the editor")
@@ -494,6 +533,9 @@ def main():
         return
     if task == "sign":
         sign_modules(args.certificate)
+        return
+    if task == "sign-package":
+        sign_package(args.certificate)
         return
     if task == "export":
         export()

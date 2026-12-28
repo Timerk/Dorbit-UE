@@ -18,6 +18,7 @@ public:
     explicit FFlightLink(const FString& Endpoint);
     ~FFlightLink();
     static bool IsWingman();
+    static bool IsFormationFrame(const struct FImage& Frame, FIntPoint Player, FIntPoint Wingman);
     static FString ProfileRoot(bool bAutomation);
     static DorbitFlight::Input Follow(const DorbitFlight::Snapshot& State, bool bPairOnly = false);
     void Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWaymarkDrive& Drive,
@@ -32,6 +33,7 @@ private:
     friend class FIssuedFlightCheck;
     bool bClosedAfterProof = false;
 #endif
+    void CaptureFormation(AFlightPilot& Pilot, const UStaticMeshComponent& Hull, const UStaticMeshComponent& Remote);
     void Connect();
     bool Authenticate();
     bool Exchange(double Now, DorbitFlight::Field Field);
@@ -66,6 +68,8 @@ private:
     double PairStarted = 0, BoughtAt = 0, FightPassed = 0;
     double PairPassed = 0, LastFrame = 0;
     FString Capture;
+    int32 FormationFrames = 0;
+    FIntPoint PlayerPixel{}, WingmanPixel{};
     TArray<double> FrameMs;
     int32 ExpectedPilots = 2;
     bool bCaptured = false;
