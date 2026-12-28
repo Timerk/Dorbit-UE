@@ -6,7 +6,7 @@ import struct
 import time
 
 
-VERSION = 0x17425244
+VERSION = 0x18425244
 INPUT = struct.Struct("<IIbbbBffII")
 HEADER = struct.Struct("<III")
 SHIP = struct.Struct("<I10f13I")
@@ -30,7 +30,9 @@ GATE_OFFSET = JOBS_OFFSET + ROLL_CALL.size
 HUNTS_OFFSET = GATE_OFFSET + GATE.size
 HUNTS = struct.Struct("<3I5I5I")
 TRADE_OFFSET = HUNTS_OFFSET + HUNTS.size
-SNAPSHOT_SIZE = TRADE_OFFSET + TRADE.size
+FIELD_LOG = struct.Struct("<12I8BbBH")
+FIELD_OFFSET = TRADE_OFFSET + TRADE.size
+SNAPSHOT_SIZE = FIELD_OFFSET + FIELD_LOG.size
 
 
 def command(key, *args, fire=0, encounter=0, life=0, action=0, request=0, transaction=0,
@@ -70,7 +72,8 @@ def snapshot(peer, deadline=None):
     hunts = {kind: terms for kind, terms in zip(extra[:3], runs) if terms[0]}
     gate = GATE.unpack_from(packet, GATE_OFFSET)
     trade = TRADE.unpack_from(packet, TRADE_OFFSET)
-    return owner, ack, ships, view, contacts, targets, yard, campaign, jobs, gate, hunts, trade
+    field = FIELD_LOG.unpack_from(packet, FIELD_OFFSET)
+    return owner, ack, ships, view, contacts, targets, yard, campaign, jobs, gate, hunts, trade, field
 
 
 class TrafficPilot:

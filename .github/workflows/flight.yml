@@ -31,3 +31,8 @@ jobs:
           grep DORBIT_SERVER_READY server.log
           cd "$GITHUB_WORKSPACE"
           python3 -m unittest discover -s tests -p test_unreal_server.py -v
+          python3 -m unittest discover -s tests -p test_player_trading.py -v
+      - name: Test shared construction and relay travel across restarts
+        env:
+          DORBIT_TEST_RELAY_SERVER: build/ue59/standalone/Linux/DorbitServer
+        run: python3 -m unittest discover -s tests -p test_relay_server.py -v

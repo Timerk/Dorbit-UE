@@ -144,6 +144,8 @@ private:
     uint32 ShipIndex = 0, GateIndex = 0;
     DorbitFlight::Hunts::Board HuntBoard;
     FString HuntReceipt;
+    FString SurveyReceipt;
+    double SurveyUntil = 0.;
     int32 JournalPage = 0, ConfirmChapter = INDEX_NONE;
     DorbitFlight::RollCall::Board JobBoard;
     bool bRadioReady = false, bCampaign = false, bCrewCheck = false;

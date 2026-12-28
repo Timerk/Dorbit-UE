@@ -223,22 +223,21 @@ void AFlightSector::BuildField()
             Rings.Emplace(Batch, Group->GetNumberField(TEXT("speed")));
         }
         Batch->AddInstances(Instances, false, true, false);
+        // The exporter grouped the approach dish's navigation circuit by
+        // shape and paint. Keep it separate from identical lamps elsewhere.
+        if (Kind == TEXT("relay") && Name.EndsWith(TEXT("50ffe680")))
+        {
+            ApproachLamps.Add(Batch);
+            for (const FTransform& PoseInWorld : Instances)
+                if (FMath::IsNearlyEqual(PoseInWorld.GetScale3D().Y, .12, .001))
+                    DishRim.Add(PoseInWorld.GetLocation());
+        }
         if (bBelt)
         {
             for (int32 I = 0; I < Instances.Num(); ++I)
                 Batch->SetCustomDataValue(I, 0, (*Extra)[I]->AsNumber(), false);
         }
         Batch->RegisterComponent();
-    }
-
-    for (const FVector& Arm : {FVector(290,0,0), FVector(0,290,0)})
-    {
-        for (int32 Side : {-1,1})
-        {
-            const FVector Feed = MapPoint(FVector(1800,350,-1718) + Side * Arm);
-            Lamp(Feed, FLinearColor(1.f,.095f,.013f), 10800, 380000);
-            Beacon(Feed, FLinearColor(1.f,.049f,.008f), 100.f);
-        }
     }
 
     // The exported dust sheets have depth so the view through them changes in flight.

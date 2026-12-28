@@ -25,7 +25,7 @@ class Pilot:
         deadline = time.monotonic() + 4
         while time.monotonic() < deadline:
             (self.id, _, _, self.view, _, _, self.yard, self.campaign, self.jobs,
-             self.gate, self.hunts, trade) = wire.snapshot(self.peer)
+             self.gate, self.hunts, trade, self.field) = wire.snapshot(self.peer)
             self.token = trade[:4]
             (self.version, self.partner, self.invitation, self.joined, self.confirmed,
              self.other_confirmed, self.seconds, self.result) = trade[4:12]

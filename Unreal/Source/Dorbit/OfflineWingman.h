@@ -147,7 +147,10 @@ public:
         else if (leader.docked || !SectorRoutes::find(leader.map)) withdraw(world);
         else
         {
-            if (flying() && ship.map != leader.map) withdraw(world);
+            // Before simulation the full cooldown also identifies an arrival
+            // through a relay, where the encounter and map ID stay the same.
+            if (flying() && (ship.map != leader.map || leader.jumpCooldown == SectorRoutes::StabilizingTicks))
+                withdraw(world);
             if (!flying() && !leader.rescue)
             {
                 world.locate(0, leader.map);

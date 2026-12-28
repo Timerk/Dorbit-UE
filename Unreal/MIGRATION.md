@@ -451,9 +451,55 @@ reward, reconnect and second-pilot isolation.
 `test_campaign_private_and_durable` checks owner isolation and skip retries.
 
 The five patrol slots in each connected sector cover all mission kill targets.
-Godot's two extra reinforcement slots per sector, live interceptor waves,
-shared construction visuals and relay travel remain separate work. The
-journal reports the pilot's beacon and construction stages.
+Godot's two extra reinforcement slots per sector and live interceptor waves
+remain separate work.
+
+### Shared construction and local relays
+
+[Expedition.h](Source/Dorbit/Expedition.h) follows `expedition.gd`,
+`expedition_sites.gd` and `flight_session.gd` at 8f50b76e. The approach
+dish follows its owner's story. Shared stages come from completed build
+steps across saved profiles, including offline pilots. Each pilot's three
+completed legs count as one circuit. Two circuits per sector trigger a
+jam until someone recalibrates the local beacon. Aegis extends detection
+while online. [The flight guide](README.md#reclamation-and-local-relays)
+covers controls and scan conditions.
+
+The server reads canonical profile files once at startup and updates totals
+only after each successful checkpoint. Joining never adds a second copy.
+The guest derives the same stages from one profile. Scans are automatic
+at 60 Hz. The authority settles new discoveries, route legs, repairs,
+credits, RP and capped Foundry supplies in the same save. Profile v17 adds
+48 bytes for signal and archive masks and five pairs of counters, with M5
+in slot four. Protocol v24 appends 60 bytes after the v23 trade view for a
+total of 7,368 bytes. Commands remain 128 bytes. Only the eight stage bytes are shared. Each owner
+receives their field record and current scan. Arena indices 4–6 stay zero.
+
+Action 270 with the current map ID plus one in `batches` requests a local
+jump. The authority checks life, flight status, stage, cooldown, combat
+and range. It chooses the opposite endpoint and applies the pilot's 7 m
+formation offset. The transfer starts a new life, clears contributions,
+pending rockets and controls, and preserves the sector encounter.
+
+The client uses existing cooked kit pieces for the outpost panels, Aegis
+repairs, work lights and beacon arches. The approach dish uses its exported
+lamp instances and a moving glow. Stage changes leave collision unchanged.
+These are simplified visuals. Memory caches, engineering discounts and
+assault setbacks are outside this campaign pass.
+
+The Ubuntu workflows run the [portable cases](../tests/expedition.cpp) and
+the [loopback test](../tests/test_relay_server.py) with a matching binary.
+The latter creates temporary profiles, seeds an offline builder while the
+server is stopped, then flies a new pilot to repair and jump. A second
+pilot observes the transit. The test restarts the authority to check the
+saved repair. The standard endpoint suite covers the private approach
+beacon and a denied local jump on an empty server.
+
+```sh
+python3 -m unittest discover -s tests -p test_rules.py -k expedition
+DORBIT_TEST_RELAY_SERVER=build/ue59/standalone/Linux/DorbitServer \
+  python3 -m unittest discover -s tests -p test_relay_server.py
+```
 
 ### Offline escort
 

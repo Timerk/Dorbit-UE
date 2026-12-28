@@ -189,9 +189,14 @@ through each other. On the first run, graphics pipeline compilation can
 slow startup or delay shutdown. The client predicts its own movement, replays up to two seconds of
 unacknowledged input after correction and smooths the model and camera over
 120 ms. Corrections above 10 m snap. Remote ships ease toward positions projected up to 50 ms ahead. The
-v23 protocol requires matching builds. Back up profiles before upgrading.
-Profile v16 reads v1 through v15. Existing pilots keep their equipment,
-campaign, Roll Call jobs, gate stocks and any Sentinel hunt with its original terms.
+v24 protocol requires matching builds. Back up profiles before upgrading.
+Profile v17 reads v1 through v16. Existing pilots keep their equipment,
+campaign, Roll Call jobs, gate stocks and active hunts with their original terms.
+Older profiles start with empty survey records. If a trade is pending,
+[recover it](#recover-a-trade) with the original build before upgrading.
+On startup the server recovers trades, then reads all saved pilots to reconstruct the shared
+facilities. A corrupt server profile stops startup. Restore the directory
+from backup before continuing.
 The encounter and uncollected boxes reset on server shutdown.
 Saved inventory persists. The server
 does not read or write Godot accounts or saves.
@@ -224,10 +229,11 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Hide or restore the HUD | H |
 | Orbit the active ship for a closer look | C, then C or right mouse to return |
 | Toggle the offline AI wingman | Backspace, in flight or docked |
-| Cycle local markers, then clear the selection | N. Nine landmarks on M1, departure gates elsewhere. |
+| Cycle local markers, then clear the selection | N. Includes gates, facilities, commissioned beacons and discovered survey sites. |
 | Cycle other sectors, then clear the destination | M |
 | Follow the marker or cancel autopilot | P. With no marker, P heads toward home. |
 | Jump through the nearest gate | J within 50 m, with services closed |
+| Use a [local relay](#reclamation-and-local-relays) | J within 65 m of either online endpoint, with services closed |
 | Open or close the campaign journal | L. Up and Down browse messages. End returns to the latest mission. |
 | Open or close Roll Call | Page Up. Up and Down select a job. 3 tracks, switches or pauses. |
 | Follow a plotted Roll Call site or cancel autopilot | Page Down when the green marker offers a route |
@@ -283,6 +289,44 @@ Guest and connected campaigns use separate profiles. A fresh campaign pays
 before limits, orders and other earnings. The gallery and automated guest
 upgrade check retain their original routes and balances.
 
+## Reclamation and local relays
+
+Open **L** to see your approach beacon, the five shared facilities and
+your survey chart for the current sector. Use **N** to select a site and
+**P** to approach it. Close the journal to fly.
+
+The approach dish near Outpost 01 lights green for you after **Light the
+Beacon**. The sector's travel beacon is a separate arch. Aegis Array starts
+rebuilding after **First Light**. Finishing **Long Distance** brings the
+array online and opens the arch for everyone on that server. Guests build
+their own network. The other four sectors have their own campaign unlocks.
+
+Press **J** within 65 m of either online endpoint to arrive at the other
+one, facing the sector centre and stopped. Wait two seconds between jumps
+and five seconds after attacking or taking a hit to use a local relay.
+Only the sector gates take you to another map.
+Jumping cancels any pending trade. Galaxy Gate arenas have no survey
+sites or local relays. Return to M1 to resume your survey.
+
+Each sector has four survey signals. The first is marked. Archiving a
+signal reveals the next, and passing within 680 m can uncover another.
+An online Aegis extends detection to 1,050 m in every sector. Hold within
+42 m for three seconds at 15 m/s or less. At the second and fourth sites,
+point within 20 degrees of **AIM**. At the third, stop firing lasers and
+slow to 3 m/s or less. A broken lock or reconnect restarts the timer.
+
+Survey all four sites to fly repeat circuits at an online facility.
+Follow the next stop in **L** through two samples and a return to the hub.
+Every two completed circuits across all pilots jam that sector's relay.
+Any pilot can restore it by holding within 42 m of the **local beacon**
+at 15 m/s or less for three seconds. Only the first successful repair
+earns the reward. Your chart, circuit progress and earnings stay private.
+
+On M1, each new archive pays 1,000 CR, a completed circuit pays 12,000 CR
+and a repair pays 5,000 CR. Multiply those amounts by the sector number
+on M2 through M5. Each event also pays one research point, or two for
+the fourth archive in a sector. Wallet and research caps still apply.
+
 ## Fly with the offline wingman
 
 Guest flights start with **WINGMAN-BOT / AI** enabled. Press **Backspace**
@@ -292,7 +336,7 @@ the HUD shows its range, hull, shield and ammunition. For human pilots,
 [connect to a flight server](#connect-two-pilots).
 
 The escort flies ahead of your right wing, follows you through sector
-gates and docks when you dock. If a launch spot is blocked it tries the
+gates and local relays and docks when you dock. If a launch spot is blocked it tries the
 other side, then waits for room if necessary. It engages aliens within
 400 m of you and defends itself. Watch for its laser as you leave the
 protected area. Aliens can shoot it down. It relaunches after eight seconds

@@ -17,7 +17,7 @@ class GameRulesTest(unittest.TestCase):
                             "-fno-exceptions", "-fno-rtti", source, "-o", exe],
                            cwd=work, check=True, timeout=90)
             args = [exe]
-            if name in ("flight_autopilot", "map_one_contacts", "campaign_play", "roll_call"):
+            if name in ("flight_autopilot", "map_one_contacts", "campaign_play", "roll_call", "expedition"):
                 args.append(source.parents[1] / "Unreal/Server/map1.colliders")
             if snapshots:
                 packets = Path(work) / "snapshots.bin"
@@ -42,12 +42,15 @@ class GameRulesTest(unittest.TestCase):
                 for pilot in (3, 4):
                     sender.sendall(data[:wire.SNAPSHOT_SIZE])
                     data = data[wire.SNAPSHOT_SIZE:]
-                    owner, _, ships, _, contacts, _, _, _, jobs, gate, *_ = wire.snapshot(reader)
+                    owner, _, ships, _, contacts, _, _, _, jobs, gate, hunts, trade, field = wire.snapshot(reader)
                     self.assertEqual((owner, list(ships)), (pilot, [pilot]))
                     self.assertEqual(ships[pilot][20], arena if pilot == 3 else 0)
                     self.assertEqual(jobs[0], pilot - 2)
                     self.assertEqual(gate[:9], (0, pilot - 3) + (0,) * 7)
                     self.assertEqual(gate[9:], (arena, 2, 3, 1, wave, 0, 3, 1, 0))
+                    self.assertEqual((hunts, trade), ({}, (0,) * 48))
+                    self.assertEqual(field[:2], (1 << (16 + pilot - 3),) * 2)
+                    self.assertEqual(field[2:], (0,) * 18 + (-1, 0, 0))
                     self.assertEqual(len(contacts), size if pilot == 3 else 5)
                     if pilot == 3:
                         self.assertEqual(contacts[-1][8:10], (size, boss))
@@ -71,6 +74,9 @@ class GameRulesTest(unittest.TestCase):
 
     def test_roll_call(self):
         self.run_rules("roll_call")
+
+    def test_expedition(self):
+        self.run_rules("expedition")
 
     def test_autopilot(self):
         self.run_rules("flight_autopilot")

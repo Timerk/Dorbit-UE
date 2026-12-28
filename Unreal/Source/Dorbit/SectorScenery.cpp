@@ -1,4 +1,5 @@
 #include "FlightSector.h"
+#include "Expedition.h"
 #include "SectorGeometry.h"
 #include "GateNavigation.h"
 #include "Components/BoxComponent.h"
@@ -268,25 +269,6 @@ void AFlightSector::BuildDestination(uint32 MapId)
         GateEffects(Portal->GetComponentTransform());
     }
 
-    // Work lamps at Kepler's cutters, Ashfall's cradle and Meridian's inner reeds.
-    if (!ExitGate) for (double Side : {-1., 1.})
-    {
-        for (double Face : {-1., 1.})
-        {
-            FVector At;
-            FLinearColor Hue(1.f,.14f,.02f);
-            switch (MapId)
-            {
-            case 1: At = FVector(-2100 + Side * 223, -496, -1480 + Face * 109); break;
-            case 2: At = FVector(Side > 0 ? 1708 : 1646, -580, 1910 + Face * 81); break;
-            case 3: At = FVector(-1750 + Side * 157, 638, 1850 + Face * 82); Hue = {.03f,.7f,.55f}; break;
-            default: At = FVector(Side * 170, 0, -1750 + Face * 405); Hue = {.1f,.7f,1.f}; break;
-            }
-            Lamp(MapPoint(At), Hue, 10800, 380000);
-            Beacon(MapPoint(At), Hue, 65);
-        }
-    }
-
     const FSectorSky Theme = SectorSky(MapId);
     // Keep scenery beyond the flight boundary. The closer dust banks are
     // translucent and share the Map One volumetric material.
@@ -329,7 +311,29 @@ void AFlightSector::BuildDestination(uint32 MapId)
         const double Radius = I % 23 ? 5.5 + 59.5 * FMath::Square(Stream.FRand()) : Stream.FRandRange(90.f, 138.f);
         Kit.Add(Basalt[I % 3], MapPoint(Location * SkyScale), FVector(2. * Radius * SkyScale), Stream.VRand().Rotation().Quaternion());
     }
-    for (auto& Entry : Kit.Batches)
+    PlaceKit(Kit.Batches);
+
+    auto* CloudMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Trial/M_Dust.M_Dust"));
+    bAssetsReady &= CloudMaterial != nullptr;
+    Stream.Initialize(9203 + MapId * 67);
+    for (int32 I = 0; CloudMaterial && I < 16; ++I)
+    {
+        const FVector Axis = Stream.VRand() * FVector(1.,.35,1.);
+        const FVector Centre = MapPoint(Axis.GetSafeNormal() * Stream.FRandRange(350.f,1500.f) * SkyScale);
+        const FVector Radii = FVector(1.,.85,.54) * Stream.FRandRange(260.f,560.f) * SkyScale * 100.;
+        auto* Shell = Model(TEXT("/Engine/BasicShapes/Sphere.Sphere"), Centre, 1.);
+        Shell->SetWorldScale3D(Radii / 50.);
+        Shell->SetCastShadow(false);
+        auto* Cloud = Shell->CreateDynamicMaterialInstance(0, CloudMaterial);
+        Cloud->SetVectorParameterValue(TEXT("Centre"), AsColor(Centre));
+        Cloud->SetVectorParameterValue(TEXT("Radii"), AsColor(Radii));
+        Cloud->SetVectorParameterValue(TEXT("Tint"), Theme.DustTint);
+    }
+}
+
+void AFlightSector::PlaceKit(TMap<FString, TArray<FTransform>>& Batches)
+{
+    for (auto& Entry : Batches)
     {
         const FString& Name = Entry.Key;
         const FString Asset = FString::Printf(TEXT("/Game/Trial/%s.%s"), *Name, *Name);
@@ -363,23 +367,123 @@ void AFlightSector::BuildDestination(uint32 MapId)
         Batch->AddInstances(Entry.Value, false, true, false);
         Batch->RegisterComponent();
     }
+}
 
-    auto* CloudMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Trial/M_Dust.M_Dust"));
-    bAssetsReady &= CloudMaterial != nullptr;
-    Stream.Initialize(9203 + MapId * 67);
-    for (int32 I = 0; CloudMaterial && I < 16; ++I)
+void AFlightSector::UpdateConstruction(const DorbitFlight::Expedition::View& Log, bool bLit)
+{
+    namespace Field = DorbitFlight::Expedition;
+    uint32 Key = (VisibleSector << 1) | uint32(bLit);
+    for (const auto Stage : Log.stages) Key = (Key << 2) | Stage;
+    if (Key == ConstructionKey) return;
+    ConstructionKey = Key;
+    Sweep = nullptr;
+    for (auto* Part : Fixtures) Part->DestroyComponent();
+    Fixtures.Reset();
+    if (Field::index(VisibleSector) < 0) return;
+    const auto Before = GetComponents();
+    FSectorAssembly Kit;
+    const auto Stage = Log.stages[VisibleSector];
+    const FLinearColor Colors[] = {{1.f,.095f,.013f}, {1.f,.54f,.08f}, {.04f,.78f,1.f}, {1.f,.02f,.04f}};
+    const FLinearColor Hue = Colors[Stage];
+    const auto Strip = [](int32 Level) { return Level == 2 ? Guide : Level == 3 ? Copper : Amber; };
+    const FVector Centre = ToScene(Field::location(VisibleSector, Field::Hub));
+    if (VisibleSector == 0)
     {
-        const FVector Axis = Stream.VRand() * FVector(1.,.35,1.);
-        const FVector Centre = MapPoint(Axis.GetSafeNormal() * Stream.FRandRange(350.f,1500.f) * SkyScale);
-        const FVector Radii = FVector(1.,.85,.54) * Stream.FRandRange(260.f,560.f) * SkyScale * 100.;
-        auto* Shell = Model(TEXT("/Engine/BasicShapes/Sphere.Sphere"), Centre, 1.);
-        Shell->SetWorldScale3D(Radii / 50.);
-        Shell->SetCastShadow(false);
-        auto* Cloud = Shell->CreateDynamicMaterialInstance(0, CloudMaterial);
-        Cloud->SetVectorParameterValue(TEXT("Centre"), AsColor(Centre));
-        Cloud->SetVectorParameterValue(TEXT("Radii"), AsColor(Radii));
-        Cloud->SetVectorParameterValue(TEXT("Tint"), Theme.DustTint);
+        for (auto* Circuit : ApproachLamps)
+        {
+            Circuit->SetVisibility(bLit);
+            if (bLit) continue;
+            for (int32 I = 0; I < Circuit->GetInstanceCount(); ++I)
+            {
+                FTransform Pose;
+                Circuit->GetInstanceTransform(I, Pose, true);
+                Kit.Batches.FindOrAdd(Amber).Add(Pose);
+            }
+        }
+        if (bLit)
+        {
+            const FLinearColor Green(.05f,1.f,.64f);
+            Lamp(MapPoint(FVector(-217.17,21.47,435.96)), Green, 1000, 5200);
+            if (!DishRim.IsEmpty())
+            {
+                Sweep = Glow(TEXT("/Engine/BasicShapes/Sphere.Sphere"), Green, TEXT("M_Beacon"));
+                Sweep->SetWorldScale3D(FVector(3.));
+                Sweep->SetWorldLocation(DishRim[0]);
+            }
+        }
+        // Sensor banks, cargo racks, engineering panels and the decoder on
+        // the aft wall of Outpost 01 mirror the first four facilities.
+        const FVector Outpost = ToScene(DorbitFlight::Outpost01);
+        auto Panel = [&](int32 Map, FVector Offset, double Width)
+        {
+            const int32 Level = Log.stages[Map];
+            if (!Level) return;
+            const FVector P = Outpost + Offset * 100.;
+            Kit.Add(Frame, P, FVector(2, Width, 4));
+            Kit.Add(Level == 1 ? Copper : Pearl, P - FVector(110,0,0), FVector(.4, Width * .85, 3));
+            Kit.Add(Strip(Level), P - FVector(140,0,0), FVector(.3, Width * .72, .6));
+        };
+        for (double Side : {-1., 1.})
+        {
+            for (double X : {27.,37.8}) Panel(0, FVector(-56.53,Side*X,-18.4), 8.);
+            for (int32 I = 0; I < 3; ++I) Panel(1, FVector(-56.74,Side*(21.+9.4*I),-36), 7.);
+            for (int32 I = 0; I < 4; ++I) Panel(2, FVector(-55.65,Side*(5.4+10.8*I),-8.78), 9.);
+        }
+        Panel(3, FVector(-65.57,-7.6,-39.3), 5.);
+        // Complete the missing supports and face plates on the torn ring.
+        for (int32 I : {2,5,16,20})
+        {
+            if (!Stage) break;
+            const FQuat Q(FVector::ForwardVector, I * UE_DOUBLE_TWO_PI / 32.);
+            auto Plate = [&](const TCHAR* Mesh, FVector Offset, FVector Size)
+            {
+                Kit.Add(Mesh, Centre + Q.RotateVector(Offset * 100.), Size, Q);
+            };
+            for (double Side : {-1.,1.})
+            {
+                Plate(Steel, FVector(Side*17,0,304), FVector(32,47,18));
+                if (Stage == 1) Plate(Copper, FVector(Side*32,0,320), FVector(4,52,5));
+                else Plate(Pearl, FVector(Side*35,0,278), FVector(9,38,29));
+                Plate(Strip(Stage), FVector(Side*41,0,278), FVector(3,28,5));
+            }
+        }
     }
+    for (double Side : {-1., 1.})
+        for (double Face : {-1., 1.})
+        {
+            FVector At;
+            switch (VisibleSector)
+            {
+            case 0: At = FVector(1800,350,-1718) + (Face > 0 ? FVector(290*Side,0,0) : FVector(0,290*Side,0)); break;
+            case 1: At = FVector(-2100 + Side * 223, -496, -1480 + Face * 109); break;
+            case 2: At = FVector(Side > 0 ? 1708 : 1646, -580, 1910 + Face * 81); break;
+            case 3: At = FVector(-1750 + Side * 157, 638, 1850 + Face * 82); break;
+            default: At = FVector(Side * 170, 0, -1750 + Face * 405); break;
+            }
+            Lamp(MapPoint(At), Hue, 10800, Stage == 3 ? 121600 : 380000);
+            Beacon(MapPoint(At), Hue, VisibleSector ? 65 : 100);
+            if (Stage) Kit.Add(Strip(Stage), MapPoint(At), FVector(4,4,Stage == 1 ? 12 : 26));
+        }
+    if (Stage >= 2)
+    {
+        // SurveyArt's 57 m arch. No collider in the central arrival lane.
+        const FVector At = ToScene(Field::location(VisibleSector, Field::Beacon));
+        for (int32 I = -10; I <= 10; ++I)
+        {
+            const FQuat Q(FVector::ForwardVector, I * UE_DOUBLE_TWO_PI / 32.);
+            const FVector Radial = Q.GetAxisZ();
+            Kit.Add(Frame, At + Radial * 5700., FVector(13,11.25,8), Q);
+            Kit.Add(Strip(Stage), At + Radial * 5100., FVector(16,10.3,2), Q);
+            for (double Side : {-1.,1.})
+                Kit.Add(Steel, At + Radial * 5700. + FVector(Side*700,0,0), FVector(4,10.5,6), Q);
+            if (I % 4) continue;
+            Kit.Add(Pearl, At + Radial * 6600., FVector(15,10,16), Q);
+            Beacon(At + Radial * 7400., Hue, 20);
+        }
+    }
+    PlaceKit(Kit.Batches);
+    for (auto* Component : GetComponents())
+        if (!Before.Contains(Component) && Component->IsRegistered()) Fixtures.Add(Component);
 }
 
 void AFlightSector::CacheScenery(uint32 MapId)

@@ -231,6 +231,8 @@ void pendingPayout(bool interrupt)
         initial.jobs.tracked = 1;
         initial.jobs.steps[1] = 3;
         initial.gates.gates[0] = {7, GalaxyGates::SignalState::Active, 2};
+        initial.expedition.signals = initial.expedition.archive = 15;
+        initial.expedition.legs[0] = 3 + i;
         for (unsigned action : {540u, 541u, 551u})
             assert(applyStation(initial, {}, {}, StationAction(action), initial.revision + 1) == StationResult::Ok);
         initial.hunt.progress = 1;
@@ -298,6 +300,7 @@ void pendingPayout(bool interrupt)
             assert(p.credits == (i ? 6000u : ProfileLimit - (interrupt ? 500 : 5500)));
             assert(p.points == (i ? 0u : 2u) && Hunts::count(p) == (i ? 3 : 2));
             assert(p.jobs.tracked == 1 && p.jobs.steps[1] == 3 && p.gates.gates[0].progress == 2);
+            assert(p.expedition.archive == 15 && p.expedition.legs[0] == 3u + i);
             assert(Hunts::find(p, Species::Scout)->progress == 1 && Hunts::find(p, Species::Custodian));
         }
     }
@@ -363,10 +366,24 @@ void lifecycle()
     desk.bind(0, ships[0], keys[0], accounts[0], pilots[0]);
     desk.tick(now);
     assert(view(1).joined);
-    ++ships[0].life;
+    // A real local relay starts a new life without changing sectors or
+    // inventory revisions. Cancel the offer before a partner can confirm it.
+    send(0, A::Offer, {50});
+    send(0, A::Confirm);
+    Expedition::Network construction;
+    construction.update({Campaign::Count, 0, Campaign::Channel::Public}, {});
+    accounts[0].shared = &construction;
+    SectorRoutes::place(ships[0], Expedition::location(1, Expedition::Hub));
+    Input jump;
+    jump.action = unsigned(StationAction::Jump);
+    jump.request = accounts[0].handled + 1;
+    jump.batches = 2;
+    assert(jump.valid() && accounts[0].request(jump, ships[0], pilots[0], 0, 600));
+    assert(accounts[0].result == StationResult::Ok && ships[0].map == 1 && ships[0].life == 1);
     desk.bind(0, ships[0], keys[0], accounts[0], pilots[0]);
     desk.tick(now);
-    assert(view(1).result == R::LostShip);
+    assert(view(1).result == R::LostShip && view(0).result == R::LostShip);
+    assert(dir.load(0).credits == 18000 && dir.load(1).credits == 18000);
     start();
     pilots[1].respawn = 1;
     desk.tick(now);

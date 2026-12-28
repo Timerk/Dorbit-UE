@@ -277,6 +277,7 @@ void AFlightSector::BeginPlay()
     bCrewReturn = bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitCrewReturn"));
     bCrew = bCrewReturn || (bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitCrew")));
     CacheScenery(0);
+    UpdateConstruction({}, false);
     BuildDust();
     BuildSky();
     for (const auto& Home : DorbitFlight::MapOneContacts)
@@ -628,6 +629,11 @@ void AFlightSector::Tick(float DeltaSeconds)
     if (VisibleSector == 0)
     {
         UpdateField();
+        if (Sweep && !DishRim.IsEmpty())
+        {
+            const int32 Index = int32(FMath::Frac(TimeInFlight * .48f) * DishRim.Num()) % DishRim.Num();
+            Sweep->SetWorldLocation(DishRim[Index]);
+        }
         const double Phase = TimeInFlight * .37;
         Contacts[0]->SetWorldRotation(FRotator(3 * FMath::Sin(Phase), 180 + 18 * FMath::Sin(Phase), -9 * FMath::Cos(Phase)));
         for (int32 I = 0; I < Spinning.Num(); ++I)

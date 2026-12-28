@@ -142,7 +142,7 @@ class FlightServerTest(unittest.TestCase):
 
     def read(self, peer):
         (owner, self.ack, ships, view, self.contacts, self.targets, yard,
-         self.story, self.jobs, self.gate, self.hunts, _) = flight_wire.snapshot(peer)
+         self.story, self.jobs, self.gate, self.hunts, _, self.field) = flight_wire.snapshot(peer)
         # Per collector: two queues, twelve activation times, count and kind mask.
         self.collectors = [view[i:i + 16] for i in (125, 141, 157)]
         self.terns, self.active, self.owned, self.recipient = yard[:4]
@@ -661,6 +661,21 @@ class FlightServerTest(unittest.TestCase):
                 if i == 3:
                     saved[1] = (5, 0, 3, 900, 1)
                 self.assertEqual((self.fight[32], self.fight[17], self.hunts), (min(sequence, 5), 18000, saved))
+
+    def test_approach_beacon_is_private_and_does_not_open_a_relay(self):
+        with self.connect() as other, self.connect() as peer:
+            peer.sendall(self.command(peer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+                                      action=501, request=1, transaction=1))
+            self.read(peer)
+            self.assertEqual(self.story[0], 10)
+            self.assertEqual(self.field[:20], (0,) * 20)
+            other.sendall(self.command(other, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+                                       action=270, request=1, batches=1))
+            owner, ships = self.read(other)
+            self.assertEqual((self.story[0], self.fight[33], ships[owner][15]), (0, 1, 0))
+            self.assertNotEqual(self.fight[34], 0)
+            self.assertEqual(self.field[:20], (0,) * 20)
+            self.assertEqual(self.field[20:], (-1, 0, 0))
 
     def test_roll_call_private_and_durable(self):
         key = os.urandom(16)

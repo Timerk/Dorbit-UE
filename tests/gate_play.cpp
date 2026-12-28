@@ -276,6 +276,13 @@ void completedRun(const G::Definition& gate, std::ofstream& snapshots)
     Trial t;
     t.join(0, 3, file);
     t.join(1, 4);
+    // Keep distinct private M5 survey records through arena entry and exit.
+    for (int i = 0; i < 2; ++i)
+    {
+        auto& chart = t.world.pilot(i).expedition;
+        chart.signals = chart.archive = Expedition::State::bit(4, i);
+    }
+    t.tick();
     t.order(0, 511, S::Ok);
     t.order(1, 512, S::Ok);
     t.order(1, 530, S::Ok);
@@ -309,6 +316,12 @@ void completedRun(const G::Definition& gate, std::ofstream& snapshots)
     invalid = t.view();
     invalid.gate.map = 0;
     REQUIRE(!validOwner(invalid, t.ships[0]));
+    invalid = t.view();
+    invalid.expedition.slot = 0;
+    invalid.expedition.ticks = 1;
+    REQUIRE(!validOwner(invalid, t.ships[0]));
+    t.order(0, 270, S::GateClosed, gate.map + 1);
+    REQUIRE(t.ships[0].map == gate.map && !t.view().expedition.ticks);
     const auto field = sectorField(gate.map, {});
     REQUIRE(field.count == 24 && !clearSegment(field, field.shapes[0].position, G::Exit));
     t.tick(120);
@@ -380,6 +393,7 @@ void completedRun(const G::Definition& gate, std::ofstream& snapshots)
     const auto earned = returned.credits;
     t.join(0, 22, file);
     REQUIRE(t.view().credits == earned && t.view().pulse[2] == gate.reward.pulseIV);
+    REQUIRE(t.view().expedition.state.archive == Expedition::State::bit(4, 0));
     REQUIRE(!std::remove(file));
 }
 

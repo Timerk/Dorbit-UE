@@ -5,6 +5,7 @@
 #include "../Source/Dorbit/PilotAccount.h"
 #include "PlayerTrading.h"
 #include <sys/stat.h>
+#include <dirent.h>
 #include <arpa/inet.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
@@ -141,9 +142,38 @@ struct Pilot
 };
 
 SectorWorld battle;
+Expedition::Network construction;
 Pilot pilots[Capacity];
 std::uint32_t nextId = 1;
 void detach(Pilot& pilot) { trades.leave(int(&pilot - pilots)); }
+
+// Only canonical server profile files count. Never print bearer keys, count
+// temporary writes, or publish a partial world if a checkpoint can't be read.
+bool restoreConstruction()
+{
+    DIR* profiles = opendir(directory);
+    if (!profiles) return false;
+    bool ok = true;
+    while (ok)
+    {
+        errno = 0;
+        const auto* entry = readdir(profiles);
+        if (!entry)
+        {
+            ok = errno == 0;
+            break;
+        }
+        const auto* name = entry->d_name;
+        if (std::strspn(name, "0123456789abcdef") != 32 || std::strcmp(name + 32, ".profile")) continue;
+        const auto path = std::string(directory) + "/" + name;
+        struct stat info{};
+        StationProfile profile;
+        ok = lstat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode) &&
+            ProfileFile{path.c_str(), ProfileKind::Server}.load(profile) == StationResult::Ok;
+        if (ok) construction.update(profile.campaign, profile.expedition);
+    }
+    return closedir(profiles) == 0 && ok;
+}
 
 bool join(Pilot& pilot, const Input& input)
 {
@@ -154,6 +184,7 @@ bool join(Pilot& pilot, const Input& input)
         if (peer.joined && peer.token == key) return false;
     if (!pilot.account.open(TradeStore::path(directory, key), ProfileKind::Server)) return false;
     pilot.token = key;
+    pilot.account.shared = &construction;
     const auto index = int(&pilot - pilots);
     battle.bind(index, pilot.id, {key[0], key[1], key[2], key[3]});
     pilot.account.equip(battle.pilot(index), true);
@@ -313,6 +344,11 @@ int main(int argc, char** argv)
     if (!store.openAndRecover())
     {
         std::fprintf(stderr, "Cannot lock server profiles or recover pending trade\n");
+        return 1;
+    }
+    if (!restoreConstruction())
+    {
+        std::fprintf(stderr, "Cannot restore shared construction. Check server profile files.\n");
         return 1;
     }
     battle.seed(std::uint32_t(std::time(nullptr)));

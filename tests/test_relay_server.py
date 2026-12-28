@@ -1,0 +1,120 @@
+"""Opt-in local Linux authority test. Uses only disposable profiles and loopback."""
+from contextlib import contextmanager
+import math
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import tempfile
+import time
+import unittest
+
+from Unreal import flight_wire as wire
+
+
+SERVER = os.getenv("DORBIT_TEST_RELAY_SERVER")
+COLLIDERS = Path(__file__).resolve().parents[1] / "Unreal/Server/map1.colliders"
+
+
+@contextmanager
+def authority(work):
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        endpoint = reservation.getsockname()
+    args = [Path(SERVER).resolve(), "--map", COLLIDERS, "--port", str(endpoint[1])]
+    with subprocess.Popen(args, cwd=work, stdout=subprocess.PIPE, text=True) as server:
+        try:
+            deadline = time.monotonic() + 5
+            while server.poll() is None and time.monotonic() < deadline:
+                try:
+                    peer = socket.create_connection(endpoint, timeout=3)
+                except OSError:
+                    time.sleep(.05)
+                    continue
+                with peer:
+                    yield peer, endpoint
+                return
+            raise RuntimeError("Cannot start disposable flight server")
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                raise
+
+
+def send(peer, key, sequence=1, **options):
+    peer.sendall(wire.command(key, wire.VERSION, sequence, 0, 0, 0, 0, 0, 0, 0, 0, **options))
+    return wire.snapshot(peer)
+
+
+@unittest.skipUnless(SERVER, "Set DORBIT_TEST_RELAY_SERVER to a local Linux DorbitServer executable")
+class RelayServerTest(unittest.TestCase):
+    def test_jam_repair_transit_and_restart(self):
+        with tempfile.TemporaryDirectory() as work:
+            builder, helper = os.urandom(16), os.urandom(16)
+            with authority(work) as (peer, _):
+                send(peer, builder)
+            # Seed the offline builder in this temporary directory only. No
+            # test action, position override or profile upload on the socket.
+            path, = (Path(work) / "profiles").glob("*.profile")
+            data = bytearray(path.read_bytes())
+            self.assertEqual((len(data), struct.unpack_from("<I", data, 4)[0]), (3552, 17))
+            data[3400] = 22
+            struct.pack_into("<3I", data, 3500, 15, 15, 6)
+            digest = 2166136261
+            for byte in data[:-4]:
+                digest = ((digest ^ byte) * 16777619) & 0xffffffff
+            struct.pack_into("<I", data, len(data) - 4, digest)
+            path.write_bytes(data)
+
+            with authority(work) as (peer, endpoint):
+                owner, _, ships, view, _, _, _, story, *_, field = send(peer, helper, action=270, request=1)
+                self.assertEqual((story[0], field[:12], field[12]), (0, (0,) * 12, 3))
+                self.assertNotEqual(view[34], 0)
+                self.assertEqual(ships[owner][15], 0)
+                # Fly up and to starboard between the launch lane and the
+                # Scouts, coast out of cruise, then brake inside the field.
+                goal = (63500, 33000, 20000)
+                yaw = math.degrees(math.atan2(goal[1], goal[0]))
+                pitch = math.degrees(math.atan2(goal[2], math.hypot(*goal[:2])))
+                seq = 1
+                for _ in range(400):
+                    distance = math.dist(ships[owner][:3], goal)
+                    peer.sendall(b"".join(wire.command(
+                        helper, wire.VERSION, seq + i, int(distance > 2600), 0, 0, 0,
+                        yaw, pitch, int(distance > 24000), 0) for i in (1, 2, 3)))
+                    seq += 3
+                    _, _, ships, view, *_, field = wire.snapshot(peer)
+                    if field[12] == 2:
+                        break
+                self.assertEqual((field[7], field[12], view[41]), (1, 2, 1), ships[owner])
+                self.assertLessEqual(math.dist(ships[owner][:3], goal), 4200)
+                balance = view[17]
+                with socket.create_connection(endpoint, timeout=3) as observer:
+                    other, _, _, _, _, _, _, story, *_, public = send(observer, builder)
+                    self.assertEqual((story[0], public[:3], public[7], public[12]), (22, (15, 15, 6), 0, 2))
+                    for _ in range(12):
+                        seq += 1
+                        _, _, ships, view, *_, field = send(peer, helper, seq, action=270, request=2)
+                        if view[33] == 2:
+                            break
+                    self.assertEqual((view[34], ships[owner][15], ships[owner][20]), (0, 1, 0))
+                    self.assertEqual(ships[owner][:3], (189500, 178600, 35000))
+                    self.assertGreater(ships[owner][21], 0)
+                    for _ in range(12):
+                        _, _, seen, *_ = wire.snapshot(observer)
+                        if seen[owner][15] == 1:
+                            break
+                    self.assertEqual(seen[owner][:3], ships[owner][:3])
+                    self.assertEqual(seen[other][15], 0)
+                    for _ in range(5):
+                        seq += 1
+                        _, _, _, result, *_ = send(peer, helper, seq, action=270, request=3, life=0)
+                    self.assertEqual(result[33], 2)  # Previous life was discarded.
+            with authority(work) as (peer, _):
+                owner, _, ships, view, *_, field = send(peer, helper)
+                self.assertEqual((ships[owner][15], view[17], field[7], field[12]), (0, balance, 1, 2))
+                self.assertEqual(field[20:], (-1, 0, 0))

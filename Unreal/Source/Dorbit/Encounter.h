@@ -123,6 +123,7 @@ struct EncounterView
     GalaxyGates::View gate{};
     Hunts::Slots hunts{};
     TradeView trade{};
+    Expedition::View expedition{};
 };
 
 inline bool finitePoint(Point p)
@@ -278,7 +279,8 @@ static_assert(offsetof(EncounterView, jobs) == 6080);
 static_assert(offsetof(EncounterView, gate) == 6092);
 static_assert(offsetof(EncounterView, hunts) == 6164);
 static_assert(offsetof(EncounterView, trade) == 6216);
-static_assert(sizeof(EncounterView) == 6336 && sizeof(Snapshot) == 7308);
+static_assert(offsetof(EncounterView, expedition) == 6336);
+static_assert(sizeof(EncounterView) == 6396 && sizeof(Snapshot) == 7368);
 
 struct Encounter
 {

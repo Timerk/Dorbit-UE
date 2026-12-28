@@ -2,6 +2,7 @@
 
 #include "ContactTactics.h"
 #include "CampaignState.h"
+#include "Expedition.h"
 #include "RollCall.h"
 #include "Cargo.h"
 #include "HuntBoard.h"
@@ -116,6 +117,7 @@ struct SentinelPilot
     GalaxyGates::Progress gates{};
     GalaxyGates::Id victory = 0;
     bool wonItem = false;
+    Expedition::State expedition{};
     // Per-tick authority events. Each contact can die only once in one step.
     std::array<Species, MaxContacts> defeated{};
     std::uint32_t defeatedCount = 0, combatMap = 0, salvaged = 0;

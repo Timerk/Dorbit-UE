@@ -5,6 +5,7 @@
 #include "FlightCore.h"
 #include "GalaxyGates.h"
 #include "CampaignRules.h"
+#include "Expedition.h"
 #include "RollCall.h"
 #include "Cargo.h"
 #include "HuntBoard.h"
@@ -62,12 +63,13 @@ struct StationProfile
     RollCall::State jobs{};
     GalaxyGates::Progress gates{};
     Hunts::Slots hunts{};
+    Expedition::State expedition{};
 
     Campaign::Ledger ledger() { return {campaign, credits, points, cargo, foundry}; }
 
     bool valid() const
     {
-        return gates.valid() && jobs.valid() && campaign.valid() && ammo <= ProfileLimit && foundry.valid() && Hunts::valid(*this) &&
+        return expedition.valid() && gates.valid() && jobs.valid() && campaign.valid() && ammo <= ProfileLimit && foundry.valid() && Hunts::valid(*this) &&
             points <= 1000000 && validShipyard(*this);
     }
 };
@@ -99,7 +101,8 @@ enum class StationResult
     MissingExtra, ExtraFitted, RobotStarted, RobotStopped, Repaired, CombatLock, UnavailableGenerator, SlotOccupied, NoGenerator, EmptySlot, RewardLaser,
     InTransit, NoShipment, NoTransport, NoManifest, NoSpace, QueueFull, NeedCargo, NoRecipe, NeedIngredients,
     IncompatibleBoost, ConfirmBoost, ReserveFull, OutOfRange, Stabilizing, ShipOwned, ShipMissing, ShipActive, StoryChanged, JobChanged, RewardFull,
-    SignalActive, SignalDone, GateBusy, NeedParts, GateClosed, NoLives, Sealed, HuntsFull, HuntChanged
+    SignalActive, SignalDone, GateBusy, NeedParts, GateClosed, NoLives, Sealed, HuntsFull, HuntChanged,
+    RelayOffline, RelayJammed, RelayRange
 };
 
 inline std::uint32_t repairCost(double hull, std::uint32_t balance, double maximum = 116000.)
@@ -519,7 +522,7 @@ inline std::uint32_t digestBytes(const unsigned char* bytes, size_t count)
 
 struct Record
 {
-    std::uint32_t magic = 0x50524244, version = 16; // DBRP
+    std::uint32_t magic = 0x50524244, version = 17; // DBRP
     ProfileKind kind;
     StationProfile profile;
     std::uint32_t checksum = 0;
@@ -530,7 +533,7 @@ struct Record
         return digestBytes(bytes, sizeof(Record) - sizeof(checksum));
     }
 };
-static_assert(sizeof(StationProfile) == 3488 && sizeof(Record) == 3504);
+static_assert(sizeof(StationProfile) == 3536 && sizeof(Record) == 3552);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, hunt) == 64);
 
 using Result = StationResult;
@@ -548,6 +551,7 @@ static_assert(offsetof(Record, profile) + offsetof(StationProfile, campaign) == 
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, jobs) == 3404);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, gates) == 3412);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, hunts) == 3448);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, expedition) == 3500);
 // Verify old records at their exact length before extending them in memory.
 // V1 ended at cargo, v2 at research points and v3 at the armory. V4 added industry, v5 research and v6 repair gear.
 inline Result decode(const unsigned char* data, size_t count, Record& record)
@@ -557,7 +561,7 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
         std::memcpy(&record, data, count);
         return Result::Ok;
     }
-    constexpr std::size_t lengths[] = {0, 56, 80, 128, 288, 300, 324, 404, 436, 492, 672, 720, 3404, 3408, 3416, 3452};
+    constexpr std::size_t lengths[] = {0, 56, 80, 128, 288, 300, 324, 404, 436, 492, 672, 720, 3404, 3408, 3416, 3452, 3504};
     if (count < lengths[1] || count >= sizeof(Record)) return Result::Corrupt;
     std::uint32_t checksum;
     const auto payload = count - sizeof(checksum);
@@ -572,7 +576,7 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
         count != lengths[record.version]) return Result::Corrupt;
     if (record.version >= 10)
     {
-        // Versions 10 through 15 are unchanged prefixes. New fields keep their defaults.
+        // Versions 10 through 16 are unchanged prefixes. New fields keep their defaults.
         std::memcpy(dest, data, payload);
         record.version = Record{}.version;
         record.checksum = record.digest();
@@ -759,6 +763,7 @@ struct ProfileFile
                 run.reward != prior.reward || run.research != prior.research ||
                 next.hunts.species[i] != current.hunts.species[i]) return Result::Invalid;
         }
+        if (!next.expedition.contains(current.expedition)) return Result::Invalid;
         // The only shipment change outside a command is a timed delivery.
         if (next.revision == current.revision)
         {
