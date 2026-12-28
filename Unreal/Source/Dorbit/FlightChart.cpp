@@ -590,7 +590,7 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
                 for (double T : {-1.,1.}) Line(C+X*(S*1.45), C+Y*(T*1.45),Coral,1.8f);
         }
     };
-    const auto TintFor = [](const FChartPin& Pin)
+    const auto TintFor = [&Tints](const FChartPin& Pin)
     {
         switch (Pin.Key.kind)
         {
