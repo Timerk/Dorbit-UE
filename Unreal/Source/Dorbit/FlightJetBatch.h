@@ -33,6 +33,21 @@ struct FFlightJetBatch
         Colours.Append({Light.R, Light.G, Light.B});
     }
 
+    // Two opposed plumes make a continuous link. Keep their long axis
+    // in world space so the endpoints stay pinned at oblique view angles.
+    void Connect(FVector A, FVector B, double Width, FLinearColor Light)
+    {
+        const FVector Centre = (A + B) * .5;
+        const FVector Delta = B - A;
+        const FVector Size(Delta.Size() * .01, Width * .01, 1.);
+        if (Size.X < .01) return;
+        for (double Sign : {-1., 1.})
+        {
+            Poses.Emplace(FRotationMatrix::MakeFromXZ(Delta * Sign, Camera - Centre).ToQuat(), Centre, Size);
+            Colours.Append({Light.R, Light.G, Light.B});
+        }
+    }
+
     void Flush(UInstancedStaticMeshComponent& Batch) const
     {
         const int32 Count = Poses.Num();

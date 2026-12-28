@@ -85,7 +85,8 @@ class FlightPackageTest(unittest.TestCase):
             crew = "DORBIT_CREW_OK returning=0 step=1 tracked=0 hunts=3 credits=18300 revision=4"
             returning = crew.replace("returning=0", "returning=1") + "\nDORBIT_INTERCEPT_OK memory=1 contacts=6"
             menu = "DORBIT_MENU_OK invalid_port=1 guest=1 resumed=1 preflight=1 cockpit=1 chart=1"
-            outpost = "DORBIT_OUTPOST_OK hunter=1 quartermaster=1 credits=17750 revision=4 wave=1 scouts=3 lane=2"
+            outpost = ("DORBIT_OUTPOST_OK hunter=1 quartermaster=1 credits=17750 revision=4 wave=1 scouts=3 lane=2\n"
+                       "DORBIT_DEFENSE_OK waves=4 drones=3 exposed=1 victory=15 defeat=1 jam=600")
             log.side_effect = ["", first, route, crew, returning, menu, outpost]
             trial.check_package()
             self.assertEqual([call.args[0].name for call in capture.call_args_list], [
@@ -95,10 +96,14 @@ class FlightPackageTest(unittest.TestCase):
                 "HuntsFlight.png", "Journal.png", "RollCall.png",
                 "CrewJump.png", "CrewReturn.png", "LostMemory.png", "FirstLight.png",
                 "MainMenu.png", "Connection.png", "Preflight.png", "FirstFlight.png", "Cockpit.png",
-                "SectorChart.png", "NetworkChart.png", "Radar.png", "Engineering.png", "Utilities.png", "Assault.png"])
-            log.side_effect = ["", first, route, crew, returning, menu, outpost.replace("scouts=3", "scouts=2")]
-            with self.assertRaisesRegex(SystemExit, "Outpost"):
-                trial.check_package()
+                "Quickslots.png", "SectorChart.png", "NetworkChart.png", "Radar.png", "Engineering.png",
+                "Utilities.png", "Assault.png", "AssaultWave2.png", "AssaultWave3.png", "Harbinger.png",
+                "HarbingerBarrier.png", "HarbingerExposed.png", "OutpostVictory.png", "OutpostDefeat.png"])
+            for bad in (outpost.replace("scouts=3", "scouts=2"), outpost.splitlines()[0],
+                        outpost.replace("jam=600", "jam=0")):
+                log.side_effect = ["", first, route, crew, returning, menu, bad]
+                with self.assertRaisesRegex(SystemExit, "Outpost"):
+                    trial.check_package()
             for bad in (returning.replace("memory=1", "memory=0"), returning.replace("step=1", "step=0"), returning.replace("tracked=0", "tracked=-1"),
                         returning.replace("credits=18300", "credits=18600"), returning.replace("hunts=3", "hunts=2"),
                         returning.replace("revision=4", "revision=5")):

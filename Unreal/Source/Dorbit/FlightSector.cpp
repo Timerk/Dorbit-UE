@@ -280,6 +280,8 @@ void AFlightSector::BeginPlay()
     const bool bOffline = !FParse::Value(FCommandLine::Get(), TEXT("FlightServer="), Server);
     bJourney = bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitJourney"));
     bReturning = bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitReturn"));
+    if (bReturning && FApp::IsUnattended())
+        FParse::Value(FCommandLine::Get(), TEXT("DorbitRouteMotion="), MotionRun);
     bCrewReturn = bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitCrewReturn"));
     bCrew = bCrewReturn || (bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitCrew")));
     CacheScenery(0);
@@ -356,7 +358,11 @@ void AFlightSector::MoveTarget(const DorbitFlight::ContactView& Target, const FV
         Unit->SetWorldLocation(Position);
         Motion[Id - 1] = {};
     }
-    if (Id == LastContactId) ContactDrives.Flush(*ContactJets);
+    if (Id == LastContactId)
+    {
+        DressFleet();
+        ContactDrives.Flush(*ContactJets);
+    }
 }
 
 // PresentCombat sends a complete roster before the per-contact poses. Reuse
@@ -375,12 +381,18 @@ void AFlightSector::BeginContactFrame(const DorbitFlight::EncounterView& View)
             Motion[I] = {};
         }
     }
-    if (!LastContactId) ContactDrives.Flush(*ContactJets);
+    FVector PilotPosition = FVector::ZeroVector;
     if (auto* PC = GetWorld()->GetFirstPlayerController())
     {
         if (PC->PlayerCameraManager) ContactDrives.Camera = PC->PlayerCameraManager->GetCameraLocation();
-        if (auto* Pilot = Cast<AFlightPilot>(PC->GetPawn())) bReduceMotion = Pilot->Menu.bReducedMotion;
+        if (auto* Pilot = Cast<AFlightPilot>(PC->GetPawn()))
+        {
+            bReduceMotion = Pilot->Menu.bReducedMotion;
+            PilotPosition = Pilot->Drive.Position();
+        }
     }
+    UpdateSites(View, PilotPosition);
+    if (!LastContactId) ContactDrives.Flush(*ContactJets);
 }
 
 void AFlightSector::UpdateContactDrive(const DorbitFlight::ContactView& Target, const FVector& Position, const FVector& Facing)
@@ -452,7 +464,8 @@ void AFlightSector::UpdateContactDrive(const DorbitFlight::ContactView& Target, 
     const auto& Layout = DorbitFlight::AlienDrive::forModel(Target.species);
     const auto& Pose = Unit->GetComponentTransform();
     const FVector Axis = Pose.TransformVectorNoScale(FVector(-1., bReduceMotion ? 0. : Flow.Slip, 0.)).GetSafeNormal();
-    const auto RGB = Layout.color;
+    const auto RGB = Target.species == DorbitFlight::Species::Harbinger ||
+        Target.species == DorbitFlight::Species::ShieldDrone ? 0xff3146u : Layout.color;
     const FLinearColor Hue = FLinearColor::FromSRGBColor(FColor(uint8(RGB >> 16), uint8(RGB >> 8), uint8(RGB)));
     const float Power = float((.23 + Flow.Throttle) * (1. - FMath::SmoothStep(110000., 150000., Distance)));
     for (const auto& Port : Layout.ports)
@@ -466,31 +479,6 @@ void AFlightSector::UpdateContactDrive(const DorbitFlight::ContactView& Target, 
 
 void AFlightSector::ShowAssault(const DorbitFlight::EncounterView& View, bool bRefresh)
 {
-    const auto& Event = View.assault;
-    const bool bShow = !VisibleSector && Event.visible(View.campaign.state.step);
-    if (bShow && Emitters.IsEmpty())
-    {
-        for (const auto& Lane : DorbitFlight::Assault::Emitters)
-        {
-            auto* Core = Glow(TEXT("/Engine/BasicShapes/Sphere.Sphere"), FLinearColor::White, TEXT("M_Beacon"));
-            Core->SetWorldLocation(FVector(Lane.point.x, Lane.point.y, Lane.point.z));
-            Emitters.Add(Core);
-        }
-    }
-    for (int32 I = 0; I < Emitters.Num(); ++I)
-    {
-        auto* Core = Emitters[I].Get();
-        Core->SetVisibility(bShow);
-        if (!bShow) continue;
-        const bool bMarked = (Event.lanes & (1u << I)) != 0;
-        const bool bOnline = Event.jam ? Event.repaired[I] == 100 : Event.integrity[I] > 0;
-        const auto Color = !bOnline ? FLinearColor(.62f,.04f,.02f) :
-            bMarked ? FLinearColor(1.f,.38f,.06f) : FLinearColor(.05f,.85f,1.f);
-        if (auto* Surface = Cast<UMaterialInstanceDynamic>(Core->GetMaterial(0)))
-            Surface->SetVectorParameterValue(TEXT("Tint"), Color);
-        const double Pulse = bMarked ? 1. + .15 * FMath::Sin(GetWorld()->GetTimeSeconds() * 5.) : 1.;
-        Core->SetWorldScale3D(FVector(4.,4.,11.) * Pulse);
-    }
     if (bRefresh && !VisibleSector && View.contacts[DorbitFlight::WorldContacts].id)
     {
         while (Contacts.Num() < int32(DorbitFlight::FleetContacts))
@@ -536,6 +524,7 @@ void AFlightSector::RefreshContactModels()
         Contacts.Add(Model(TEXT("Scout"), FVector::ZeroVector, 1.));
     while (ContactModels.Num() < Contacts.Num()) ContactModels.Add(MAX_uint32);
     for (auto& Contact : Contacts) Contact->SetVisibility(false);
+    ClearSites();
     Motion.Reset();
     ContactJets->ClearInstances();
 }
@@ -544,7 +533,7 @@ void AFlightSector::ResetTargets()
 {
     Motion.Reset();
     ContactJets->ClearInstances();
-    for (auto& Core : Emitters) Core->SetVisibility(false);
+    ClearSites();
     for (int32 I = 0; I < Contacts.Num(); ++I) Contacts[I]->SetVisibility(!VisibleSector && I < int32(DorbitFlight::ContactCount));
     ClearCombatFX();
     ShotIndex = 0;
@@ -644,6 +633,7 @@ void AFlightSector::BuildCombatFX()
         return EffectBatch(*this, Mesh, Surface, Channels);
     };
     ContactJets = Batch(Beams[0]->GetStaticMesh(), TEXT("M_AlienDrive"), 3);
+    Transit = Batch(Beams[0]->GetStaticMesh(), TEXT("M_Tracer"));
     Tracers = Batch(Beams[0]->GetStaticMesh(), TEXT("M_Tracer"));
     ShieldCells = Batch(Beams[0]->GetStaticMesh(), TEXT("M_ShieldCell"));
     for (const TCHAR* Shape : {TEXT("HullFin"), TEXT("HullWedge"), TEXT("HullKeel")})
@@ -927,6 +917,8 @@ void AFlightSector::Tick(float DeltaSeconds)
     {
         const FVector Camera = PC->PlayerCameraManager->GetCameraLocation();
         Drift(Camera, PC->PlayerCameraManager->GetCameraRotation(), DeltaSeconds);
+        const auto* Pilot = Cast<AFlightPilot>(PC->GetPawn());
+        TransitStreaks(Camera, PC->PlayerCameraManager->GetCameraRotation(), Pilot ? Pilot->Drive.Ship.jumpCooldown : 0);
         Sky->SetWorldLocation(Camera);
         const FVector Offset = (MapPoint(FVector::ZeroVector) - Camera) * .003;
         SkySurface->SetVectorParameterValue(TEXT("PlanetOffset"), DirectionColor((PlanetOffset + Offset) * PlanetScale));
@@ -1050,6 +1042,7 @@ void AFlightSector::CheckLaunchMenu()
     case 28:
         bAssetsReady &= Pilot->Deck.Page == FFlightDeck::Shortcuts;
         Key(EKeys::Tab, false);
+        Capture(TEXT("Quickslots.png"));
         Key(EKeys::Right);
         break;
     case 29:
@@ -1909,6 +1902,7 @@ void AFlightSector::CheckOutpost(AFlightPilot& Pilot, APlayerController* PC, TFu
     auto& Craft = Pilot.Drive.Ship;
     if (JourneyTick < 45 || Pilot.Action || !Pilot.bCrewCheck || !Pilot.Guest || !Pilot.Solo ||
         Pilot.Link || Craft.map || Craft.rescue || Pilot.IsHUDHidden()) return;
+    if (SmokeStep > 21) return CheckDefense(Pilot, PC, Capture);
     auto& Solo = *Pilot.Solo;
     auto& Live = Solo.pilot(0);
     const auto& Fit = View.utilities.hulls[Waymark];
@@ -2003,7 +1997,7 @@ void AFlightSector::CheckOutpost(AFlightPilot& Pilot, APlayerController* PC, TFu
         const FVector Delta = TargetPosition(Scout.id) - BeaconPoint;
         if (Delta.Size() > 19000.) return;
         const FVector Aim = BeaconPoint + Delta * .7;
-        const FVector Position = Aim + FVector::CrossProduct(Delta, FVector::UpVector).GetSafeNormal() * 15500.
+        const FVector Position = Aim + FVector::CrossProduct(Delta, FVector::UpVector).GetSafeNormal() * 22500.
             + FVector(0., 0., 4000.);
         SectorRoutes::place(Craft, {Position.X, Position.Y, Position.Z});
         Pilot.SetActorRotation((Aim - Position).Rotation());
@@ -2016,7 +2010,7 @@ void AFlightSector::CheckOutpost(AFlightPilot& Pilot, APlayerController* PC, TFu
         FVector2D Pixel;
         float Radius;
         if (!PC->PlayerCameraManager || !PC->ProjectWorldLocationToScreen(BeaconPoint, Pixel, true) ||
-            Pixel.X < 64 || Pixel.X > 1856 || Pixel.Y < 220 || Pixel.Y > 880 ||
+            Pixel.X < 64 || Pixel.X > 1510 || Pixel.Y < 220 || Pixel.Y > 880 ||
             !Pilot.ClearSight(PC->PlayerCameraManager->GetCameraLocation(), BeaconPoint) ||
             !Pilot.ProjectContact(*PC, Scout.id, Pixel, Radius) || Pixel.X < 650) return;
         return Capture(TEXT("Assault.png"));
@@ -2025,6 +2019,186 @@ void AFlightSector::CheckOutpost(AFlightPilot& Pilot, APlayerController* PC, TFu
     UE_LOG(LogFlightTrial, Display,
         TEXT("DORBIT_OUTPOST_OK hunter=%u quartermaster=1 credits=%u revision=%u wave=%u scouts=%u lane=%d"),
         Engineering::level(Grade), View.credits, View.revision, Event.wave, Event.left, Lane + 1);
+    ++SmokeStep;
+}
+
+void AFlightSector::CheckDefense(AFlightPilot& Pilot, APlayerController* PC, TFunctionRef<void(const TCHAR*)> Capture)
+{
+    using namespace DorbitFlight;
+    namespace A = DorbitFlight::Assault;
+    const auto& View = Pilot.Combat.View;
+    const auto& Event = View.assault;
+    auto& Craft = Pilot.Drive.Ship;
+    auto& Solo = *Pilot.Solo;
+    auto& Live = Solo.pilot(0);
+    const Field MapOne{Pilot.Shapes.GetData(), Pilot.Shapes.Num()};
+    const auto Fail = [&] {
+        UE_LOG(LogFlightTrial, Error, TEXT("Outpost defense failed step=%d phase=%u wave=%u left=%u stage=%u mask=%u volley=%u"),
+            SmokeStep, uint32(Event.phase), uint32(Event.wave), uint32(Event.left), uint32(Event.stage),
+            uint32(Event.credited), uint32(Live.volley));
+        UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, true);
+    };
+    if (Craft.docked || Pilot.Escort->enabled || !validRoster(View, 0) || Event.pilots != 1 ||
+        Contacts.Num() < int32(FleetContacts)) return Fail();
+
+    // As in the portable defense test, accelerate the disposable pilot's laser.
+    // The real lock, sight line, damage, generations, wave credit and awards
+    // still go through the guest's SectorWorld. Never edit the fleet or event.
+    const auto Fire = [&](uint32 Slot) {
+        const auto& Enemy = Solo.fight(0).enemies[WorldContacts + Slot];
+        Ship Ships[Capacity]{Craft};
+        DorbitFlight::Input Commands[Capacity]{};
+        auto& Shot = Commands[0];
+        Shot.fire = 1;
+        Shot.target = Enemy.id;
+        Shot.encounter = Enemy.life;
+        Shot.life = Craft.life;
+        for (const float Yaw : {0.f, 90.f, -90.f, 180.f})
+        {
+            Ship Facing;
+            Facing.yaw = Yaw;
+            const auto Origin = Enemy.position - rotate(Facing, {5000., 0., 0.});
+            if (SectorRoutes::protectedArea(0, Origin) || !clearSegment(MapOne, Origin, Enemy.position)) continue;
+            SectorRoutes::place(Ships[0], Origin);
+            Shot.yaw = Ships[0].yaw = Yaw;
+            Ships[0].pitch = 0.f;
+            if (!Shot.valid(View.contactCount(0))) return false;
+            const double Damage = Live.fittedDamage;
+            Live.reload = 0;
+            Live.fittedDamage = 500000.;
+            Solo.advance(Ships, Commands, MapOne);
+            Live.fittedDamage = Damage;
+            Pilot.Guest->progress(Ships[0], Live, Solo.campaignTick());
+            return Live.volley == Volley::Fired && validRoster(Solo.view(0), 0);
+        }
+        return false;
+    };
+    const auto Visible = [&](uint32 Slot, Species Kind) {
+        const auto& Unit = View.contacts[WorldContacts + Slot];
+        const auto* Mesh = Contacts[WorldContacts + Slot].Get();
+        return Unit.species == Kind && Unit.available() && Mesh->IsVisible() && Mesh->GetStaticMesh();
+    };
+    const auto LeadOnScreen = [&] {
+        FVector2D Pixel;
+        float Radius;
+        return Pilot.ProjectContact(*PC, WorldContacts + 1, Pixel, Radius) &&
+            Pixel.X >= 640 && Pixel.X <= 1350 && Pixel.Y >= 200 && Pixel.Y <= 770;
+    };
+    Ship Parked[Capacity]{Craft};
+    SectorRoutes::place(Parked[0], {});
+    std::mt19937 Random(24);
+    const auto AdvanceClock = [&] {
+        Solo.assault.advance(Solo.fight(0), Parked, Solo.gates.keys, Live.defender(), Solo.commissioned, false, Random);
+    };
+    switch (SmokeStep)
+    {
+    case 22: case 25: case 28: case 38:
+    {
+        // Clear each ordinary wave, including the first of a second assault.
+        const uint32 Wave = SmokeStep == 38 ? 1 : 1 + (SmokeStep - 22) / 3;
+        if (Event.phase != A::Phase::Fighting || Event.wave != Wave || Event.left != (Wave == 1 ? 3 : 4)) return Fail();
+        for (uint32 I = 0; I < Event.left; ++I) if (!Fire(I)) return Fail();
+        const auto Interval = Solo.view(0).assault;
+        if (Interval.phase != A::Phase::Interval || Interval.credited != (1u << Wave) - 1) return Fail();
+        Craft = Parked[0];
+        for (int I = 1; I < A::IntervalTicks; ++I) AdvanceClock();
+        DefenseCredits = Live.credits;
+        ++SmokeStep;
+        return;
+    }
+    case 23: case 26: case 29:
+    {
+        // Frame the actual lead craft after the next wave has reused the slots.
+        const uint32 Wave = 2 + (SmokeStep - 23) / 3;
+        if (Event.phase != A::Phase::Fighting || Event.wave != Wave || Event.left != (Wave == 4 ? 2 : 4)) return Fail();
+        const auto Aim = TargetPosition(WorldContacts + 1);
+        const FVector Position = Aim + FVector(-18500., 0., 6600.);
+        SectorRoutes::place(Craft, {Position.X, Position.Y, Position.Z});
+        Pilot.SetActorRotation((Aim - Position).Rotation());
+        ++SmokeStep;
+        Waiting = 12;
+        return;
+    }
+    case 24:
+        if (!Visible(0, Species::Sentinel) || !Visible(1, Species::Sentinel) ||
+            !Visible(2, Species::Scout) || !Visible(3, Species::Scout) || !LeadOnScreen()) return Fail();
+        return Capture(TEXT("AssaultWave2.png"));
+    case 27:
+        if (!Visible(0, Species::Heavy) || !Visible(1, Species::Sentinel) ||
+            !Visible(2, Species::Scout) || !Visible(3, Species::Scout) || !LeadOnScreen()) return Fail();
+        return Capture(TEXT("AssaultWave3.png"));
+    case 30:
+        if (Event.stage != A::Stage::Shield || !Visible(0, Species::Harbinger) ||
+            !Visible(1, Species::Sentinel) || !LeadOnScreen()) return Fail();
+        return Capture(TEXT("Harbinger.png"));
+    case 31:
+        // Remove the escort, break the shield, then challenge the active barrier.
+        if (!Fire(1) || !Fire(0) || !Fire(0)) return Fail();
+        ++SmokeStep;
+        Waiting = 8;
+        return;
+    case 32:
+        if (Event.stage != A::Stage::Barrier || Event.escorts != 3 || Event.left != 4 ||
+            View.contacts[WorldContacts].hull != 70000 || View.contacts[WorldContacts].shield != 30000 ||
+            !Visible(0, Species::Harbinger) || !LeadOnScreen()) return Fail();
+        for (uint32 I = 2; I < 5; ++I) if (!Visible(I, Species::ShieldDrone)) return Fail();
+        return Capture(TEXT("HarbingerBarrier.png"));
+    case 33:
+        if (!Fire(2) || !Fire(3) || !Fire(4)) return Fail();
+        ++SmokeStep;
+        Waiting = 8;
+        return;
+    case 34:
+        if (Event.stage != A::Stage::Exposed || Event.escorts || Event.left != 1 ||
+            View.contacts[WorldContacts].shield || !Visible(0, Species::Harbinger) || !LeadOnScreen()) return Fail();
+        return Capture(TEXT("HarbingerExposed.png"));
+    case 35:
+        // The hull itself pays 10,000 credits in addition to the four-wave award.
+        DefenseCredits = Live.credits + 70000;
+        if (!Fire(0) || Live.credits != DefenseCredits || Live.points != View.points + 4 ||
+            Live.pulse[2] != View.pulse[2] + 5000) return Fail();
+        ++SmokeStep;
+        Waiting = 8;
+        return;
+    case 36:
+        if (Event.phase != A::Phase::Victory || Event.wave != 4 || Event.credited != 15 || Event.jam ||
+            View.credits != DefenseCredits || Pilot.Guest->profile.credits != View.credits ||
+            Pilot.Guest->profile.points != View.points || Pilot.Guest->profile.arms.pulse != View.pulse) return Fail();
+        return Capture(TEXT("OutpostVictory.png"));
+    case 37:
+        Craft = Parked[0];
+        Pilot.SetActorRotation(FRotator::ZeroRotator);
+        for (int I = 0; I < A::Aftermath + A::Recurrence &&
+            Solo.assault.view(Solo.gates.keys[0]).phase != A::Phase::Warning; ++I) AdvanceClock();
+        if (Solo.assault.view(Solo.gates.keys[0]).phase != A::Phase::Warning) return Fail();
+        for (int I = 1; I < A::WarningTicks; ++I) AdvanceClock();
+        ++SmokeStep;
+        return;
+    case 39:
+    {
+        // Stay in the protected berth. Batch up to four simulated seconds per
+        // rendered frame, stopping at the first defeat or the 15-minute limit.
+        if (Event.phase != A::Phase::Fighting || Event.wave != 2 || SiegeTicks >= 900 * 60) return Fail();
+        DorbitFlight::Input Idle[Capacity]{};
+        Idle[0].life = Craft.life;
+        for (int I = 0; I < 240 && Solo.assault.running(); ++I, ++SiegeTicks)
+            Solo.advance(Parked, Idle, MapOne);
+        Craft = Parked[0];
+        if (!Solo.assault.running()) ++SmokeStep;
+        return;
+    }
+    case 40:
+        if (Event.phase != A::Phase::Defeat || Event.credited != 1 || Event.jam != 600 ||
+            !Solo.gates.relayJammed || Event.integrity[0] || Event.integrity[1] || Event.integrity[2] ||
+            View.credits != DefenseCredits + 2250 || Pilot.Guest->profile.credits != View.credits) return Fail();
+        return Capture(TEXT("OutpostDefeat.png"));
+    case 41:
+        break;
+    default:
+        return Fail();
+    }
+    UE_LOG(LogFlightTrial, Display,
+        TEXT("DORBIT_DEFENSE_OK waves=4 drones=3 exposed=1 victory=15 defeat=1 jam=%u"), uint32(Event.jam));
     UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, true);
 }
 #endif
@@ -2109,6 +2283,7 @@ void AFlightSector::CheckArena(AFlightPilot* Pilot, APlayerController* PC)
             FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Arena.png")), false, false);
         ++ArenaStep;
         Waiting = 5;
+        if (MotionRun > 0) MotionTick = 60;
         return;
     }
 }
@@ -2129,6 +2304,22 @@ void AFlightSector::CheckRoutes()
     auto* PC = GetWorld()->GetFirstPlayerController();
     auto* Pilot = PC ? Cast<AFlightPilot>(PC->GetPawn()) : nullptr;
     if (!Pilot) return;
+    // Sample one second after each outbound arrival and the first arena
+    // wave. The pilot, contacts and visual effects keep ticking normally.
+    // Only the next scripted input waits for the clip to finish.
+    if (MotionRun > 0 && MotionTick > 0)
+    {
+        if (MotionTick % 2 == 0)
+        {
+            const int32 Clip = ArenaStep == 6 ? 4 : SmokeStep - 1;
+            const int32 Frame = Clip * 30 + (60 - MotionTick) / 2;
+            const FString Path = FString::Printf(TEXT("Route-%lld/Frame-%03d.png"), MotionRun, Frame);
+            FScreenshotRequest::RequestScreenshot(
+                FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / Path), false, false);
+        }
+        --MotionTick;
+        return;
+    }
     if (SmokeStep == int32(UE_ARRAY_COUNT(Route)))
     {
         if (ArenaStep < 6 || (ArenaStep == 6 && Waiting))
@@ -2232,6 +2423,7 @@ void AFlightSector::CheckRoutes()
     {
         const FString Name = FString::Printf(TEXT("Sector%d.png"), SmokeStep + 2);
         FScreenshotRequest::RequestScreenshot(FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / Name), false, false);
+        if (MotionRun > 0) MotionTick = 60;
     }
     if (++SmokeStep == int32(UE_ARRAY_COUNT(Route)))
     {

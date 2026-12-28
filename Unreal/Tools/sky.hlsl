@@ -163,22 +163,46 @@ if (along>0 && altitude<240.)
         float mip = max(0.,log2(max(.001,footprint * along * .18/max(.04,grazing))));
         [branch] if (region != 0)
         {
-            float3 mineral = Texture2DSampleLevel(Moon,MoonSampler,uv,mip).rgb;
+            // Use each sector's terrain seed for the shelves. Wrap at whole
+            // turns and blend out the seam of the source mineral scan.
+            float2 stoneUV = float2(frac(uv.x+.137*region),uv.y);
+            float3 mineral = Texture2DSampleLevel(Moon,MoonSampler,stoneUV,mip).rgb;
+            float edge = min(stoneUV.x,1.-stoneUV.x);
+            float3 seam = Texture2DSampleLevel(Moon,MoonSampler,float2(1.-stoneUV.x,stoneUV.y),mip).rgb;
+            mineral = lerp(mineral,seam,.5*(1.-smoothstep(0.,.018,edge)));
             float relief = dot(mineral,float3(.3,.57,.13));
             float3 land = region == 1 ? float3(.61,.35,.15) :
                           region == 2 ? float3(.49,.19,.12) :
                           forge ? float3(.24,.086,.047) : float3(.43,.44,.47);
             float3 rock = land*(.18+relief*3.1);
             float field = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,uv*float2(12.,6.),mip+.8).r;
+            float3 emission = 0.;
             if (giant)
             {
-                // Last Light. Warp the latitude bands through a shear zone.
-                float latitude = n.z+.06*n.y+.055*(field-.5);
-                float lane = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,
-                    float2(uv.x*2.,latitude*4.6),mip).r;
-                float belts = .5+.5*cos(67.*latitude+lane*3.+1.9*sin(19.*latitude));
-                rock = lerp(float3(.022,.067,.12),float3(.29,.65,.53),lane*.72+belts*.28);
-                rock += float3(.36,.29,.17)*smoothstep(.72,.86,lane);
+                // Last Light's inclined pole, single warm cyclone and double
+                // aurora. Work in Godot axes for the storm's handedness.
+                float3 d = float3(n.y,n.z,-n.x);
+                float3 pole = normalize(float3(-.4,.9,.19));
+                float3 eye = normalize(float3(.78,.25,.6));
+                float3 east = normalize(cross(pole,eye));
+                float2 vortex = float2(.62*dot(d,east),dot(d,cross(eye,east)));
+                float r = length(vortex)+1.-smoothstep(.76,.94,dot(d,eye));
+                float twist = 5.2*exp(-38.*r*r);
+                float latitude = dot(pole,d)+sin(twist)*vortex.x+(cos(twist)-1.)*vortex.y;
+                float2 stream = float2(dot(d,east),latitude);
+                float billow = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,stream*float2(2.,5.),mip).r-.5;
+                float eddy = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,stream*float2(8.,19.)+.45*billow,mip+.4).r-.5;
+                float cirrus = Texture2DSampleLevel(Moon,MoonSampler,stream*float2(1.,3.)+.1*billow,mip).r;
+                float y = latitude+.046*billow+.018*eddy+.024*cirrus;
+                float belt = .5+.24*sin(y*23.)+.15*sin(y*58.+1.)+.07*sin(y*145.)+.2*eddy+.39*(cirrus-.5);
+                rock = lerp(float3(.022,.086,.12),float3(.24,.55,.43),smoothstep(.2,.73,belt));
+                rock = lerp(rock,float3(.94,.8,.49),smoothstep(.65,.93,belt));
+                float wall = r+.012*eddy;
+                rock = lerp(rock,float3(.87,.4,.12)*(.44+belt),1.-smoothstep(.046,.073,wall));
+                rock += float3(.57,.44,.21)*exp(-7056.*(wall-.073)*(wall-.073));
+                float2 oval = (latitude+.77+billow*.056+eddy*.015+float2(0.,.052))*float2(59.,94.);
+                float curtain = dot(exp(-oval*oval),float2(1.,.6));
+                emission = float3(.06,.88,.53)*curtain*(.33+cirrus)*(1.-smoothstep(-.15,.8,dot(n,sun)));
             }
             else if (forge)
             {
@@ -189,12 +213,32 @@ if (along>0 && altitude<240.)
                 float cracks = exp2(-95.*abs(field-.54+.096*(relief-.16)));
                 float lava = (basin*(.27+field*field*2.7)+cracks*.7)*(.48+relief*3.);
                 rock *= 1.-basin;
-                sky = float3(2.1,.37,.025)*lava;
+                emission = float3(2.1,.37,.025)*lava;
+            }
+            else
+            {
+                // Outer Patrol, Debris Fields and Frontier. The last quarry
+                // faces the arrival gate, a quarter turn from the others.
+                float2 site = region==3 ? n.xz : n.yz;
+                float facing = region==3 ? n.y : -n.x;
+                float pit = length((site-float2(-.12,.08))*float2(1.,1.4));
+                float pixel = footprint*along/radius/max(.1,grazing);
+                float cut = (1.-smoothstep(.11,.125,pit))*step(0.,facing)*(region==2 ? .8 : 1.);
+                float steps = .5+.5*sin(pit*974.)*(1.-smoothstep(.002,.007,pixel));
+                float2 bed = stoneUV*float2(9.,5.)+region*2.3;
+                float shelf = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,bed,mip).r;
+                float crest = 1.-abs(2.*Texture2DSampleLevel(NoiseMap,NoiseMapSampler,bed*4.+field*.38,mip+.7).r-1.);
+                rock *= .48+.7*shelf+.42*crest;
+                rock = lerp(rock,land*(.13+.47*steps)*(.35+6.*pit),cut);
+                // Work lights trace the rim through the terminator.
+                float lamps = .5+.5*cos(32.*atan2(site.y-.08,site.x+.12));
+                emission = float3(.95,.49,.11)*cut*lamps*smoothstep(.096,.11,pit);
+                float frost = region==3 ? smoothstep(.5,.84,abs(n.z)+.24*(shelf-.5)) : 0.;
+                rock = lerp(rock,float3(.64,.74,.82)*(.4+crest*.48),frost);
             }
             float lambert = saturate(dot(n,sun)+.21*(relief-.16));
             float3 bounce = float3(.002,.004,.009)+scatter*.012;
-            float3 glow = forge ? sky : float3(0.,0.,0.);
-            sky = glow + bounce + rock*(.022+1.04*lambert) + air*pow(1.-grazing,3.);
+            sky = emission + bounce + rock*(.022+1.04*lambert) + air*pow(1.-grazing,3.);
         }
         else
         {
@@ -232,5 +276,30 @@ if (along>0 && altitude<240.)
         }
     }
     sky += air * (1.28*exp(-abs(altitude)/7.) + .21*exp(-abs(altitude)/41.));
+}
+// Outer Patrol's tilted dust ring. Ray depth hides the far side behind
+// the planet and a cylindrical umbra darkens the arc opposite the sun.
+[branch] if (region==1 && along>0.)
+{
+    float3 pole = normalize(float3(-.234,.238,.943));
+    float denom = dot(ray,pole);
+    if (abs(denom)>.0001)
+    {
+        float distanceToRing = dot(center,pole)/denom;
+        float3 disk = (distanceToRing*ray-center)/(1.6*radius);
+        float r = length(disk);
+        float surfaceDepth = along-sqrt(max(0.,radius*radius-dot(radial,radial)));
+        if (distanceToRing>0. && (altitude>0. || distanceToRing<surfaceDepth) && r>.68 && r<.99)
+        {
+            float width = footprint*distanceToRing/(1.6*radius*abs(denom));
+            float bands = .46+(.18*sin(131.*r)+.10*sin(207.*r+1.1))*(1.-smoothstep(.006,.026,width));
+            bands *= .10+.90*smoothstep(.005,.024,abs(r-.81));
+            float edges = smoothstep(.68,.74,r)*(1.-smoothstep(.94,.99,r));
+            float side = dot(disk,sun);
+            float lit = side>0. ? 1. : smoothstep(.60,.65,length(disk-sun*side));
+            float3 dustLight = float3(.51,.36,.19)*(.48+.82*bands)*(.09+.91*lit);
+            sky = lerp(sky,dustLight,edges*bands*.77);
+        }
+    }
 }
 return sky;

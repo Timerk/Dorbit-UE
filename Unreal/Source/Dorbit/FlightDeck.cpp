@@ -65,6 +65,36 @@ FBox2D Panel(double W, double H, bool bVertical)
     return {Corner, Corner + Size};
 }
 
+FBox2D Tab(FVector2D Origin, int32 Page)
+{
+    const FVector2D Corner = Origin + FVector2D(36 + 187 * Page, 88);
+    return {Corner, Corner + FVector2D(183, 42)};
+}
+
+FBox2D Picker(FVector2D Origin, int32 Action)
+{
+    // Four groups of four, with Clear after the last assignable item.
+    static_assert(D::ShortcutCount == 16);
+    const int32 Cell = Action == D::Empty ? 15 : Action - 1;
+    const FVector2D Corner = Origin + FVector2D(36 + 187 * (Cell % 4), 182 + 75 * (Cell / 4));
+    return {Corner, Corner + FVector2D(183, Tile)};
+}
+
+FBox2D Rotate(FVector2D Origin)
+{
+    return {Origin + FVector2D(556, 488), Origin + FVector2D(780, 530)};
+}
+
+int32 TileAt(const FBox2D& Bounds, FVector2D Mouse, bool bVertical)
+{
+    if (!Bounds.IsInsideOrOn(Mouse)) return INDEX_NONE;
+    const auto P = Mouse - Bounds.Min;
+    const double Along = bVertical ? P.Y : P.X;
+    const double Span = bVertical ? Bounds.GetSize().Y : Bounds.GetSize().X;
+    if (Along >= Span || FMath::Fmod(Along, double(Pitch)) >= Tile) return INDEX_NONE;
+    return int32(Along / Pitch);
+}
+
 FString ShortKey(FKey Key)
 {
     if (Key == EKeys::SpaceBar) return TEXT("Space");
@@ -269,10 +299,8 @@ FBox2D FFlightDeck::BarBounds(double W, double H, int32 Count) const
 
 int32 FFlightDeck::HitSlot(const FSlots& Shown, FVector2D Mouse, double W, double H) const
 {
-    const auto P = Mouse - BarBounds(W, H, Shown.Num()).Min;
-    const double Along = bVertical ? P.Y : P.X, Across = bVertical ? P.X : P.Y;
-    if (Along < 0 || Along >= Shown.Num() * DeckUI::Pitch || Across < 0 || Across >= DeckUI::Tile) return INDEX_NONE;
-    return Shown[int32(Along / DeckUI::Pitch)];
+    const int32 Tile = DeckUI::TileAt(BarBounds(W, H, Shown.Num()), Mouse, bVertical);
+    return Shown.IsValidIndex(Tile) ? Shown[Tile] : INDEX_NONE;
 }
 
 FFlightDeck::EShortcut FFlightDeck::Pressed(APlayerController& PC, const FSlots& Shown,
@@ -313,6 +341,7 @@ void FFlightDeck::ApplyVideo() const
 
 void FFlightDeck::ResetPage()
 {
+    Drag = {};
     const FFlightDeck Defaults;
     if (Page == Bindings) Keys = Defaults.Keys;
     if (Page == Shortcuts)
@@ -333,12 +362,75 @@ void FFlightDeck::ResetPage()
     }
 }
 
+bool FFlightDeck::Pointer(FVector2D Mouse, double W, double H, bool bPressed, bool bDown, bool bReleased)
+{
+    if (!bOpen || bListening) return false;
+    const FVector2D Origin = DeckUI::Panel(W, H, bVertical).Min;
+    if (bPressed)
+    {
+        Drag = {};
+        for (int32 I = 0; I < Pages; ++I)
+        {
+            if (!DeckUI::Tab(Origin, I).IsInside(Mouse)) continue;
+            Page = I;
+            Row = 0;
+            Note.Empty();
+            return true;
+        }
+    }
+    if (Page != Shortcuts) return false;
+    const int32 Slot = DeckUI::TileAt(BarBounds(W, H, UE_ARRAY_COUNT(Slots)), Mouse, bVertical);
+    if (bPressed)
+    {
+        if (DeckUI::Rotate(Origin).IsInside(Mouse))
+        {
+            bVertical = !bVertical;
+            bCustom = true;
+            Row = 10;
+            return true;
+        }
+        if (Slot != INDEX_NONE)
+        {
+            Row = Slot;
+            Drag = {Slots[Slot], Slot, Mouse};
+        }
+        else
+        {
+            for (int32 A = 0; A < ShortcutCount; ++A)
+                if (DeckUI::Picker(Origin, A).IsInside(Mouse)) Drag = {A, INDEX_NONE, Mouse};
+        }
+    }
+    if (Drag.Item == INDEX_NONE) return false;
+    Drag.bMoving |= (Mouse - Drag.Start).SizeSquared() >= 36.;
+    if (bReleased)
+    {
+        // Only a release inside a real tile commits a drop. Reordering swaps
+        // action IDs, leaving the keys and the player's HUD placement alone.
+        if (Slot != INDEX_NONE && Slot != Drag.Slot)
+        {
+            if (Drag.Slot == INDEX_NONE) Slots[Slot] = Drag.Item;
+            else Swap(Slots[Slot], Slots[Drag.Slot]);
+            Row = Slot;
+            bCustom = true;
+        }
+        else if (!Drag.bMoving && Drag.Slot == INDEX_NONE && Row < 10 &&
+            DeckUI::Picker(Origin, Drag.Item).IsInside(Mouse))
+        {
+            Slots[Row] = Drag.Item;
+            bCustom = true;
+        }
+    }
+    if (!bDown || bReleased) Drag = {};
+    return true;
+}
+
 bool FFlightDeck::Poll(APlayerController& PC)
 {
     const auto Tap = [&](FKey K){ return PC.WasInputKeyJustPressed(K); };
     if (bReleasing)
     {
-        bReleasing = PC.IsInputKeyDown(EKeys::Escape) || PC.IsInputKeyDown(EKeys::F5);
+        bReleasing = PC.IsInputKeyDown(EKeys::Escape) || PC.IsInputKeyDown(EKeys::F5) ||
+            PC.IsInputKeyDown(EKeys::LeftMouseButton);
         for (const FKey& K : Keys) bReleasing |= PC.IsInputKeyDown(K);
         return true;
     }
@@ -346,6 +438,7 @@ bool FFlightDeck::Poll(APlayerController& PC)
     {
         if (!Tap(EKeys::F5)) return false;
         bOpen = true;
+        Drag = {};
         Note.Empty();
         return true;
     }
@@ -369,6 +462,7 @@ bool FFlightDeck::Poll(APlayerController& PC)
     }
     if (Tap(EKeys::Escape) || Tap(EKeys::F5))
     {
+        Drag = {};
         bOpen = false;
         bReleasing = true;
         Save();
@@ -377,12 +471,24 @@ bool FFlightDeck::Poll(APlayerController& PC)
     }
     if (Tap(EKeys::Tab))
     {
+        Drag = {};
         Page = (Page + 1) % Pages;
         Row = 0;
         Note.Empty();
         return true;
     }
     if (Tap(EKeys::Home)) { ResetPage(); return true; }
+    const FKey Button = EKeys::LeftMouseButton;
+    if (Tap(Button) || Drag.Item != INDEX_NONE)
+    {
+        int32 W, H;
+        PC.GetViewportSize(W, H);
+        const double Scale = FMath::Min(W / 1920., H / 1080.);
+        FVector2D Mouse;
+        if (Scale <= 0. || !PC.GetMousePosition(Mouse.X, Mouse.Y)) Drag = {};
+        else if (Pointer(Mouse / Scale, W / Scale, H / Scale, Tap(Button), PC.IsInputKeyDown(Button),
+            PC.WasInputKeyJustReleased(Button))) return true;
+    }
     const int32 Count = DeckUI::Count(Page);
     const int32 X = int32(Tap(EKeys::Right)) - int32(Tap(EKeys::Left));
     const int32 Y = int32(Tap(EKeys::Down)) - int32(Tap(EKeys::Up));
@@ -435,78 +541,93 @@ void AFlightHUD::DrawDeck(const AFlightPilot& Pilot, float Scale)
         Item.Scale = FVector2D(Scale*Size);
         Canvas->DrawItem(Item);
     };
-    if (!Deck.Hidden[D::Bar] || Deck.bOpen)
+    if (Deck.Hidden[D::Bar] && !Deck.bOpen) return;
+    const auto Shown = Pilot.FlightSlots();
+    const auto Origin = Deck.BarBounds(W, H, Shown.Num()).Min;
+    const auto& Fight = Pilot.Combat.View;
+    const auto Amount = [](uint32 Count)
     {
-        const auto Shown = Pilot.FlightSlots();
-        const auto Origin = Deck.BarBounds(W, H, Shown.Num()).Min;
-        const auto& Fight = Pilot.Combat.View;
-        const auto Amount = [](uint32 Count)
+        if (Count >= 1000000) return FString::Printf(TEXT("%.1fM"), Count / 1000000.);
+        return Count >= 1000 ? FString::Printf(TEXT("%.1fk"), Count / 1000.) : LexToString(Count);
+    };
+    const auto* PC = GetOwningPlayerController();
+    FVector2D Mouse(-1., -1.);
+    if (PC && PC->GetMousePosition(Mouse.X, Mouse.Y)) Mouse /= Scale;
+    else Mouse = FVector2D(-1., -1.);
+    const int32 Hover = Deck.HitSlot(Shown, Mouse, W, H);
+    // The flight bar, picker and drag preview use the same live inventory.
+    const auto DrawTile = [&](int32 I, int32 A, float X, float Y, bool bFocus)
+    {
+        const bool bPulse = A >= D::Pulse1 && A <= D::Pulse4;
+        const bool bKite = A >= D::Kite1 && A <= D::Kite4;
+        const bool bRook = A == D::RookS || A == D::RookH;
+        const bool bActive = (bPulse && int32(Pilot.Pulse) == A - D::Pulse1) ||
+            (bKite && int32(Pilot.Kite) == A - D::Kite1) ||
+            (A == D::RookS && Pilot.Rook == 4) || (A == D::RookH && Pilot.Rook == 5);
+        FString Detail;
+        bool bLow = false;
+        if (bPulse)
         {
-            if (Count >= 1000000) return FString::Printf(TEXT("%.1fM"), Count / 1000000.);
-            return Count >= 1000 ? FString::Printf(TEXT("%.1fk"), Count / 1000.) : LexToString(Count);
-        };
-        const auto* PC = GetOwningPlayerController();
-        FVector2D Mouse;
-        const int32 Hover = PC && !Deck.bOpen && PC->GetMousePosition(Mouse.X, Mouse.Y) ?
-            Deck.HitSlot(Shown, Mouse / Scale, W, H) : INDEX_NONE;
-        for (int32 Tile = 0; Tile < Shown.Num(); ++Tile)
-        {
-            const int32 I = Shown[Tile], A = Deck.Slots[I];
-            const float X = Origin.X + (Deck.bVertical ? 0.f : DeckUI::Pitch * Tile);
-            const float Y = Origin.Y + (Deck.bVertical ? DeckUI::Pitch * Tile : 0.f);
-            const bool bPulse = A >= D::Pulse1 && A <= D::Pulse4;
-            const bool bKite = A >= D::Kite1 && A <= D::Kite4;
-            const bool bRook = A == D::RookS || A == D::RookH;
-            const bool bActive = (bPulse && int32(Pilot.Pulse) == A - D::Pulse1) ||
-                (bKite && int32(Pilot.Kite) == A - D::Kite1) ||
-                (A == D::RookS && Pilot.Rook == 4) || (A == D::RookH && Pilot.Rook == 5);
-            FString Detail;
-            bool bLow = false;
-            if (bPulse)
-            {
-                const uint32 Rounds = A == D::Pulse1 ? uint32(Fight.rounds) : Fight.pulse[A - D::Pulse2];
-                Detail = Amount(Rounds);
-                bLow = Rounds < uint32(FMath::Max(1, Fight.lasers));
-            }
-            else if (bKite || bRook)
-            {
-                const uint32 Type = bKite ? A - D::Kite1 : 4 + A - D::RookS;
-                const uint32 Held = Fight.rockets[Type];
-                const uint32 Free = Held - (Type == Fight.launcherType ? FMath::Min(Fight.loaded, Held) : 0u);
-                Detail = Amount(Free);
-                bLow = !Free;
-            }
-            else if (A == D::Single)
-            {
-                bLow = !Fight.rockets[Pilot.Kite];
-                Detail = Fight.singleCooldown ? FString::Printf(TEXT("%.1f s"), Fight.singleCooldown / 60.) :
-                    FString(bLow ? TEXT("Empty") : TEXT("Ready"));
-            }
-            else if (A == D::Launcher || A == D::Unload)
-            {
-                bLow = !Fight.capacity;
-                if (bLow) Detail = TEXT("No rack");
-                else if (Fight.launcherCooldown) Detail = FString::Printf(TEXT("%.1f s"), Fight.launcherCooldown / 60.);
-                else if (Fight.loading) Detail = TEXT("Loading");
-                else Detail = FString::Printf(TEXT("%u / %u"), Fight.loaded, Fight.capacity);
-            }
-            else if (A == D::Repair) Detail = Fight.repairing ? TEXT("Active") : TEXT("Repair");
-            else if (A == D::Watchdog)
-            {
-                bLow = !Fight.kit.controller;
-                Detail = bLow ? TEXT("No kit") : Fight.kit.enabled ? TEXT("On") : TEXT("Off");
-            }
-            const bool bFocus = Hover == I || (Deck.bOpen && Deck.Page == D::Shortcuts && Deck.Row == I);
-            Box(X,Y,DeckUI::Tile,DeckUI::Tile,bFocus || bActive ? Edge : Ink);
-            Box(X,Y,DeckUI::Tile,3,bFocus ? Amber : bActive ? Blue : Edge);
-            Label(DeckUI::ShortKey(Deck.SlotKey(I)), X+34, Y+14, bFocus ? Amber : Blue, .5f, .8f);
-            static constexpr const TCHAR* Short[] = {TEXT("-"),TEXT("Pulse I"),TEXT("Pulse II"),TEXT("Pulse III"),TEXT("Pulse IV"),
-                TEXT("Kite I"),TEXT("Kite II"),TEXT("Kite III"),TEXT("Kite IV"),TEXT("Rook S"),TEXT("Rook H"),
-                TEXT("Fire"),TEXT("Rack"),TEXT("Unload"),TEXT("Hull"),TEXT("Guard")};
-            static_assert(UE_ARRAY_COUNT(Short) == D::ShortcutCount);
-            Label(Short[A], X+34, Y+34, bActive ? Blue : White, .5f, .81f);
-            Label(Detail, X+34, Y+54, bLow ? Amber : Faint, .5f, .78f);
+            const uint32 Rounds = A == D::Pulse1 ? uint32(Fight.rounds) : Fight.pulse[A - D::Pulse2];
+            Detail = Amount(Rounds);
+            bLow = Rounds < uint32(FMath::Max(1, Fight.lasers));
         }
+        else if (bKite || bRook)
+        {
+            const uint32 Type = bKite ? A - D::Kite1 : 4 + A - D::RookS;
+            const uint32 Held = Fight.rockets[Type];
+            const uint32 Free = Held - (Type == Fight.launcherType ? FMath::Min(Fight.loaded, Held) : 0u);
+            Detail = Amount(Free);
+            bLow = !Free;
+        }
+        else if (A == D::Single)
+        {
+            bLow = !Fight.rockets[Pilot.Kite];
+            Detail = Fight.singleCooldown ? FString::Printf(TEXT("%.1f s"), Fight.singleCooldown / 60.) :
+                FString(bLow ? TEXT("Empty") : TEXT("Ready"));
+        }
+        else if (A == D::Launcher || A == D::Unload)
+        {
+            bLow = !Fight.capacity;
+            if (bLow) Detail = TEXT("No rack");
+            else if (Fight.launcherCooldown) Detail = FString::Printf(TEXT("%.1f s"), Fight.launcherCooldown / 60.);
+            else if (Fight.loading) Detail = TEXT("Loading");
+            else Detail = FString::Printf(TEXT("%u / %u"), Fight.loaded, Fight.capacity);
+        }
+        else if (A == D::Repair) Detail = Fight.repairing ? TEXT("Active") : TEXT("Repair");
+        else if (A == D::Watchdog)
+        {
+            bLow = !Fight.kit.controller;
+            Detail = bLow ? TEXT("No kit") : Fight.kit.enabled ? TEXT("On") : TEXT("Off");
+        }
+        if (I == INDEX_NONE)
+        {
+            const FLinearColor Surface(.012f, .046f, .072f, .99f);
+            Box(X,Y,183,DeckUI::Tile,bFocus ? Edge : Surface);
+            Box(X,Y,183,3,bFocus ? Amber : bActive ? Blue : Edge);
+            Label(A == D::Empty ? TEXT("Clear slot") : DeckUI::Names[A], X+91, Y+24, bFocus ? Amber : White, .5f);
+            if (A == D::Empty) Detail = TEXT("Remove action");
+            Label(Detail, X+91, Y+47, bLow ? Amber : bActive ? Blue : Faint, .5f,.9f);
+            return;
+        }
+        Box(X,Y,DeckUI::Tile,DeckUI::Tile,bFocus || bActive ? Edge : Ink);
+        Box(X,Y,DeckUI::Tile,3,bFocus ? Amber : bActive ? Blue : Edge);
+        Label(DeckUI::ShortKey(Deck.SlotKey(I)), X+34, Y+14, bFocus ? Amber : Blue, .5f, .8f);
+        static constexpr const TCHAR* Short[] = {TEXT("-"),TEXT("Pulse I"),TEXT("Pulse II"),TEXT("Pulse III"),TEXT("Pulse IV"),
+            TEXT("Kite I"),TEXT("Kite II"),TEXT("Kite III"),TEXT("Kite IV"),TEXT("Rook S"),TEXT("Rook H"),
+            TEXT("Fire"),TEXT("Rack"),TEXT("Unload"),TEXT("Hull"),TEXT("Guard")};
+        static_assert(UE_ARRAY_COUNT(Short) == D::ShortcutCount);
+        Label(Short[A], X+34, Y+34, bActive ? Blue : White, .5f, .81f);
+        Label(Detail, X+34, Y+54, bLow ? Amber : Faint, .5f, .78f);
+    };
+    for (int32 Tile = 0; Tile < Shown.Num(); ++Tile)
+    {
+        const int32 I = Shown[Tile];
+        const float AtX = Origin.X + (Deck.bVertical ? 0.f : DeckUI::Pitch * Tile);
+        const float AtY = Origin.Y + (Deck.bVertical ? DeckUI::Pitch * Tile : 0.f);
+        const bool bFocus = Deck.bOpen ? Deck.Page == D::Shortcuts &&
+            (Hover == I || (!Deck.Drag.bMoving && Deck.Row == I)) : Hover == I;
+        DrawTile(I, Deck.Slots[I], AtX, AtY, bFocus);
     }
     if (!Deck.bOpen) return;
     const auto Panel = DeckUI::Panel(W, H, Deck.bVertical);
@@ -517,57 +638,68 @@ void AFlightHUD::DrawDeck(const AFlightPilot& Pilot, float Scale)
     Label(TEXT("F5   Save and close"),X+784,Y+46,Faint,1);
     for (int32 I = 0; I < D::Pages; ++I)
     {
-        const float At = X + 36 + 187*I;
-        Box(At,Y+88,183,42,I==Deck.Page ? Edge : FLinearColor(.01f,.038f,.058f));
-        Label(DeckUI::Titles[I],At+91,Y+109,I==Deck.Page ? Blue : Faint,.5f);
+        const auto Tab = DeckUI::Tab(Panel.Min, I);
+        Box(Tab.Min.X,Tab.Min.Y,Tab.GetSize().X,Tab.GetSize().Y,I==Deck.Page ? Edge : FLinearColor(.01f,.038f,.058f));
+        Label(DeckUI::Titles[I],Tab.GetCenter().X,Tab.GetCenter().Y,I==Deck.Page ? Blue : Faint,.5f);
+    }
+    if (Deck.Page == D::Shortcuts)
+    {
+        Label(TEXT("Drag an action to a slot or drag between slots to swap."), X+36, Y+157, White);
+        for (int32 A = 0; A < D::ShortcutCount; ++A)
+        {
+            const auto Tile = DeckUI::Picker(Panel.Min, A);
+            DrawTile(INDEX_NONE, A, Tile.Min.X, Tile.Min.Y, Tile.IsInside(Mouse));
+        }
+        const auto Rotate = DeckUI::Rotate(Panel.Min);
+        const bool bRotate = Deck.Row == 10 || Rotate.IsInside(Mouse);
+        Box(Rotate.Min.X, Rotate.Min.Y, Rotate.GetSize().X, Rotate.GetSize().Y, bRotate ? Edge : Ink);
+        Label(Deck.bVertical ? TEXT("Vertical    /    Rotate") : TEXT("Horizontal    /    Rotate"),
+            Rotate.GetCenter().X, Rotate.GetCenter().Y, bRotate ? Amber : Blue, .5f);
+        if (Deck.Row < 10)
+            Label(FString::Printf(TEXT("Slot %02d    /    %s    /    %s"), Deck.Row+1,
+                *DeckUI::ShortKey(Deck.SlotKey(Deck.Row)), DeckUI::Names[Deck.Slots[Deck.Row]]), X+36, Y+509, Amber);
+        else Label(TEXT("Enter to rotate the bar"), X+36, Y+509, Amber);
     }
     const int32 Count = DeckUI::Count(Deck.Page);
-    const int32 Start = FMath::Clamp(Deck.Row - 4,0,FMath::Max(0,Count-9));
-    for (int32 I = Start; I < FMath::Min(Start+9,Count); ++I)
+    if (Deck.Page != D::Shortcuts)
     {
-        const float Top = Y+148+44*(I-Start);
-        FString Name, Value;
-        if (Deck.Page == D::Bindings)
+        const int32 Start = FMath::Clamp(Deck.Row - 4,0,FMath::Max(0,Count-9));
+        for (int32 I = Start; I < FMath::Min(Start+9,Count); ++I)
         {
-            Name = DeckUI::Defaults()[I].Name;
-            Value = Deck.bListening && Deck.Row == I ? TEXT("Press a key") : Deck.Keys[I].GetDisplayName().ToString();
+            const float Top = Y+148+44*(I-Start);
+            FString Name, Value;
+            if (Deck.Page == D::Bindings)
+            {
+                Name = DeckUI::Defaults()[I].Name;
+                Value = Deck.bListening && Deck.Row == I ? TEXT("Press a key") : Deck.Keys[I].GetDisplayName().ToString();
+            }
+            if (Deck.Page == D::Instruments)
+            {
+                Name = DeckUI::Instruments[I];
+                Value = Deck.Hidden[I] ? TEXT("Hidden") : FString::Printf(TEXT("%+d,  %+d"),int32(Deck.Offset[I].X),int32(Deck.Offset[I].Y));
+            }
+            if (Deck.Page == D::Video)
+            {
+                Name = I ? TEXT("Frame limit") : TEXT("Graphics quality");
+                Value = I ? (Deck.FrameLimit > 0 ? FString::Printf(TEXT("%d FPS"), DeckUI::Limits[Deck.FrameLimit]) :
+                    FString(Deck.FrameLimit == 0 ? TEXT("Unlimited") : TEXT("System"))) :
+                    FString(DeckUI::Levels[Deck.Quality+1]);
+            }
+            if (Deck.Row == I) { Box(X+36,Top,744,41,Edge); Box(X+36,Top,3,41,Blue); }
+            Label(Name,X+54,Top+20,Deck.Row == I ? White : Faint);
+            Label(Value,X+758,Top+20,Deck.Row == I ? Blue : White,1);
         }
-        if (Deck.Page == D::Shortcuts)
-        {
-            Name = I == 10 ? FString(TEXT("Orientation")) :
-                FString::Printf(TEXT("Slot %02d    /    %s"), I+1, *DeckUI::ShortKey(Deck.SlotKey(I)));
-            Value = I == 10 ? (Deck.bVertical ? TEXT("Vertical") : TEXT("Horizontal")) : DeckUI::Names[Deck.Slots[I]];
-        }
-        if (Deck.Page == D::Instruments)
-        {
-            Name = DeckUI::Instruments[I];
-            Value = Deck.Hidden[I] ? TEXT("Hidden") : FString::Printf(TEXT("%+d,  %+d"),int32(Deck.Offset[I].X),int32(Deck.Offset[I].Y));
-        }
-        if (Deck.Page == D::Video)
-        {
-            Name = I ? TEXT("Frame limit") : TEXT("Graphics quality");
-            Value = I ? (Deck.FrameLimit > 0 ? FString::Printf(TEXT("%d FPS"), DeckUI::Limits[Deck.FrameLimit]) :
-                FString(Deck.FrameLimit == 0 ? TEXT("Unlimited") : TEXT("System"))) :
-                FString(DeckUI::Levels[Deck.Quality+1]);
-        }
-        if (Deck.Row == I) { Box(X+36,Top,744,41,Edge); Box(X+36,Top,3,41,Blue); }
-        Label(Name,X+54,Top+20,Deck.Row == I ? White : Faint);
-        Label(Value,X+758,Top+20,Deck.Row == I ? Blue : White,1);
     }
     const TCHAR* Help[] = {TEXT("Enter to bind a key or mouse button. Existing bindings swap."),
-        TEXT("Left / Right to choose an action. Delete to clear a slot."),
+        TEXT("Click a slot, then an action.    Left / Right   Change     Delete   Clear"),
         TEXT("Shift + arrows to move. Enter to hide or show."),
         TEXT("Left / Right to adjust. Graphics change when you close.")};
     FString Guidance = Help[Deck.Page];
     if (Deck.bListening) Guidance = TEXT("Press a key to assign it. Escape cancels without changing the binding.");
-    if (Deck.Page == D::Shortcuts && Deck.Row < 10)
-    {
-        const int32 A = Deck.Slots[Deck.Row];
-        if (A >= D::Pulse1 && A <= D::Pulse4)
-            Guidance = TEXT("Left / Right   Change     Delete   Clear     Pulse starts fire with a live lock.");
-        else if (A >= D::Kite1 && A <= D::Kite4)
-            Guidance = TEXT("Left / Right   Change     Delete   Clear     Kite fires once with a live lock.");
-    }
+    if (Deck.Drag.bMoving)
+        Guidance = Hover == INDEX_NONE ? TEXT("Release over a slot to place it. Release elsewhere to cancel.") :
+            FString::Printf(TEXT("Release over slot %02d to %s"), Hover + 1,
+                Deck.Drag.Slot == INDEX_NONE ? TEXT("assign this action") : TEXT("swap actions"));
     if (Deck.bReadFailed) Guidance = TEXT("Invalid settings were reset. Review the keys and save with F5.");
     if (Deck.bSaveFailed) Guidance = TEXT("Last save failed. Check access to Cockpit.ini and press F5 to retry.");
     if (!Deck.Note.IsEmpty()) Guidance = Deck.Note;
@@ -575,6 +707,12 @@ void AFlightHUD::DrawDeck(const AFlightPilot& Pilot, float Scale)
     Box(X+36,Y+597,744,1,Edge);
     Label(TEXT("Tab   Next page       Up / Down   Select       Home   Reset page"),X+36,Y+624,Faint);
     Label(FString::Printf(TEXT("%d / %d"),Deck.Row+1,Count),X+780,Y+624,White,1);
+    if (Deck.Drag.bMoving)
+    {
+        const double Width = Deck.Drag.Slot == INDEX_NONE ? 183. : DeckUI::Tile;
+        const double AtX = Mouse.X + Width + 24. <= W ? Mouse.X + 16. : Mouse.X - Width - 16.;
+        DrawTile(Deck.Drag.Slot, Deck.Drag.Item, AtX, FMath::Clamp(Mouse.Y - 34., 8., H - 76.), true);
+    }
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -607,6 +745,44 @@ bool FDeckTest::RunTest(const FString& Parameters)
         Deck.SlotKey(0) == EKeys::SpaceBar && Deck.Caption(EKeys::SpaceBar) == TEXT("H"));
     TestFalse(TEXT("Map retains its key"), Deck.Bind(FirstSlot, EKeys::F4));
     TestFalse(TEXT("Out-of-range binding"), Deck.Bind(Deck.Keys.Num(), EKeys::A));
+
+    // Exercise the same hit boxes and pointer transitions as the F5 editor.
+    Deck.bOpen = true;
+    Deck.Page = D::Bindings;
+    const auto Panel = DeckUI::Panel(1920,1080,false);
+    const auto Press = [&](FVector2D At) { Deck.Pointer(At,1920,1080,true,true,false); };
+    const auto Release = [&](FVector2D At) { Deck.Pointer(At,1920,1080,false,false,true); };
+    const auto Click = [&](FVector2D At) { Press(At); Release(At); };
+    Click(DeckUI::Tab(Panel.Min, D::Shortcuts).GetCenter());
+    TestEqual(TEXT("Mouse opens the picker"), Deck.Page, int32(D::Shortcuts));
+    const auto First = Deck.BarBounds(1920,1080,10).Min + FVector2D(34.);
+    const auto Last = First + FVector2D(9 * DeckUI::Pitch, 0);
+    const auto Action = DeckUI::Picker(Panel.Min, D::Pulse1).GetCenter();
+    Press(Action);
+    Deck.Pointer(Last,1920,1080,false,true,false);
+    TestTrue(TEXT("Drag carries a preview until release"), Deck.Drag.bMoving && Deck.Slots[9] == D::Empty);
+    Release(Last);
+    TestTrue(TEXT("Duplicate item from palette"), Deck.Slots[9] == D::Pulse1 && Deck.Slots[0] == D::Pulse1);
+    Click(Last);
+    Click(DeckUI::Picker(Panel.Min, D::Repair).GetCenter());
+    TestEqual(TEXT("Click slot then action"), Deck.Slots[9], int32(D::Repair));
+    Press(Last);
+    Release(First);
+    TestTrue(TEXT("Swap preserves rebound keys"), Deck.Slots[0] == D::Repair && Deck.Slots[9] == D::Pulse1 &&
+        Deck.SlotKey(0) == EKeys::SpaceBar && Deck.SlotKey(9) == EKeys::Zero);
+    Press(Action);
+    Release(First + FVector2D(36.,0.));
+    TestTrue(TEXT("Drop in gutter cancels"), Deck.Slots[0] == D::Repair && Deck.Drag.Item == INDEX_NONE);
+    Click(DeckUI::Rotate(Panel.Min).GetCenter());
+    TestTrue(TEXT("Rotate shortcut bar"), Deck.bVertical);
+    const auto Vertical = Deck.BarBounds(1920,1080,10);
+    Press(DeckUI::Picker(DeckUI::Panel(1920,1080,true).Min, D::Empty).GetCenter());
+    Release(Vertical.Min + FVector2D(34.));
+    TestEqual(TEXT("Clear a vertical slot"), Deck.Slots[0], int32(D::Empty));
+    Press(Vertical.Min + FVector2D(34.));
+    Deck.ResetPage();
+    TestTrue(TEXT("Reset cancels pending drops"), Deck.Drag.Item == INDEX_NONE && !Deck.bCustom);
+    Deck.bOpen = false;
 
     FSentinelCombat Combat;
     uint32 Pulse = 0, Kite = 0;

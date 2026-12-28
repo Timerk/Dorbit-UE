@@ -6,6 +6,7 @@
 #include "OfflineWingman.h"
 #include "FlightAutopilot.h"
 #include "FlightMenu.h"
+#include "FlightRadio.h"
 #include "FlightDeck.h"
 #include "FlightChart.h"
 #include "FlightLaunch.h"
@@ -142,6 +143,7 @@ private:
     TWeakObjectPtr<AFlightSector> Sector;
     TWeakObjectPtr<APlayerController> MouseOwner;
     FFlightMenu Menu;
+    FFlightRadio Radio;
     FFlightDeck Deck;
     FFlightDeck::FSlots FlightSlots() const { return Deck.VisibleSlots(Combat.View, Pulse, Kite, bCampaign); }
     bool bBarClick = false;
@@ -244,7 +246,8 @@ private:
     void Fly(DorbitFlight::Input Command, float Seconds);
     void PresentCombat(const DorbitFlight::EncounterView& View);
     bool ClearSight(const FVector& Start, const FVector& End) const;
-    bool ProjectContact(APlayerController& PC, uint32 Id, FVector2D& Screen, float& Radius) const;
+    bool ProjectContact(APlayerController& PC, uint32 Id, FVector2D& Screen, float& Radius,
+        float* ApparentRadius = nullptr) const;
 };
 
 UCLASS()

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 class APlayerController;
+namespace DorbitFlight { struct Ship; namespace RollCall { struct View; } }
 
 // Shared letterbox for Canvas drawing and pointer input on both menus.
 struct FFlightMenuLayout
@@ -17,7 +18,8 @@ struct FFlightMenuLayout
 struct FFlightMenu
 {
     enum ERow { Sensitivity, Invert, Volume, Ambience, Mute, Night, ReduceMotion, SolidText, Performance, Resume, Count };
-    enum class ECue { Click, Pulse, Damage, Rocket, Shield, Break, Blast, Engine };
+    enum class ECue { Click, Pulse, Damage, Rocket, Shield, Break, Blast, Engine,
+        Receiver, Latch, Crossing, Miss, Keel, Deck, Crown, Hollow };
 
     int32 LookPercent = 100;
     int32 EffectsPercent = 70;
@@ -37,6 +39,8 @@ struct FFlightMenu
     static bool ControlsHeld(APlayerController& PC);
     void Play(const UObject* Context, ECue Cue, float Pan = 0.f, float Gain = 1.f) const;
     void EngineNoise(const UObject* Context, bool bBoost);
+    void JobSounds(const UObject* Context, const DorbitFlight::Ship& Ship,
+        const DorbitFlight::RollCall::View& Before, const DorbitFlight::RollCall::View& Current);
     void SampleFrames(double Now);
     int32 FPS = 0;
     FVector2D Look(double X, double Y) const
@@ -46,6 +50,7 @@ struct FFlightMenu
 
 private:
     double NextEngine = 0.;
+    double NextSignal = 0.;
     double SampleStart = 0.;
     int32 Frames = 0;
 };

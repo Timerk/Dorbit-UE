@@ -25,6 +25,13 @@ struct FFlightDeck
     int32 Page = Bindings, Row = 0;
     int32 Quality = -1, FrameLimit = -1;
     FString Path, Note;
+    struct FDrag
+    {
+        int32 Item = INDEX_NONE, Slot = INDEX_NONE;
+        FVector2D Start = FVector2D::ZeroVector;
+        bool bMoving = false;
+    };
+    FDrag Drag;
 
     FFlightDeck();
     void Load(const FString& SettingsPath);
@@ -35,6 +42,7 @@ struct FFlightDeck
     FKey SlotKey(int32 Index) const;
     bool Bind(int32 Index, FKey NewKey);
     bool Poll(APlayerController& PC);
+    bool Pointer(FVector2D Mouse, double W, double H, bool bPressed, bool bDown, bool bReleased);
     void ApplyVideo() const;
     FSlots VisibleSlots(const DorbitFlight::EncounterView& View, uint32 Pulse, uint32 Kite, bool bCampaign) const;
     EShortcut Pressed(APlayerController& PC, const FSlots& Shown, bool bShowBar, bool& bClicked) const;
