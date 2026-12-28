@@ -1,8 +1,12 @@
 """Check the UE trial launcher without requiring a Windows SDK or signing key."""
 import importlib.util
+import io
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -125,12 +129,107 @@ class TrialLauncherTest(unittest.TestCase):
                     patch.object(trial, "run"), self.assertRaisesRegex(SystemExit, "Errors in"):
                 trial.editor_job(Path("Engine"), "Flight", "-game")
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows private desktop")
+    def test_timeout_closes_private_desktop_job(self):
+        import _winapi
+
+        with tempfile.TemporaryDirectory() as folder:
+            marker = Path(folder) / "child.pid"
+            child = ("import os, pathlib, sys, time; "
+                     "pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(30)")
+            with subprocess.Popen([sys.executable, ROOT / "tools/background.py", sys.executable,
+                                   "-c", child, marker], stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL) as wrapper:
+                try:
+                    deadline = time.monotonic() + 15
+                    while not marker.exists() or not marker.stat().st_size:
+                        self.assertIsNone(wrapper.poll())
+                        self.assertLess(time.monotonic(), deadline)
+                        time.sleep(.05)
+                    handle = _winapi.OpenProcess(0x00100000, False, int(marker.read_text()))  # SYNCHRONIZE
+                    try:
+                        self.assertEqual(_winapi.WaitForSingleObject(handle, 0), _winapi.WAIT_TIMEOUT)
+                        wrapper.kill()
+                        self.assertEqual(_winapi.WaitForSingleObject(handle, 5000), 0)
+                    finally:
+                        _winapi.CloseHandle(handle)
+                finally:
+                    if wrapper.poll() is None:
+                        wrapper.kill()
+
     def test_pair_reports_link_errors(self):
         with tempfile.TemporaryDirectory() as folder:
             log = Path(folder) / "Player.log"
             log.write_text("LogFlightLink: Error: Link loss reset the camera", encoding="utf-8")
             with self.assertRaisesRegex(SystemExit, "Errors in"):
                 trial.checked_log(log)
+
+    def test_packaged_timeout_reports_exact_inner_binary_only_before_startup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            game = root / trial.GAME_EXE
+            game.parent.mkdir(parents=True)
+            game.write_bytes(b"abc")
+            log = root / "PackagedFlight-123.log"
+            for started in (False, True):
+                if started:
+                    log.write_text("LogInit: started")
+                with patch.multiple(trial, WINDOWS=root, SAVED=root), patch.object(trial, "require_package"), \
+                        patch.object(trial.time, "time_ns", return_value=123), \
+                        patch.object(trial.sys, "stderr", new_callable=io.StringIO) as errors, \
+                        patch.object(trial.subprocess, "run", side_effect=trial.subprocess.TimeoutExpired([], 600)) as run, \
+                        self.assertRaises(trial.subprocess.TimeoutExpired):
+                    trial.check_package()
+                self.assertEqual(run.call_args.args[0][1], ROOT / "tools/background.py")
+                self.assertEqual(run.call_args.args[0][2], run.call_args.kwargs["cwd"] / "Dorbit.exe")
+                self.assertEqual(run.call_args.kwargs["timeout"], 600)
+                if started:
+                    self.assertEqual(errors.getvalue(), "")
+                else:
+                    self.assertIn(str(trial.GAME_EXE), errors.getvalue())
+                    self.assertIn("ba7816bf8f01cfea414140de5dae2223", errors.getvalue())
+
+    def test_pair_without_a_wingman_log_fails_before_player_or_traffic(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(trial.time, "time_ns", side_effect=[1, 2]), \
+                patch.object(trial, "SAVED", Path(folder)), patch.object(trial, "require_package"), \
+                patch.object(trial, "diagnose_startup") as diagnose, patch.object(trial.subprocess, "Popen") as start:
+            start.return_value.poll.return_value = 1
+            for pilots in (2, 10):
+                with self.assertRaisesRegex(SystemExit, "Wingman"):
+                    trial.fly_pair("127.0.0.1:7777", True, pilots)
+                self.assertEqual(diagnose.call_args.args[1].name, "Wingman.log")
+            self.assertEqual(start.call_count, 2)
+            self.assertEqual(diagnose.call_count, 2)
+
+    def test_sign_package_requires_complete_build_and_explicit_certificate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            tool = root / "Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe"
+            tool.parent.mkdir(parents=True)
+            tool.touch()
+            cert = "2" * 40
+            with patch.dict(trial.os.environ, {"ProgramFiles(x86)": folder}), \
+                    patch.object(trial, "WINDOWS", root), patch.object(trial, "run") as run, \
+                    patch.object(trial.sys, "argv", ["trial.py", "sign-package", "--certificate", cert]):
+                with self.assertRaisesRegex(SystemExit, "Missing"):
+                    trial.main()
+                game = root / "Dorbit/Binaries/Win64/Dorbit.exe"
+                launcher = root / "Dorbit.exe"
+                for path in [launcher, game, *(root / f"Dorbit/Content/Paks/Dorbit-Windows.{ext}"
+                                               for ext in ("pak", "ucas", "utoc"))]:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(b"test")
+                for invalid in (None, "z" * 40):
+                    with self.assertRaisesRegex(SystemExit, "thumbprint"):
+                        trial.sign_package(invalid)
+                run.assert_not_called()
+                trial.main()
+                self.assertEqual([call.args for call in run.call_args_list], [
+                    (tool, "sign", "/s", "My", "/sha1", cert, "/fd", "SHA256", game, launcher),
+                    (tool, "verify", "/pa", game),
+                    (tool, "verify", "/pa", launcher),
+                ])
 
     def test_signing_requires_explicit_certificate(self):
         with patch.object(trial, "run") as run:
