@@ -160,9 +160,12 @@ and Foundry materials. Simulated keys upgrade the Waymark's first Tern I
 to Hunter +1, then buy, fit and enable Quartermaster. After launch the
 check unlocks defense, skips the quiet countdown and warning, and places
 the ship beside the first wave. It checks the debits, controller state
-and sight lines to the marked emitter and a live Scout. Inspect the fresh
-1920 × 1080 captures `Engineering.png`, `Utilities.png` and `Assault.png`
-under `Unreal/Saved/`. Look for `DORBIT_OUTPOST_OK` in the DorbitOutpost log.
+and sight lines to the attacked emitter and a live Scout. Inspect the fresh
+1920 × 1080 captures `Engineering.png` and `Utilities.png` under `Unreal/Saved/`.
+In `Assault.png` the selected emitter must differ from the attacked lane.
+The check places the ship within 16 m of the selection and presses P.
+Verify that `DefenseArrival.png` shows Arrived and the selected name.
+Look for `DORBIT_OUTPOST_OK` in the DorbitOutpost log.
 
 The same test then follows the defense through all four waves and a
 second attack through defeat. The isolated pilot gets stronger shots
@@ -916,7 +919,7 @@ the fleet. Only damage that removes shield or hull earns wave credit.
    the fleet passes by. Docking, repair and the protected berth stay open.
 2. **Alt+N** cycles Alpha, Bravo and Charlie. **P** flies to the selected
    emitter. The HUD marks threatened lanes with **>**. On M1 the defense
-   uses the destination panel, leaving the campaign and scans visible.
+   appears above the selected destination, leaving campaign and scan cues visible.
    During autopilot it moves to the right to preserve route guidance. Use **Y** to browse
    bearings, **Tab** or a click to lock, **Space** to toggle lasers and
    **F** or **G** for rockets. Stop the bombardment before all three fail.

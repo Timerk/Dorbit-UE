@@ -2387,9 +2387,13 @@ void AFlightSector::CheckOutpost(AFlightPilot& Pilot, APlayerController* PC, TFu
     if (Event.lanes != (1 << Lane) || !Core->IsVisible() || !Core->GetStaticMesh() ||
         Scout.respawn || !Contacts[WorldContacts]->IsVisible() || !Contacts[WorldContacts]->GetStaticMesh()) return;
     const FVector BeaconPoint = Core->GetComponentLocation();
+    // Cycle to a different emitter so the attack indicator and selection
+    // cannot accidentally pass as the same cue in the flight capture.
+    const auto& SelectedEmitter = A::Emitters[(Lane + 1) % 3];
+    const FVector SelectedPoint(SelectedEmitter.point.x, SelectedEmitter.point.y, SelectedEmitter.point.z);
     if (SmokeStep == 19)
     {
-        if (!Pilot.HasWaypoint() || !Pilot.WaypointPosition().Equals(BeaconPoint))
+        if (!Pilot.HasWaypoint() || !Pilot.WaypointPosition().Equals(SelectedPoint))
         {
             Press(EKeys::N);
             --SmokeStep;
@@ -2407,6 +2411,7 @@ void AFlightSector::CheckOutpost(AFlightPilot& Pilot, APlayerController* PC, TFu
         Waiting = 12;
         return;
     }
+    if (!Pilot.HasWaypoint() || !Pilot.WaypointPosition().Equals(SelectedPoint)) return;
     if (SmokeStep == 20)
     {
         FVector2D Pixel;
@@ -2417,11 +2422,23 @@ void AFlightSector::CheckOutpost(AFlightPilot& Pilot, APlayerController* PC, TFu
             !Pilot.ProjectContact(*PC, Scout.id, Pixel, Radius) || Pixel.X < 650) return;
         return Capture(TEXT("Assault.png"));
     }
-    if (Grade != Engineering::MaxLevel + 1 || Fit.enabled != Utilities::Ammo) return;
+    // Start the real approach inside its arrival radius. The guidance must
+    // still identify the emitter after the navigator switches itself off.
+    if (Pilot.Drive.Navigator.status() == FlightAutopilot::Status::Off)
+    {
+        SectorRoutes::place(Craft, SelectedEmitter.point - Vector{1600., 0., 0.});
+        Pilot.SetActorRotation(FRotator::ZeroRotator);
+        Press(EKeys::P);
+        --SmokeStep;
+        return;
+    }
+    if (Pilot.Drive.Navigator.enabled() || Pilot.Drive.Navigator.status() != FlightAutopilot::Status::Arrived ||
+        Grade != Engineering::MaxLevel + 1 || Fit.enabled != Utilities::Ammo) return;
     UE_LOG(LogFlightTrial, Display,
-        TEXT("DORBIT_OUTPOST_OK hunter=%u quartermaster=1 credits=%u revision=%u wave=%u scouts=%u lane=%d"),
-        Engineering::level(Grade), View.credits, View.revision, Event.wave, Event.left, Lane + 1);
-    ++SmokeStep;
+        TEXT("DORBIT_OUTPOST_OK hunter=%u quartermaster=1 credits=%u revision=%u wave=%u scouts=%u lane=%d arrived=%s"),
+        Engineering::level(Grade), View.credits, View.revision, Event.wave, Event.left, Lane + 1,
+        UTF8_TO_TCHAR(SelectedEmitter.name));
+    Capture(TEXT("DefenseArrival.png"));
 }
 
 void AFlightSector::CheckDefense(AFlightPilot& Pilot, APlayerController* PC, TFunctionRef<void(const TCHAR*)> Capture)
@@ -2497,6 +2514,7 @@ void AFlightSector::CheckDefense(AFlightPilot& Pilot, APlayerController* PC, TFu
     case 22: case 25: case 28: case 38:
     {
         // Clear each ordinary wave, including the first of a second assault.
+        if (SmokeStep == 22) Pilot.Drive.CancelRoute();
         const uint32 Wave = SmokeStep == 38 ? 1 : 1 + (SmokeStep - 22) / 3;
         if (Event.phase != A::Phase::Fighting || Event.wave != Wave || Event.left != (Wave == 1 ? 3 : 4)) return Fail();
         for (uint32 I = 0; I < Event.left; ++I) if (!Fire(I)) return Fail();

@@ -436,7 +436,7 @@ def check_outpost_result(log, captures, started, output=None):
         sys.exit("Outpost flight did not complete. See the DorbitOutpost log.")
     if not re.search(r"DORBIT_DEFENSE_OK waves=4 drones=3 exposed=1 victory=15 defeat=1 jam=600\b", log):
         sys.exit("Outpost flight did not verify both defense outcomes. See the DorbitOutpost log.")
-    check_images(captures, ("Engineering.png", "Utilities.png", "Assault.png", "AssaultWave2.png",
+    check_images(captures, ("Engineering.png", "Utilities.png", "Assault.png", "DefenseArrival.png", "AssaultWave2.png",
                             "AssaultWave3.png", "Harbinger.png", "HarbingerBarrier.png", "HarbingerExposed.png",
                             "OutpostVictory.png", "OutpostDefeat.png"), started, output)
 

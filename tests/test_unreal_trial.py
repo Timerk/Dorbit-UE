@@ -295,7 +295,7 @@ class InstalledPackageTest(unittest.TestCase):
              ("MainMenu", "Connection", "Preflight", "FirstFlight", "Cockpit", "Quickslots", "SectorChart", "NetworkChart", "NetworkRoute", "Discovery", "Radar")),
             ("DorbitOutpost", "DORBIT_OUTPOST_OK hunter=1 quartermaster=1 credits=17750 revision=4 wave=1 scouts=3 lane=1\n"
              "DORBIT_DEFENSE_OK waves=4 drones=3 exposed=1 victory=15 defeat=1 jam=600",
-             ("Engineering", "Utilities", "Assault", "AssaultWave2", "AssaultWave3", "Harbinger",
+             ("Engineering", "Utilities", "Assault", "DefenseArrival", "AssaultWave2", "AssaultWave3", "Harbinger",
               "HarbingerBarrier", "HarbingerExposed", "OutpostVictory", "OutpostDefeat")),
         ]
         profiles = set()
@@ -386,7 +386,7 @@ class TrialLauncherTest(unittest.TestCase):
                         trial.main()
                 result = receipt
                 full_hd = bytes(16) + struct.pack(">II", 1920, 1080) + bytes(4096)
-                for run_id, name in enumerate(("Engineering", "Utilities", "Assault", "AssaultWave2",
+                for run_id, name in enumerate(("Engineering", "Utilities", "Assault", "DefenseArrival", "AssaultWave2",
                                                "AssaultWave3", "Harbinger", "HarbingerBarrier", "HarbingerExposed",
                                                "OutpostVictory", "OutpostDefeat"), 20):
                     clock.return_value = run_id
@@ -395,15 +395,15 @@ class TrialLauncherTest(unittest.TestCase):
                     (Path(work) / f"{name}.png").write_bytes(full_hd)
                 assault = Path(work) / "OutpostDefeat.png"
                 trial.os.utime(assault, (1, 1))
-                clock.return_value = 30
+                clock.return_value = 31
                 with self.assertRaisesRegex(SystemExit, "stale image"):
                     trial.main()
                 assault.write_bytes(bytes(4096))
-                clock.return_value = 31
+                clock.return_value = 32
                 with self.assertRaisesRegex(SystemExit, "1920 x 1080"):
                     trial.main()
                 assault.write_bytes(full_hd)
-                clock.return_value = 32
+                clock.return_value = 33
                 trial.main()
                 with self.assertRaises(FileExistsError):
                     trial.main()

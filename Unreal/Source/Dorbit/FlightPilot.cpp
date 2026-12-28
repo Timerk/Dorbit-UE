@@ -2259,8 +2259,8 @@ void AFlightHUD::DrawHUD()
                 Label(Pilot->SurveyReceipt, W * .5f, 110, Ice, LabelFont, .5f);
         }
     }
-    // Keep campaign cues live during a defense. The assault takes the
-    // destination slot unless the pilot is actively following a route.
+    // Keep the attacked lane separate from the pilot's chosen destination.
+    // During manual flight the two readouts share the centre column.
     const auto& Assault = Fight.assault;
     const bool bDefensePlate = Pilot->bCampaign && !Pilot->bStation && !Drive.Ship.map &&
         !Drive.Ship.rescue && !Drive.Navigator.enabled() && !Pilot->bSaveError &&
@@ -2276,7 +2276,7 @@ void AFlightHUD::DrawHUD()
         Label(DorbitFlight::Assault::strengths(Assault), X+18, Y+57, White, LabelFont);
         Label(TEXT("> Attack lane    /    Alt+N emitter    P approach    Tab lock"), X+18, Y+89, Ice, LabelFont);
     }
-    else if (bNavigating && !Pilot->bStation && !Pilot->bSaveError)
+    if (bNavigating && !Pilot->bStation && !Pilot->bSaveError)
     {
         using RouteStatus = DorbitFlight::FlightAutopilot::Status;
         const TCHAR* Status = nullptr;
@@ -2300,15 +2300,17 @@ void AFlightHUD::DrawHUD()
         const FString Destination = TEXT("DESTINATION   /   ") + Pilot->WaypointName(Pilot->Waypoint).ToUpper();
         float TitleWidth, TitleHeight;
         Canvas->TextSize(KeyFont, Destination, TitleWidth, TitleHeight);
-        const float PanelWidth = FMath::Max(404.f, TitleWidth + 36);
+        const float PanelWidth = bDefensePlate ? FMath::Max(498.f, TitleWidth + 102) : FMath::Max(404.f, TitleWidth + 36);
         const float X = (W - PanelWidth) * .5f;
-        const float Y = Galaxy::find(GateRun.map) || Drive.Ship.rescue ? 182.f :
+        const float Top = Galaxy::find(GateRun.map) || Drive.Ship.rescue ? 182.f :
             FPlatformTime::Seconds() < Pilot->SurveyUntil ? 134.f : 96.f;
-        FlightPanel(X,Y,PanelWidth,120);
-        Stroke({X,Y+10},{X,Y+110},Orange,3.f);
-        Stroke({X+18,Y+41},{X+PanelWidth-18,Y+41},Rim,1.f);
-        Label(Destination, X+18,Y+21,White,KeyFont);
-        const FVector2D Compass(X+53,Y+79);
+        const float Y = Top + (bDefensePlate ? 118.f : 0.f);
+        const float Height = bDefensePlate ? 86.f : 120.f;
+        FlightPanel(X,Y,PanelWidth,Height);
+        Stroke({X,Y+10},{X,Y+Height-10},bDefensePlate ? Ice : Orange,3.f);
+        if (!bDefensePlate) Stroke({X+18,Y+41},{X+PanelWidth-18,Y+41},Rim,1.f);
+        Label(Destination, X+(bDefensePlate ? 84 : 18),Y+(bDefensePlate ? 18 : 21),White,KeyFont);
+        const FVector2D Compass(X+(bDefensePlate ? 42 : 53),Y+(bDefensePlate ? 43 : 79));
         for (const float Radius : {30.f,15.f})
         {
             Canvas->K2_DrawPolygon(nullptr, Compass*Scale, FVector2D(Radius*Scale), 40, Rim);
@@ -2320,8 +2322,10 @@ void AFlightHUD::DrawHUD()
         const TCHAR* Turn = Local.X < 0 ? TEXT("TURN AROUND") : Aim.Size() < Local.X*.07 ? TEXT("AHEAD") :
             FMath::Abs(Local.Y) > FMath::Abs(Local.Z) ? (Local.Y > 0 ? TEXT("TURN RIGHT") : TEXT("TURN LEFT")) :
             Local.Z > 0 ? TEXT("TURN UP") : TEXT("TURN DOWN");
-        Label(Status ? Status : Turn, X+102,Y+63,Amber,KeyFont);
-        Label(FString::Printf(TEXT("%s     %+.0f m HEIGHT"), *Range, Delta.Z*.01), X+102,Y+94,White,KeyFont);
+        const float DetailX = X + (bDefensePlate ? 84.f : 102.f);
+        Label(Status ? Status : Turn, DetailX,Y+(bDefensePlate ? 43 : 63),Amber,KeyFont);
+        Label(FString::Printf(TEXT("%s     %+.0f m HEIGHT"), *Range, Delta.Z*.01),
+            DetailX,Y+(bDefensePlate ? 68 : 94),White,KeyFont);
 
         Marks.Add(FMark{EMark::Route, Point, Ice, 0.f, {}});
     }
