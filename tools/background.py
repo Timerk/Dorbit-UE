@@ -1,5 +1,6 @@
 """Run a rendered Windows test on a private, non-interactive desktop."""
 import ctypes as ct
+from contextlib import contextmanager
 from ctypes import wintypes as wt
 import msvcrt
 import os
@@ -20,16 +21,40 @@ class JobLimits(ct.Structure):
 
 
 class StartupInfo(ct.Structure):
+    # STARTUPINFOEXW ends with a pointer to the process attribute list.
     _fields_ = [
         ("cb", wt.DWORD), ("reserved", wt.LPWSTR), ("desktop", wt.LPWSTR), ("title", wt.LPWSTR),
         ("geometry", wt.DWORD * 7), ("flags", wt.DWORD), ("show", wt.WORD),
         ("reserved_size", wt.WORD), ("reserved_data", wt.LPVOID),
         ("stdin", wt.HANDLE), ("stdout", wt.HANDLE), ("stderr", wt.HANDLE),
+        ("attributes", wt.LPVOID),
     ]
 
 
 class ProcessInfo(ct.Structure):
     _fields_ = [("process", wt.HANDLE), ("thread", wt.HANDLE), ("pid", wt.DWORD), ("tid", wt.DWORD)]
+
+
+@contextmanager
+def job_attributes(kernel, job):
+    # Bind the job during process creation. If CreateProcessW stalls, the
+    # wrapper can be killed before a later AssignProcessToJobObject call.
+    size = ct.c_size_t()
+    kernel.InitializeProcThreadAttributeList(None, 1, 0, ct.byref(size))
+    if not size.value:
+        raise ct.WinError(ct.get_last_error())
+    attributes = ct.create_string_buffer(size.value)
+    if not kernel.InitializeProcThreadAttributeList(attributes, 1, 0, ct.byref(size)):
+        raise ct.WinError(ct.get_last_error())
+    try:
+        handle = wt.HANDLE(job)
+        job_list = 0x0002000D  # PROC_THREAD_ATTRIBUTE_JOB_LIST (Windows 10+)
+        if not kernel.UpdateProcThreadAttribute(attributes, 0, ct.c_size_t(job_list),
+                                                ct.byref(handle), ct.c_size_t(ct.sizeof(handle)), None, None):
+            raise ct.WinError(ct.get_last_error())
+        yield ct.cast(attributes, wt.LPVOID)
+    finally:
+        kernel.DeleteProcThreadAttributeList(attributes)
 
 
 def run(command):
@@ -56,8 +81,6 @@ def launch(kernel, name, command):
     # timeout or interruption also stops the otherwise inaccessible game.
     kernel.CreateJobObjectW.restype = wt.HANDLE
     kernel.SetInformationJobObject.argtypes = [wt.HANDLE, wt.INT, wt.LPVOID, wt.DWORD]
-    kernel.AssignProcessToJobObject.argtypes = [wt.HANDLE, wt.HANDLE]
-    kernel.ResumeThread.argtypes = [wt.HANDLE]
     job = kernel.CreateJobObjectW(None, None)
     if not job:
         raise ct.WinError(ct.get_last_error())
@@ -67,7 +90,8 @@ def launch(kernel, name, command):
             raise ct.WinError(ct.get_last_error())
         info = StartupInfo(cb=ct.sizeof(StartupInfo), desktop=name, flags=subprocess.STARTF_USESTDHANDLES)
         proc = ProcessInfo()
-        with open(os.devnull, "rb") as null:
+        with job_attributes(kernel, job) as attributes, open(os.devnull, "rb") as null:
+            info.attributes = attributes
             handles = [msvcrt.get_osfhandle(stream.fileno()) for stream in (null, sys.stdout, sys.stderr)]
             info.stdin, info.stdout, info.stderr = handles
             inherited = [os.get_handle_inheritable(h) for h in handles]
@@ -75,7 +99,7 @@ def launch(kernel, name, command):
                 for handle in handles:
                     os.set_handle_inheritable(handle, True)
                 line = ct.create_unicode_buffer(subprocess.list2cmdline(command))
-                flags = subprocess.CREATE_NO_WINDOW | 0x0004  # CREATE_SUSPENDED
+                flags = subprocess.CREATE_NO_WINDOW | 0x00080000  # EXTENDED_STARTUPINFO_PRESENT
                 if not kernel.CreateProcessW(None, line, None, None, True, flags,
                                              None, None, ct.byref(info), ct.byref(proc)):
                     raise ct.WinError(ct.get_last_error())
@@ -83,12 +107,6 @@ def launch(kernel, name, command):
                 for handle, previous in zip(handles, inherited):
                     os.set_handle_inheritable(handle, previous)
         try:
-            if not kernel.AssignProcessToJobObject(job, proc.process):
-                error = ct.WinError(ct.get_last_error())
-                _winapi.TerminateProcess(proc.process, 1)
-                raise error
-            if kernel.ResumeThread(proc.thread) == -1:
-                raise ct.WinError(ct.get_last_error())
             while _winapi.WaitForSingleObject(proc.process, 200) == _winapi.WAIT_TIMEOUT:
                 pass
             return _winapi.GetExitCodeProcess(proc.process)
