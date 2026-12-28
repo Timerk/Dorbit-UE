@@ -7,10 +7,10 @@
 namespace DorbitFlight
 {
 // Dorbit 8f50b76e, cargo_resources.gd. In order: prometium, endurium,
-// terbium, prometid, duranium. Sentinel rolls are inclusive per resource.
-using Cargo = std::array<std::uint32_t, 5>;
+// terbium, prometid, duranium, xenomit, promerium, seprom.
+using Cargo = std::array<std::uint32_t, 8>;
 constexpr Cargo SentinelMin{10, 6, 4, 2, 1}, SentinelMax{16, 10, 6, 4, 2};
-constexpr Cargo SalePrices{10, 20, 40, 80, 160};
+constexpr Cargo SalePrices{10, 20, 40, 80, 160, 200, 320, 640};
 constexpr std::uint32_t WaymarkHold = 400, WaymarkSlots = 4;
 constexpr std::uint32_t TernDamage = 65;
 constexpr std::uint32_t ProfileLimit = 2000000000; // credits, shots, revision
@@ -41,7 +41,7 @@ template<class Roll>
 inline Cargo rollSentinel(Roll&& roll)
 {
     Cargo box{};
-    for (std::size_t i = 0; i < box.size(); ++i)
+    for (std::size_t i = 0; i < 5; ++i)
         box[i] = roll(SentinelMin[i], SentinelMax[i]);
     return box;
 }

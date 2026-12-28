@@ -205,6 +205,42 @@ Sentinel aim uses the marked pilot's fitted speed and actual boost state.
 Tests cover steady crossings at 93 and 135 m/s and changes of course after
 lock. Three accelerating and turning courses match the Godot drift function.
 
+### Laser fittings
+
+The v13 protocol carries four ordered laser slots and private stock.
+The v8 profile reads versions 1 through 7, preserving earlier Tern I
+ownership and placing the original lasers in the first slots in order.
+Mixed Tern I through IV volleys, partial ammunition rejection and the
+reward-only Tern V have portable tests. A headless comparison against
+`equipment.gd` and `resource_boosts.gd` at 8f50b76e covered all 1,296
+four-slot arrangements at each of six Xeno Targeting levels. All 7,776
+unboosted alien damage totals matched. Gate payouts, engineering and
+resource modifiers are still pending.
+
+### Foundry shipments
+
+The read-only production forecast is a separate migration step.
+
+Protocol v14 sends the requested quantities and returns the owner's hold,
+pending manifest and authority timestamps. Profile v9 reads v1 through v8.
+The three additional cargo counters start empty for earlier pilots. Back up
+pilot files before upgrading. An older binary cannot read the new format.
+
+The current recipient is the Waymark. Like `skylab.gd`, the authority checks
+free space at dispatch, subtracts stock once and delivers everything even if
+subsequent loot fills the hold. Normal orders use elapsed UTC time. Express
+delivery or finishing an order costs 125,000 CR. Premium transit times,
+multiple ships and direct trading remain pending. The portable
+[shipment tests](../tests/shipments.cpp) exercise both save kinds, including
+reopening a pending shipment and delivering while ammo debits are buffered.
+
+A headless comparison against the original `skylab.gd` command and delivery
+code at 8f50b76e used a 400-unit Waymark, 300,000 CR and no premium time
+bonus. For orders of 1 through 401 units, all 1,203 cases matched on
+arrival time, credits and hold size for dispatch, express and early finish.
+The timed case filled the hold after sending and checked one second before
+arrival as well as on arrival.
+
 ### First comparison cases
 
 The trial at `91b00f0` runs through the editor. Its four automation tests pass

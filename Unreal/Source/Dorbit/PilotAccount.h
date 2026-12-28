@@ -44,7 +44,8 @@ struct PilotAccount
     {
         pilot.credits = profile.credits;
         pilot.rounds = int(profile.ammo);
-        pilot.lasers = int(profile.fitted);
+        pilot.lasers = int(profile.bay.installed());
+        pilot.fittedDamage = profile.bay.damage(profile.skills.bonus(Skill::Targeting));
         pilot.multiplier = 1;
         pilot.cargo = profile.cargo;
         pilot.hunt = profile.hunt;
@@ -120,9 +121,20 @@ struct PilotAccount
         // Bound catch-up independently for each pilot and avoid per-tick disk writes.
         if (utc > production.lastUtc)
         {
+            // Preserve a buffered guest ammo debit before crossing a delivery
+            // boundary. After it, manifest removal and cargo form one save.
+            if (profile.shipment.sequence && utc >= profile.shipment.arrival && !settle(pilot, true))
+                return false;
             const bool bootstrap = !production.started();
             if (!production.advance(utc, 64) && !production.valid()) return false;
-            if (bootstrap && !save(checkpoint())) return false;
+            if (profile.shipment.sequence && production.lastUtc >= profile.shipment.arrival)
+            {
+                auto next = checkpoint();
+                next.shipment.deliver(next.cargo);
+                if (!save(next)) return false;
+                pilot.cargo = profile.cargo;
+            }
+            else if (bootstrap && !save(checkpoint())) return false;
         }
         if (wait) --wait;
         if (!input.action || input.request <= handled || input.life != ship.life) return true;
@@ -196,17 +208,19 @@ struct PilotAccount
             result = StationResult::Ok;
             return true;
         }
-        if (input.action >= std::uint32_t(StationAction::Build) &&
-            input.action <= std::uint32_t(StationAction::ResetSkills) && production.lastUtc < utc)
+        const bool usesFoundry = (input.action >= std::uint32_t(StationAction::Build) &&
+            input.action <= std::uint32_t(StationAction::ResetSkills)) ||
+            input.action >= std::uint32_t(StationAction::Dispatch);
+        if (usesFoundry && production.lastUtc < utc)
         {
             result = StationResult::CatchingUp;
             return true;
         }
         auto next = checkpoint();
         result = applyStation(next, visit, ship, static_cast<StationAction>(input.action), input.transaction,
-            input.batches, production.lastUtc);
+            input.batches, production.lastUtc, input.manifest);
         if (result != StationResult::Ok) return true;
-        const bool changedFitting = next.fitted != profile.fitted || next.arms.fitted != profile.arms.fitted ||
+        const bool changedFitting = next.bay.slots != profile.bay.slots || next.arms.fitted != profile.arms.fitted ||
             next.kit.model != profile.kit.model || next.kit.controller != profile.kit.controller ||
             next.generators.slots != profile.generators.slots;
         if (!save(next)) return false;
@@ -223,6 +237,9 @@ struct PilotAccount
         view.skills = profile.skills;
         view.kit = profile.kit;
         view.generators = profile.generators;
+        view.bay = profile.bay;
+        view.shipment = profile.shipment;
+        view.hold = profile.cargo;
         view.sale = static_cast<std::uint32_t>(cargoValue(profile.cargo));
         view.revision = profile.revision;
         view.handled = handled;

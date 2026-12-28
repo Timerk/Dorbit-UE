@@ -1,6 +1,7 @@
 #pragma once
 
 // Engine-independent Waymark motion. Positions and speeds use Unreal centimetres.
+#include "Cargo.h"
 #include <cmath>
 #include <cstdint>
 
@@ -39,7 +40,7 @@ constexpr float PitchLimit = float(1.48 / Radians);
 constexpr float TurnLimit = 48.f; // 720 degrees/s plus 50 ms banked allowance.
 
 // Fixed records for the two little-endian x86-64 targets. TCP may split any record.
-constexpr std::uint32_t Version = 0x0C425244;
+constexpr std::uint32_t Version = 0x0E425244;
 constexpr std::uint32_t Dock = 5, Launch = 6, Repair = 7;
 enum class StationAction : std::uint32_t
 {
@@ -51,7 +52,8 @@ enum class StationAction : std::uint32_t
     Learn = 94, ResetSkills = 105,
     BuyMenderI, BuyMenderII, BuyWatchdog, FitMenderI, FitMenderII, FitWatchdog,
     StoreMender, StoreWatchdog, EnableWatchdog, DisableWatchdog,
-    BuyGenerator = 116, FitGenerator = 130, StoreGenerator = 214, LastGenerator = 219
+    BuyGenerator = 116, FitGenerator = 130, StoreGenerator = 214, LastGenerator = 219,
+    BuyLaser = 220, FitLaser = 225, StoreLaser = 245, LastLaser = 248, StoreRack, Dispatch, Express, FinishShipment
 };
 struct Input
 {
@@ -67,9 +69,14 @@ struct Input
     std::uint32_t pulse = 0, weapon = 0, press = 0; // 1-4 single, 5-6 launcher, 7-8 switch, 9 unload
     std::uint32_t batches = 1;
 
+    Cargo manifest{};
+
     bool valid() const
     {
-        return version == Version && action <= std::uint32_t(StationAction::LastGenerator) && (!action || request) &&
+        const bool shipping = action == std::uint32_t(StationAction::Dispatch) ||
+            action == std::uint32_t(StationAction::Express);
+        return (shipping || manifest == Cargo{}) && version == Version &&
+            action <= std::uint32_t(StationAction::FinishShipment) && (!action || request) &&
             batches >= 1 && batches <= 10000 && pulse < 4 && weapon <= 9 && (!weapon || (press && !action)) &&
             sequence && forward >= -1 && forward <= 1 && right >= -1 && right <= 1 &&
             up >= -1 && up <= 1 && boost <= 1 && fire <= 1 && cruise <= 1 && evade <= 1 &&

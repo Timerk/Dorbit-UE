@@ -99,7 +99,9 @@ void economy()
     profile.credits = 2000000;
     REQUIRE(apply(Action::BuyRackI) == Result::Ok && apply(Action::FitRackI) == Result::Ok);
     REQUIRE(apply(Action::FitRackI) == Result::RackFitted && profile.arms.capacity() == 3);
-    REQUIRE(apply(Action::BuyRackII) == Result::Ok && apply(Action::FitRackII) == Result::Ok);
+    REQUIRE(apply(Action::BuyRackII) == Result::Ok && apply(Action::FitRackII) == Result::SlotOccupied);
+    REQUIRE(apply(Action::StoreRack) == Result::Ok && !profile.arms.capacity());
+    REQUIRE(apply(Action::StoreRack) == Result::EmptySlot && apply(Action::FitRackII) == Result::Ok);
     REQUIRE(profile.arms.capacity() == 5 && !profile.credits && profile.valid());
     profile.credits = ProfileLimit;
     profile.cargo = SentinelMin;
@@ -209,7 +211,7 @@ void migrate(const ProfileFile& file)
     REQUIRE(!profile.points && !profile.hunt.run && profile.fitted == 2 && cargoUnits(profile.cargo) == 26);
     REQUIRE(fs::file_size(file.path) == 56);
     REQUIRE(file.transact(profile, {}, {}, Action::AcceptHunt, 3) == Result::Ok);
-    REQUIRE(fs::file_size(file.path) == 404);
+    REQUIRE(fs::file_size(file.path) == 492);
     REQUIRE(profile.arms.rockets == StarterRockets);
     REQUIRE(file.load(profile) == Result::Ok && profile.hunt.run == 3 && profile.hunt.required == 2);
     ++fields[5];
@@ -234,12 +236,19 @@ void migrate(const ProfileFile& file)
     earlier.kind = file.kind;
     earlier.profile = profile;
     const auto* bytes = reinterpret_cast<const unsigned char*>(&earlier);
-    const auto sum = StationStorage::digestBytes(bytes, 124);
-    out.open(fs::u8path(file.path), std::ios::binary);
-    out.write(reinterpret_cast<const char*>(bytes), 124);
-    out.write(reinterpret_cast<const char*>(&sum), sizeof(sum));
-    out.close();
-    REQUIRE(out.good() && file.load(profile) == Result::Ok);
+    auto writeEarlier = [&](size_t payload)
+    {
+        unsigned char legacyBytes[432]{};
+        std::memcpy(legacyBytes, bytes, 52);
+        std::memcpy(legacyBytes + 52, bytes + 64, payload - 52);
+        const auto checksum = StationStorage::digestBytes(legacyBytes, payload);
+        out.open(fs::u8path(file.path), std::ios::binary);
+        out.write(reinterpret_cast<const char*>(legacyBytes), std::streamsize(payload));
+        out.write(reinterpret_cast<const char*>(&checksum), sizeof(checksum));
+        out.close();
+        REQUIRE(out.good() && file.load(profile) == Result::Ok);
+    };
+    writeEarlier(124);
     REQUIRE(!profile.foundry.started() && profile.arms.pulse[1] == 100 && profile.hunt.progress == 1);
     PilotAccount legacy;
     REQUIRE(legacy.open(file.path, file.kind));
@@ -254,12 +263,7 @@ void migrate(const ProfileFile& file)
     REQUIRE(earlier.profile.foundry.advance(800));
     earlier.profile.foundry.stock[3] = 50;
     earlier.profile.foundry.stock[4] = 50;
-    const auto v4Sum = StationStorage::digestBytes(bytes, 284);
-    out.open(fs::u8path(file.path), std::ios::binary);
-    out.write(reinterpret_cast<const char*>(bytes), 284);
-    out.write(reinterpret_cast<const char*>(&v4Sum), sizeof(v4Sum));
-    out.close();
-    REQUIRE(out.good() && file.load(profile) == Result::Ok);
+    writeEarlier(284);
     REQUIRE(profile.points == 17 && !profile.skills.spent() && profile.foundry.lastUtc == 800);
     REQUIRE(file.transact(profile, {}, {}, Action::Learn, 6) == Result::Ok);
     REQUIRE(file.load(profile) == Result::Ok && profile.points == 16 && profile.skills.hull() == 121000.);
@@ -267,24 +271,29 @@ void migrate(const ProfileFile& file)
 
     earlier.version = 5;
     earlier.profile = profile;
-    const auto v5Sum = StationStorage::digestBytes(bytes, 296);
-    out.open(fs::u8path(file.path), std::ios::binary);
-    out.write(reinterpret_cast<const char*>(bytes), 296);
-    out.write(reinterpret_cast<const char*>(&v5Sum), sizeof(v5Sum));
-    out.close();
-    REQUIRE(out.good() && file.load(profile) == Result::Ok);
+    writeEarlier(296);
     REQUIRE(!profile.kit.model && profile.kit.enabled && profile.skills.hull() == 121000.);
     REQUIRE(profile.revision == 6 && profile.points == 16);
     earlier.version = 6;
     earlier.profile = profile;
     earlier.profile.kit.owned[0] = earlier.profile.kit.model = 1;
-    const auto v6Sum = StationStorage::digestBytes(bytes, 320);
-    out.open(fs::u8path(file.path), std::ios::binary);
-    out.write(reinterpret_cast<const char*>(bytes), 320);
-    out.write(reinterpret_cast<const char*>(&v6Sum), sizeof(v6Sum));
-    out.close();
-    REQUIRE(out.good() && file.load(profile) == Result::Ok);
+    writeEarlier(320);
     REQUIRE(profile.kit.model == 1 && profile.generators.valid(0) && profile.skills.hull() == 121000.);
+    earlier.version = 7;
+    earlier.profile = profile;
+    earlier.profile.generators.owned[Generators::VectorI] = 1;
+    earlier.profile.generators.slots[2] = Generators::VectorI;
+    writeEarlier(400);
+    REQUIRE(profile.generators.stats().speed == 43 && profile.bay.count(1) == 2);
+    REQUIRE(profile.bay.slots[0] == 1 && profile.bay.slots[1] == 1 && !profile.bay.slots[2]);
+    earlier.version = 8;
+    earlier.profile = profile;
+    earlier.profile.bay.owned[1] = 1;
+    earlier.profile.bay.slots[3] = 3;
+    writeEarlier(432);
+    REQUIRE(!profile.shipment.sequence && profile.bay.slots[3] == 3 && profile.cargo[4] == 2);
+    REQUIRE(!profile.cargo[5] && !profile.cargo[6] && !profile.cargo[7] && profile.kit.model == 1);
+    REQUIRE(profile.generators.stats().speed == 43 && profile.hunt.progress == 1);
 }
 
 void productionOrders()

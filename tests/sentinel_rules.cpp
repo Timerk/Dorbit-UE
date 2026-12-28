@@ -319,6 +319,38 @@ void fittedLead()
     }
 }
 
+void simulatedCrossing()
+{
+    // Prove the movement authority passes its own boost and velocity to aim.
+    Encounter battle;
+    battle.fight.bind(0, 1);
+    auto& pilot = battle.fight.pilots[0];
+    Generators fast;
+    fast.slots.fill(Generators::VectorVI);
+    fast.owned[Generators::VectorVI] = 6;
+    pilot.generators = fast.stats();
+    pilot.shield = 0.;
+    Ship ships[Capacity]{Ship{1}};
+    auto& ship = ships[0];
+    ship.x = 23500;
+    ship.y = -14500;
+    ship.z = 22000;
+    ship.vy = 13500;
+    ship.pitch = -75;
+    Input input[Capacity]{};
+    input[0].pitch = -75;
+    input[0].right = 1;
+    input[0].boost = 1;
+    input[0].fire = input[0].encounter = 1;
+    battle.fight.enemy.lanceCooldown = 1;
+    battle.advance(ships, input, {});
+    REQUIRE(battle.fight.enemy.phase == LancePhase::WindUp && ship.boost && ship.speed == 9300);
+    input[0].fire = 0;
+    for (int i = 0; i < 140; ++i) battle.advance(ships, input, {});
+    REQUIRE(battle.fight.enemy.launches == 1 && ship.vy == 13500 && ship.boost);
+    REQUIRE(pilot.hull == 116000. - 25000. - 5000. * battle.fight.enemy.shots);
+}
+
 void turningLead()
 {
     // Same 60-tick courses as the headless Godot tracking probe. The
@@ -672,6 +704,7 @@ int main()
     openingFight();
     lance();
     fittedLead();
+    simulatedCrossing();
     turningLead();
     weapons();
     impactLifecycle();

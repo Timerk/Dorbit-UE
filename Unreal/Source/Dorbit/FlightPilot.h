@@ -66,7 +66,7 @@ struct FWaymarkDrive
 
 enum class EFlightImpact { Shield, ShieldBreak, Hull, Destruction };
 
-enum class EServicePanel : uint8 { Services, Armory, Foundry, Research, Extras, Generators };
+enum class EServicePanel : uint8 { Services, Armory, Foundry, Research, Extras, Generators, Lasers, Shipping };
 
 struct FSentinelCombat
 {
@@ -118,11 +118,16 @@ private:
     bool bForecast = false;
     uint32 ForecastOre = 0, ForecastHour = DorbitFlight::FoundryForecast::Hours;
     uint32 ModuleIndex = 0, SkillIndex = 0, GeneratorIndex = 0, SlotIndex = 2;
+    DorbitFlight::Cargo Manifest{};
+    uint32 ResourceIndex = 0;
+    uint32 LaserIndex = 0, LaserSlot = 1;
     uint32 Pulse = 0, Kite = 0, Rook = 4;
     uint32 Batches = 1, OrderedBatches = 1;
     uint32 Weapon = 0, Press = 0, AimLife = 0;
     double WeaponUntil = 0.;
     double MessageUntil = 0., PayoutUntil = 0.;
+    double DeliveryUntil = 0.;
+    uint32 DeliveredUnits = 0;
     FString HuntReceipt;
     void StationInput(APlayerController& PC);
     FVector2D PendingLook = FVector2D::ZeroVector;

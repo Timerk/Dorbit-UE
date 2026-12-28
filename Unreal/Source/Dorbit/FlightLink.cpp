@@ -147,12 +147,19 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
     {
         return FMath::IsFinite(P.x) && FMath::IsFinite(P.y) && FMath::IsFinite(P.z);
     };
+    const auto starter = Fight.bay.count(1);
+    if (Fight.stored > DorbitFlight::ProfileLimit + 1 || Fight.revision > DorbitFlight::ProfileLimit ||
+        !Fight.bay.valid(Fight.stored + starter, starter, Fight.revision) ||
+        Fight.lasers != int32(Fight.bay.installed())) return false;
     if (!Fight.generators.valid(Fight.revision) || !Fight.kit.valid(Fight.revision) || Fight.repairing > 1 ||
         !Fight.skills.valid() || !Fight.foundry.valid() || !Finite(Fight.projectile) || Fight.inFlight > 20 || Fight.loaded > Fight.capacity || Fight.capacity > 5 ||
         !Finite(Fight.target) || !Finite(Fight.bolt) || !Finite(Fight.drop) ||
         !FMath::IsFinite(Fight.hull) || !FMath::IsFinite(Fight.shield) ||
         !FMath::IsFinite(Fight.pilotHull) || !FMath::IsFinite(Fight.pilotShield) ||
         Fight.respawn < 0 || Fight.respawn > 720 || Fight.rescue < 0 || Fight.rescue > 180) return false;
+    const auto units = DorbitFlight::cargoUnits(Fight.hold);
+    if (!Fight.shipment.valid(Fight.revision, Fight.skills.hold(), Fight.foundry.lastUtc) ||
+        units > (Fight.shipment.sequence ? 1u : 2u) * Fight.skills.hold() || Fight.cargo != int32(units)) return false;
     const DorbitFlight::Ship* Self = nullptr;
     Pilots = 0;
     for (const auto& Ship : Incoming.ships)
