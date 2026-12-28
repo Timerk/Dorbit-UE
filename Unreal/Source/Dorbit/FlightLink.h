@@ -17,7 +17,7 @@ public:
     explicit FFlightLink(const FString& Endpoint);
     static bool IsWingman();
     static FString ProfileRoot(bool bAutomation);
-    static DorbitFlight::Input Follow(const DorbitFlight::Snapshot& State);
+    static DorbitFlight::Input Follow(const DorbitFlight::Snapshot& State, bool bPairOnly = false);
     void Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWaymarkDrive& Drive,
         DorbitFlight::Input Command, DorbitFlight::Field Field, float Seconds);
     FString Status() const;
@@ -51,9 +51,10 @@ private:
     double RetryAt = 0;
     uint32 PreviousPilot = 0;
     double PairStarted = 0, BoughtAt = 0, FightPassed = 0;
-    double PairPassed = 0;
+    double PairPassed = 0, LastFrame = 0;
     FString Capture;
-    int32 SampleFrames = 0;
+    TArray<double> FrameMs;
+    int32 ExpectedPilots = 2;
     bool bCaptured = false;
     bool bTestRoute = false;
     bool bConnected = false;

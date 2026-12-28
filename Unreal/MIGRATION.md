@@ -6,7 +6,9 @@ sets the starting point for the in-flight visuals at 1920 × 1080.
 
 ## What we can start now
 
-Keep the Godot client, server and browser game playable while the port grows.
+Pass 1 targets the Windows client and Linux server. The existing Godot
+browser game stays separate and is outside the Unreal migration.
+Keep the Godot client and server playable while the port grows.
 Use Godot at [d2e62c3](https://github.com/Timerk/Dorbit/commit/d2e62c33b3f6ff66159a295b38cb09b634ea7774)
 as the first comparison build. Track changes as they land on main, then pin
 the release we intend to match once the remaining game PRs ship.
@@ -321,10 +323,12 @@ possible so balance values have one source during the transition.
   on the same scenarios. Record remaining differences and their disposition.
 - Measure 1080p frame times, hitches and server tick times from the first
   build. Repeat on the same flight path during combat and with approximately
-  ten pilots. Keep build and import jobs off the test machine during captures.
-- Keep the offline Godot browser build available until we decide how to
-  deliver that experience. Verify installation, updates and rollback before
-  replacing the Windows release or Linux service.
+  ten pilots. Use the [two- and ten-pilot checks](README.md#compare-two-and-ten-pilots)
+  for one rendered view with a headless wingman and optional moving traffic.
+  Record the player and authority logs together. Keep build and import jobs
+  off the test machine during captures.
+- Verify installation, updates and rollback before replacing the Windows
+  release or Linux service.
 
 ## Pass 2 — AAA visual quality
 

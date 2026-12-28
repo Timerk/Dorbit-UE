@@ -10,6 +10,11 @@ import sys
 import tempfile
 import time
 
+if __name__ == "__main__" and not __package__:
+    import flight_wire
+else:
+    from Unreal import flight_wire
+
 PROJECT = Path(__file__).resolve().parent
 REPO = PROJECT.parent
 GAME = PROJECT / "Dorbit.uproject"
@@ -270,7 +275,7 @@ def check_package():
             saved = receipt.groups()
 
 
-def pair_command(endpoint, session, wingman, testing):
+def pair_command(endpoint, session, wingman, testing, pilots=2):
     name = "Wingman" if wingman else "Player"
     args = [WINDOWS / "Dorbit/Binaries/Win64/Dorbit.exe", "Dorbit", "-NoSplash", "-Multiprocess",
             f"-FlightServer={endpoint}", f"-UserDir={(session if testing else SAVED / 'LocalPair') / name}", f"-abslog={session / (name + '.log')}"]
@@ -278,6 +283,8 @@ def pair_command(endpoint, session, wingman, testing):
         args = [sys.executable, REPO / "tools/background.py", *args, "-unattended", "-NoSound", "-NoCrashDialog"]
     if testing:
         args.append("-DorbitPairTest")
+        if pilots == 10:
+            args.append("-DorbitTenPilots")
     if wingman:
         return [*args, "-DorbitWingman", "-nullrhi", "-ForceDPCVars=t.MaxFPS=30", "-ForceLogFlush"]
     if testing:
@@ -287,14 +294,21 @@ def pair_command(endpoint, session, wingman, testing):
     return [*args, *FULL_HD, PAIR_GRAPHICS]
 
 
-def fly_pair(endpoint, testing):
+def stop_client(process):
+    if process.poll() is None:
+        process.terminate()
+        process.wait(timeout=10)
+
+
+def fly_pair(endpoint, testing, pilots=2):
     require_package()
     session = SAVED / f"Pair-{time.time_ns()}"
     session.mkdir(parents=True)
     print("Starting the headless wingman. Logs in", session, flush=True)
     started = time.time()
     # The private desktop wrapper owns the wingman's process tree, even if the player crashes.
-    wingman = subprocess.Popen(pair_command(endpoint, session, True, testing), cwd=WINDOWS, stdout=subprocess.DEVNULL)
+    wingman = subprocess.Popen(pair_command(endpoint, session, True, testing, pilots), cwd=WINDOWS, stdout=subprocess.DEVNULL)
+    traffic = set()
     try:
         log = session / "Wingman.log"
         deadline = time.monotonic() + 90
@@ -303,39 +317,60 @@ def fly_pair(endpoint, testing):
                 sys.exit(f"Wingman could not connect to {endpoint}. See {log}")
             time.sleep(.25)
         print("Wingman connected. Starting player.", flush=True)
-        subprocess.run(pair_command(endpoint, session, False, testing), cwd=WINDOWS, check=True,
-                       timeout=480 if testing else None, stdout=subprocess.DEVNULL)
+        command = pair_command(endpoint, session, False, testing, pilots)
+        if testing and pilots == 10:
+            player = subprocess.Popen(command, cwd=WINDOWS, stdout=subprocess.DEVNULL)
+            try:
+                # The two original seats must survive the intentional reconnect.
+                # Only add traffic once the player has photographed the wingman.
+                deadline = time.monotonic() + 480
+                while not (session / "Formation.png").is_file():
+                    if player.poll() is not None or wingman.poll() is not None or time.monotonic() >= deadline:
+                        raise RuntimeError(f"Missing formation before ten-pilot run. See {session}")
+                    time.sleep(.1)
+                traffic = flight_wire.fly_traffic(endpoint, player, deadline)
+            finally:
+                stop_client(player)
+        else:
+            subprocess.run(command, cwd=WINDOWS, check=True, timeout=480 if testing else None, stdout=subprocess.DEVNULL)
         if not testing:
             return
         if wingman.wait(timeout=60):
             sys.exit(f"Wingman failed. See {log}")
     finally:
-        if wingman.poll() is None:
-            wingman.terminate()
-            wingman.wait(timeout=10)
+        stop_client(wingman)
 
-    pilots = []
+    check_pair_logs(session, started, pilots, traffic)
+
+
+def check_pair_logs(session, started, pilots, traffic):
+    ids = set(traffic)
     for role in ("Player", "Wingman"):
         log = session / f"{role}.log"
         content = checked_log(log)
         expected_joins = 2 if role == "Player" else 1
         if "Unexpected pair disconnect" in content or content.count("Joined as pilot") != expected_joins:
             raise RuntimeError(f"Unexpected pair connection history in {log}")
-        result = re.search(r"DORBIT_PAIR_OK pilot=(\d+) pilots=2\b", content)
+        result = re.search(rf"DORBIT_PAIR_OK pilot=(\d+) pilots={pilots}\b", content)
         if not result:
-            raise RuntimeError(f"No two-pilot movement confirmation in {log}")
-        if f"DORBIT_HUNT_OK pilot={result[1]} share=750 " not in content:
+            raise RuntimeError(f"No {pilots}-pilot movement confirmation in {log}")
+        if not re.search(rf"DORBIT_HUNT_OK pilot={result[1]} share=750 shots=\d+ rounds=\d+ pilots={pilots}\b", content):
             raise RuntimeError(f"No cooperative kill confirmation in {log}")
-        if role == "Player" and f"DORBIT_RETURN_OK pilot={result[1]}" not in content:
-            raise RuntimeError(f"No authoritative autopilot arrival in {log}")
-        pilots.append(result[1])
-        fps = re.search(r"DORBIT_PAIR_FPS ([\d.]+)", content)
-        if fps:
-            print("Player FPS during approach, combat and return", fps[1])
+        ids.add(int(result[1]))
+        if role == "Player":
+            if not re.search(rf"DORBIT_RETURN_OK pilot={result[1]}\b", content):
+                raise RuntimeError(f"No authoritative autopilot arrival in {log}")
+            timing = re.search(r"DORBIT_PAIR_FPS [\d.]+ frames=[1-9]\d* mean_ms=[\d.]+ p95_ms=[\d.]+ "
+                               r"p99_ms=[\d.]+ worst_ms=[\d.]+ hitches_gt50ms=\d+", content)
+            if not timing:
+                raise RuntimeError(f"No player frame timings in {log}")
+            print(timing[0])
     check_capture(session / "Formation.png", started)
-    if len(set(pilots)) != 2:
-        sys.exit("The clients reported the same pilot ID")
-    print("Both clients observed the hunt and the player returned to station", *pilots)
+    if len(ids) != pilots:
+        raise RuntimeError(f"Expected {pilots} distinct pilot IDs, got {len(ids)}")
+    if traffic:
+        print("Traffic pilots moved at least 15 m each during combat", *sorted(traffic))
+    print("Both clients observed the hunt and the player returned to station", *sorted(ids - traffic))
 
 
 def main():
@@ -344,15 +379,18 @@ def main():
                                           "package", "check-package", "server", "server-map", "check-pair", "play-pair"])
     parser.add_argument("--zig", help="Path to Zig for a static Linux x86-64 server build")
     parser.add_argument("--endpoint", default="127.0.0.1:7777", help="IPv4:port for play-pair or check-pair")
+    parser.add_argument("--pilots", type=int, choices=(2, 10), help="Pilots for check-pair (default 2)")
     parser.add_argument("--certificate", help="Signing certificate thumbprint for the sign task")
     parser.add_argument("--small", action="store_true", help="Play at 1152 x 648")
     args = parser.parse_args()
     task = args.task
+    if args.pilots is not None and task != "check-pair":
+        parser.error("--pilots is only available for check-pair")
     if task == "server":
         build_server(args.zig)
         return
     if task in ("check-pair", "play-pair"):
-        fly_pair(args.endpoint, testing=task == "check-pair")
+        fly_pair(args.endpoint, testing=task == "check-pair", pilots=args.pilots or 2)
         return
     if task == "server-map":
         server_map()

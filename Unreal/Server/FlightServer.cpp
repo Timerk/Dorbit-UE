@@ -1,5 +1,6 @@
 // Map One flight authority for private development sessions on Linux x86-64.
 #include "../Source/Dorbit/FlightPrediction.h"
+#include "../Source/Dorbit/FlightTiming.h"
 #include "../Source/Dorbit/PilotAccount.h"
 #include <sys/stat.h>
 #include <arpa/inet.h>
@@ -163,9 +164,10 @@ void acceptPilot(int listener)
     close(peer);
 }
 
-void tick(int listener)
+int tick(int listener)
 {
     acceptPilot(listener);
+    int active = 0;
     Snapshot snapshot{};
     Input commands[Capacity]{};
     for (int i = 0; i < Capacity; ++i)
@@ -178,7 +180,11 @@ void tick(int listener)
             commands[i] = pilot.inputs.consume(pilot.ship);
             if (!pilot.account.request(commands[i], pilot.ship, battle.fight.pilots[i], i))
                 pilot.leave();
-            else snapshot.ships[i] = pilot.ship;
+            else
+            {
+                snapshot.ships[i] = pilot.ship;
+                ++active;
+            }
         }
     }
     battle.advance(snapshot.ships, commands, {world, count});
@@ -194,7 +200,7 @@ void tick(int listener)
         pilots[i].ship = snapshot.ships[i];
     }
     static int frame = 0;
-    if (++frame % 3) return;
+    if (++frame % 3) return active;
     frame = 0;
     for (int i = 0; i < Capacity; ++i)
     {
@@ -204,6 +210,24 @@ void tick(int listener)
         pilot.account.describe(view);
         if (!pilot.publish(snapshot, view)) pilot.leave();
     }
+    return active;
+}
+
+// Flush on transitions so even a short run has a separate full-load result.
+void recordTick(int active, double ms)
+{
+    constexpr int Window = 10 * TicksPerSecond;
+    static double samples[Window];
+    static int used = 0, previous = 0;
+    if (used && (previous != active || used == Window))
+    {
+        const auto stats = summarizeTiming(samples, used, 1000. / TicksPerSecond);
+        std::printf("DORBIT_TICKS pilots=%d ticks=%d mean_ms=%.4f p95_ms=%.4f p99_ms=%.4f worst_ms=%.4f over_budget=%d\n",
+            previous, used, stats.mean, stats.p95, stats.p99, stats.worst, stats.over);
+        used = 0;
+    }
+    previous = active;
+    if (active) samples[used++] = ms;
 }
 }
 
@@ -256,7 +280,10 @@ int main(int argc, char** argv)
     clock_gettime(CLOCK_MONOTONIC, &deadline);
     for (;;)
     {
-        tick(listener);
+        using namespace std::chrono;
+        const auto start = steady_clock::now();
+        const int active = tick(listener);
+        recordTick(active, duration<double, std::milli>(steady_clock::now() - start).count());
         deadline.tv_nsec += TickNs;
         if (deadline.tv_nsec >= 1000000000) { ++deadline.tv_sec; deadline.tv_nsec -= 1000000000; }
         timespec now{};

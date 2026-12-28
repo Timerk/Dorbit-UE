@@ -1,0 +1,99 @@
+"""Private flight records shared by the disposable server tests and check-pair."""
+from contextlib import ExitStack
+import os
+import socket
+import struct
+import time
+
+
+VERSION = 0x0F425244
+INPUT = struct.Struct("<IIbbbBffII")
+HEADER = struct.Struct("<III")
+SHIP = struct.Struct("<I10f10I")
+ENCOUNTER = struct.Struct("<13f51I3f33I24BI" + "14I2H" * 3 + "12B54I")
+CAPACITY = 10
+VIEW_OFFSET = HEADER.size + SHIP.size * CAPACITY
+
+
+def command(key, *args, fire=0, encounter=0, life=0, action=0, request=0, transaction=0,
+            pulse=0, weapon=0, press=0, batches=1, manifest=(0,) * 8):
+    return INPUT.pack(*args) + struct.pack("<III16s7I8I", fire, encounter, life, key,
+                                           action, request, transaction, pulse, weapon, press, batches, *manifest)
+
+
+def snapshot(peer, deadline=None):
+    packet = bytearray()
+    length = VIEW_OFFSET + ENCOUNTER.size
+    while len(packet) < length:
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("Timed out during ten-pilot flight")
+        part = peer.recv(length - len(packet))
+        if not part:
+            raise ConnectionError("Flight server closed the connection early")
+        packet.extend(part)
+    version, owner, ack = HEADER.unpack_from(packet)
+    if version != VERSION:
+        raise ValueError(f"Unexpected flight protocol {version:#x}")
+    ships = {record[0]: record[1:] for record in SHIP.iter_unpack(packet[HEADER.size:VIEW_OFFSET]) if record[0]}
+    if owner not in ships:
+        raise ValueError("Missing pilot in flight snapshot")
+    return owner, ack, ships, ENCOUNTER.unpack_from(packet, VIEW_OFFSET)
+
+
+class TrafficPilot:
+    def __init__(self, peer, index):
+        self.peer = peer
+        self.key = os.urandom(16)
+        self.owner = self.sequence = self.ack = 0
+        self.forward = 1
+        self.turn_at = 4500 + 300 * index
+        self.low = self.high = None
+        self.send()
+
+    def send(self):
+        # One batch per 20 Hz snapshot, one ordinary input per 60 Hz tick.
+        self.peer.sendall(b"".join(command(self.key, VERSION, self.sequence + i, self.forward,
+                                           0, 0, 0, 0, 0, 0, 0) for i in (1, 2, 3)))
+        self.sequence += 3
+
+    def update(self, deadline):
+        owner, ack, ships, view = snapshot(self.peer, deadline)
+        if (self.owner and owner != self.owner) or not self.ack <= ack <= self.sequence:
+            raise RuntimeError("Unexpected traffic pilot or input acknowledgement")
+        self.owner = owner
+        x = ships[owner][0]
+        # Shuttle on the upper spawn lanes inside station protection. Never fire.
+        if x >= self.turn_at:
+            self.forward = -1
+        elif x <= 1000:
+            self.forward = 1
+        # Only credit acknowledged movement while the Sentinel is hurt but alive.
+        hull = view[10]
+        if 0 < hull < 4000 and len(ships) == CAPACITY and ack > self.ack:
+            self.low = x if self.low is None else min(self.low, x)
+            self.high = x if self.high is None else max(self.high, x)
+        self.ack = ack
+        self.send()
+
+
+def fly_traffic(endpoint, player, deadline):
+    host, port = endpoint.split(":")
+    with ExitStack() as stack:
+        pilots = []
+        for i in range(CAPACITY - 2):
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Timed out connecting traffic pilots")
+            peer = stack.enter_context(socket.create_connection((host, int(port)), timeout=4))
+            peer.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            pilots.append(TrafficPilot(peer, i))
+        # The authority publishes all peers together. Block on the sockets
+        # instead of running eight polling loops alongside the rendered game.
+        while player.poll() is None:
+            for pilot in pilots:
+                pilot.update(deadline)
+        if player.returncode:
+            raise RuntimeError(f"Player exited with code {player.returncode}")
+        for pilot in pilots:
+            if pilot.low is None or pilot.high - pilot.low < 1500:
+                raise RuntimeError(f"Missing ten-pilot combat movement for traffic pilot {pilot.owner}")
+        return {pilot.owner for pilot in pilots}
