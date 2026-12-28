@@ -77,6 +77,10 @@ private:
     void CheckRoutes();
     void CheckArena(class AFlightPilot* Pilot, APlayerController* PC);
     void CheckCrew();
+#if WITH_EDITOR
+    void CheckOutpost(AFlightPilot& Pilot, APlayerController* PC, TFunctionRef<void(FKey)> Press,
+        TFunctionRef<void(const TCHAR*)> Capture);
+#endif
     bool bCrew = false, bCrewReturn = false;
     FKey CrewKey;
     bool bCheckRoutes = false;

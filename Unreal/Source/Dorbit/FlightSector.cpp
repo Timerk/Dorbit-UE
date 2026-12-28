@@ -1470,6 +1470,10 @@ void AFlightSector::CheckCrew()
         ++SmokeStep;
         Waiting = 5;
     };
+#if WITH_EDITOR
+    if (!bCrewReturn && FParse::Param(FCommandLine::Get(), TEXT("DorbitOutpost")))
+        return CheckOutpost(*Pilot, PC, Press, Capture);
+#endif
     // Only after capturing and checking the unchanged return profile, fly
     // through one cache and one hostile story site on this disposable guest.
     if (bCrewReturn && SmokeStep >= 2)
@@ -1610,6 +1614,137 @@ void AFlightSector::CheckCrew()
     UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, true);
 }
 
+
+#if WITH_EDITOR
+// Reuse the crew check's isolated guest, tick limit, key releases and capture delays.
+void AFlightSector::CheckOutpost(AFlightPilot& Pilot, APlayerController* PC, TFunctionRef<void(FKey)> Press,
+    TFunctionRef<void(const TCHAR*)> Capture)
+{
+    using namespace DorbitFlight;
+    namespace A = DorbitFlight::Assault;
+    const auto& View = Pilot.Combat.View;
+    auto& Craft = Pilot.Drive.Ship;
+    if (JourneyTick < 45 || Pilot.Action || !Pilot.bCrewCheck || !Pilot.Guest || !Pilot.Solo ||
+        Pilot.Link || Craft.map || Craft.rescue || Pilot.IsHUDHidden()) return;
+    auto& Solo = *Pilot.Solo;
+    auto& Live = Solo.pilot(0);
+    const auto& Fit = View.utilities.hulls[Waymark];
+    const auto Grade = View.engineering.fitted[Waymark].lasers[0];
+    const bool bConfirmed = View.handled == Pilot.Request && View.result == uint32(StationResult::Ok);
+    switch (SmokeStep)
+    {
+    case 0:
+        if (View.revision || View.credits != 18000 || Grade || View.utilities.owned[2] ||
+            View.campaign.state.step || !View.foundry.started() || Craft.docked) return;
+        // Fund one controller and two laser levels. Freeze production across UTC minute boundaries.
+        Live.credits += Utilities::Catalog[2].price;
+        Pilot.Guest->production.enabled[FoundryBalance::Solar] = 0;
+        Pilot.Guest->production.stock[FoundryBalance::Emberglass] = 6;
+        Pilot.Guest->production.stock[FoundryBalance::Jadesteel] = 3;
+        Pilot.Escort->enabled = false;
+        return Press(EKeys::Enter);
+    case 1:
+        if (Craft.docked && Pilot.bStation && Pilot.Panel == EServicePanel::Services) Press(EKeys::Zero);
+        return;
+    case 2:
+        if (Pilot.Panel == EServicePanel::Engineering) Press(EKeys::Right);
+        return;
+    case 3:
+        if (Pilot.Workshop.alternate && !Grade && View.credits == 1518000) Press(EKeys::One);
+        return;
+    case 4:
+        if (bConfirmed && View.revision == 1 && View.credits == 1517750 &&
+            View.foundry.stock[FoundryBalance::Emberglass] == 4 && View.foundry.stock[FoundryBalance::Jadesteel] == 2 &&
+            Grade == Engineering::MaxLevel + 1 && Live.laserGrades[0] == Grade &&
+            Pilot.bStation && Pilot.Panel == EServicePanel::Engineering) Capture(TEXT("Engineering.png"));
+        return;
+    case 5: case 6: case 7: case 8: case 9:
+        return Press(EKeys::Tab); // Back to Services, then Extras.
+    case 10:
+        if (Pilot.Panel == EServicePanel::Extras && !Pilot.bUtilities) Press(EKeys::Right);
+        return;
+    case 11: case 12:
+        return Press(EKeys::Down);
+    case 13:
+        if (Pilot.bUtilities && Pilot.UtilityIndex == 2) Press(EKeys::One);
+        return;
+    case 14:
+        if (bConfirmed && View.revision == 2 && View.credits == 17750 && View.utilities.owned[2] == 1 &&
+            !Fit.fitted) Press(EKeys::Two);
+        return;
+    case 15:
+        if (bConfirmed && View.revision == 3 && Fit.fitted == Utilities::Ammo && !Fit.enabled) Press(EKeys::Four);
+        return;
+    case 16:
+        if (bConfirmed && View.revision == 4 && Fit.enabled == Utilities::Ammo && Pilot.bStation &&
+            Pilot.Panel == EServicePanel::Extras && Pilot.bUtilities) Capture(TEXT("Utilities.png"));
+        return;
+    case 17:
+        // The defense HUD unlocks before Aegis is commissioned at the end of Long Distance.
+        Live.campaign = {uint8(Campaign::index("ore_tax"))};
+        return Press(EKeys::Enter);
+    case 18:
+    {
+        if (Craft.docked || Pilot.bStation || !Solo.commissioned || Solo.assault.active()) return;
+        // Skip only the quiet timer and warning. SectorWorld launches and flies the wave.
+        Ship Ships[Capacity]{Craft};
+        std::mt19937 Random(24);
+        const auto Advance = [&] {
+            Solo.assault.advance(Solo.fight(0), Ships, Solo.gates.keys, Live.defender(), Solo.commissioned, false, Random);
+        };
+        for (int I = 0; I < A::FirstDelay && !Solo.assault.active(); ++I) Advance();
+        for (int I = 1; I < A::WarningTicks; ++I) Advance();
+        ++SmokeStep;
+        return;
+    }
+    }
+
+    const auto& Event = View.assault;
+    if (Event.phase != A::Phase::Fighting || Event.wave != 1 || Event.left != 3 ||
+        !validRoster(View, 0) || Emitters.Num() != 3 || Contacts.Num() < int32(FleetContacts)) return;
+    const int32 Lane = Event.lanes == 1 ? 0 : Event.lanes == 2 ? 1 : 2;
+    auto* Core = Emitters[Lane].Get();
+    const auto& Scout = View.contacts[WorldContacts];
+    if (Event.lanes != (1 << Lane) || !Core->IsVisible() || !Core->GetStaticMesh() ||
+        Scout.respawn || !Contacts[WorldContacts]->IsVisible() || !Contacts[WorldContacts]->GetStaticMesh()) return;
+    const FVector BeaconPoint = Core->GetComponentLocation();
+    if (SmokeStep == 19)
+    {
+        if (!Pilot.HasWaypoint() || !Pilot.WaypointPosition().Equals(BeaconPoint))
+        {
+            Press(EKeys::N);
+            --SmokeStep;
+            return;
+        }
+        // Meet the Scouts broadside with the lead ship clear of the radio panel on the left.
+        const FVector Delta = TargetPosition(Scout.id) - BeaconPoint;
+        if (Delta.Size() > 19000.) return;
+        const FVector Aim = BeaconPoint + Delta * .7;
+        const FVector Position = Aim + FVector::CrossProduct(Delta, FVector::UpVector).GetSafeNormal() * 15500.
+            + FVector(0., 0., 4000.);
+        SectorRoutes::place(Craft, {Position.X, Position.Y, Position.Z});
+        Pilot.SetActorRotation((Aim - Position).Rotation());
+        ++SmokeStep;
+        Waiting = 12;
+        return;
+    }
+    if (SmokeStep == 20)
+    {
+        FVector2D Pixel;
+        float Radius;
+        if (!PC->PlayerCameraManager || !PC->ProjectWorldLocationToScreen(BeaconPoint, Pixel, true) ||
+            Pixel.X < 64 || Pixel.X > 1856 || Pixel.Y < 220 || Pixel.Y > 880 ||
+            !Pilot.ClearSight(PC->PlayerCameraManager->GetCameraLocation(), BeaconPoint) ||
+            !Pilot.ProjectContact(*PC, Scout.id, Pixel, Radius) || Pixel.X < 650) return;
+        return Capture(TEXT("Assault.png"));
+    }
+    if (Grade != Engineering::MaxLevel + 1 || Fit.enabled != Utilities::Ammo) return;
+    UE_LOG(LogFlightTrial, Display,
+        TEXT("DORBIT_OUTPOST_OK hunter=%u quartermaster=1 credits=%u revision=%u wave=%u scouts=%u lane=%d"),
+        Engineering::level(Grade), View.credits, View.revision, Event.wave, Event.left, Lane + 1);
+    UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, true);
+}
+#endif
 
 // Only the isolated return guest receives parts, after all economy checks.
 // Assembly, travel, the countdown and combat use the real authority.

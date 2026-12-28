@@ -76,7 +76,7 @@ def editor_job(engine, name, *args, offline_audio=False, timeout=3600):
 def checked_log(log):
     content = log.read_text(encoding="utf-8-sig", errors="replace")
     if any(item in content for item in ("Fatal error:", "LogPython: Error:", "LogFlightTrial: Error:", "LogFlightLink: Error:",
-                                        "LogMapOne: Error:", "LogIssuedFlight: Error:",
+                                        "LogMapOne: Error:", "LogIssuedFlight: Error:", "LogMenuSession: Error:",
                                         "LogShaderCompilers: Error:", "LogMaterial: Error:", "Failed to compile Material",
                                         "Default Material will be used", "Missing bUsedWith", "missing usage flag")):
         sys.exit(f"Errors in {log}")
@@ -153,11 +153,10 @@ def check(engine):
     check_flight(log, SAVED, started)
 
 
-def check_flight(log, saved, started):
+def check_flight(log, saved, started, output=None):
     if "DORBIT_TRIAL_SMOKE_OK" not in log:
         sys.exit("Flight did not complete")
-    for shot in CAPTURES:
-        check_capture(saved / f"{shot}.png", started)
+    check_images(saved, (f"{shot}.png" for shot in CAPTURES), started, output)
 
 
 def check_capture(path, started):
@@ -238,15 +237,58 @@ def require_package():
             sys.exit(f"Missing {path}. Run the package task first.")
 
 
-def check_images(captures, names, started):
+def same_contents(original, candidate):
+    # Compare large IoStore containers in bounded chunks, even if timestamps match.
+    with original.open("rb") as left, candidate.open("rb") as right:
+        while chunk := left.read(1024 * 1024):
+            if chunk != right.read(len(chunk)):
+                return False
+        return not right.read(1)
+
+
+def compare_release(source, root):
+    # Match the copied check's payload. Never enter an existing player's Saved directory.
+    def entries(folder):
+        return {p.name for p in folder.iterdir() if p.name.lower() != "saved" and p.suffix.lower() != ".pdb"}
+
+    expected = entries(source)
+    differences = expected ^ entries(root)
+    if differences:
+        sys.exit(f"Installed file list differs from {source}: {min(differences)}")
+    for name in sorted(expected):
+        original, candidate = source / name, root / name
+        if candidate.resolve() != candidate or original.resolve() != original:
+            sys.exit(f"Expected an unchanged release without links: {candidate}")
+        if original.is_dir() and candidate.is_dir():
+            compare_release(original, candidate)
+        elif not (original.is_file() and candidate.is_file() and same_contents(original, candidate)):
+            sys.exit(f"Installed file differs from {original}: {candidate}")
+
+
+def installed_package(directory):
+    if not directory.is_absolute() or not directory.is_dir():
+        sys.exit("--installed requires an absolute path to the Windows package directory.")
+    root = directory.resolve()
+    if SAVED.resolve().is_relative_to(root):
+        sys.exit("The installed package cannot contain the check's output directory.")
+    # UE quotes Windows arguments containing spaces, but stops unquoted values at ',' or ')'.
+    if " " not in str(SAVED) and any(char in str(SAVED) for char in ",)"):
+        sys.exit(f"Unreal would truncate the temporary -UserDir path under {SAVED}.")
+    source = WINDOWS.resolve()
+    if not root.samefile(source):
+        compare_release(source, root)
+    return root
+
+
+def check_images(captures, names, started, output=None):
     for name in names:
         capture = captures / name
         check_capture(capture, started)
-        if captures != SAVED:
-            shutil.copyfile(capture, SAVED / name)
+        if output is not None and captures != output:
+            shutil.copyfile(capture, output / name)
 
 
-def check_journey(launch, captures):
+def check_journey(launch, captures, output=None):
     saved = None
     for returning, mode in enumerate(("DorbitJourney", "DorbitReturn")):
         started = time.time()
@@ -267,10 +309,10 @@ def check_journey(launch, captures):
         else:
             saved = receipt.groups()
             names = ("Forecast.png", "Collectors.png", "Cargo.png", "Boosts.png", "Shipyard.png")
-        check_images(captures, names, started)
+        check_images(captures, names, started, output or SAVED)
 
 
-def check_crew(launch, captures):
+def check_crew(launch, captures, output=None):
     saved = None
     for returning, mode in enumerate(("DorbitCrew", "DorbitCrewReturn")):
         started = time.time()
@@ -286,7 +328,21 @@ def check_crew(launch, captures):
             sys.exit("Campaign intercept or memory recovery did not complete.")
         names = ("CrewReturn.png", "LostMemory.png", "FirstLight.png") if returning else (
             "HuntBoard.png", "HuntsDocked.png", "HuntsFlight.png", "Journal.png", "RollCall.png", "CrewJump.png")
-        check_images(captures, names, started)
+        check_images(captures, names, started, output or SAVED)
+
+
+def check_outpost(engine):
+    require_assets()
+    build(engine)
+    run_id = time.time_ns()
+    # Reserve a new crew automation directory. Never resume an existing pilot.
+    (SAVED / "DorbitUE/Automation/Crew" / str(run_id)).mkdir(parents=True)
+    started = time.time()
+    log = editor_job(engine, "DorbitOutpost", "-game", "-DorbitCrew", "-DorbitOutpost",
+                     f"-DorbitJourneyId={run_id}", "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60", timeout=300)
+    if not re.search(r"DORBIT_OUTPOST_OK hunter=1 quartermaster=1 credits=17750 revision=4 wave=1 scouts=3 lane=[123]\b", log):
+        sys.exit("Outpost flight did not complete. See the DorbitOutpost log.")
+    check_images(SAVED, ("Engineering.png", "Utilities.png", "Assault.png"), started)
 
 
 def check_menu(engine):
@@ -315,7 +371,7 @@ def check_editor_journey(engine, crew=False):
         check_journey(launch, SAVED)
 
 
-def check_issued(engine, endpoint, mode):
+def require_issued_pilot(endpoint):
     match = re.fullmatch(r"127\.0\.0\.1:([1-9][0-9]{0,4})", endpoint)
     if not match or int(match[1]) > 65535:
         sys.exit("Issued checks require 127.0.0.1 and a valid port.")
@@ -326,6 +382,26 @@ def check_issued(engine, endpoint, mode):
         valid = False
     if not valid:
         sys.exit("Set DORBIT_PILOT_FILE to an absolute path to a disposable pilot file.")
+    return match[1]
+
+
+def check_session(engine, endpoint, mode):
+    port = require_issued_pilot(endpoint)
+    require_assets()
+    build(engine)
+    with tempfile.TemporaryDirectory(prefix="dorbit-session-") as profile:
+        log = editor_job(engine, f"Session-{mode}", "-game", f"-DorbitSession={mode}", f"-DorbitSessionPort={port}",
+                         f"-DorbitJourneyId={time.time_ns()}", f"-UserDir={profile}",
+                         "-windowed", "-ResX=960", "-ResY=540", timeout=300)
+    outcome = {"accepted": ["ACCEPTED", "DISCONNECTED"], "rejected": ["REJECTED"], "lost": ["LOST_JOINED", "LOST"]}
+    receipts = re.findall(r"LogMenuSession: Display: DORBIT_SESSION_(\S+)", log)
+    if receipts != ["PARKED", *outcome[mode], "RESUMED_OK"] or (mode == "rejected" and "Joined as pilot" in log):
+        sys.exit("Missing or unexpected menu session receipts.")
+    print("Menu session:", *receipts)
+
+
+def check_issued(engine, endpoint, mode):
+    require_issued_pilot(endpoint)
     require_assets()
     build(engine)
     with tempfile.TemporaryDirectory(prefix="dorbit-issued-") as profile:
@@ -340,33 +416,44 @@ def check_issued(engine, endpoint, mode):
     print("Issued flight:", *receipts)
 
 
-def check_package():
+def check_package(installed=None):
     require_package()
+    if installed is not None:
+        root = installed_package(installed)
+        output = SAVED / f"Installed-{time.time_ns()}"
+        output.mkdir(parents=True)
+        print("Installed package", root, "results in", output, flush=True)
+        with tempfile.TemporaryDirectory(prefix="Profile-", dir=output) as profile:
+            check_package_flights(root, output, Path(profile))
+        return
+
     SAVED.mkdir(exist_ok=True)
-    log = SAVED / f"PackagedFlight-{time.time_ns()}.log"
     # Test the bootstrap executable from a clean directory, with no loose project content.
     with tempfile.TemporaryDirectory(prefix="DorbitFlight-") as directory:
         root = Path(directory) / "Windows"
         shutil.copytree(WINDOWS, root, ignore=shutil.ignore_patterns("*.pdb", "Saved"))
-        started = time.time()
-        print("Packaged flight log", log, flush=True)
+        check_package_flights(root, SAVED)
+
+
+def check_package_flights(root, output, profile=None):
+    captures = profile / "Saved" if profile else root / "Dorbit/Saved"
+    user_dir = [f"-UserDir={profile}"] if profile else []
+
+    def launch(mode):
+        smoke = mode == "DorbitSmoke"
+        name = "PackagedFlight" if smoke else mode
+        log = output / f"{name}-{time.time_ns()}.log"
+        print("Packaged flight log" if smoke else "Packaged guest log", log, flush=True)
         subprocess.run([sys.executable, REPO / "tools/background.py", root / "Dorbit.exe",
                         "-unattended", "-NoSound", "-NoSplash", "-NoCrashDialog", "-RenderOffscreen",
-                        "-DorbitSmoke", "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60",
-                        f"-abslog={log}"], cwd=root, check=True, timeout=600)
-        check_flight(checked_log(log), root / "Dorbit/Saved", started)
+                        "-" + mode, "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60",
+                        *user_dir, f"-abslog={log}"], cwd=root, check=True, timeout=600)
+        return checked_log(log)
 
-        def launch(mode):
-            log = SAVED / f"{mode}-{time.time_ns()}.log"
-            print("Packaged guest log", log, flush=True)
-            subprocess.run([sys.executable, REPO / "tools/background.py", root / "Dorbit.exe",
-                            "-unattended", "-NoSound", "-NoSplash", "-NoCrashDialog", "-RenderOffscreen",
-                            "-" + mode, "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60",
-                            f"-abslog={log}"], cwd=root, check=True, timeout=600)
-            return checked_log(log)
-
-        check_journey(launch, root / "Dorbit/Saved")
-        check_crew(launch, root / "Dorbit/Saved")
+    started = time.time()
+    check_flight(launch("DorbitSmoke"), captures, started, output if profile else None)
+    check_journey(launch, captures, output)
+    check_crew(launch, captures, output)
 
 
 def pair_command(endpoint, session, wingman, testing, pilots=2):
@@ -477,19 +564,26 @@ def main():
     parser.add_argument("task", choices=["export", "build", "sign", "prepare", "check", "play",
                                           "package", "check-package", "server", "server-map", "check-pair", "play-pair"])
     parser.add_argument("--zig", help="Path to Zig for a static Linux x86-64 server build")
-    parser.add_argument("--endpoint", default="127.0.0.1:7777", help="IPv4:port for pairs or check --issued")
+    parser.add_argument("--endpoint", default="127.0.0.1:7777", help="IPv4:port for pairs, check --issued or check --session")
+    parser.add_argument("--installed", type=Path, metavar="DIRECTORY",
+                        help="Check an unchanged Windows package in place (absolute path, check-package only)")
     parser.add_argument("--pilots", type=int, choices=(2, 10), help="Pilots for check-pair (default 2)")
     parser.add_argument("--certificate", help="Signing certificate thumbprint for the sign task")
     parser.add_argument("--small", action="store_true", help="Play at 1152 x 648")
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--journey", action="store_true", help="Check guest restart and gate travel in the editor")
+    checks.add_argument("--outpost", action="store_true", help="Check engineering, utility controls and a live assault")
     checks.add_argument("--crew", action="store_true", help="Check hunts, campaign, Roll Call and escort in the editor")
     checks.add_argument("--menu", action="store_true", help="Check launch, connection settings and guest resume")
     checks.add_argument("--issued", choices=("accepted", "rejected"), help="Check a disposable loopback issued pilot in the editor")
+    checks.add_argument("--session", choices=("accepted", "rejected", "lost"),
+                        help="Check guest resume through the native menu with a disposable loopback issued pilot")
     args = parser.parse_args()
     task = args.task
-    if (args.journey or args.crew or args.menu or args.issued) and task != "check":
-        parser.error("--journey, --crew, --menu and --issued are only available for check")
+    if args.installed is not None and task != "check-package":
+        parser.error("--installed is only available for check-package")
+    if (args.journey or args.outpost or args.crew or args.menu or args.issued or args.session) and task != "check":
+        parser.error("--journey, --outpost, --crew, --menu, --issued and --session are only available for check")
     if args.pilots is not None and task != "check-pair":
         parser.error("--pilots is only available for check-pair")
     if task == "server":
@@ -502,7 +596,7 @@ def main():
         server_map()
         return
     if task == "check-package":
-        check_package()
+        check_package(args.installed)
         return
     if task == "sign":
         sign_modules(args.certificate)
@@ -516,6 +610,12 @@ def main():
         return
     if args.issued:
         check_issued(engine, args.endpoint, args.issued)
+        return
+    if args.session:
+        check_session(engine, args.endpoint, args.session)
+        return
+    if args.outpost:
+        check_outpost(engine)
         return
     if args.journey or args.crew:
         check_editor_journey(engine, args.crew)

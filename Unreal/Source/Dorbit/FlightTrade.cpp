@@ -79,13 +79,13 @@ void AFlightPilot::SendTrade(DorbitFlight::TradeAction Command)
     }
 }
 
-bool AFlightPilot::TradeInput(APlayerController& PC)
+bool AFlightPilot::TradeInput(APlayerController& PC, bool bMainMenu)
 {
     using namespace DorbitFlight;
     using A = TradeAction;
     const auto& View = Combat.View.trade;
-    const bool bToggle = PC.WasInputKeyJustPressed(EKeys::F8);
-    const bool bClose = Trade.open && (bToggle || PC.WasInputKeyJustPressed(EKeys::Escape));
+    const bool bToggle = !bMainMenu && PC.WasInputKeyJustPressed(EKeys::F8);
+    const bool bClose = Trade.open && (bMainMenu || bToggle || PC.WasInputKeyJustPressed(EKeys::Escape));
     if (bClose)
     {
         Trade.close(View, Action == uint32(A::Invite) ? Request : 0);

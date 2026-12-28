@@ -9,6 +9,7 @@
 #include "PilotAccount.h"
 #include "FlightLink.h"
 #include "IssuedFlightCheck.h"
+#include "MenuSessionCheck.h"
 #include "FlightSector.h"
 #include "Camera/CameraTypes.h"
 #include "CanvasItem.h"
@@ -118,6 +119,11 @@ void AFlightPilot::BeginPlay()
     const bool bOnline = FParse::Value(FCommandLine::Get(), TEXT("FlightServer="), Server);
 #if WITH_EDITOR
     FString Mode;
+    if (FParse::Value(FCommandLine::Get(), TEXT("DorbitSession="), Mode))
+    {
+        SessionCheck = MakeShared<FMenuSessionCheck>();
+        if (!SessionCheck->Start(Mode, bOnline)) return;
+    }
     if (FParse::Value(FCommandLine::Get(), TEXT("DorbitIssued="), Mode))
     {
         IssuedCheck = MakeShared<FIssuedFlightCheck>();
@@ -139,7 +145,7 @@ void AFlightPilot::BeginPlay()
     bCampaign = !bTrial && !bJourney && !bPair;
     MainMenu.bProbe = FParse::Param(FCommandLine::Get(), TEXT("DorbitMenu"));
     if (!Link && bCampaign && !bCrewCheck && FApp::CanEverRender() &&
-        (MainMenu.bProbe || (!FApp::IsUnattended() && GetWorld()->WorldType == EWorldType::Game)))
+        (IsMenuCheck() || (!FApp::IsUnattended() && GetWorld()->WorldType == EWorldType::Game)))
     {
         MainMenu.Load(Menu.Path.IsEmpty() ? FString() : FFlightLink::ProfileRoot(false) / TEXT("Server.txt"));
         TourPose(FVector::ZeroVector, FRotator::ZeroRotator);
@@ -149,15 +155,23 @@ void AFlightPilot::BeginPlay()
     ResetFlight();
 }
 
+bool AFlightPilot::IsMenuCheck() const
+{
+#if WITH_EDITOR
+    if (SessionCheck) return true;
+#endif
+    return MainMenu.bProbe;
+}
+
 void AFlightPilot::OpenGuest()
 {
     const bool bJourney = FParse::Param(FCommandLine::Get(), TEXT("DorbitJourney")) ||
         FParse::Param(FCommandLine::Get(), TEXT("DorbitReturn"));
-    const bool bAutomation = bCrewCheck || bJourney || MainMenu.bProbe;
+    const bool bAutomation = bCrewCheck || bJourney || IsMenuCheck();
     FString Root = FFlightLink::ProfileRoot(bAutomation) /
         (bAutomation ? TEXT("Automation") : TEXT("Offline"));
     if (bCrewCheck) Root /= TEXT("Crew");
-    if (MainMenu.bProbe) Root /= TEXT("Menu");
+    if (IsMenuCheck()) Root /= TEXT("Menu");
     // Two editor launches share a fresh profile without touching an earlier run.
     uint64 JourneyId = 0;
     if (bAutomation && FParse::Value(FCommandLine::Get(), TEXT("DorbitJourneyId="), JourneyId))
@@ -186,6 +200,7 @@ void AFlightPilot::EndPlay(const EEndPlayReason::Type Reason)
     Joining.Reset();
 #if WITH_EDITOR
     IssuedCheck.Reset();
+    SessionCheck.Reset();
 #endif
     Link.Reset();
     Super::EndPlay(Reason);
@@ -833,7 +848,9 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
 {
     Menu.SampleFrames(FPlatformTime::Seconds());
     const bool bLaunching = MainMenu.bEnabled && PollLaunch(PC, Seconds);
-    const bool bTrading = !bLaunching && !Menu.bOpen && Link && Link->Ready() && TradeInput(PC);
+    // Keep draining a withdrawal even when a pending invite is acknowledged
+    // after the main menu opens. Only the menu may consume input then.
+    const bool bTrading = Link && Link->Ready() && (!Menu.bOpen || bLaunching) && TradeInput(PC, bLaunching);
     const bool bIdle = bLaunching || bTrading || Menu.Poll(PC, !bStation && !Drive.Navigator.enabled());
     const bool bDrag = !bIdle && PC.IsInputKeyDown(EKeys::RightMouseButton);
     if (MouseOwner.Get() != &PC || bSteering != bDrag)
@@ -1518,6 +1535,9 @@ void AFlightPilot::Tick(float DeltaSeconds)
     if (APlayerController* PC = Cast<APlayerController>(GetController()); PC && PC->IsLocalController())
     {
         PollInput(*PC, DeltaSeconds);
+#if WITH_EDITOR
+        if (SessionCheck) SessionCheck->Tick(*this, *PC);
+#endif
     }
 }
 

@@ -111,6 +111,8 @@ private:
 #if WITH_EDITOR
     friend class FIssuedFlightCheck;
     TSharedPtr<class FIssuedFlightCheck> IssuedCheck;
+    friend class FMenuSessionCheck;
+    TSharedPtr<class FMenuSessionCheck> SessionCheck;
 #endif
     TSharedPtr<FFlightLink> Link;
 
@@ -124,6 +126,7 @@ private:
     FWaymarkDrive ParkedDrive;
     FRotator ParkedFacing = FRotator::ZeroRotator;
     TUniquePtr<DorbitFlight::OfflineWingman> ParkedEscort;
+    bool IsMenuCheck() const;
     void OpenGuest();
     bool PollLaunch(APlayerController& PC, float Seconds);
     void LeaveServer(const FString& Message);
@@ -178,7 +181,7 @@ private:
     DorbitFlight::TradeDraft Trade;
     double TradeNoticeUntil = 0.;
     DorbitFlight::Cargo TradePayload{};
-    bool TradeInput(APlayerController& PC);
+    bool TradeInput(APlayerController& PC, bool bMainMenu);
     void SendTrade(DorbitFlight::TradeAction Command);
     FVector2D PendingLook = FVector2D::ZeroVector;
     FVector2D Cursor = FVector2D::ZeroVector;

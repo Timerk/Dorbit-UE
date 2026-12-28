@@ -36,6 +36,8 @@ Run `py -3.12 Unreal/trial.py check --menu` to exercise the main menu,
 invalid port correction, guest launch, F7, settings and resume on a private
 desktop with a disposable guest. Inspect `MainMenu.png` and `Connection.png`
 under `Unreal/Saved/`. This probe uses no network or issued credential.
+For a real login, rejection or server loss, run the
+[menu session checks](#check-menu-sessions) against a disposable authority.
 
 ## Standalone Windows build
 
@@ -56,6 +58,22 @@ checkout, launches the top-level executable on a private desktop and verifies
 both gallery encounters, the flight tour and 19 fresh Full HD captures.
 It also checks an upgrade, a ship change, a restart, seven sector jumps
 and entry into the Vashar Rift.
+
+After the copied-package check, you can repeat all five launches against
+a trusted, already deployed release. Supply the absolute directory that
+contains the top-level `Dorbit.exe`.
+
+```powershell
+py -3.12 Unreal/trial.py check-package --installed "D:\Games\Dorbit\Windows"
+```
+
+Keep the matching `build/ue59/standalone/Windows` on the test PC. The
+launcher accepts that directory itself or a byte-identical copy, ignoring
+`Saved` folders and `.pdb` files. It runs the bootstrap in place on a private
+desktop with one temporary `-UserDir` for both guest restarts. Logs and
+verified captures stay in `Unreal/Saved/Installed-<run number>/`. The test
+leaves the installation and player saves alone. Keep running plain
+`check-package` to verify the game works outside the checkout.
 
 For a quicker check before cooking, run
 `py -3.12 Unreal/trial.py check --journey`. This opens two unattended
@@ -78,6 +96,17 @@ places the ship near a lost memory, verifies the 2,000 CR and two research
 points, then stages the First Light encounter. Inspect `LostMemory.png`
 and `FirstLight.png` for the signal and the extra contact. The test guest
 and wingman setting are isolated from your game.
+
+Run `py -3.12 Unreal/trial.py check --outpost` for one unattended editor
+flight on a private desktop. It reserves a fresh guest under
+`Unreal/Saved/DorbitUE/Automation/Crew/<run number>/` and supplies credits
+and Foundry materials. Simulated keys upgrade the Waymark's first Tern I
+to Hunter +1, then buy, fit and enable Quartermaster. After launch the
+check unlocks defense, skips the quiet countdown and warning, and places
+the ship beside the first wave. It checks the debits, controller state
+and sight lines to the marked emitter and a live Scout. Inspect the fresh
+1920 × 1080 captures `Engineering.png`, `Utilities.png` and `Assault.png`
+under `Unreal/Saved/`. Look for `DORBIT_OUTPOST_OK` in the DorbitOutpost log.
 
 ### Rehearse a release and rollback
 
@@ -277,6 +306,45 @@ Both connections must close after sending a full proof and before receiving
 any snapshot bytes. A missing file, timeout or successful join fails the
 check. The protocol gives no reason for closure, so use the accepted runs
 on both sides of the rotation to check the setup.
+
+### Check menu sessions
+
+Use the [issued editor setup](#check-issued-access-in-the-windows-editor)
+with a fresh disposable Linux authority and a synthetic pilot. Keep real
+files and other clients off this server. Set the file paths privately in
+PowerShell. Run the commands one at a time and require exit code zero.
+
+```powershell
+$env:DORBIT_PILOT_FILE = $first
+py -3.12 Unreal/trial.py check --session accepted --endpoint 127.0.0.1:7777
+
+# Stop this test server, rotate the pilot and restart the same registry.
+# Leave the revoked file selected for one attempt.
+py -3.12 Unreal/trial.py check --session rejected --endpoint 127.0.0.1:7777
+
+# Start watching for a new log before launching this last check.
+$env:DORBIT_PILOT_FILE = $replacement
+py -3.12 Unreal/trial.py check --session lost --endpoint 127.0.0.1:7777
+Remove-Item Env:DORBIT_PILOT_FILE
+```
+
+For **lost**, record the existing `Unreal/Saved/Session-lost-*.log` names
+first. Watch only the new file from this run. When the game flushes
+`LogMenuSession: Display: DORBIT_SESSION_LOST_JOINED`, promptly stop **only
+the disposable server process** using its recorded PID. Keep the editor
+and any tunnel running. Require `LOST` followed by `RESUMED_OK`. The client
+never stops the server. It has 60 seconds from pilot startup and the editor
+process has a five-minute limit.
+
+Each check builds the editor and uses a private desktop, temporary user
+directory and fresh automation guest. It flies forward, presses F7 and
+selects Private multiplayer, the loopback port and Connect. A successful
+login must enter flight and receive a new command acknowledgement before
+F7 and Disconnect or the server stop. Rejection requires a closure after
+the complete proof and before any snapshot bytes. The protocol gives no
+reason for closure. All three checks require the connection form, the
+same paused guest at its original position and velocity, then continued
+motion after Resume guest flight.
 
 ### Connect two pilots
 

@@ -475,6 +475,14 @@ void editor()
     assert(draft.canConfirm(view));
     view.confirmed = 1;
     assert(!draft.canConfirm(view));
+    // The main menu can cover an already confirmed exchange. A later
+    // acknowledgement must still yield exactly one matching cancellation.
+    draft.close(view, 0);
+    assert(!draft.open && !draft.canConfirm(view));
+    draft.refresh(view);
+    assert(draft.withdraw(view));
+    assert(!draft.withdraw(view));
+    draft.open = true;
     view.token[0] = 3;
     view.own = {};
     draft.refresh(view);

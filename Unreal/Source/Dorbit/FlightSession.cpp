@@ -73,7 +73,7 @@ bool AFlightPilot::PollLaunch(APlayerController& PC, float Seconds)
     if (!MainMenu.Visible())
     {
         if (!Menu.RequestsMainMenu(PC)) return false;
-        Menu.bOpen = Menu.bReleasing = Trade.open = false;
+        Menu.bOpen = Menu.bReleasing = false;
         MainMenu.Open(Page::Home);
         return true;
     }

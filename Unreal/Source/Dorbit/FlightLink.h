@@ -32,6 +32,7 @@ public:
 private:
 #if WITH_EDITOR
     friend class FIssuedFlightCheck;
+    friend class FMenuSessionCheck;
     bool bClosedAfterProof = false;
 #endif
     void Connect();
