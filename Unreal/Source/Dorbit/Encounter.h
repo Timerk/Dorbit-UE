@@ -94,7 +94,7 @@ struct EncounterView
     int warning = 0, incoming = 0, lasers = 4;
     std::uint32_t stored = 0, sale = 0, revision = 0, handled = 0, result = 0;
     std::uint32_t exposure = 0;
-    SentinelHunt hunt{};
+    Hunts::Run hunt{};
     std::uint32_t points = 0;
     std::array<std::uint32_t, 3> pulse{};
     RocketAmmo rockets{};
@@ -121,6 +121,9 @@ struct EncounterView
     CampaignView campaign{};
     RollCall::View jobs{};
     GalaxyGates::View gate{};
+    Hunts::Slots hunts{};
+    TradeView trade{};
+    Expedition::View expedition{};
 };
 
 inline bool finitePoint(Point p)
@@ -235,6 +238,7 @@ inline EncounterView observe(const SentinelRules& fight, int slot)
     view.lasers = self.lasers;
     view.exposure = self.exposure;
     view.hunt = self.hunt;
+    view.hunts = self.hunts;
     view.points = self.points;
     view.gate.progress = self.gates;
     view.boosts = self.boosts;
@@ -273,7 +277,10 @@ static_assert(offsetof(EncounterView, contacts) == 884 && offsetof(EncounterView
 static_assert(offsetof(EncounterView, campaign) == 6068);
 static_assert(offsetof(EncounterView, jobs) == 6080);
 static_assert(offsetof(EncounterView, gate) == 6092);
-static_assert(sizeof(EncounterView) == 6164 && sizeof(Snapshot) == 7136);
+static_assert(offsetof(EncounterView, hunts) == 6164);
+static_assert(offsetof(EncounterView, trade) == 6216);
+static_assert(offsetof(EncounterView, expedition) == 6336);
+static_assert(sizeof(EncounterView) == 6396 && sizeof(Snapshot) == 7368);
 
 struct Encounter
 {

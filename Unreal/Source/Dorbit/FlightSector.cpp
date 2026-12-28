@@ -277,6 +277,7 @@ void AFlightSector::BeginPlay()
     bCrewReturn = bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitCrewReturn"));
     bCrew = bCrewReturn || (bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitCrew")));
     CacheScenery(0);
+    UpdateConstruction({}, false);
     BuildDust();
     BuildSky();
     for (const auto& Home : DorbitFlight::MapOneContacts)
@@ -628,6 +629,11 @@ void AFlightSector::Tick(float DeltaSeconds)
     if (VisibleSector == 0)
     {
         UpdateField();
+        if (Sweep && !DishRim.IsEmpty())
+        {
+            const int32 Index = int32(FMath::Frac(TimeInFlight * .48f) * DishRim.Num()) % DishRim.Num();
+            Sweep->SetWorldLocation(DishRim[Index]);
+        }
         const double Phase = TimeInFlight * .37;
         Contacts[0]->SetWorldRotation(FRotator(3 * FMath::Sin(Phase), 180 + 18 * FMath::Sin(Phase), -9 * FMath::Cos(Phase)));
         for (int32 I = 0; I < Spinning.Num(); ++I)
@@ -844,6 +850,7 @@ void AFlightSector::CheckUpgrade()
     };
     const auto& Parked = View.yard.parked[DorbitFlight::Waymark];
     const auto& Reserves = Parked.boosts.groups;
+    const auto* Hunt = DorbitFlight::Hunts::find(View, DorbitFlight::Species::Sentinel);
     const bool bDone = View.revision == 20 && View.yard.active == 0 && Ship.model == 0 && Ship.speed == 3200 &&
         View.lasers == 1 && View.owned == 3 && !View.stored && View.bay.slots[0] == 1 &&
         Parked.lasers[0] == 1 && !Parked.lasers[1] && Parked.lasers[2] == 1 &&
@@ -854,7 +861,7 @@ void AFlightSector::CheckUpgrade()
         View.foundry.started() && !View.foundry.enabled[1] && View.rounds >= 9906 && View.rounds <= 9922 &&
         View.pulse[0] == 200 && View.rockets[0] == 99 &&
         (bReturning || (View.rounds == 10000 - 2 * int(View.shots) && View.hits + View.missed == 1)) &&
-        View.hunt.run == 3 && View.hunt.progress == 1 &&
+        Hunt && Hunt->run == 3 && Hunt->progress == 1 &&
         View.credits >= 135 && !Ship.docked && View.pilotHull == 104000 && !View.pilotShield &&
         (bReturning || (SmokeStep == 51 && View.credits == BeforeCargoSale + 50));
     if (bDone || Pilot->bSaveError || JourneyTick > 3600 || (bReturning && JourneyTick > 120))
@@ -921,12 +928,12 @@ void AFlightSector::CheckUpgrade()
     case 1: if (Ship.docked) Next(EKeys::Two); break;
     case 2: if (View.stored) Next(EKeys::Three); break;
     case 3:
-        if (View.lasers == 2 && !View.hunt.run)
+        if (View.lasers == 2 && !Hunt)
         {
             Key(EKeys::Five);
             Waiting = 14;
         }
-        else if (View.hunt.run) Next(EKeys::Enter);
+        else if (Hunt) Next(EKeys::Enter);
         break;
     case 4:
         if (!Ship.docked) { Key(EKeys::W); ++SmokeStep; }
@@ -1255,42 +1262,77 @@ void AFlightSector::CheckCrew()
         ++SmokeStep;
         Waiting = 5;
     };
-    const bool bSaved = Story.step == 1 && Tracked == DorbitFlight::RollCall::Rescue;
-    if (JourneyTick < 45 || Pilot->Action || !Pilot->Escort->flying()) return;
+    namespace Hunts = DorbitFlight::Hunts;
+    const bool bHunts = Hunts::count(View) == 3 && Hunts::valid(View) &&
+        Hunts::find(View, DorbitFlight::Species::Scout) && Hunts::find(View, DorbitFlight::Species::Sentinel) &&
+        Hunts::find(View, DorbitFlight::Species::Heavy);
+    const bool bSaved = bHunts && Story.step == 1 && Tracked == DorbitFlight::RollCall::Rescue;
+    if (JourneyTick < 45 || Pilot->Action || (!Pilot->Drive.Ship.docked && !Pilot->Escort->flying())) return;
     if (!bCrewReturn)
     {
         switch (SmokeStep)
         {
         case 0:
-            if (Story.step == 0 && Tracked == -1) Press(EKeys::L);
+            if (!Pilot->Drive.Ship.docked && !Hunts::count(View)) Press(EKeys::Enter);
             return;
         case 1:
-            if (Pilot->bStation && Pilot->Panel == EServicePanel::Journal) Capture(TEXT("Journal.png"));
+            if (Pilot->Drive.Ship.docked && Pilot->Panel == EServicePanel::Services) Press(EKeys::Eight);
             return;
         case 2:
-            Press(EKeys::L);
+        case 4:
+        case 6:
+            if (Pilot->Panel == EServicePanel::Hunts && Pilot->HuntBoard.selected == SmokeStep / 2 - 1)
+                Press(EKeys::Five);
             return;
         case 3:
-            if (!Pilot->bStation && Story.step == 0) Press(EKeys::Z);
-            return;
-        case 4:
-            if (Story.step == 1 && !Pilot->Drive.Navigator.enabled()) Press(EKeys::PageUp);
-            return;
         case 5:
-            if (Pilot->bStation && Pilot->Panel == EServicePanel::RollCall) Press(EKeys::Three);
-            return;
-        case 6:
-            if (bSaved) Capture(TEXT("RollCall.png"));
+            if (Hunts::count(View) == (SmokeStep - 1) / 2) Press(EKeys::Down);
             return;
         case 7:
-            Press(EKeys::PageUp);
+            if (bHunts && Pilot->Drive.Ship.docked) Capture(TEXT("HuntBoard.png"));
             return;
         case 8:
+            Press(EKeys::Tab);
+            return;
+        case 9:
+            if (Pilot->Panel == EServicePanel::Services && Pilot->Drive.Ship.docked) Capture(TEXT("HuntsDocked.png"));
+            return;
+        case 10:
+            Press(EKeys::Enter);
+            return;
+        case 11:
+            if (!Pilot->Drive.Ship.docked && !Pilot->bStation && bHunts) Capture(TEXT("HuntsFlight.png"));
+            return;
+        case 12:
+            if (Story.step == 0 && Tracked == -1) Press(EKeys::L);
+            return;
+        case 13:
+            if (Pilot->bStation && Pilot->Panel == EServicePanel::Journal) Capture(TEXT("Journal.png"));
+            return;
+        case 14:
+            Press(EKeys::L);
+            return;
+        case 15:
+            if (!Pilot->bStation && Story.step == 0) Press(EKeys::Z);
+            return;
+        case 16:
+            if (Story.step == 1 && !Pilot->Drive.Navigator.enabled()) Press(EKeys::PageUp);
+            return;
+        case 17:
+            if (Pilot->bStation && Pilot->Panel == EServicePanel::RollCall) Press(EKeys::Three);
+            return;
+        case 18:
+            if (bSaved) Capture(TEXT("RollCall.png"));
+            return;
+        case 19:
+            Press(EKeys::PageUp);
+            return;
+        case 20:
             if (Pilot->bStation) return;
             DorbitFlight::SectorRoutes::place(Pilot->Drive.Ship, DorbitFlight::SectorRoutes::link(0, 1)->position);
             Press(EKeys::J);
             return;
-        case 9:
+        case 21:
             if (Pilot->Drive.Ship.map == 1 && VisibleSector == 1 && Pilot->Escort->ship.map == 1)
                 Capture(TEXT("CrewJump.png"));
             return;
@@ -1304,8 +1346,8 @@ void AFlightSector::CheckCrew()
     if (!SmokeStep) return;
     if (!bSaved || Pilot->bStation || !Pilot->EscortMesh || !Pilot->EscortMesh->IsVisible()) return;
     UE_LOG(LogFlightTrial, Display,
-        TEXT("DORBIT_CREW_OK returning=%d step=%d tracked=%d credits=%u revision=%u"),
-        int32(bCrewReturn), int32(Story.step), Tracked, View.credits, View.revision);
+        TEXT("DORBIT_CREW_OK returning=%d step=%d tracked=%d hunts=%d credits=%u revision=%u"),
+        int32(bCrewReturn), int32(Story.step), Tracked, Hunts::count(View), View.credits, View.revision);
     UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, true);
 }
 

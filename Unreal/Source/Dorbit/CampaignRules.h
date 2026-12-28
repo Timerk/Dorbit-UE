@@ -137,7 +137,7 @@ struct Ledger
         const auto* m = state.current();
         if (!m) return false;
         using Action = StationAction;
-        if (action == Action::AcceptHunt) return contract(true);
+        if (acceptHunt(action)) return contract(true);
         if (m->type == Type::LabShip)
             return (action == Action::Dispatch || action == Action::Express) && count(*m, 1);
         if (m->type == Type::Research)

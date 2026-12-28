@@ -17,12 +17,14 @@ inline StationProfile ownerProfile(const EncounterView& view)
     p.campaign = view.campaign.state;
     p.jobs = view.jobs.state;
     p.gates = view.gate.progress;
+    p.expedition = view.expedition.state;
     p.credits = view.credits;
     p.ammo = std::uint32_t(view.rounds);
     p.owned = view.owned;
     p.revision = view.revision;
     p.cargo = view.hold;
     p.hunt = view.hunt;
+    p.hunts = view.hunts;
     p.points = view.points;
     p.arms = {view.pulse, view.rockets, view.racks, view.capacity == 3 ? 1u : view.capacity == 5 ? 2u : 0u};
     p.foundry = view.foundry;
@@ -41,6 +43,8 @@ inline bool validOwner(const EncounterView& view, const Ship& ship)
 {
     const auto p = ownerProfile(view);
     if (!view.campaign.valid() || !view.jobs.valid() || !view.gate.valid(ship.map, ship.rescue != 0) ||
+        !view.expedition.valid(p.campaign) || (view.expedition.ticks &&
+            (Expedition::index(ship.map) < 0 || ship.rescue || ship.docked)) ||
         !p.valid() || view.capacity != std::uint32_t(p.arms.capacity()) ||
         view.stored != storedLaser(p, 1) || view.cargo != int(cargoUnits(p.cargo))) return false;
     const auto stats = shipStats(p);
@@ -60,7 +64,17 @@ struct PilotAccount
     Foundry production;
     Campaign::Scan scan{};
     RollCall::Attempt attempt{};
+    Expedition::Scan survey{};
+    Expedition::Network* shared = nullptr;
     std::uint32_t flightTick = 0;
+
+    Expedition::Stages stages() const
+    {
+        if (shared) return shared->stages();
+        Expedition::Network solo;
+        solo.update(profile.campaign, profile.expedition);
+        return solo.stages();
+    }
 
     static std::uint32_t now()
     {
@@ -84,6 +98,12 @@ struct PilotAccount
         if (result == StationResult::Missing) result = store.create(profile);
         if (result != StationResult::Ok) return false;
         production = profile.foundry;
+        auto next = profile;
+        if (Hunts::settle(next))
+        {
+            result = store.commit(profile, next);
+            if (result != StationResult::Ok) return false;
+        }
         return true;
     }
 
@@ -100,9 +120,11 @@ struct PilotAccount
         pilot.multiplier = 1;
         pilot.cargo = profile.cargo;
         pilot.hunt = profile.hunt;
+        pilot.hunts = profile.hunts;
         pilot.campaign = profile.campaign;
         pilot.jobs = profile.jobs;
         pilot.gates = profile.gates;
+        pilot.expedition = profile.expedition;
         pilot.points = profile.points;
         pilot.pulse = profile.arms.pulse;
         pilot.rockets.ammo = profile.arms.rockets;
@@ -128,8 +150,10 @@ struct PilotAccount
     bool save(StationProfile next)
     {
         if (!next.valid()) return false;
+        const auto previous = profile.expedition;
         if (path.empty()) profile = next;
         else if (ProfileFile{path.c_str(), kind}.commit(profile, next) != StationResult::Ok) return false;
+        if (shared) shared->update(profile.campaign, profile.expedition, previous);
         production = profile.foundry;
         return true;
     }
@@ -138,6 +162,9 @@ struct PilotAccount
     // reconnects replay these events. A partial scan lives only in this session.
     void progress(const Ship& ship, SentinelPilot& pilot, std::uint32_t tick)
     {
+        // Check the live slots every tick before the server tests for
+        // inventory changes. Spending can make room between kills.
+        Hunts::settle(pilot);
         flightTick = tick;
         Campaign::Ledger book{pilot.campaign, pilot.credits, pilot.points, pilot.cargo, production};
         book.collect(pilot.salvaged);
@@ -145,8 +172,10 @@ struct PilotAccount
             book.kill(int(pilot.combatMap), ContactCatalog[std::uint32_t(pilot.defeated[i])].model);
         pilot.defeatedCount = pilot.salvaged = 0;
         book.tick(scan, int(ship.map), ship, flightTick, pilot.reload * TickSeconds);
-        book.contract(pilot.hunt.run != 0);
+        book.contract(Hunts::count(pilot) != 0);
         attempt.sample(pilot.jobs, ship, tick);
+        survey.sample(pilot.expedition, ship, tick, pilot.reload > 0, stages(),
+            pilot.credits, pilot.points, production);
     }
 
     void progress(const Ship& ship, SentinelPilot& pilot)
@@ -157,9 +186,11 @@ struct PilotAccount
     bool inventoryChanged(const SentinelPilot& pilot) const
     {
         return pilot.credits != profile.credits || pilot.cargo != profile.cargo ||
-            pilot.hunt.run != profile.hunt.run || pilot.hunt.progress != profile.hunt.progress ||
+            std::memcmp(&pilot.hunt, &profile.hunt, sizeof(pilot.hunt)) ||
+            std::memcmp(&pilot.hunts, &profile.hunts, sizeof(pilot.hunts)) ||
             pilot.points != profile.points || pilot.campaign != profile.campaign ||
-            pilot.jobs != profile.jobs || pilot.gates != profile.gates || pilot.victory;
+            pilot.jobs != profile.jobs || pilot.gates != profile.gates || pilot.victory ||
+            pilot.expedition != profile.expedition;
     }
 
     // Match offline_store.gd's one-second ammo batch. Rewards, station
@@ -195,9 +226,11 @@ struct PilotAccount
         next.boosts = pilot.boosts;
         next.cargo = pilot.cargo;
         next.hunt = pilot.hunt;
+        next.hunts = pilot.hunts;
         next.points = pilot.points;
         next.campaign = pilot.campaign;
         next.jobs = pilot.jobs;
+        next.expedition = pilot.expedition;
         next.gates = pilot.gates;
         if (!pilot.victory) return save(next);
         // Include this tick's last kill, boosts and ammunition in the same
@@ -233,6 +266,8 @@ struct PilotAccount
             else if (bootstrap && !save(checkpoint())) return false;
         }
         if (wait) --wait;
+        // The server reviews trades after both pilots have settled this tick.
+        if (tradeAction(input.action)) return true;
         if (!input.action || input.request <= handled || input.life != ship.life) return true;
         handled = input.request;
         const StationVisit visit{ship.docked != 0, !pilot.respawn, (360 - pilot.shieldDelay) / 60.};
@@ -247,7 +282,13 @@ struct PilotAccount
         {
             const auto destination = input.batches - 1;
             result = gates && (GalaxyGates::find(ship.map) || GalaxyGates::find(destination)) ?
-                gates->jump(ship, pilot, slot, destination) : transfer(ship, pilot, slot, destination);
+                gates->jump(ship, pilot, slot, destination) : transfer(ship, pilot, slot, destination, stages());
+            if (result == StationResult::Ok)
+            {
+                scan = {};
+                survey = {};
+                attempt = {};
+            }
             return true;
         }
         if (input.action >= std::uint32_t(StationAction::GateSignal) && input.action <= std::uint32_t(StationAction::LastGate))
@@ -296,7 +337,7 @@ struct PilotAccount
             {
                 auto next = checkpoint();
                 next.credits -= repairCost(pilot.hull, next.credits, pilot.maximumHull());
-                next.hunt.settle(next.credits, next.points);
+                Hunts::settle(next);
                 ++next.revision;
                 if (!save(next)) return false;
                 equip(pilot);
@@ -383,6 +424,7 @@ struct PilotAccount
         view.stored = storedLaser(profile, 1);
         view.campaign = {profile.campaign, flightTick, scan.ticks, scan.channel};
         view.jobs = {profile.jobs, attempt.activity};
+        view.expedition = {profile.expedition, stages(), std::int8_t(survey.slot), std::uint8_t(survey.ticks)};
         view.racks = profile.arms.owned;
         view.foundry = production;
         view.skills = profile.skills;

@@ -7,6 +7,7 @@
 #include "FlightAutopilot.h"
 #include "FoundryForecast.h"
 #include "RollCallGuide.h"
+#include "TradeDraft.h"
 #include "FlightPilot.generated.h"
 
 namespace DorbitFlight { struct PilotAccount; }
@@ -67,7 +68,7 @@ struct FWaymarkDrive
 
 enum class EFlightImpact { Shield, ShieldBreak, Hull, Destruction };
 
-enum class EServicePanel : uint8 { Services, Armory, Foundry, Research, Extras, Generators, Lasers, Shipping, Cargo, Boosts, Shipyard, Journal, RollCall, Count, Galaxy };
+enum class EServicePanel : uint8 { Services, Armory, Foundry, Research, Extras, Generators, Lasers, Shipping, Cargo, Boosts, Shipyard, Journal, RollCall, Count, Hunts, Galaxy };
 
 struct FSentinelCombat
 {
@@ -141,7 +142,10 @@ private:
     double DeliveryUntil = 0.;
     uint32 DeliveredUnits = 0, DeliveryModel = DorbitFlight::Waymark;
     uint32 ShipIndex = 0, GateIndex = 0;
+    DorbitFlight::Hunts::Board HuntBoard;
     FString HuntReceipt;
+    FString SurveyReceipt;
+    double SurveyUntil = 0.;
     int32 JournalPage = 0, ConfirmChapter = INDEX_NONE;
     DorbitFlight::RollCall::Board JobBoard;
     bool bRadioReady = false, bCampaign = false, bCrewCheck = false;
@@ -149,6 +153,11 @@ private:
     double RadioUntil = 0.;
     void UpdateJournal(const DorbitFlight::EncounterView& View);
     void StationInput(APlayerController& PC);
+    DorbitFlight::TradeDraft Trade;
+    double TradeNoticeUntil = 0.;
+    DorbitFlight::Cargo TradePayload{};
+    bool TradeInput(APlayerController& PC);
+    void SendTrade(DorbitFlight::TradeAction Command);
     FVector2D PendingLook = FVector2D::ZeroVector;
     FVector2D Cursor = FVector2D::ZeroVector;
     float VerticalFov = 65.f;
@@ -190,6 +199,8 @@ private:
     TObjectPtr<UFont> KeyFont;
     UPROPERTY(Transient)
     TObjectPtr<UFont> SpeedFont;
+    static const TCHAR* TradeMessage(DorbitFlight::TradeResult Result);
+    void DrawTrade(AFlightPilot& Pilot, float Scale);
 
     // Cache measured line breaks for the current briefing, hints and radio.
     TMap<FString, TArray<FString>> CampaignLines;

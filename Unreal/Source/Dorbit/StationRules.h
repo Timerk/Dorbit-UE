@@ -5,8 +5,10 @@
 #include "FlightCore.h"
 #include "GalaxyGates.h"
 #include "CampaignRules.h"
+#include "Expedition.h"
 #include "RollCall.h"
 #include "Cargo.h"
+#include "HuntBoard.h"
 #include "Armory.h"
 #include "Research.h"
 #include "RepairKit.h"
@@ -46,7 +48,7 @@ struct StationProfile
 {
     std::uint32_t credits = 0, ammo = 10000, owned = 1, fitted = 1, revision = 0;
     Cargo cargo{};
-    SentinelHunt hunt{};
+    Hunts::Run hunt{};
     std::uint32_t points = 0;
     Armory arms{};
     Foundry foundry{};
@@ -60,12 +62,14 @@ struct StationProfile
     Campaign::State campaign{};
     RollCall::State jobs{};
     GalaxyGates::Progress gates{};
+    Hunts::Slots hunts{};
+    Expedition::State expedition{};
 
     Campaign::Ledger ledger() { return {campaign, credits, points, cargo, foundry}; }
 
     bool valid() const
     {
-        return gates.valid() && jobs.valid() && campaign.valid() && ammo <= ProfileLimit && foundry.valid() && hunt.valid(revision) &&
+        return expedition.valid() && gates.valid() && jobs.valid() && campaign.valid() && ammo <= ProfileLimit && foundry.valid() && Hunts::valid(*this) &&
             points <= 1000000 && validShipyard(*this);
     }
 };
@@ -97,7 +101,8 @@ enum class StationResult
     MissingExtra, ExtraFitted, RobotStarted, RobotStopped, Repaired, CombatLock, UnavailableGenerator, SlotOccupied, NoGenerator, EmptySlot, RewardLaser,
     InTransit, NoShipment, NoTransport, NoManifest, NoSpace, QueueFull, NeedCargo, NoRecipe, NeedIngredients,
     IncompatibleBoost, ConfirmBoost, ReserveFull, OutOfRange, Stabilizing, ShipOwned, ShipMissing, ShipActive, StoryChanged, JobChanged, RewardFull,
-    SignalActive, SignalDone, GateBusy, NeedParts, GateClosed, NoLives, Sealed
+    SignalActive, SignalDone, GateBusy, NeedParts, GateClosed, NoLives, Sealed, HuntsFull, HuntChanged,
+    RelayOffline, RelayJammed, RelayRange
 };
 
 inline std::uint32_t repairCost(double hull, std::uint32_t balance, double maximum = 116000.)
@@ -153,8 +158,8 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
 {
     using Result = StationResult;
     if (!profile.valid() || sequence == 0 || !validOrderSize(action, batches)) return Result::Invalid;
-    if (action >= StationAction::BuyShip && manifest != Cargo{}) return Result::Invalid;
-    const auto rounds = batches * PulseBatch;
+    if ((action >= StationAction::BuyShip || acceptHunt(action) || abandonHunt(action)) && manifest != Cargo{}) return Result::Invalid;
+    const auto rounds = abandonHunt(action) ? 0u : batches * PulseBatch;
     if (sequence <= profile.revision) return Result::Duplicate;
     if (sequence != profile.revision + 1 || sequence > ProfileLimit) return Result::OutOfSequence;
     if (!visit.alive) return Result::Dead;
@@ -352,18 +357,20 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         profile.credits -= Shipment::Fee;
         deliverShipment(profile);
         break;
-    case StationAction::AcceptHunt:
-        if (profile.hunt.run) return Result::HuntActive;
-        profile.hunt = {sequence, 0, 2, 4500, 2};
-        break;
-    case StationAction::AbandonHunt:
-        // Exactly the next revision is required above, so a delayed abandon
-        // cannot clear another run accepted in a later revision.
-        if (!profile.hunt.run) return Result::NoHunt;
-        profile.hunt = {};
-        break;
     default:
     {
+        if (acceptHunt(action) || abandonHunt(action))
+        {
+            switch (Hunts::transact(profile, action, sequence, batches))
+            {
+            case Hunts::Result::Active: return Result::HuntActive;
+            case Hunts::Result::Full: return Result::HuntsFull;
+            case Hunts::Result::Missing: return Result::NoHunt;
+            case Hunts::Result::Changed: return Result::HuntChanged;
+            case Hunts::Result::Ok: break;
+            }
+            break;
+        }
         if (jobOrder(action))
         {
             const bool atStation = !ship.map && !ship.rescue && visit.canService(ship);
@@ -426,7 +433,7 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         if (action >= StationAction::BuyGenerator && action < StationAction::FitGenerator)
         {
             const auto outcome = profile.generators.buy(std::uint32_t(action) - std::uint32_t(StationAction::BuyGenerator),
-                profile.credits);
+                profile.credits, true);
             if (outcome == GeneratorResult::Unavailable) return Result::UnavailableGenerator;
             if (outcome == GeneratorResult::InsufficientCredits) return Result::InsufficientCredits;
             if (outcome != GeneratorResult::Ok) return Result::Invalid;
@@ -495,7 +502,7 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
     }
     }
     profile.ledger().afterStation(action);
-    profile.hunt.settle(profile.credits, profile.points);
+    Hunts::settle(profile);
     profile.revision = sequence;
     return Result::Ok;
 }
@@ -515,7 +522,7 @@ inline std::uint32_t digestBytes(const unsigned char* bytes, size_t count)
 
 struct Record
 {
-    std::uint32_t magic = 0x50524244, version = 15; // DBRP
+    std::uint32_t magic = 0x50524244, version = 17; // DBRP
     ProfileKind kind;
     StationProfile profile;
     std::uint32_t checksum = 0;
@@ -526,7 +533,7 @@ struct Record
         return digestBytes(bytes, sizeof(Record) - sizeof(checksum));
     }
 };
-static_assert(sizeof(StationProfile) == 3436 && sizeof(Record) == 3452);
+static_assert(sizeof(StationProfile) == 3536 && sizeof(Record) == 3552);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, hunt) == 64);
 
 using Result = StationResult;
@@ -543,6 +550,8 @@ static_assert(offsetof(Record, profile) + offsetof(StationProfile, yard) == 716)
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, campaign) == 3400);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, jobs) == 3404);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, gates) == 3412);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, hunts) == 3448);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, expedition) == 3500);
 // Verify old records at their exact length before extending them in memory.
 // V1 ended at cargo, v2 at research points and v3 at the armory. V4 added industry, v5 research and v6 repair gear.
 inline Result decode(const unsigned char* data, size_t count, Record& record)
@@ -552,7 +561,7 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
         std::memcpy(&record, data, count);
         return Result::Ok;
     }
-    constexpr std::size_t lengths[] = {0, 56, 80, 128, 288, 300, 324, 404, 436, 492, 672, 720, 3404, 3408, 3416};
+    constexpr std::size_t lengths[] = {0, 56, 80, 128, 288, 300, 324, 404, 436, 492, 672, 720, 3404, 3408, 3416, 3452, 3504};
     if (count < lengths[1] || count >= sizeof(Record)) return Result::Corrupt;
     std::uint32_t checksum;
     const auto payload = count - sizeof(checksum);
@@ -567,7 +576,7 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
         count != lengths[record.version]) return Result::Corrupt;
     if (record.version >= 10)
     {
-        // Versions 10 through 14 are unchanged prefixes. New fields keep their defaults.
+        // Versions 10 through 16 are unchanged prefixes. New fields keep their defaults.
         std::memcpy(dest, data, payload);
         record.version = Record{}.version;
         record.checksum = record.digest();
@@ -739,6 +748,22 @@ struct ProfileFile
         const auto& after = next.campaign;
         if (after.step < before.step || (after.step == before.step &&
             (after.progress < before.progress || after.channel != before.channel))) return Result::Invalid;
+        // A flight checkpoint may advance or pay a run. Only a fresh
+        // acceptance can install terms in an empty slot.
+        for (int i = 0; i < Hunts::Limit; ++i)
+        {
+            const auto& prior = Hunts::at(current, i);
+            const auto& run = Hunts::at(next, i);
+            if (!run.run) continue;
+            if (!prior.run)
+            {
+                if (run.run != next.revision || next.revision == current.revision) return Result::Invalid;
+            }
+            else if (run.run != prior.run || run.progress < prior.progress || run.required != prior.required ||
+                run.reward != prior.reward || run.research != prior.research ||
+                next.hunts.species[i] != current.hunts.species[i]) return Result::Invalid;
+        }
+        if (!next.expedition.contains(current.expedition)) return Result::Invalid;
         // The only shipment change outside a command is a timed delivery.
         if (next.revision == current.revision)
         {
@@ -770,10 +795,10 @@ struct ProfileFile
     }
 
     StationResult transact(StationProfile& current, const StationVisit& visit, const Ship& ship,
-        StationAction action, std::uint32_t sequence) const
+        StationAction action, std::uint32_t sequence, std::uint32_t batches = 1) const
     {
         auto next = current;
-        const auto result = applyStation(next, visit, ship, action, sequence);
+        const auto result = applyStation(next, visit, ship, action, sequence, batches);
         return result == StationResult::Ok ? commit(current, next) : result;
     }
 

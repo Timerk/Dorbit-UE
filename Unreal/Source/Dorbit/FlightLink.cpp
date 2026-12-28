@@ -160,7 +160,7 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
             (MapId != DorbitFlight::SectorRoutes::None && MapId != Ship.map)) return false;
         MapId = Ship.map;
     }
-    if (!DorbitFlight::validRoster(Fight, MapId)) return false;
+    if (!DorbitFlight::validRoster(Fight, MapId) || !Fight.trade.valid(Incoming.owner)) return false;
     if (Fight.repairing > 1 || !DorbitFlight::finitePoint(Fight.projectile) || Fight.inFlight > 20 || Fight.loaded > Fight.capacity || Fight.capacity > 5 ||
         !DorbitFlight::finitePoint(Fight.target) || !DorbitFlight::finitePoint(Fight.bolt) || !DorbitFlight::finitePoint(Fight.drop) ||
         !FMath::IsFinite(Fight.hull) || !FMath::IsFinite(Fight.shield) ||

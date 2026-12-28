@@ -3,7 +3,9 @@
 #include "../Source/Dorbit/SectorWorld.h"
 #include "../Source/Dorbit/FlightTiming.h"
 #include "../Source/Dorbit/PilotAccount.h"
+#include "PlayerTrading.h"
 #include <sys/stat.h>
+#include <dirent.h>
 #include <arpa/inet.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
@@ -44,6 +46,8 @@ bool loadWorld(const char* path)
 
 struct Pilot;
 bool join(Pilot& pilot, const Input& input);
+PlayerTrading trades;
+void detach(Pilot& pilot);
 
 struct Pilot
 {
@@ -56,7 +60,7 @@ struct Pilot
     bool joined = false;
     Ship ship{};
     PilotAccount account;
-    std::uint32_t token[4]{};
+    TradeStore::Key token{};
     Snapshot output{};
     std::size_t sent = sizeof(Snapshot);
 
@@ -80,6 +84,7 @@ struct Pilot
 
     void leave(SentinelPilot& state, bool flush = true)
     {
+        detach(*this);
         if (joined && flush && !account.settle(state, true))
         {
             std::fprintf(stderr, "Cannot save remaining boosts for pilot %u\n", id);
@@ -108,7 +113,7 @@ struct Pilot
             if (partial.life == ship.life && !partial.valid(rosterSize(ship.map))) return false;
             if (!inputs.receive(partial)) return false;
             if (!joined && !join(*this, partial)) return false;
-            if (std::memcmp(token, partial.profile, sizeof(token))) return false;
+            if (std::memcmp(token.data(), partial.profile, sizeof(token))) return false;
             joined = true;
             idle = 0;
             filled = 0;
@@ -137,19 +142,49 @@ struct Pilot
 };
 
 SectorWorld battle;
+Expedition::Network construction;
 Pilot pilots[Capacity];
 std::uint32_t nextId = 1;
+void detach(Pilot& pilot) { trades.leave(int(&pilot - pilots)); }
+
+// Only canonical server profile files count. Never print bearer keys, count
+// temporary writes, or publish a partial world if a checkpoint can't be read.
+bool restoreConstruction()
+{
+    DIR* profiles = opendir(directory);
+    if (!profiles) return false;
+    bool ok = true;
+    while (ok)
+    {
+        errno = 0;
+        const auto* entry = readdir(profiles);
+        if (!entry)
+        {
+            ok = errno == 0;
+            break;
+        }
+        const auto* name = entry->d_name;
+        if (std::strspn(name, "0123456789abcdef") != 32 || std::strcmp(name + 32, ".profile")) continue;
+        const auto path = std::string(directory) + "/" + name;
+        struct stat info{};
+        StationProfile profile;
+        ok = lstat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode) &&
+            ProfileFile{path.c_str(), ProfileKind::Server}.load(profile) == StationResult::Ok;
+        if (ok) construction.update(profile.campaign, profile.expedition);
+    }
+    return closedir(profiles) == 0 && ok;
+}
 
 bool join(Pilot& pilot, const Input& input)
 {
-    const auto* key = input.profile;
-    if (!(key[0] | key[1] | key[2] | key[3])) return false;
+    TradeStore::Key key{};
+    std::copy_n(input.profile, key.size(), key.begin());
+    if (key == TradeStore::Key{}) return false;
     for (const auto& peer : pilots)
-        if (peer.joined && !std::memcmp(peer.token, key, sizeof(peer.token))) return false;
-    char filename[64];
-    std::snprintf(filename, sizeof(filename), "/%08x%08x%08x%08x.profile", key[0], key[1], key[2], key[3]);
-    if (!pilot.account.open(std::string(directory) + filename, ProfileKind::Server)) return false;
-    std::memcpy(pilot.token, key, sizeof(pilot.token));
+        if (peer.joined && peer.token == key) return false;
+    if (!pilot.account.open(TradeStore::path(directory, key), ProfileKind::Server)) return false;
+    pilot.token = key;
+    pilot.account.shared = &construction;
     const auto index = int(&pilot - pilots);
     battle.bind(index, pilot.id, {key[0], key[1], key[2], key[3]});
     pilot.account.equip(battle.pilot(index), true);
@@ -179,7 +214,7 @@ void acceptPilot(int listener)
     close(peer);
 }
 
-int tick(int listener)
+int tick(int listener, TradeStore::Store& store)
 {
     acceptPilot(listener);
     int active = 0;
@@ -220,9 +255,25 @@ int tick(int listener)
             std::exit(1);
         }
         pilots[i].ship = snapshot.ships[i];
+        trades.bind(i, pilots[i].ship, pilots[i].token, pilots[i].account, battle.pilot(i));
+    }
+    // Process both sides only after disconnects, changes of life and all
+    // other balance changes this tick. Never flush over a pending journal.
+    using namespace std::chrono;
+    const auto now = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+    trades.tick(now);
+    bool recover = false;
+    for (int i = 0; i < Capacity; ++i)
+    {
+        const auto result = trades.request(i, commands[i], now, store);
+        if (result == TradeStore::Outcome::Saved) continue;
+        std::fprintf(stderr, "Trade storage error, stopping for profile recovery\n");
+        if (result == TradeStore::Outcome::Failed) std::exit(1);
+        recover = true;
+        break;
     }
     static int frame = 0;
-    if (++frame % 3) return active;
+    if (++frame % 3 && !recover) return active;
     frame = 0;
     for (int i = 0; i < Capacity; ++i)
     {
@@ -230,12 +281,14 @@ int tick(int listener)
         if (!pilot.joined) continue;
         auto view = battle.view(i);
         pilot.account.describe(view);
-        if (!pilot.publish(snapshot, view))
+        view.trade = trades.describe(i, now);
+        if (!pilot.publish(snapshot, view) && !recover)
         {
             pilot.leave(battle.pilot(i));
             battle.bind(i, 0);
         }
     }
+    if (recover) std::exit(1);
     return active;
 }
 
@@ -287,6 +340,17 @@ int main(int argc, char** argv)
         std::perror("Cannot open server profiles");
         return 1;
     }
+    TradeStore::Store store(directory);
+    if (!store.openAndRecover())
+    {
+        std::fprintf(stderr, "Cannot lock server profiles or recover pending trade\n");
+        return 1;
+    }
+    if (!restoreConstruction())
+    {
+        std::fprintf(stderr, "Cannot restore shared construction. Check server profile files.\n");
+        return 1;
+    }
     battle.seed(std::uint32_t(std::time(nullptr)));
     sockaddr_in address{};
     address.sin_family = AF_INET;
@@ -310,7 +374,7 @@ int main(int argc, char** argv)
     {
         using namespace std::chrono;
         const auto start = steady_clock::now();
-        const int active = tick(listener);
+        const int active = tick(listener, store);
         recordTick(active, duration<double, std::milli>(steady_clock::now() - start).count());
         deadline.tv_nsec += TickNs;
         if (deadline.tv_nsec >= 1000000000) { ++deadline.tv_sec; deadline.tv_nsec -= 1000000000; }
