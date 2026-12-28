@@ -56,6 +56,7 @@ struct Session
         wait(A::FirstDelay - 1);
         step();
         assert(view().phase == Phase::Warning && view().seconds == 180 && view().lanes);
+        for (auto percent : view().integrity) assert(percent == 100);
         wait(A::WarningTicks - 1);
         step();
         assert(view().phase == Phase::Fighting);
@@ -327,6 +328,13 @@ void defeat(Field home)
 
 int main(int argc, char** argv)
 {
+    assert(A::integrityPercent(0.) == 0);
+    for (unsigned percent = 1; percent <= 100; ++percent)
+    {
+        const double boundary = percent * 12.;
+        assert(A::integrityPercent(boundary) == percent);
+        assert(A::integrityPercent(boundary - 11.99) == percent);
+    }
     assert(argc == 2 || argc == 3);
     std::ifstream in(argv[1]);
     std::string tag;

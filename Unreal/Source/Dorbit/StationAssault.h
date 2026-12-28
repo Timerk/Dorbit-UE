@@ -5,6 +5,15 @@
 
 namespace DorbitFlight::Assault
 {
+// Round up before integer division. With fast floating point, multiplying
+// by a reciprocal before ceil can turn a full emitter into 101 percent.
+inline std::uint8_t integrityPercent(double level)
+{
+    constexpr unsigned PerPercent = unsigned(Integrity) / 100;
+    static_assert(PerPercent > 0 && PerPercent * 100 == Integrity);
+    return std::uint8_t((unsigned(std::ceil(level)) + PerPercent - 1) / PerPercent);
+}
+
 // Session state only. The same director advances M1 for a guest and a Linux
 // authority. Connected pilots on other maps keep time running but do not
 // size the wave. Only the authenticated key follows a pilot across slots.
@@ -275,7 +284,7 @@ public:
         result.jam = std::uint16_t((jam + 59) / 60);
         for (int i = 0; i < 3; ++i)
         {
-            if (active()) result.integrity[i] = std::uint8_t(std::ceil(levels[i] * 100. / Integrity));
+            if (active()) result.integrity[i] = integrityPercent(levels[i]);
             if (jam) result.repaired[i] = std::uint8_t(repairs[i] * 100 / 360);
         }
         const auto found = records.find(key);

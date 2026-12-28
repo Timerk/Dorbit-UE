@@ -148,7 +148,6 @@ class PilotAccessTest(unittest.TestCase):
             duplicate, challenge = self.connect()
             duplicate.sendall(proof(self.first, challenge))
             self.closed(duplicate)
-            self.issue("alex", "busy", "--rotate", succeeds=False)
             peer.sendall(wire.command(bytes(16), wire.VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
                                       action=4, request=1, transaction=1))
             for _ in range(20):
@@ -156,6 +155,9 @@ class PilotAccessTest(unittest.TestCase):
                 if ack:
                     break
             self.assertEqual((current, ack, view[21]), (owner, 1, 10100))
+            # The operator command runs a separate process. Check it after
+            # the purchase so its startup cannot queue stale snapshots.
+            self.issue("alex", "busy", "--rotate", succeeds=False)
             other, (second, _, ships, view, *_) = self.login(self.other)
             self.assertEqual((set(ships), view[21]), ({owner, second}, 10000))
             self.assertNotEqual(owner, second)
