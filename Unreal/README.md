@@ -367,9 +367,10 @@ a temporary user directory. The game has 45 seconds from pilot startup,
 with a five-minute limit on the editor process. The accepted check joins,
 docks, drops the connection and verifies another dock receipt under a new
 pilot number and challenge. It then plays the menu click, laser, damage,
-bell and first Roll Call briefing through UE's offline mixer. Look for
-peak levels and active
-durations in `Unreal/Saved/Issued-*.log`. This checks mixed output without
+bell and first Roll Call briefing through UE's offline mixer. The check
+decodes all 201 lines, interrupts the briefing for nine seconds and
+requires at least seven seconds of speech after release. Look for peak
+levels and active durations in `Unreal/Saved/Issued-*.log`. This checks mixed output without
 speaker playback, live combat or manual input.
 
 The rejected check requires a readable file and two different challenges.
@@ -766,6 +767,10 @@ then press **Home** to replay it. Press Home again to stop the replay.
 The journal also plays local archive entries with **5–8** and the
 recovered memory with **9**. The server supplies progress and the client
 chooses the matching recording.
+
+Automatic dialogue waits while you are docked or have a panel open.
+An interrupted line starts over when you resume flight. A completed
+objective clears its old briefing from the automatic queue.
 
 Use **−** and **+** on either page to change the speech level in steps
 of ten percent. Zero silences the receiver. The F6 mute setting applies

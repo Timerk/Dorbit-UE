@@ -75,9 +75,8 @@ TArray<FString> Outcome(int32 Job, const RollCall::State& State)
 }
 }
 
-bool FFlightRadio::Play(const UObject* Context, const FString& Id)
+static bool DecodeLine(const FString& Id, TArray<uint8>& Samples, FSoundQualityInfo& Info)
 {
-    if (!Context || bMuted || !Level || !FApp::CanEverRenderAudio() || Id.Len() > 96) return false;
     const FString* Known = FlightRadio::Catalog().Find(Id);
     if (!Known) return false;
     const FString File = FPaths::ProjectContentDir() / TEXT("Trial/Data/Radio") / (*Known + TEXT(".ogg"));
@@ -86,16 +85,40 @@ bool FFlightRadio::Play(const UObject* Context, const FString& Id)
     TArray<uint8> Ogg;
     if (!FFileHelper::LoadFileToArray(Ogg, *File) || Ogg.Num() != Size) return false;
     TUniquePtr<ICompressedAudioInfo> Decoder = MakeUnique<FVorbisAudioInfo>();
-    FSoundQualityInfo Info;
     if (!Decoder->ReadCompressedInfo(Ogg.GetData(), Ogg.Num(), &Info) ||
         Info.NumChannels < 1 || Info.NumChannels > 2 || Info.SampleRate < 8000 || Info.SampleRate > 48000 ||
         !Info.SampleDataSize || Info.SampleDataSize > 8 * 1024 * 1024 ||
         Info.SampleDataSize % (2 * Info.NumChannels) != 0 ||
         !FMath::IsFinite(Info.Duration) || Info.Duration <= 0.f || Info.Duration > 60.f) return false;
-    TArray<uint8> Samples;
     Samples.SetNumZeroed(Info.SampleDataSize);
     Decoder->ExpandFile(Samples.GetData(), &Info);
-    if (Decoder->HasError()) return false;
+    return !Decoder->HasError();
+}
+
+#if !UE_BUILD_SHIPPING
+bool FFlightRadio::CheckVoiceBank(double& LongestLineMs)
+{
+    const auto& Bank = FlightRadio::Catalog();
+    LongestLineMs = 0.;
+    for (const FString& Id : Bank)
+    {
+        const double Start = FPlatformTime::Seconds();
+        TArray<uint8> PCM;
+        FSoundQualityInfo Info;
+        if (!DecodeLine(Id, PCM, Info)) return false;
+        if (Id == TEXT("countermeasures_briefing"))
+            LongestLineMs = (FPlatformTime::Seconds() - Start) * 1000.;
+    }
+    return Bank.Num() == 201 && LongestLineMs > 0.;
+}
+#endif
+
+bool FFlightRadio::Play(const UObject* Context, const FString& Id)
+{
+    if (!Context || bMuted || !Level || !FApp::CanEverRenderAudio() || Id.Len() > 96) return false;
+    TArray<uint8> Samples;
+    FSoundQualityInfo Info;
+    if (!DecodeLine(Id, Samples, Info)) return false;
     Stop();
     auto* Wave = NewObject<USoundWaveProcedural>();
     Wave->NumChannels = Info.NumChannels;
@@ -121,6 +144,17 @@ void FFlightRadio::Stop()
     if (auto* Player = Voice.Get()) Player->Stop();
     Voice.Reset();
     Current.Reset();
+}
+
+void FFlightRadio::Interrupt()
+{
+    // A paused UE component still consumes its delayed-stop timer. Release
+    // the voice and restart the whole line when automatic playback resumes.
+    if (bManual || Current.IsEmpty()) return;
+    const FString Interrupted = Current;
+    Stop();
+    if (Pending.Num() >= FlightRadio::MaxQueued) Pending.Pop();
+    Pending.Insert(Interrupted, 0);
 }
 
 void FFlightRadio::Clear()
@@ -172,6 +206,12 @@ void FFlightRadio::Observe(const DorbitFlight::EncounterView& Old, const DorbitF
     if (bInitial || bSkipped || Before != After)
     {
         if (bSkipped) Pending.Reset();
+        if (!bInitial && Before < After)
+        {
+            const FString Stale = Mission(Before, TEXT("briefing"));
+            Pending.Remove(Stale);
+            if (!bManual && Current == Stale) Stop();
+        }
         if (!bInitial && !bSkipped)
             for (int32 I = FMath::Max(0, Before); I < After; ++I)
                 Enqueue(Mission(I, TEXT("done")));
@@ -184,12 +224,7 @@ void FFlightRadio::Observe(const DorbitFlight::EncounterView& Old, const DorbitF
         const FString Alert = Mission(Warning - 1, TEXT("warning"));
         if (Current != Alert && !Manual.Contains(Alert) && Manual.Num() < MaxQueued)
         {
-            if (!bManual && !Current.IsEmpty())
-            {
-                const FString Interrupted = Current;
-                Stop();
-                if (Pending.Num() < MaxQueued) Pending.Insert(Interrupted, 0);
-            }
+            Interrupt();
             Manual.Insert(Alert, 0);
         }
     }
@@ -281,7 +316,7 @@ void FFlightRadio::Tick(const UObject* Context, bool bHeld, bool bMute)
     if (bMute || !Level) { Clear(); return; }
     if (IsPlaying())
     {
-        Voice->SetPaused(bHeld && !bManual);
+        if (bHeld) Interrupt();
         return;
     }
     Current.Reset();
@@ -315,12 +350,12 @@ bool FFlightRadioTest::RunTest(const FString& Parameters)
     Receiver.Observe(Old, New, true, false);
     TestTrue(TEXT("No old discoveries on login"), Receiver.Pending.Num() == 1 &&
         Receiver.Pending[0] == TEXT("comms_check_briefing"));
-    Receiver.Clear();
     New.campaign.state.step = 1;
     New.expedition.state.memories = 1;
     New.jobs.state.tracked = 0;
     Receiver.Observe(Old, New, false, false);
     TestTrue(TEXT("Confirmed progress queues receipts and discoveries"),
+        !Receiver.Pending.Contains(TEXT("comms_check_briefing")) &&
         Receiver.Pending.Contains(TEXT("comms_check_done")) && Receiver.Pending.Contains(TEXT("roll_0_brief")) &&
         Receiver.Pending.Contains(TEXT("archive_0")) && Receiver.Pending.Contains(TEXT("memory_0")));
     Receiver.Replay(New, 0, false);

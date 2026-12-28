@@ -27,6 +27,8 @@ private:
     FAudioDeviceHandle Device;
     TSharedPtr<FIssuedMeter, ESPMode::ThreadSafe> Meter;
     int32 Cue = INDEX_NONE;
+    enum class EVoiceCheck { Begin, Hold, Replay };
+    EVoiceCheck VoiceCheck = EVoiceCheck::Begin;
     double PreviousSignal = 0.;
 };
 #endif

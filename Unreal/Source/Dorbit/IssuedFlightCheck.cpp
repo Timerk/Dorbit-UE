@@ -36,10 +36,16 @@ public:
         else Quiet += Duration;
     }
 
-    bool Read(float& OutPeak, double& OutSignal)
+    bool HeardBriefing()
     {
         FScopeLock Guard(&Lock);
-        if (Quiet < .15) return false;
+        return Signal >= .35;
+    }
+
+    bool Read(float& OutPeak, double& OutSignal, double Silence = .15)
+    {
+        FScopeLock Guard(&Lock);
+        if (Quiet < Silence) return false;
         OutPeak = Peak;
         OutSignal = Signal;
         Peak = 0.f;
@@ -161,15 +167,33 @@ void FIssuedFlightCheck::CheckAudio(AFlightPilot& Pilot)
     static const TCHAR* Names[] = {TEXT("CLICK"), TEXT("LASER"), TEXT("DAMAGE"), TEXT("BELL")};
     static_assert(UE_ARRAY_COUNT(Cues) == UE_ARRAY_COUNT(Names));
     const bool bVoice = Cue == int32(UE_ARRAY_COUNT(Cues));
-    // Pauses in a spoken line can exceed the meter's silence threshold.
-    if (bVoice && Pilot.Radio.IsPlaying()) return;
     float Peak;
     double Signal;
+    if (bVoice && VoiceCheck == EVoiceCheck::Begin)
+    {
+        if (!Meter->HeardBriefing()) return;
+        Pilot.Radio.Tick(&Pilot, true, false);
+        VoiceCheck = EVoiceCheck::Hold;
+        return;
+    }
+    if (bVoice && VoiceCheck == EVoiceCheck::Hold)
+    {
+        // Hold the receiver longer than the 8.27-second source clip.
+        Pilot.Radio.Tick(&Pilot, true, false);
+        if (!Meter->Read(Peak, Signal, 9.)) return;
+        if (Signal >= 2.) return Finish(TEXT("Radio continued playing under the menu"));
+        Pilot.Radio.Tick(&Pilot, false, false);
+        if (!Pilot.Radio.IsPlaying()) return Finish(TEXT("Held voice was lost"));
+        VoiceCheck = EVoiceCheck::Replay;
+        return;
+    }
+    // Pauses in a spoken line can exceed the meter's silence threshold.
+    if (bVoice && Pilot.Radio.IsPlaying()) return;
     if (!Meter->Read(Peak, Signal)) return;
     if (bVoice)
     {
-        if (Peak < .001f || Signal < 1.) return Finish(TEXT("Missing speech in the offline mix"));
-        UE_LOG(LogIssuedFlight, Display, TEXT("DORBIT_ISSUED_VOICE peak=%.5f active_ms=%.1f"), Peak, Signal * 1000.);
+        if (Peak < .001f || Signal < 7.) return Finish(TEXT("Incomplete speech after the hold"));
+        UE_LOG(LogIssuedFlight, Display, TEXT("DORBIT_ISSUED_VOICE peak=%.5f active_ms=%.1f held_ms=9000"), Peak, Signal * 1000.);
         return Finish();
     }
     if (Cue == INDEX_NONE)
@@ -187,6 +211,10 @@ void FIssuedFlightCheck::CheckAudio(AFlightPilot& Pilot)
     }
     if (++Cue == int32(UE_ARRAY_COUNT(Cues)))
     {
+        double LongestLineMs;
+        if (!FFlightRadio::CheckVoiceBank(LongestLineMs))
+            return Finish(TEXT("Incomplete or corrupt dialogue bank"));
+        UE_LOG(LogIssuedFlight, Display, TEXT("DORBIT_RADIO_BANK count=201 longest_decode_ms=%.3f"), LongestLineMs);
         if (!Pilot.Radio.Play(&Pilot, TEXT("roll_0_brief")))
             Finish(TEXT("Could not start the Roll Call briefing"));
         return;

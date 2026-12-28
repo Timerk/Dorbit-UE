@@ -10,6 +10,9 @@ struct FFlightRadio
 {
     bool Play(const UObject* Context, const FString& Id);
     bool IsPlaying() const;
+#if !UE_BUILD_SHIPPING
+    static bool CheckVoiceBank(double& LongestLineMs);
+#endif
     void Clear();
     void Load(bool bSave, bool bMute);
     void Adjust(int32 Delta);
@@ -29,6 +32,7 @@ private:
     FString Current, ReplayId;
     bool bPersist = false, bMuted = false, bManual = false;
     void Stop();
+    void Interrupt();
     void Listen(TArray<FString> Lines);
     void Enqueue(const FString& Id);
 };
