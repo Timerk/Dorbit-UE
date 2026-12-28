@@ -26,7 +26,7 @@ inline std::string instructions(const Mission& m, int map, const FlightKeys& key
     if (hop >= 0)
     {
         auto label = [](int id) { return "M" + std::to_string(id == LastLight ? 5 : id + 1); };
-        return "Press M to select " + label(goal) + ", then P to approach the " + label(hop) +
+        return "Press Alt+M to select " + label(goal) + ", then P to approach the " + label(hop) +
             " gate. Press J within 50 m to jump.";
     }
     switch (m.type)

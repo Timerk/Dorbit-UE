@@ -200,13 +200,14 @@ and `test_two_scouts_and_independent_rocket_lock` check a live authority.
 
 ### Map One navigation
 
-P follows the current N marker through standard flight commands. The
+P follows the current marker through standard flight commands. The
 planner uses the 166 colliders, a 5.2 m clearance, 64 work units and a
 1.5 ms planning budget per step. The current controls have digital axes,
 so the pilot turns before applying thrust and brakes with short inputs.
 Godot can also apply fractional thrust. The campaign uses a tighter
 stopping distance for small fixed sites. The [radar and sector map](README.md#radar-and-sector-map)
-use the same local stops as N and the same route graph as M. A tracked
+use the same local stops as Alt+N and the same route graph as Alt+M.
+M opens the local chart and N opens the discovery journal. A tracked
 contact refreshes the destination from the local encounter or the latest
 authoritative snapshot. Ship, life and sector identify a contact, so a
 respawn or a reused slot cannot redirect an existing approach. The planner
@@ -581,8 +582,9 @@ director and [portable tests](../tests/station_assault.cpp) based on
 `station_assault.gd` and `station_assault_test.gd` at 8f50b76e. Both hosts
 use the same 60 Hz simulation. No preview command can start a paid run.
 The crew HUD carries the console readouts. [FlightLandmarks.cpp](Source/Dorbit/FlightLandmarks.cpp)
-builds the rotating emitters, warning lanes, Harbinger armor, barrier
-and drone tethers from the existing kit. The new structures are visual
+builds the rotating emitters, warning lanes, barrier and drone tethers.
+The Harbinger and Shield Drone use the assault finishes on the Overlord
+and Skirmisher meshes. The new structures are visual
 and do not alter collision shapes or the authority's hit tests.
 
 Protocol v27 added 20 bytes at offset 9,276 for the assault summary.

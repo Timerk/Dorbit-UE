@@ -64,6 +64,14 @@ at 30 FPS to inspect the lock, impacts, debris and boost with the HUD
 visible. Use the separate pair check for frame pacing because capturing
 an image every other tick stalls the renderer.
 
+Run `py -3.12 Unreal/trial.py check --salvo-motion` for a four-second
+gallery pass with overlapping Kite I and Rook S launches against two Scouts.
+The private desktop writes 120 Full HD frames to `Unreal/Saved/Salvo-*/`.
+Play them at 30 FPS to check launch separation, convergence and wake decay.
+The check also verifies ammunition, four outcomes and smoke expiry.
+Repeat with `check --salvo-side` to look down on the same Scouts from
+above the patrol. Each run creates a separate capture directory.
+
 Run `py -3.12 Unreal/trial.py check --fleet-motion` to compare all twelve
 player hulls on the same departure. The private editor flight uses the
 in-memory gallery, with the normal chase camera and HUD. It checks each
@@ -140,7 +148,9 @@ contracts. The remaining captures are `Journal.png`, `RollCall.png`, `CrewJump.p
 `CrewReturn.png` in `Unreal/Saved/`. After that restart check, the test
 places the ship near a lost memory, verifies the 2,000 CR and two research
 points, then stages the First Light encounter. Inspect `LostMemory.png`
-and `FirstLight.png` for the signal and the extra contact. The test guest
+and `FirstLight.png` for the signal and the extra contact. In `DefenseScan.png`,
+verify the Far dish scan meter and AIM marker remain visible alongside
+the M1 defense warning after the pilot stops tracking Roll Call. The test guest
 and wingman setting are isolated from your game.
 
 Run `py -3.12 Unreal/trial.py check --outpost` for one unattended editor
@@ -150,9 +160,12 @@ and Foundry materials. Simulated keys upgrade the Waymark's first Tern I
 to Hunter +1, then buy, fit and enable Quartermaster. After launch the
 check unlocks defense, skips the quiet countdown and warning, and places
 the ship beside the first wave. It checks the debits, controller state
-and sight lines to the marked emitter and a live Scout. Inspect the fresh
-1920 × 1080 captures `Engineering.png`, `Utilities.png` and `Assault.png`
-under `Unreal/Saved/`. Look for `DORBIT_OUTPOST_OK` in the DorbitOutpost log.
+and sight lines to the attacked emitter and a live Scout. Inspect the fresh
+1920 × 1080 captures `Engineering.png` and `Utilities.png` under `Unreal/Saved/`.
+In `Assault.png` the selected emitter must differ from the attacked lane.
+The check places the ship within 16 m of the selection and presses P.
+Verify that `DefenseArrival.png` shows Arrived and the selected name.
+Look for `DORBIT_OUTPOST_OK` in the DorbitOutpost log.
 
 The same test then follows the defense through all four waves and a
 second attack through defeat. The isolated pilot gets stronger shots
@@ -668,9 +681,10 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Hide or restore the HUD | H |
 | Orbit the active ship for a closer look | C, then C or right mouse to return |
 | Toggle the offline AI wingman | Backspace, in flight or docked |
-| Cycle local markers, then clear the selection | N. Includes active defense emitters, gates, facilities, commissioned beacons and discovered survey sites. |
-| Cycle other sectors, then clear the destination | M |
-| Open the sector map | F4 or click the radar. Tab switches between local space and the five-sector network. |
+| Cycle local markers, then clear the selection | Alt+N in flight, N in the gallery. Includes active defense emitters, gates, facilities, commissioned beacons and discovered survey sites. |
+| Cycle other sectors, then clear the destination | Alt+M |
+| Open the sector map | M, F4 or click the radar. Tab switches between the local chart and Connected Maps. |
+| Open the discovery journal | N |
 | Change radar range | Minus or plus, including the numeric keypad |
 | Approach a live combat lock | Shift+P. P cancels the route. |
 | Follow the marker or cancel autopilot | P. With no marker, P heads toward home. |
@@ -715,17 +729,16 @@ in `DorbitUE/Cockpit.ini`. Scripted flights ignore that file.
 
 ## Radar and sector map
 
-The radar appears from Survey Run or the first time you open **F4** in
-flight. Forward is up. A short stem above or below a contact indicates
+The flight radar starts at 500 m. Forward is up. A short stem above or below a contact indicates
 height. Amber rings mark your destination and combat lock. The range
 steps are 250 m, 500 m, 1 km, 2.4 km and 8 km.
 
-On **F4**, drag to rotate, use the wheel to zoom around the cursor and
+On **M**, drag to rotate, use the wheel to zoom around the cursor and
 press **Home** to reset. The amber circle marks the radiation boundary.
-The cyan circle follows your radar range. Point at a marker to see its
+Distance rings centre on your ship. Point at a marker to see its
 name, distance and relative height. Click a marker or row to select it,
 or use **Up**, **Down** and **Enter**. Wheel over the list to browse.
-**F4** or **Esc** closes without changing your selection. Opening the
+**M**, **F4** or **Esc** closes without changing your selection. Opening the
 map cancels automatic fire and the current route. Flight continues.
 
 After selection, press **P** to approach. Hostile selections also
@@ -816,7 +829,7 @@ or disconnecting clears the current scan timer.
    Press **Shift + 2** to confirm the displayed chapter or **L** to cancel.
    Skipping pays the remaining rewards once. Leave room for the credits.
    Foundry materials and research points stop at their storage limits.
-5. Use **M** to select the destination sector shown in the journal and
+5. Use **Alt+M** to select the destination sector shown in the journal and
    **P** to reach the next gate. Jump with **J** within 50 m. Repeat
    until you arrive. For AIM scans, face the hub within 12 degrees. Quiet
    scans require 3 m/s or less and idle lasers. At the final transceiver
@@ -846,7 +859,7 @@ upgrade check retain their original routes and balances.
 ## Reclamation and local relays
 
 Open **L** to see your approach beacon, the five shared facilities and
-your survey chart for the current sector. Use **N** to select a site and
+your survey chart for the current sector. Use **Alt+N** to select a site and
 **P** to approach it. Close the journal to fly.
 
 The approach dish near Outpost 01 lights green for you after **Light the
@@ -870,7 +883,7 @@ point within 20 degrees of **AIM**. At the third, stop firing lasers and
 slow to 3 m/s or less. A broken lock or reconnect restarts the timer.
 
 Each sector also hides a **lost memory**. Archive any two local signals
-to reveal a clue in **L**. Cycle **N** to Memory search area and press
+to reveal a clue in **L**. Cycle **Alt+N** to Memory search area and press
 **P** for a rough fix. Inside 465 m, look for rotating gold fragments
 and watch the range. Inside 135 m the HUD marks the cache. Fly within
 20 m at any speed to recover it, even before you find the clue. Each
@@ -904,8 +917,10 @@ the fleet. Only damage that removes shield or hull earns wave credit.
 1. Resupply during the three-minute warning. Return to M1, close services
    and press **Enter** to launch. If nobody launches within another minute,
    the fleet passes by. Docking, repair and the protected berth stay open.
-2. **N** cycles Alpha, Bravo and Charlie. **P** flies to the selected
-   emitter. The HUD marks threatened lanes with **>**. Use **Y** to browse
+2. **Alt+N** cycles Alpha, Bravo and Charlie. **P** flies to the selected
+   emitter. The HUD marks threatened lanes with **>**. On M1 the defense
+   appears above the selected destination, leaving campaign and scan cues visible.
+   During autopilot it moves to the right to preserve route guidance. Use **Y** to browse
    bearings, **Tab** or a click to lock, **Space** to toggle lasers and
    **F** or **G** for rockets. Stop the bombardment before all three fail.
    Each surviving emitter regains 25% of full integrity between waves.
@@ -1069,7 +1084,7 @@ Pulse I rounds. Existing pilots keep their saved balance.
 
 1. Hunt Scouts, collect their cargo and complete contracts to earn credits.
    Use Y to browse bearings, then Tab or a click to target a visible Scout.
-2. Return to Outpost 01. Use N for its bearing. Press Enter to dock within
+2. Return to Outpost 01. Use Alt+N for its bearing. Press Enter to dock within
    120 m at 8 m/s or less, five seconds after the last hit.
 3. Press 1 to sell cargo. At 10,000 CR press 2 to buy a Tern I and 3 to fit it.
    Wait for confirmation between orders. Repeat the hunt if you need more credits.
@@ -1127,7 +1142,7 @@ change updates the model for other pilots as well.
 
 ## Fly to a marker
 
-Choose a marker with N and press P to engage. Autopilot plots around the
+Choose a marker with Alt+N and press P to engage. Autopilot plots around the
 station and rocks, brakes at corners and uses cruise on long clear legs.
 It aims to stop within 50 m of Outpost 01 or 20 m of another marker. Use
 manual thrust, steering, boost, evade, cruise, Esc or P to take control.
@@ -1138,7 +1153,7 @@ jump through a gate or spend credits.
 
 ## Travel between sectors
 
-1. Launch from M1 / Outpost 01 and close services. Press **M** until the
+1. Launch from M1 / Outpost 01 and close services. Press **Alt+M** until the
    top of the HUD shows M5 / Last Light as your destination. The lower
    marker names the next gate, initially M2 / Outer Patrol.
 2. Press **P** to approach that gate, or fly there yourself. Check the
@@ -1152,7 +1167,7 @@ jump through a gate or spend credits.
    select M1. With no marker, P plots the next gate toward M1. Once on
    M1, press P with no marker to approach the station, then Enter to dock.
 
-**N** switches to local markers and clears the sector destination. Jumping
+**Alt+N** switches to local markers and clears the sector destination. Jumping
 clears target locks, automatic fire and loaded or in-flight rockets.
 The active ship keeps its damage, cargo, fittings and remaining boost time.
 You can buy hulls while away. Return to M1 for switching, fitting and repair.
@@ -1174,7 +1189,7 @@ near Outpost 01.
 
 Run `py -3.12 Unreal/trial.py check-package` on a fresh package. After
 checking the guest save on restart, the test selects M3, M5 and M1 in
-turn. It places the ship at each departure gate, simulates M and J, and
+turn. It places the ship at each departure gate, simulates Alt+M and J, and
 checks the selected route, visible sector, arrival gate, enemy roster, heading of the first outer-sector contact and saved fleet.
 The path is M1 → M2 → M3 → M4 → M5 → M4 → M2 → M1. Look for
 `DORBIT_ROUTES_OK jumps=7 map=0` in the return log and inspect
@@ -1195,6 +1210,8 @@ snapshots, reject an immediate return and reconnect at home.
 Fresh pilots also carry 100 Kite I rockets. Select a contact and press F.
 Kites home on the current target life and have a two-second cooldown.
 Their accuracy and damage vary by type. The newest rocket has a HUD marker.
+Recent results group hits and rounds missed or lost, including rockets
+still approaching a target when another shot destroys it.
 The flight view draws each active round, including overlapping Kite
 and Rook launches at different contacts, online and offline.
 A hit can earn kill credit even without firing the lasers.
@@ -1596,11 +1613,17 @@ py -3.12 Unreal/trial.py check
 ```
 
 The first preparation fetches selected scripts and asset inputs from
-[Dorbit at 1496c223](https://github.com/Timerk/Dorbit/tree/1496c2231f27255b2346acabbf2507b4fe5345a4)
+[Dorbit at 8f50b76e](https://github.com/Timerk/Dorbit/tree/8f50b76e769fb73768279f92212e12c9fbff12d0)
 into a temporary, shallow, sparse checkout. This is the Godot revision used by
 the standalone trial. For offline use set `$env:DORBIT_SOURCE` to a local
 Dorbit Git repository containing that commit. The exporter reads committed
 inputs and leaves that working tree alone.
+
+The import includes five sector plates, three arena plates, twelve ship portraits
+and ten ammunition icons. Generated textures stay in the ignored trial.
+The Harbinger and Shield Drone share their base geometry with the Overlord
+and Skirmisher. Per-instance material settings select their assault paint.
+Each player hull uses its own nozzle positions, plume profile and ion colour.
 
 Headless Godot generates the flight meshes, material data, transforms and
 collision shapes. The exporter tests them before copying the scene into

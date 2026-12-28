@@ -38,6 +38,10 @@ public:
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaSeconds) override;
     FVector TargetPosition(uint32 Id) const;
+    bool ShowingKillFlash(uint32 Id) const
+    {
+        return bDetonating && ImpactTarget == Id && PulseAge < KillFlashSeconds;
+    }
     void MoveTarget(const DorbitFlight::ContactView& Target, const FVector& Position, const FVector& Facing);
     void ResetTargets();
     void FireLaser(uint32 Id, const FVector& Start, const FVector& End, EFlightImpact Impact, bool bLocalShot);
@@ -74,6 +78,7 @@ private:
     void PlaceKit(TMap<FString, TArray<FTransform>>& Batches, TArray<UInstancedStaticMeshComponent*>* Parts = nullptr);
     void GateEffects(const FTransform& Gate);
     void SetBackdrop(uint32 MapId);
+    void SetBounce(FLinearColor DustTint, uint32 MapId);
     void UpdateField();
     void CheckField();
     void BuildDust();
@@ -86,8 +91,10 @@ private:
     void RunSmokeTest();
 #if WITH_EDITOR
     void CheckFleetMotion();
+    void CheckSalvoMotion();
     bool CheckRollCallShot(AFlightPilot& Pilot, APlayerController& PC, int32 Shot);
     bool bFleetMotion = false;
+    bool bSalvoMotion = false;
 #endif
     void CheckLaunchMenu();
     void CheckUpgrade();
@@ -126,6 +133,8 @@ private:
     double PlanetScale = 1.;
     UPROPERTY()
     TObjectPtr<UDirectionalLightComponent> Sun;
+    UPROPERTY()
+    TObjectPtr<UDirectionalLightComponent> Bounce;
     struct FFreightRun
     {
         UStaticMeshComponent* Sled;
@@ -169,7 +178,7 @@ private:
         bool Change(int32 Next);
         void Pose(const FTransform& Transform);
     };
-    FMount Pylons[3], Mission, Flagship, Drones[6];
+    FMount Pylons[3], Mission;
     UPROPERTY()
     TObjectPtr<UStaticMeshComponent> Barrier;
     UPROPERTY()
@@ -254,6 +263,7 @@ private:
     bool bShowBeams = false;
     bool bShieldStrike = false;
     bool bShieldBreak = false;
+    static constexpr float KillFlashSeconds = .59f;
     bool bDetonating = false;
     float FlashPower = 0.f;
     float Throttle = 0.f;

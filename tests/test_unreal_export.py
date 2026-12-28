@@ -41,6 +41,17 @@ class UnrealExportTest(unittest.TestCase):
         for group in cls.world["groups"]:
             cls.groups[group["kind"]].append(group)
 
+    def test_flight_art(self):
+        names = {f"Hud{name}" for name in SHIPS}
+        names.update({"ChartVG", "ChartKG", "ChartSG"})
+        for prefix, count in (("ChartM", 5), ("HudPulse", 4), ("HudRocket", 6)):
+            names.update(f"{prefix}{i + 1}" for i in range(count))
+        for name in names:
+            with self.subTest(name=name), (SCENE / f"{name}.png").open("rb") as stream:
+                self.assertEqual(stream.read(8), b"\x89PNG\r\n\x1a\n")
+                stream.seek(16)
+                self.assertGreaterEqual(min(struct.unpack(">II", stream.read(8))), 64)
+
     @unittest.skipUnless(PROJECT, "Source comparison runs during export")
     def test_source_textures(self):
         ships = json.loads((PROJECT / "assets/ships/catalog.json").read_text(encoding="utf-8"))
@@ -85,6 +96,17 @@ class UnrealExportTest(unittest.TestCase):
                 self.assertEqual(material["finish"], f"{name}-surface.png")
                 self.assertGreater(material["diameter"], 0)
                 self.assertEqual(len(material["hue"]), 3)
+                self.assertEqual("assault" in material, name in {"Overlord", "Skirmisher"})
+            if name in {"Overlord", "Skirmisher"}:
+                diameter = 17.013710 * 5.5 if name == "Overlord" else 9.289846 * .9
+                for plate in plates:
+                    role = plate["assault"]
+                    self.assertAlmostEqual(role["diameter"], diameter, places=4)
+                    self.assertNotEqual(role["hue"], plate["hue"])
+                    self.assertEqual(role["hue"][0], 1)
+                changed = [p for p in plates if p["color"] != p["assault"]["color"]]
+                self.assertTrue(changed)
+                self.assertTrue(all(p["assault"]["color"][0] > p["assault"]["color"][1] for p in changed))
         for name in SYLITH:
             self.assertIn(f"{name}-emission.jpg", [m.get("emissive") for m in self.manifest[name]])
         for name in ORCHARD:

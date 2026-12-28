@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "FlightTracking.h"
 #include "FlightDeck.h"
+#include "Engine/Texture2D.h"
+#include "UObject/StrongObjectPtr.h"
 
 struct FChartPin
 {
@@ -19,17 +21,20 @@ struct FFlightChart
     using FKeyId = DorbitFlight::Navigation::Key;
     static constexpr int32 Dynamic = 10003;
     static constexpr int32 Ranges[] = {250, 500, 1000, 2400, 8000};
-    static constexpr int32 Rows = 13;
+    static constexpr int32 Rows = 15;
+    TStrongObjectPtr<UTexture2D> Plates[8];
     bool bOpen = false, bNetwork = false, bRevealed = false, bRelease = false, bChord = false;
-    bool bPressed = false, bRotating = false;
+    bool bPressed = false, bRotating = false, bJournal = false;
+    int32 Ledger = 0, Record = 4;
     int32 RangeIndex = 1;
-    double Yaw = 0., Tilt = 48., Zoom = 1.;
+    double Yaw = 0., Tilt = 0., Zoom = 1., FrameZoom = 1.;
+    FVector FrameCentre = FVector::ZeroVector;
     FVector2D Pan = FVector2D::ZeroVector, Anchor = FVector2D::ZeroVector;
     FVector2D Hover = FVector2D::ZeroVector;
     FBox2D Radar(const FFlightDeck& Deck, double Width, double Height) const
     {
-        const FVector2D Size(296., 256.);
-        const auto Corner = Deck.Position(FFlightDeck::Radar, {Width - 350., 488.}, Size, Width, Height);
+        const FVector2D Size(352., 256.);
+        const auto Corner = Deck.Position(FFlightDeck::Radar, {Width - 382., 34.}, Size, Width, Height);
         return {Corner, Corner + Size};
     }
 
@@ -59,7 +64,7 @@ struct FFlightChart
     }
     void Close()
     {
-        bOpen = bPressed = bRotating = bNetwork = false;
+        bOpen = bPressed = bRotating = bNetwork = bJournal = false;
         Hits.Reset();
         Stems.Reset();
     }

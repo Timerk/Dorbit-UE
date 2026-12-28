@@ -34,6 +34,20 @@ class ScenePreparationTest(unittest.TestCase):
                              [Path(work) / "Motion-42" / f"Frame-{i:03d}.png" for i in range(300)])
             with self.assertRaises(FileExistsError):
                 trial.check_motion(Path("Engine"))
+            capture.reset_mock()
+            editor.return_value = "DORBIT_SALVO_OK frames=120 hits=2 missed=2"
+            trial.check_motion(Path("Engine"), salvo=True)
+            self.assertIn("-DorbitSalvoMotion=42", editor.call_args.args)
+            self.assertEqual([call.args[0] for call in capture.call_args_list],
+                             [Path(work) / "Salvo-42" / f"Frame-{i:03d}.png" for i in range(120)])
+            trial.time.time_ns.return_value = 43
+            trial.check_motion(Path("Engine"), salvo=True, side=True)
+            self.assertIn("-DorbitSalvoSide", editor.call_args.args)
+            self.assertIn("-DorbitSalvoMotion=43", editor.call_args.args)
+            trial.time.time_ns.return_value = 44
+            editor.return_value = "DORBIT_TRIAL_SMOKE_OK"
+            with self.assertRaisesRegex(SystemExit, "did not complete"):
+                trial.check_motion(Path("Engine"), salvo=True)
 
     def test_fleet_motion_requires_named_clips_and_fresh_full_hd_frames(self):
         names = ("Pinhole", "Waymark", "Longwake", "Crosswind", "Ballast", "Farreach",
@@ -272,16 +286,16 @@ class InstalledPackageTest(unittest.TestCase):
         stages = [
             ("DorbitSmoke", "DORBIT_TRIAL_SMOKE_OK", trial.CAPTURES),
             ("DorbitJourney", upgrade.format(0), ("Forecast", "Collectors", "Cargo", "Boosts", "Shipyard")),
-            ("DorbitReturn", route, ("Sector2", "Sector3", "Sector4", "Sector5", "Arena",
+            ("DorbitReturn", route, ("Sector2", "Sector3", "Sector4", "Sector5", "Arena", "ArenaLocal", "ArenaNetwork",
                                      "LongspanLasers", "LongspanGenerators")),
             ("DorbitCrew", crew.format(0), ("HuntBoard", "HuntsDocked", "HuntsFlight", "Journal", "RollCall", "CrewJump")),
             ("DorbitCrewReturn", crew.format(1) + "\nDORBIT_INTERCEPT_OK memory=1 contacts=6",
-             ("CrewReturn", "LostMemory", "FirstLight")),
+             ("CrewReturn", "LostMemory", "FirstLight", "DefenseScan")),
             ("DorbitMenu", "DORBIT_MENU_OK invalid_port=1 guest=1 resumed=1 preflight=1 cockpit=1 chart=1",
-             ("MainMenu", "Connection", "Preflight", "FirstFlight", "Cockpit", "Quickslots", "SectorChart", "NetworkChart", "Radar")),
+             ("MainMenu", "Connection", "Preflight", "FirstFlight", "Cockpit", "Quickslots", "SectorChart", "NetworkChart", "NetworkRoute", "Discovery", "Radar")),
             ("DorbitOutpost", "DORBIT_OUTPOST_OK hunter=1 quartermaster=1 credits=17750 revision=4 wave=1 scouts=3 lane=1\n"
              "DORBIT_DEFENSE_OK waves=4 drones=3 exposed=1 victory=15 defeat=1 jam=600",
-             ("Engineering", "Utilities", "Assault", "AssaultWave2", "AssaultWave3", "Harbinger",
+             ("Engineering", "Utilities", "Assault", "DefenseArrival", "AssaultWave2", "AssaultWave3", "Harbinger",
               "HarbingerBarrier", "HarbingerExposed", "OutpostVictory", "OutpostDefeat")),
         ]
         profiles = set()
@@ -372,7 +386,7 @@ class TrialLauncherTest(unittest.TestCase):
                         trial.main()
                 result = receipt
                 full_hd = bytes(16) + struct.pack(">II", 1920, 1080) + bytes(4096)
-                for run_id, name in enumerate(("Engineering", "Utilities", "Assault", "AssaultWave2",
+                for run_id, name in enumerate(("Engineering", "Utilities", "Assault", "DefenseArrival", "AssaultWave2",
                                                "AssaultWave3", "Harbinger", "HarbingerBarrier", "HarbingerExposed",
                                                "OutpostVictory", "OutpostDefeat"), 20):
                     clock.return_value = run_id
@@ -381,15 +395,15 @@ class TrialLauncherTest(unittest.TestCase):
                     (Path(work) / f"{name}.png").write_bytes(full_hd)
                 assault = Path(work) / "OutpostDefeat.png"
                 trial.os.utime(assault, (1, 1))
-                clock.return_value = 30
+                clock.return_value = 31
                 with self.assertRaisesRegex(SystemExit, "stale image"):
                     trial.main()
                 assault.write_bytes(bytes(4096))
-                clock.return_value = 31
+                clock.return_value = 32
                 with self.assertRaisesRegex(SystemExit, "1920 x 1080"):
                     trial.main()
                 assault.write_bytes(full_hd)
-                clock.return_value = 32
+                clock.return_value = 33
                 trial.main()
                 with self.assertRaises(FileExistsError):
                     trial.main()
@@ -408,7 +422,7 @@ class TrialLauncherTest(unittest.TestCase):
             self.assertIn("-DorbitJourneyId=123", editor.call_args.args)
             images.assert_called_once_with(trial.SAVED, (
                 "MainMenu.png", "Connection.png", "Preflight.png", "FirstFlight.png",
-                "Cockpit.png", "Quickslots.png", "SectorChart.png", "NetworkChart.png", "Radar.png"), 42, None)
+                "Cockpit.png", "Quickslots.png", "SectorChart.png", "NetworkChart.png", "NetworkRoute.png", "Discovery.png", "Radar.png"), 42, None)
             for bad in ("", receipt.replace("guest=1", "guest=0"), receipt + "0"):
                 editor.return_value = bad
                 with self.assertRaisesRegex(SystemExit, "Main menu"):
@@ -618,7 +632,7 @@ class TrialLauncherTest(unittest.TestCase):
         route = resumed + "\nDORBIT_ROUTES_OK jumps=7 map=0\nDORBIT_ARENA_OK map=4 wave=1 active=3"
         with patch.object(trial, "check_capture") as capture:
             trial.check_journey(lambda mode: first if mode == "DorbitJourney" else route, trial.SAVED)
-            self.assertEqual(capture.call_count, 12)
+            self.assertEqual(capture.call_count, 14)
             for bad in (resumed, route.replace("177", "178"), route.replace("9906", "9908"),
                         route.replace("wave=1", "wave=2"), route.replace("active=3", "active=30"),
                         route.replace("map=0", "map=01"), route.replace("returning=1", "returning=0")):
@@ -648,7 +662,10 @@ class TrialLauncherTest(unittest.TestCase):
                 files = ["Outpost.uasset", "Waymark.uasset", "M_Vent.uasset", "M_Solid_BasaltWedge.uasset",
                          "M_ShieldCell.uasset", "M_Strike.uasset", "M_Tracer.uasset", "M_Spall.uasset",
                          "HullFin.uasset", "HullWedge.uasset", "HullKeel.uasset",
-                         "Pinhole.uasset", "Custodian.uasset", "Wisp.uasset", "M_AlienDrive.uasset"]
+                         "Pinhole.uasset", "Custodian.uasset", "Wisp.uasset", "M_AlienDrive.uasset",
+                         "M_RocketWake.uasset", "ChartM1.uasset", "ChartM2.uasset", "ChartM3.uasset",
+                         "ChartM4.uasset", "ChartM5.uasset", "ChartVG.uasset", "ChartKG.uasset", "ChartSG.uasset", "HudWaymark.uasset",
+                         "HudPulse4.uasset", "HudRocket6.uasset"]
                 marker.write_text(json.dumps(files))
                 for name in files[2:]:
                     (assets / name).touch()

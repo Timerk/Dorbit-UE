@@ -6,6 +6,7 @@
 #include "Engine/Engine.h"
 #include "GameFramework/GameUserSettings.h"
 #include "Engine/Font.h"
+#include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/FileHelper.h"
@@ -32,7 +33,7 @@ const TArray<FBinding>& Defaults()
     return List;
 }
 constexpr const TCHAR* Titles[] = {TEXT("Controls"), TEXT("Quickslots"), TEXT("HUD layout"), TEXT("Graphics")};
-constexpr const TCHAR* Instruments[] = {TEXT("Speed and boost"), TEXT("Target"), TEXT("Radar"),
+constexpr const TCHAR* Instruments[] = {TEXT("Ship status and speed"), TEXT("Target"), TEXT("Radar"),
     TEXT("Quickslots"), TEXT("Frame rate"), TEXT("Key hints")};
 constexpr const TCHAR* Names[] = {TEXT("Empty"), TEXT("Pulse I"), TEXT("Pulse II"), TEXT("Pulse III"), TEXT("Pulse IV"),
     TEXT("Kite I"), TEXT("Kite II"), TEXT("Kite III"), TEXT("Kite IV"), TEXT("Rook S"), TEXT("Rook H"),
@@ -56,6 +57,38 @@ int32 Count(int32 Page)
     return Page == D::Bindings ? Defaults().Num() : Page == D::Shortcuts ? 11 : Page == D::Instruments ? int32(D::InstrumentCount) : 2;
 }
 constexpr float Pitch = 72.f, Tile = 68.f;
+constexpr float FlightWidth = 80.f, FlightHeight = 94.f, Gap = 6.f;
+float FlightPitch(bool bVertical) { return (bVertical ? FlightHeight : FlightWidth) + Gap; }
+constexpr int32 LayoutVersion = 2;
+
+// Unversioned files store displacements from the old flight instruments.
+// Translate only instruments the pilot moved. Position() clamps their new
+// footprints to the actual viewport, including on ultrawide displays.
+void MigrateLayout(D& Deck)
+{
+    const auto Shift = [&](D::EInstrument Id, double X, double Y)
+    {
+        auto& P = Deck.Offset[Id];
+        if (P.IsZero()) return;
+        P.X = FMath::Clamp(P.X + X, -1920., 1920.);
+        P.Y = FMath::Clamp(P.Y + Y, -1080., 1080.);
+    };
+    const double Inset = Deck.bVertical && !Deck.Hidden[D::Bar] ? 92. : 0.;
+    Shift(D::Speed, 54. - (32. + Inset), 304. - 166.);
+    Shift(D::Radar, 382. - 350., 488. - 34.);
+    // Both hint strips are centred. Keep the primary line at its old height.
+    Shift(D::Tips, -Inset, -6.);
+    // FPS changed from centre to right anchoring. Its delta depends on
+    // the viewport width, which isn't known when reading the settings.
+    Deck.bCentreFPS = !Deck.Offset[D::Performance].IsZero();
+
+    // A moved bar already showed every occupied slot, even in the tutorial.
+    int32 Occupied = 0;
+    for (int32 Action : Deck.Slots) if (Action != D::Empty) ++Occupied;
+    const double Extra = Occupied * (FlightPitch(Deck.bVertical) - Pitch) * .5;
+    if (Deck.bVertical) Shift(D::Bar, 32. - 12., Extra);
+    else Shift(D::Bar, Extra, 188. - 224.);
+}
 constexpr double PreviewGap = 24.;
 FBox2D Panel(double W, double H, bool bVertical)
 {
@@ -85,14 +118,15 @@ FBox2D Rotate(FVector2D Origin)
     return {Origin + FVector2D(556, 488), Origin + FVector2D(780, 530)};
 }
 
-int32 TileAt(const FBox2D& Bounds, FVector2D Mouse, bool bVertical)
+int32 TileAt(const FBox2D& Bounds, FVector2D Mouse, bool bVertical, bool bEditor)
 {
     if (!Bounds.IsInsideOrOn(Mouse)) return INDEX_NONE;
     const auto P = Mouse - Bounds.Min;
     const double Along = bVertical ? P.Y : P.X;
     const double Span = bVertical ? Bounds.GetSize().Y : Bounds.GetSize().X;
-    if (Along >= Span || FMath::Fmod(Along, double(Pitch)) >= Tile) return INDEX_NONE;
-    return int32(Along / Pitch);
+    const double Step = bEditor ? Pitch : FlightPitch(bVertical);
+    if (Along >= Span || FMath::Fmod(Along, Step) >= (bEditor ? Tile : Step - Gap)) return INDEX_NONE;
+    return int32(Along / Step);
 }
 
 FString ShortKey(FKey Key)
@@ -211,6 +245,16 @@ void FFlightDeck::Load(const FString& SettingsPath)
         Offset[I].Y = Read(*FString::Printf(TEXT("Y%d"),I), 0, -1080, 1080);
         Hidden[I] = Flag(*FString::Printf(TEXT("Hide%d"),I));
     }
+    FString Version;
+    if (!File.GetString(TEXT("Cockpit"), TEXT("LayoutVersion"), Version) || Version == TEXT("1"))
+        DeckUI::MigrateLayout(*this);
+    else if (Version == LexToString(DeckUI::LayoutVersion))
+        bCentreFPS = Flag(TEXT("CentreFPS"));
+    else
+    {
+        bReadFailed = true;
+        for (auto& P : Offset) P = FVector2D::ZeroVector;
+    }
     Quality = Read(TEXT("Quality"), -1, -1, 3);
     FrameLimit = Read(TEXT("FrameLimit"), -1, -1, UE_ARRAY_COUNT(DeckUI::Limits) - 1);
     ApplyVideo();
@@ -226,6 +270,8 @@ void FFlightDeck::Save()
         File.SetInt64(TEXT("Cockpit"), *FString::Printf(TEXT("Slot%d"),I), Slots[I]);
     File.SetBool(TEXT("Cockpit"), TEXT("Vertical"), bVertical);
     File.SetBool(TEXT("Cockpit"), TEXT("Custom"), bCustom);
+    File.SetInt64(TEXT("Cockpit"), TEXT("LayoutVersion"), DeckUI::LayoutVersion);
+    File.SetBool(TEXT("Cockpit"), TEXT("CentreFPS"), bCentreFPS);
     for (int32 I = 0; I < InstrumentCount; ++I)
     {
         File.SetInt64(TEXT("Cockpit"), *FString::Printf(TEXT("X%d"),I), int32(Offset[I].X));
@@ -248,6 +294,7 @@ void FFlightDeck::Save()
 
 FVector2D FFlightDeck::Position(EInstrument Id, FVector2D Anchor, FVector2D Size, double W, double H) const
 {
+    if (Id == Performance && bCentreFPS) Anchor.X = .5 * (W - Size.X);
     const FVector2D P = Anchor + Offset[Id];
     return {FMath::Clamp(P.X, 12., W - Size.X - 12.), FMath::Clamp(P.Y, 12., H - Size.Y - 12.)};
 }
@@ -277,10 +324,11 @@ FFlightDeck::FSlots FFlightDeck::VisibleSlots(const DorbitFlight::EncounterView&
 
 FBox2D FFlightDeck::BarBounds(double W, double H, int32 Count) const
 {
-    const double Span = Count * DeckUI::Pitch;
-    const FVector2D Size = bVertical ? FVector2D(DeckUI::Tile, Span) : FVector2D(Span, DeckUI::Tile);
-    // Keep the centreline clear for the waypoint, guidance status and first-flight lesson.
-    const FVector2D Anchor = bVertical ? FVector2D(32., (H - Span) * .5) : FVector2D((W - Span) * .5, H - 224.);
+    const double Span = Count * (bOpen ? DeckUI::Pitch : DeckUI::FlightPitch(bVertical));
+    const FVector2D Size = bVertical ? FVector2D(bOpen ? DeckUI::Tile : DeckUI::FlightWidth, Span) :
+        FVector2D(Span, bOpen ? DeckUI::Tile : DeckUI::FlightHeight);
+    const FVector2D Anchor = bVertical ? FVector2D(bOpen ? 32. : 12., (H - Span) * .5) :
+        FVector2D((W - Span) * .5, H - (bOpen ? 224. : 188.));
     auto Corner = Position(Bar, Anchor, Size, W, H);
     if (bOpen)
     {
@@ -299,7 +347,7 @@ FBox2D FFlightDeck::BarBounds(double W, double H, int32 Count) const
 
 int32 FFlightDeck::HitSlot(const FSlots& Shown, FVector2D Mouse, double W, double H) const
 {
-    const int32 Tile = DeckUI::TileAt(BarBounds(W, H, Shown.Num()), Mouse, bVertical);
+    const int32 Tile = DeckUI::TileAt(BarBounds(W, H, Shown.Num()), Mouse, bVertical, bOpen);
     return Shown.IsValidIndex(Tile) ? Shown[Tile] : INDEX_NONE;
 }
 
@@ -350,11 +398,14 @@ void FFlightDeck::ResetPage()
         bVertical = bCustom = false;
     }
     if (Page == Instruments)
+    {
+        bCentreFPS = false;
         for (int32 I = 0; I < InstrumentCount; ++I)
         {
             Offset[I] = FVector2D::ZeroVector;
             Hidden[I] = false;
         }
+    }
     if (Page == Video)
     {
         Quality = 2;
@@ -379,7 +430,7 @@ bool FFlightDeck::Pointer(FVector2D Mouse, double W, double H, bool bPressed, bo
         }
     }
     if (Page != Shortcuts) return false;
-    const int32 Slot = DeckUI::TileAt(BarBounds(W, H, UE_ARRAY_COUNT(Slots)), Mouse, bVertical);
+    const int32 Slot = DeckUI::TileAt(BarBounds(W, H, UE_ARRAY_COUNT(Slots)), Mouse, bVertical, true);
     if (bPressed)
     {
         if (DeckUI::Rotate(Origin).IsInside(Mouse))
@@ -548,7 +599,7 @@ void AFlightHUD::DrawDeck(const AFlightPilot& Pilot, float Scale)
     const auto Amount = [](uint32 Count)
     {
         if (Count >= 1000000) return FString::Printf(TEXT("%.1fM"), Count / 1000000.);
-        return Count >= 1000 ? FString::Printf(TEXT("%.1fk"), Count / 1000.) : LexToString(Count);
+        return FText::AsNumber(Count).ToString();
     };
     const auto* PC = GetOwningPlayerController();
     FVector2D Mouse(-1., -1.);
@@ -610,6 +661,59 @@ void AFlightHUD::DrawDeck(const AFlightPilot& Pilot, float Scale)
             Label(Detail, X+91, Y+47, bLow ? Amber : bActive ? Blue : Faint, .5f,.9f);
             return;
         }
+        if (!Deck.bOpen)
+        {
+            const FLinearColor Highlight(1.f,.31f,.012f);
+            const auto Border = bFocus ? Blue : bActive ? Highlight : FLinearColor(.13f,.19f,.24f);
+            const auto Fill = bActive ? FLinearColor(.069f,.022f,.002f,.87f) : FLinearColor(.001f,.004f,.009f,.84f);
+            constexpr float Width = DeckUI::FlightWidth, Height = DeckUI::FlightHeight;
+            const auto Line = [&](float X1, float Y1, float X2, float Y2, FLinearColor Tint, float Weight)
+            {
+                DrawLine((X+X1)*Scale, (Y+Y1)*Scale, (X+X2)*Scale, (Y+Y2)*Scale, Tint, FMath::Max(1.f,Weight*Scale));
+            };
+            const float Weight = bFocus || bActive ? 2.5f : 1.f;
+            Box(X,Y+9,Width,Height-18,Fill);
+            Box(X+9,Y,Width-9,9,Fill);
+            Box(X,Y+Height-9,Width-9,9,Fill);
+            Line(0,9,9,0,Border,Weight);
+            Line(9,0,Width,0,Border,Weight);
+            Line(Width,0,Width,Height-9,Border,Weight);
+            Line(Width,Height-9,Width-9,Height,Border,Weight);
+            Line(Width-9,Height,0,Height,Border,Weight);
+            Line(0,Height,0,9,Border,Weight);
+            const FString Title = DeckUI::ShortKey(Deck.SlotKey(I)) + TEXT("  ") +
+                (A == D::Single ? TEXT("Rocket") : DeckUI::Names[A]);
+            float Run, FontHeight;
+            Canvas->TextSize(KeyFont,Title,Run,FontHeight);
+            Label(Title,X+40,Y+13,White,.5f,FMath::Min(.88f,72.f/Run));
+            const auto Tint = bLow ? FLinearColor(.53f,.55f,.57f,.44f) : White;
+            if (A == D::Single || bPulse || bKite || bRook)
+            {
+                const int32 Index = (A == D::Single ? D::Kite1 + int32(Pilot.Kite) : A) - D::Pulse1;
+                if (auto* Icon = AmmoIcons[Index].Get())
+                    DrawTexture(Icon, (X+15)*Scale, (Y+22)*Scale, 50*Scale, 50*Scale, 0,0,1,1,Tint);
+            }
+            else if (A == D::Repair || A == D::Watchdog)
+            {
+                Line(40,32,40,62,Tint,7);
+                Line(25,47,55,47,Tint,7);
+            }
+            else
+            {
+                Line(20,49,20,63,Tint,2);
+                Line(20,63,60,63,Tint,2);
+                Line(60,63,60,49,Tint,2);
+                for (int32 J = A == D::Launcher ? -1 : 0; J <= (A == D::Launcher ? 1 : 0); ++J)
+                {
+                    const float Shaft = 40 + J * 12;
+                    Line(Shaft,30,Shaft,54,Tint,2);
+                    Line(Shaft,30,Shaft-5,38,Tint,2);
+                    Line(Shaft,30,Shaft+5,38,Tint,2);
+                }
+            }
+            Label(Detail,X+40,Y+82,bLow ? FLinearColor(.87f,.39f,.35f) : White,.5f,.88f);
+            return;
+        }
         Box(X,Y,DeckUI::Tile,DeckUI::Tile,bFocus || bActive ? Edge : Ink);
         Box(X,Y,DeckUI::Tile,3,bFocus ? Amber : bActive ? Blue : Edge);
         Label(DeckUI::ShortKey(Deck.SlotKey(I)), X+34, Y+14, bFocus ? Amber : Blue, .5f, .8f);
@@ -623,8 +727,9 @@ void AFlightHUD::DrawDeck(const AFlightPilot& Pilot, float Scale)
     for (int32 Tile = 0; Tile < Shown.Num(); ++Tile)
     {
         const int32 I = Shown[Tile];
-        const float AtX = Origin.X + (Deck.bVertical ? 0.f : DeckUI::Pitch * Tile);
-        const float AtY = Origin.Y + (Deck.bVertical ? DeckUI::Pitch * Tile : 0.f);
+        const float Pitch = Deck.bOpen ? DeckUI::Pitch : DeckUI::FlightPitch(Deck.bVertical);
+        const float AtX = Origin.X + (Deck.bVertical ? 0.f : Pitch * Tile);
+        const float AtY = Origin.Y + (Deck.bVertical ? Pitch * Tile : 0.f);
         const bool bFocus = Deck.bOpen ? Deck.Page == D::Shortcuts &&
             (Hover == I || (!Deck.Drag.bMoving && Deck.Row == I)) : Hover == I;
         DrawTile(I, Deck.Slots[I], AtX, AtY, bFocus);
@@ -810,7 +915,14 @@ bool FDeckTest::RunTest(const FString& Parameters)
         Shown.Contains(0) && !Shown.Contains(1) && Shown.Contains(4) && Shown.Contains(6) && !Shown.Contains(7));
     const auto Bounds = Deck.BarBounds(1920,1080,Shown.Num());
     TestEqual(TEXT("Compact second tile still uses the fifth slot"),
-        Deck.HitSlot(Shown, Bounds.Min + FVector2D(DeckUI::Pitch + 8, 8), 1920, 1080), 4);
+        Deck.HitSlot(Shown, Bounds.Min + FVector2D(DeckUI::FlightPitch(false) + 8, 8), 1920, 1080), 4);
+    TestEqual(TEXT("Flight gutter is not clickable"),
+        Deck.HitSlot(Shown, Bounds.Min + FVector2D(DeckUI::FlightWidth + 2, 8), 1920, 1080), INDEX_NONE);
+    Deck.bVertical = true;
+    const auto Column = Deck.BarBounds(1920,1080,Shown.Num());
+    TestEqual(TEXT("Vertical pitch follows the tall cards"),
+        Deck.HitSlot(Shown, Column.Min + FVector2D(40, DeckUI::FlightPitch(true) + 88), 1920, 1080), 4);
+    Deck.bVertical = false;
     Deck.Hidden[D::Bar] = true;
     TestTrue(TEXT("Hidden bar retains keyboard actions"), Deck.VisibleSlots(Combat.View, 0, 0, true) == Shown);
     Deck.bOpen = true;
@@ -820,7 +932,7 @@ bool FDeckTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("Custom horizontal preview clears the panel"),
         DeckUI::Panel(1920,1080,false).Intersect(Deck.BarBounds(1920,1080,10)));
     Deck.bOpen = false;
-    TestEqual(TEXT("Closing restores the in-flight bar"), Deck.BarBounds(1920,1080,10).Min.Y, 496.);
+    TestEqual(TEXT("Closing restores the in-flight bar"), Deck.BarBounds(1920,1080,10).Min.Y, 532.);
     Deck.bVertical = true;
     Deck.bOpen = true;
     Deck.Offset[D::Bar] = FVector2D(900,0);
@@ -843,6 +955,51 @@ bool FDeckTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Restore swapped controls, shortcuts and layout"), !Restored.bReadFailed &&
         Restored.Keys == Deck.Keys && Restored.Slots[9] == D::Repair && Restored.Hidden[D::Bar] &&
         Restored.bVertical && Restored.Offset[D::Bar].Equals(Deck.Offset[D::Bar]));
+    TestTrue(TEXT("Write unversioned cockpit"), FFileHelper::SaveStringToFile(
+        TEXT("[Cockpit]\nX0=64\nY0=-256\nX2=-112\nY2=-304\nX3=64\nY3=-96\nHide2=True\n"), *Deck.Path));
+    Restored.Load(MenuFile);
+    const auto CheckMigration = [&]()
+    {
+        TestTrue(TEXT("Keep the old gauge position"), !Restored.bReadFailed &&
+            Restored.Position(D::Speed, {32,776}, {454,288}, 1920,1080).Equals({118,658}));
+        TestTrue(TEXT("Keep hidden radar position relative to the right edge"), Restored.Hidden[D::Radar] &&
+            FFlightChart().Radar(Restored, 2560,1080).Min.Equals({2098,184}));
+        TestTrue(TEXT("Keep nine occupied slots at the old top left"),
+            Restored.BarBounds(1920,1080,9).Min.Equals({700,760}));
+        TestTrue(TEXT("Unmoved instruments take the new defaults"),
+            Restored.Offset[D::Performance].IsZero() && Restored.Offset[D::Tips].IsZero());
+    };
+    CheckMigration();
+    Restored.Save();
+    TestFalse(TEXT("Save migrated cockpit"), Restored.bSaveFailed);
+    Restored.Load(MenuFile);
+    CheckMigration();
+    TestTrue(TEXT("Write vertical legacy cockpit"), FFileHelper::SaveStringToFile(
+        TEXT("[Cockpit]\nVertical=True\nX3=48\nY3=-96\nX2=1920\nY2=1080\nY4=-80\nY5=-96\n"), *Deck.Path));
+    Restored.Load(MenuFile);
+    TestTrue(TEXT("Vertical bar migration uses occupied slots and vertical pitch"),
+        Restored.bVertical && Restored.BarBounds(1920,1080,9).Min.Equals({80,120}));
+    TestTrue(TEXT("Large legacy displacements stay in bounds"),
+        FFlightChart().Radar(Restored,1920,1080).Max.Equals({1908,1068}));
+    TestTrue(TEXT("Keep the old frame rate and primary hint line"),
+        Restored.Position(D::Performance,{1758,1026},{108,28},1920,1080).Equals({906,946}) &&
+        Restored.Position(D::Tips,{598,998},{908,68},1920,1080).Equals({506,896}));
+    Restored.Save();
+    Restored.Load(MenuFile);
+    TestTrue(TEXT("Keep a moved frame rate centred at ultrawide resolution"),
+        Restored.Position(D::Performance,{2398,1026},{108,28},2560,1080).Equals({1226,946}));
+    Restored.Page = D::Instruments;
+    Restored.ResetPage();
+    Restored.Save();
+    Restored.Load(MenuFile);
+    TestTrue(TEXT("Reset restores current anchors after another load"),
+        !Restored.bReadFailed && !Restored.bCentreFPS && FFlightChart().Radar(Restored,1920,1080).Min.Equals({1538,34}) &&
+        Restored.BarBounds(1920,1080,9).Min.Equals({12,90}) && Restored.Offset[D::Speed].IsZero());
+    TestTrue(TEXT("Write unsupported layout version"), FFileHelper::SaveStringToFile(
+        TEXT("[Cockpit]\nLayoutVersion=999\nX2=16\nSlot9=1\n"), *Deck.Path));
+    Restored.Load(MenuFile);
+    TestTrue(TEXT("An unknown layout skips offsets and keeps unrelated settings"),
+        Restored.bReadFailed && Restored.Offset[D::Radar].IsZero() && Restored.Slots[9] == D::Pulse1);
     TestTrue(TEXT("Write malformed settings fixture"), FFileHelper::SaveStringToFile(
         TEXT("[Controls]\nW=S\nS=S\n[Cockpit]\nSlot0=999\nX0=20000\nHide0=maybe\nFrameLimit=9\n"), *Deck.Path));
     Restored.Load(MenuFile);

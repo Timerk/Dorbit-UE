@@ -10,22 +10,150 @@
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
 
+#include "Engine/Texture2D.h"
+#include "Expedition.h"
+
 namespace FlightChart
 {
 using namespace DorbitFlight::Navigation;
+namespace Routes = DorbitFlight::SectorRoutes;
+namespace Field = DorbitFlight::Expedition;
+namespace Rifts = DorbitFlight::GalaxyGates;
 const FVector2D Sheet(1920., 1080.);
-const FBox2D MapPanel({60., 140.}, {1338., 904.});
-// Keep the range and height footer out of both the orbit and zoom pivot.
-const FBox2D Plot(MapPanel.Min, MapPanel.Max - FVector2D(0., 52.));
-const FVector2D Centre = Plot.GetCenter();
-const FBox2D Switch({1380., 51.}, {1858., 116.});
+const FBox2D NetworkPanel({54.,205.}, {1866.,887.});
+const FBox2D Plot({467.,205.}, {1866.,887.});
+const FBox2D ChartArea({467.,255.}, Plot.Max);
+const FBox2D ResetButton({1425.,66.}, {1572.,114.});
+const FBox2D Back({1587.,66.}, {1866.,114.});
+const FBox2D Tabs[] = {{{54.,148.},{244.,193.}}, {{244.,148.},{468.,193.}}, {{468.,148.},{724.,193.}}};
+const FBox2D RangeButtons[] = {{{1.,2.},{31.,33.}},{{37.,2.},{67.,33.}}};
+const FBox2D Navigate({1350.,900.},{1866.,989.});
+FBox2D PageButton(int32 I) { return {{65.,225.+I*80.},{439.,295.+I*80.}}; }
+FBox2D RecordButton(int32 I) { return {{485.,460.+I*66.},{955.,517.+I*66.}}; }
 
 FVector World(DorbitFlight::Vector V) { return {V.x, V.y, V.z}; }
 DorbitFlight::Vector Local(FVector V) { return {V.X, V.Y, V.Z}; }
-FString Distance(double Cm)
+FString Number(int32 Value)
 {
-    return Cm >= 100000. ? FString::Printf(TEXT("%.2f km"), Cm / 100000.) :
-        FString::Printf(TEXT("%.0f m"), Cm / 100.);
+    FString Result = FString::FromInt(Value);
+    for (int32 I = Result.Len() - 3; I > 0; I -= 3) Result.InsertAt(I, TEXT(','));
+    return Result;
+}
+FString Distance(double Cm) { return Number(FMath::RoundToInt(Cm / 100.)) + TEXT(" m"); }
+// The open arena occupies the sixth card. Keep its map ID separate from
+// the five permanent destination indices consumed by ChooseGate().
+constexpr int32 ArenaCard = Field::Count;
+int32 CardIndex(uint32 Map) { return Rifts::find(Map) ? ArenaCard : Field::index(Map); }
+const Rifts::Definition* ActiveArena(uint32 Map, const Rifts::View& Run)
+{
+    return Rifts::find(Rifts::find(Map) ? Map : Run.openMap());
+}
+
+using FPath = TArray<int32,TInlineAllocator<6>>;
+FPath Path(int32 From, int32 To)
+{
+    FPath Result{From};
+    if (From == To) return Result;
+    if (From == ArenaCard) Result.Add(0);
+    const int32 Target = To == ArenaCard ? 0 : To;
+    while (Result.Last() != Target)
+    {
+        const auto* Hop = Routes::firstHop(Routes::Sectors[Result.Last()].id,Routes::Sectors[Target].id);
+        if (!Hop) return Result;
+        Result.Add(Field::index(Hop->destination));
+    }
+    if (To == ArenaCard) Result.Add(To);
+    return Result;
+}
+
+int32 Objective(const DorbitFlight::EncounterView& View)
+{
+    const auto& Jobs = View.jobs.state;
+    const auto* Story = View.campaign.state.current();
+    const int32 Goal = Jobs.tracked >= 0 ? Jobs.destination() :
+        Story ? DorbitFlight::Campaign::destination(*Story) : INDEX_NONE;
+    return Goal >= 0 ? Field::index(Goal) : INDEX_NONE;
+}
+FString SectorName(int32 I) { return FString(UTF8_TO_TCHAR(Routes::Sectors[I].name)).Mid(5); }
+FString Tier(int32 I)
+{
+    if (I == ArenaCard) return TEXT("Gate boss");
+    return I ? FString::Printf(TEXT("Tier %d"), I) : FString(TEXT("Home"));
+}
+double Limit(uint32 Map) { return Rifts::find(Map) ? Rifts::ArenaRadius : DorbitFlight::MapOneRadius; }
+
+// FlightNavigation's perspective, expressed in UE axes (forward, right, up).
+struct FProjection
+{
+    const FFlightChart& Chart;
+    double Edge, Radius;
+    FVector Right, Down, Depth;
+    FProjection(const FFlightChart& C, uint32 Map) : Chart(C), Edge(Limit(Map))
+    {
+        const double S = FMath::Sin(C.Tilt), T = FMath::Cos(C.Tilt);
+        Radius = FMath::Min(Plot.GetSize().X*.4, (Plot.GetSize().Y*.5-16.)*(1.-T/3.4)/FMath::Max(.5,FMath::Abs(S)));
+        Right = FVector(-FMath::Sin(C.Yaw), FMath::Cos(C.Yaw), 0.);
+        const FVector Aft(-Right.Y, Right.X, 0.);
+        Down = Aft*S - FVector::UpVector*T;
+        Depth = Aft*T + FVector::UpVector*S;
+    }
+    FVector2D operator()(FVector Point) const
+    {
+        const FVector D = (Point-Chart.FrameCentre)/Edge;
+        const double Lens = FMath::Max(.25, 1.-(D|Depth)/3.4);
+        return Plot.GetCenter()+Chart.Pan+FVector2D(D|Right, D|Down)*(Radius*Chart.FrameZoom*Chart.Zoom/Lens);
+    }
+};
+void ResetView(FFlightChart& Chart)
+{
+    Chart.Yaw = -.55;
+    Chart.Tilt = FMath::Atan2(.55,.7);
+    Chart.Zoom = 1.;
+    Chart.Pan = FVector2D::ZeroVector;
+}
+void Fit(FFlightChart& Chart, const DorbitFlight::Ship& Ship)
+{
+    ResetView(Chart);
+    Chart.FrameCentre = World(DorbitFlight::MapOneOrigin);
+    Chart.FrameZoom = 1.;
+    const FProjection Project(Chart, Ship.map);
+    const auto Room = ChartArea.GetSize()-FVector2D(Plot.GetSize().X*.26,86.);
+    // Include altitude stems. The perspective shifts on recentering.
+    for (int32 Iter = 0; Iter < 8; ++Iter)
+    {
+        FBox2D Box(ForceInit);
+        auto Include = [&](FVector P)
+        {
+            Box += Project(P);
+            P.Z = 0.;
+            Box += Project(P);
+        };
+        Include(World(Ship.position()));
+        for (const auto& Pin : Chart.Pins) Include(Pin.Point);
+        const auto Miss = Box.GetCenter()-ChartArea.GetCenter();
+        Chart.FrameCentre += (Project.Right*Miss.X + Project.Down*Miss.Y)*(Project.Edge/(Project.Radius*Chart.FrameZoom));
+        Chart.FrameZoom = FMath::Clamp(Chart.FrameZoom * FMath::Min(Room.X/FMath::Max(1.,Box.GetSize().X),
+            Room.Y/FMath::Max(1.,Box.GetSize().Y)), 1., FMath::Max(1., Project.Edge/100000.));
+    }
+}
+int32 Group(Kind Type)
+{
+    switch (Type)
+    {
+    case Kind::Place: return 0;
+    case Kind::Hostile: return 2;
+    case Kind::Pilot: return 3;
+    case Kind::Salvage: return 4;
+    default: return 1;
+    }
+}
+bool IsSignal(const FChartPin& Pin)
+{
+    return Pin.Key.kind == Kind::Place && (Pin.Label.StartsWith(TEXT("Signal ")) || Pin.Label == TEXT("Memory search area"));
+}
+bool IsGate(const FChartPin& Pin)
+{
+    return Pin.Key.kind == Kind::Place && (Pin.Label.Contains(TEXT("Gate")) || Pin.Label.StartsWith(TEXT("Exit to")));
 }
 }
 
@@ -33,8 +161,7 @@ bool AFlightPilot::ShowRadar() const
 {
     return !bHideHUD && !bTrial && !bStation && !Drive.Ship.docked && !Drive.Ship.rescue &&
         !Deck.Hidden[FFlightDeck::Radar] && !Deck.bOpen && !FirstFlight.InConsole() &&
-        !Trade.open && !MainMenu.Visible() && !Menu.bOpen && (!Link || Link->Ready()) &&
-        (!bCampaign || Combat.View.campaign.state.step >= 1 || Chart.bRevealed);
+        !Trade.open && !MainMenu.Visible() && !Menu.bOpen && (!Link || Link->Ready());
 }
 
 void AFlightPilot::ClearTracking()
@@ -48,7 +175,6 @@ void AFlightPilot::ClearTracking()
 void AFlightPilot::RefreshChart()
 {
     using namespace FlightChart;
-    namespace Routes = DorbitFlight::SectorRoutes;
     const auto& Ship = Drive.Ship;
     const auto Map = Ship.map;
     const auto& View = Combat.View;
@@ -61,6 +187,8 @@ void AFlightPilot::RefreshChart()
             const auto& Node = Routes::Sectors[I];
             Pins.Add(FChartPin{{Kind::Sector, Map, I}, FVector::ZeroVector, UTF8_TO_TCHAR(Node.name)});
         }
+        if (const auto* Arena = ActiveArena(Map, View.gate))
+            Pins.Add(FChartPin{{Kind::Sector, Map, ArenaCard, Arena->map}, World(Arena->portal), UTF8_TO_TCHAR(Arena->arena)});
         return;
     }
     if (bCampaign)
@@ -85,7 +213,18 @@ void AFlightPilot::RefreshChart()
         }
     }
     for (const int32 Id : LocalStops())
-        Pins.Add(FChartPin{{Kind::Place, Map, uint32(Id)}, WaypointPosition(Id), WaypointName(Id)});
+    {
+        FString Label = WaypointName(Id);
+        if (Label == TEXT("M2 Gate")) Label = TEXT("Gate to M2");
+        if (Label.StartsWith(TEXT("Gate to M"))) Label = Label.Left(10);
+        const auto Point = WaypointPosition(Id);
+        const int32 I = Field::index(Map);
+        if (bCampaign && I >= 0)
+            for (int32 Slot = 0; Slot < Field::Hub; ++Slot)
+                if (!(View.expedition.state.archive & Field::State::bit(I,Slot)) && Point.Equals(World(Field::location(Map,Slot))))
+                    Label = FString::Printf(TEXT("Signal %02d"), Slot+1);
+        Pins.Add(FChartPin{{Kind::Place, Map, uint32(Id)}, Point, Label});
+    }
     contacts(Ship, View, Link ? &Link->Snapshot() : nullptr,
         Escort && Escort->enabled && Escort->flying() ? &Escort->ship : nullptr,
         [&](Key Id, DorbitFlight::Vector Point)
@@ -103,6 +242,7 @@ void AFlightPilot::RefreshChart()
             }
             Pins.Add(FChartPin{Id, World(Point), Name, false, false, Id.kind == Kind::Salvage ? 500. : 2000.});
         });
+    if (Chart.bOpen) Pins.StableSort([](const FChartPin& A, const FChartPin& B) { return Group(A.Key.kind) < Group(B.Key.kind); });
     if (Waypoint != FFlightChart::Dynamic) return;
     const int32 At = Chart.Index(Chart.Selection.Key);
     if (At == INDEX_NONE)
@@ -121,13 +261,24 @@ void AFlightPilot::SelectPin(const FChartPin& Pin)
     if (Pin.Key.kind == Kind::Hostile && (Pin.Key.map != Drive.Ship.map ||
         !Combat.CanLock(Drive.Ship.map, Pin.Key.id) ||
         Combat.View.contacts[Pin.Key.id - 1].life != Pin.Key.life)) return;
+    const bool bPortal = Pin.Key.kind == Kind::Sector && Pin.Key.id == ArenaCard;
+    if (bPortal && Pin.Key.life != Combat.View.gate.openMap()) return;
     Drive.CancelRoute();
     DestinationIndex = INDEX_NONE;
     Combat.bAuto = false;
     Combat.Selected = 0;
-    if (Pin.Key.kind == Kind::Sector)
+    if (bPortal && !Drive.Ship.map)
     {
-        DestinationIndex = int32(Pin.Key.id);
+        for (const int32 Id : LocalStops())
+            if (WaypointPosition(Id).Equals(Pin.Point))
+            {
+                Waypoint = Id;
+                break;
+            }
+    }
+    else if (Pin.Key.kind == Kind::Sector)
+    {
+        DestinationIndex = bPortal ? 0 : int32(Pin.Key.id);
         ChooseGate();
     }
     else if (Pin.Key.kind == Kind::Place) Waypoint = int32(Pin.Key.id);
@@ -158,6 +309,9 @@ bool AFlightPilot::PollChart(APlayerController& PC)
     const bool bMouse = Unit > 0. && PC.GetMousePosition(Pixel.X, Pixel.Y);
     const FVector2D Mouse = bMouse ? Pixel / Unit : FVector2D(-1., -1.);
     const bool bLeft = Tap(EKeys::LeftMouseButton);
+    const bool bAlt = PC.IsInputKeyDown(EKeys::LeftAlt) || PC.IsInputKeyDown(EKeys::RightAlt);
+    const bool bMap = Tap(EKeys::F4) || (!bAlt && Tap(EKeys::M));
+    const bool bJournal = !bAlt && Tap(EKeys::N) && bCampaign;
     if (!Chart.bOpen)
     {
         const bool bRadar = ShowRadar();
@@ -167,19 +321,29 @@ bool AFlightPilot::PollChart(APlayerController& PC)
                 int32(Tap(EKeys::Hyphen) || Tap(EKeys::Subtract));
             Chart.RangeIndex = FMath::Clamp(Chart.RangeIndex + Step, 0, int32(UE_ARRAY_COUNT(Chart.Ranges)) - 1);
         }
-        if (!Tap(EKeys::F4))
+        if (!bMap && !bJournal)
         {
-            if (!bRadar || !bLeft || !bMouse || bSteering ||
-                !Chart.Radar(Deck, Width / Unit, Height / Unit).IsInside(Mouse)) return false;
-            // Quickslots draw above the scope when a pilot overlaps the two.
+            if (!bRadar || !bLeft || !bMouse || bSteering) return false;
+            const auto Radar = Chart.Radar(Deck, Width/Unit, Height/Unit);
+            if (!Radar.IsInside(Mouse)) return false;
             bool bSlot = false;
             Deck.Pressed(PC, FlightSlots(), true, bSlot);
             if (bSlot) return false;
+            for (int32 I = 0; I < 2; ++I)
+                if (RangeButtons[I].IsInside(Mouse-Radar.Min))
+                {
+                    Chart.RangeIndex = FMath::Clamp(Chart.RangeIndex + (I ? 1 : -1), 0, int32(UE_ARRAY_COUNT(Chart.Ranges))-1);
+                    return true;
+                }
         }
         Chart.bOpen = Chart.bRevealed = true;
+        Chart.bJournal = bJournal;
+        Chart.Ledger = FMath::Max(0, Field::index(Drive.Ship.map));
+        Chart.Record = Field::Hub;
         Chart.Focus = Waypoint == FFlightChart::Dynamic ? Chart.Selection.Key : Key{Kind::Place, Drive.Ship.map, uint32(Waypoint)};
         RefreshChart();
         if (Chart.Index(Chart.Focus) < 0 && !Chart.Pins.IsEmpty()) Chart.Focus = Chart.Pins[0].Key;
+        Fit(Chart, Drive.Ship);
         return true;
     }
     const auto Close = [&]()
@@ -187,52 +351,95 @@ bool AFlightPilot::PollChart(APlayerController& PC)
         Chart.Close();
         Chart.bRelease = FlightControlsHeld(PC);
     };
-    if (Tap(EKeys::Escape) || Tap(EKeys::F4) || Tap(Deck.Key(EKeys::H)))
+    const FVector2D CursorPos = bMouse ? Mouse - (FVector2D(Width, Height)/Unit - Sheet)*.5 : Mouse;
+    if (Tap(EKeys::Escape) || bMap || (bJournal && Chart.bJournal) || Tap(Deck.Key(EKeys::H)) ||
+        (bLeft && Back.IsInside(CursorPos)))
     {
         if (Tap(Deck.Key(EKeys::H))) bHideHUD = true;
         Close();
         return true;
     }
-    const FVector2D CursorPos = bMouse ? Mouse - (FVector2D(Width, Height) / Unit - Sheet) * .5 : Mouse;
-    if (Tap(EKeys::Tab) || (bLeft && Switch.IsInside(CursorPos)))
+    int32 Page = bJournal ? 2 : Tap(EKeys::Tab) ? (Chart.bNetwork || Chart.bJournal ? 0 : 1) : INDEX_NONE;
+    if (bLeft)
+        for (int32 I = 0; I < (bCampaign ? 3 : 2); ++I)
+            if (Tabs[I].IsInside(CursorPos)) Page = I;
+    if (Page >= 0)
     {
-        Chart.bNetwork = !Chart.bNetwork;
-        Chart.bPressed = false;
+        Chart.bNetwork = Page == 1;
+        Chart.bJournal = Page == 2;
+        Chart.bPressed = Chart.bRotating = false;
         Chart.Hits.Reset();
         Chart.Stems.Reset();
         RefreshChart();
-        Chart.Focus = Chart.Pins.IsEmpty() ? Key{} : Chart.Pins[0].Key;
+        Chart.Focus = Chart.bNetwork ? Key{} : Chart.Pins.IsEmpty() ? Key{} : Chart.Pins[0].Key;
+        Chart.Hover = CursorPos;
         return true;
     }
-    if (!Chart.bNetwork && Tap(EKeys::Home))
-    {
-        Chart.Yaw = 0.;
-        Chart.Tilt = 48.;
-        Chart.Zoom = 1.;
-        Chart.Pan = FVector2D::ZeroVector;
-    }
     const int32 Wheel = int32(Tap(EKeys::MouseScrollUp)) - int32(Tap(EKeys::MouseScrollDown));
+    const int32 Horizontal = int32(Tap(EKeys::Right)) - int32(Tap(EKeys::Left));
+    const int32 Vertical = int32(Tap(EKeys::Down)) - int32(Tap(EKeys::Up));
+    if (Chart.bJournal)
+    {
+        int32 PageIndex = (Chart.Ledger + Field::Count + Horizontal)%Field::Count;
+        if (bLeft)
+            for (int32 I = 0; I < Field::Count; ++I)
+                if (PageButton(I).IsInside(CursorPos)) PageIndex = I;
+        if (PageIndex != Chart.Ledger) Chart.Record = Field::Hub;
+        Chart.Ledger = PageIndex;
+        const auto& Log = Combat.View.expedition;
+        const auto& State = Log.state;
+        TArray<int32, TInlineAllocator<6>> Slots;
+        for (int32 I = 0; I < Field::Hub; ++I)
+            if (State.located(PageIndex,I)) Slots.Add(I);
+        Slots.Add(Field::Hub);
+        if (State.search(PageIndex) || State.recovered(PageIndex)) Slots.Add(Field::Search);
+        const int32 N = Slots.Num();
+        Chart.Record = Slots[(Slots.Find(Chart.Record)+N+Vertical-Wheel)%N];
+        if (bLeft)
+            for (int32 Slot : Slots)
+                if (RecordButton(Slot == Field::Search ? 5 : Slot).IsInside(CursorPos)) Chart.Record = Slot;
+        if ((Tap(EKeys::Enter) || (bLeft && Navigate.IsInside(CursorPos))) && !Rifts::find(Drive.Ship.map) &&
+            !(Chart.Record == Field::Search && State.recovered(PageIndex)))
+        {
+            const uint32 Map = Routes::Sectors[PageIndex].id;
+            if (Map != Drive.Ship.map)
+                SelectPin(FChartPin{{Kind::Sector,Drive.Ship.map,uint32(PageIndex)}, FVector::ZeroVector, SectorName(PageIndex)});
+            else
+            {
+                const int32 Task = State.route(Map,Log.stages[Map]);
+                const auto Point = World(Field::location(Map, Chart.Record == Field::Hub && Task >= 0 ? Task : Chart.Record));
+                const auto* Target = Chart.Pins.FindByPredicate([&](const FChartPin& Pin)
+                    { return Pin.Key.kind == Kind::Place && Pin.Point.Equals(Point); });
+                if (!Target) return true;
+                SelectPin(*Target);
+            }
+            Close();
+        }
+        return true;
+    }
+    if (!Chart.bNetwork && (Tap(EKeys::Home) || (bLeft && ResetButton.IsInside(CursorPos)))) ResetView(Chart);
     const bool bPlot = Plot.IsInside(CursorPos) && !Chart.bNetwork;
     if (bPlot && Wheel)
     {
         const double Previous = Chart.Zoom;
-        Chart.Zoom = FMath::Clamp(Previous * (Wheel > 0 ? 1.25 : .8), .6, 3.);
-        const auto Pivot = CursorPos - Centre;
+        Chart.Zoom = FMath::Clamp(Previous * (Wheel > 0 ? 1.2 : 1./1.2), .6/Chart.FrameZoom, 3.);
+        const auto Pivot = CursorPos - Plot.GetCenter();
         Chart.Pan = Pivot - (Pivot - Chart.Pan) * (Chart.Zoom / Previous);
     }
     if (bMouse && !Chart.bPressed && CursorPos != Chart.Hover)
     {
         Chart.Hover = CursorPos;
         const auto Pointed = Chart.Hit(CursorPos);
-        if (Chart.Index(Pointed) >= 0) Chart.Focus = Pointed;
+        if (Chart.bNetwork || Chart.Index(Pointed) >= 0) Chart.Focus = Pointed;
     }
-    const int32 Delta = int32(Tap(EKeys::Down)) - int32(Tap(EKeys::Up)) - (bPlot ? 0 : Wheel);
+    const int32 Delta = Vertical + (Chart.bNetwork ? Horizontal : 0) - (bPlot ? 0 : Wheel);
     if (Delta && !Chart.Pins.IsEmpty())
     {
         const int32 N = Chart.Pins.Num();
-        Chart.Focus = Chart.Pins[(FMath::Max(0, Chart.Index(Chart.Focus)) + N + Delta) % N].Key;
+        const int32 Start = Chart.Index(Chart.Focus) >= 0 ? Chart.Index(Chart.Focus) : CardIndex(Drive.Ship.map);
+        Chart.Focus = Chart.Pins[(Start + 2*N + Delta) % N].Key;
     }
-    Key Pick = Tap(EKeys::Enter) ? Chart.Focus : Key{};
+    Key Pick = (Tap(EKeys::Enter) || (Chart.bNetwork && Tap(EKeys::SpaceBar))) ? Chart.Focus : Key{};
     if ((bLeft || (bPlot && Tap(EKeys::RightMouseButton))) && bMouse)
     {
         Chart.bPressed = true;
@@ -243,11 +450,11 @@ bool AFlightPilot::PollChart(APlayerController& PC)
     if (Chart.bPressed)
     {
         const auto Motion = CursorPos - Chart.Anchor;
-        if (bMouse && !Chart.bNetwork && Plot.IsInside(Chart.Anchor) && (Chart.bRotating || Motion.Size() > 5.))
+        if (bMouse && !Chart.bNetwork && Plot.IsInside(Chart.Anchor) && (Chart.bRotating || Motion.Size() >= 6.))
         {
             Chart.bRotating = true;
-            Chart.Yaw += Motion.X * .33;
-            Chart.Tilt = FMath::Clamp(Chart.Tilt + Motion.Y * .25, 12., 88.);
+            Chart.Yaw += Motion.X * .008;
+            Chart.Tilt = FMath::Clamp(Chart.Tilt + Motion.Y * .008, -1.4, 1.4);
             Chart.Anchor = CursorPos;
         }
         if (!PC.IsInputKeyDown(EKeys::LeftMouseButton) && !PC.IsInputKeyDown(EKeys::RightMouseButton))
@@ -257,7 +464,7 @@ bool AFlightPilot::PollChart(APlayerController& PC)
         }
     }
     const int32 At = Chart.Index(Pick);
-    if (At >= 0)
+    if (At >= 0 && (!Chart.bNetwork || At != CardIndex(Drive.Ship.map)))
     {
         SelectPin(Chart.Pins[At]);
         Close();
@@ -265,91 +472,157 @@ bool AFlightPilot::PollChart(APlayerController& PC)
     return true;
 }
 
+namespace FlightChart
+{
+FLinearColor Shade(uint32 Rgb)
+{
+    return FLinearColor::FromSRGBColor(FColor(Rgb>>16, (Rgb>>8)&255, Rgb&255));
+}
+const auto Ink = Shade(0x080c10), Panel = Shade(0x0d1216), Grid = Shade(0x34454f);
+const auto White = Shade(0xe4eef7), Silver = Shade(0x9caebd), Amber = Shade(0xff8a00);
+const auto Coral = Shade(0xff8074), Mint = Shade(0x68e6c1), Ice = Shade(0x62e3ee);
+const FLinearColor Gold = Shade(0xffcd63);
+const FLinearColor GateTints[] = {Shade(0xc86bff),Shade(0xff8a3d),Shade(0x4fe3d2)};
+const TCHAR* GateCodes[] = {TEXT("VG"),TEXT("KG"),TEXT("SG")};
+FVector2D DirectionAt(double T) { return {FMath::Cos(T),FMath::Sin(T)}; }
+bool Heavy(DorbitFlight::Species Type)
+{
+    using S = DorbitFlight::Species;
+    return Type == S::Heavy || Type == S::Raider || Type == S::Warden || Type == S::Overlord || Type == S::Custodian ||
+        Type == S::Mothership || Type == S::Siegebreaker || Type == S::Ascendant;
+}
+}
+
 void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
 {
     using namespace FlightChart;
-    namespace Routes = DorbitFlight::SectorRoutes;
     auto& Chart = Pilot.Chart;
     const auto& Ship = Pilot.Drive.Ship;
     const auto Origin = Pilot.Drive.Position();
+    const int32 Current = CardIndex(Ship.map);
+    const auto& Run = Pilot.Combat.View.gate;
+    const auto* Arena = ActiveArena(Ship.map,Run);
+    const int32 GateIndex = Arena ? int32(Arena->map - Rifts::Vashar) : 0;
+    const auto Code = [&](int32 I) -> FString
+    {
+        if (I == ArenaCard) return GateCodes[GateIndex];
+        return FString::Printf(TEXT("M%d"),I+1);
+    };
+    const FLinearColor Tints[] = {Shade(0x73bcf2), Mint, Shade(0xf6b453), Shade(0xd98aea), Shade(0xb9f588), GateTints[GateIndex]};
     const FVector2D Screen(Canvas->SizeX / Scale, Canvas->SizeY / Scale);
     const auto Offset = Chart.bOpen ? (Screen - Sheet) * .5 : FVector2D::ZeroVector;
-    const FLinearColor Ink(.003f, .011f, .023f, .94f), Panel(.008f, .026f, .044f, .96f);
-    const FLinearColor Grid(.052f, .158f, .207f, .78f), Ice(.165f, .78f, .96f), Silver(.52f, .72f, .81f);
-    const FLinearColor White(.92f, .97f, 1.f), Amber(1.f, .59f, .13f), Coral(1.f, .22f, .18f);
-    const FLinearColor Mint(.23f, .94f, .65f), Violet(.71f, .54f, 1.f);
+    const auto Pixel = [&](FVector2D At) { return (At+Offset)*Scale; };
     const auto Fill = [&](FVector2D At, FVector2D Size, FLinearColor Tint)
     {
-        At = (At + Offset) * Scale;
-        DrawRect(Tint, At.X, At.Y, Size.X * Scale, Size.Y * Scale);
+        At = Pixel(At);
+        DrawRect(Tint, At.X, At.Y, Size.X*Scale, Size.Y*Scale);
     };
     const auto Line = [&](FVector2D A, FVector2D B, FLinearColor Tint, float Weight = 1.f)
     {
-        A = (A + Offset) * Scale;
-        B = (B + Offset) * Scale;
-        DrawLine(A.X, A.Y, B.X, B.Y, Tint, Weight * Scale);
+        A = Pixel(A);
+        B = Pixel(B);
+        DrawLine(A.X,A.Y,B.X,B.Y,Tint,FMath::Max(1.f,Weight*Scale));
     };
-    const auto Text = [&](FString Label, FVector2D At, FLinearColor Tint, double Width, double Align = 0., bool bBold = false)
+    const auto Border = [&](FBox2D Rect, FLinearColor Tint, float Weight = 1.f)
     {
-        UFont* Face = bBold && KeyFont ? KeyFont.Get() : LabelFont.Get();
-        float W, H;
-        Canvas->TextSize(Face, Label, W, H);
-        const double Factor = FMath::Min(1., Width / FMath::Max(1.f, W));
-        At = (At + Offset - FVector2D(W * Align, H * .5) * Factor) * Scale;
-        FCanvasTextItem Item(At.RoundToVector(), FText::FromString(Label), Face, Tint);
-        Item.Scale = FVector2D(Scale, Scale) * Factor;
+        const auto A = Rect.Min, B = Rect.Max;
+        Line(A,{A.X,B.Y},Tint,Weight);
+        Line(A,{B.X,A.Y},Tint,Weight);
+        Line(B,{A.X,B.Y},Tint,Weight);
+        Line(B,{B.X,A.Y},Tint,Weight);
+    };
+    const FCanvasTileItem Solid({}, FVector2D(1.), White);
+    const auto Triangle = [&](FVector2D A, FVector2D B, FVector2D C, FLinearColor Tint)
+    {
+        FCanvasTriangleItem Item(Pixel(A),Pixel(B),Pixel(C),Solid.Texture);
+        Item.BlendMode = SE_BLEND_Translucent;
+        Item.SetColor(Tint);
         Canvas->DrawItem(Item);
     };
-    const auto Ring = [&](FVector2D C, double R, FLinearColor Tint)
+    const auto Circle = [&](FVector2D At, double R, FLinearColor Tint, double Width = 0.,
+        double From = 0., double To = 2.*UE_DOUBLE_PI)
     {
-        auto Last = C + FVector2D(R, 0);
-        const int32 Count = R < 24. ? 16 : 56;
-        for (int32 I = 1; I <= Count; ++I)
+        const int32 N = FMath::Max(8,FMath::CeilToInt((To-From)*(R < 24. ? 3. : 14.)));
+        auto Last = At+DirectionAt(From)*R;
+        for (int32 I=1; I<=N; ++I)
         {
-            const double T = 2. * UE_DOUBLE_PI * I / Count;
-            const auto Next = C + FVector2D(FMath::Cos(T), FMath::Sin(T)) * R;
-            Line(Last, Next, Tint, 1.4f);
+            const auto Next = At+DirectionAt(From+(To-From)*I/N)*R;
+            if (Width) Line(Last,Next,Tint,Width);
+            else Triangle(At,Last,Next,Tint);
             Last = Next;
         }
     };
-    const auto TintFor = [&](const FChartPin& Pin)
+    const auto Text = [&](const FString& Label, FVector2D At, FLinearColor Tint, double Width, double Size = 18.,
+        double Align = 0., bool bBold = false)
+    {
+        UFont* Face = bBold ? (Size >= 23. ? SpeedFont.Get() : Size >= 19. ? GaugeFont.Get() : KeyFont.Get()) :
+            (Size >= 19. ? MenuFont.Get() : LabelFont.Get());
+        float W, H;
+        Canvas->TextSize(Face, Label, W, H);
+        const double Factor = FMath::Min(Size / (Face->LegacyFontSize*4./3.), Width / FMath::Max(1.f,W));
+        At = Pixel(At-FVector2D(W*Align,H*.5)*Factor);
+        FCanvasTextItem Item(At.RoundToVector(), FText::FromString(Label), Face, Tint);
+        Item.Scale = FVector2D(Scale,Scale)*Factor;
+        Canvas->DrawItem(Item);
+        return W*Factor;
+    };
+    const auto Brackets = [&](FVector2D At, double R)
+    {
+        for (double X : {-R,R})
+            for (double Y : {-R,R})
+            {
+                Line(At+FVector2D(X,Y), At+FVector2D(.5*X,Y), Amber, 2.5);
+                Line(At+FVector2D(X,Y), At+FVector2D(X,.5*Y), Amber, 2.5);
+            }
+    };
+    const auto Arrow = [&](FVector2D C, FVector2D V, FLinearColor Tint)
+    {
+        const FVector2D Side(-V.Y*.68,V.X*.68);
+        for (double Sign : {-1.,1.}) Triangle(C+V,C-V*.74+Side*Sign,C-V*.4,Tint);
+    };
+    const auto Diamond = [&](FVector2D C, double R, bool bHeavy)
+    {
+        const FVector2D X(R,0.), Y(0.,R);
+        for (double S : {-1.,1.})
+        {
+            Triangle(C+X*S,C-Y,C+Y,Coral);
+            if (bHeavy)
+                for (double T : {-1.,1.}) Line(C+X*(S*1.45), C+Y*(T*1.45),Coral,1.8f);
+        }
+    };
+    const auto TintFor = [&Tints](const FChartPin& Pin)
     {
         switch (Pin.Key.kind)
         {
         case Kind::Hostile: return Coral;
-        case Kind::Salvage: return Violet;
+        case Kind::Salvage: return Tints[3];
+        case Kind::Place: return !Pin.Key.id || IsGate(Pin) ? Mint : Ice;
         case Kind::Pilot: return Ice;
-        case Kind::Place: return !Pin.Key.id ? Mint : Ice;
-        case Kind::Story: return Amber;
-        case Kind::Job: return Mint;
-        default: return Ice;
+        default: return Amber;
         }
     };
     const auto Mark = [&](FVector2D At, const FChartPin& Pin, double R)
     {
         const auto Tint = TintFor(Pin);
-        const FVector2D X(R, 0.), Y(0., R);
+        Circle(At,R+2.,Ink);
         if (Pin.Key.kind == Kind::Hostile)
+            Diamond(At,R,Heavy(Pilot.Combat.View.contacts[Pin.Key.id-1].species));
+        else if (IsGate(Pin))
         {
-            Line(At - X + Y, At - Y, Tint, 2.3f);
-            Line(At - Y, At + X + Y, Tint, 2.3f);
-            Line(At + X + Y, At - X + Y, Tint, 2.3f);
+            Circle(At,R,Tint,2.4);
+            if (R >= 14. && Pin.Label.StartsWith(TEXT("Gate to M"))) Text(Pin.Label.Right(2),At,White,25.,14.,.5,true);
         }
-        else if (Pin.Key.kind == Kind::Pilot || Pin.Key.kind == Kind::Salvage)
-            Fill(At - (X + Y) * .72, (X + Y) * 1.44, Tint);
+        else if (Pin.Key.kind == Kind::Pilot) Circle(At,R,Tint);
+        else if (Pin.Key.kind == Kind::Place && Pin.Key.id)
+        {
+            for (int32 I=0; I<6; ++I) Line(At+DirectionAt((I+.5)*UE_DOUBLE_PI/3.)*R,At+DirectionAt((I+1.5)*UE_DOUBLE_PI/3.)*R,Tint,2.);
+            if (IsSignal(Pin)) Circle(At,R*.44,Tint);
+        }
         else
-            for (double Sign : {-1., 1.})
-            {
-                Line(At - Y, At + X * Sign, Tint, 2.f);
-                Line(At + Y, At + X * Sign, Tint, 2.f);
-            }
-    };
-    const auto Heading = [&](FVector2D At, FVector2D Nose)
-    {
-        const FVector2D Side(-Nose.Y * .62, Nose.X * .62);
-        Line(At + Nose, At - Nose * .7 + Side, White, 2.6f);
-        Line(At + Nose, At - Nose * .7 - Side, White, 2.6f);
-        Line(At - Nose * .7 + Side, At - Nose * .7 - Side, White, 2.6f);
+        {
+            Fill(At-FVector2D(.8*R),FVector2D(1.6*R),Tint);
+            if (R > 10.) Border({At-FVector2D(R+1.),At+FVector2D(R+1.)},Tint,2.);
+        }
     };
     const auto Selected = [&](const FChartPin& Pin)
     {
@@ -357,193 +630,681 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
             Pin.Key.kind == Kind::Place && (int32(Pin.Key.id) == Pilot.Waypoint ||
                 (Pilot.DestinationIndex >= 0 && Pilot.HasWaypoint() && Pin.Point.Equals(Pilot.WaypointPosition())));
     };
+    const auto Button = [&](FBox2D Box, const FString& Caption, double Size = 16.)
+    {
+        Fill(Box.Min,Box.GetSize(),Shade(0x111a21).CopyWithNewOpacity(.88f));
+        Border(Box,Shade(0x475967));
+        Text(Caption,Box.GetCenter(),White,Box.GetSize().X-10.,Size,.5,true);
+    };
     if (!Chart.bOpen)
     {
-        const auto Bounds = Chart.Radar(Pilot.Deck, Screen.X, Screen.Y);
-        const auto C = Bounds.GetCenter();
+        const auto Corner = Chart.Radar(Pilot.Deck,Screen.X,Screen.Y).Min;
+        const auto C = Corner+FVector2D(230.,129.);
         const int32 Metres = Chart.Ranges[Chart.RangeIndex];
-        Fill(Bounds.Min, Bounds.GetSize(), Ink);
-        Fill(Bounds.Min, {3., 37.}, Ice);
-        Text(TEXT("F4    SECTOR MAP"), Bounds.Min + FVector2D(15., 19.), White, 169., 0., true);
-        Text(Distance(Metres * 100.), Bounds.Min + FVector2D(281., 19.), Ice, 90., 1.);
-        Line(C - FVector2D(112., 0.), C + FVector2D(112., 0.), Grid);
-        Line(C - FVector2D(0., 92.), C + FVector2D(0., 92.), Grid);
-        for (double Radius : {44., 88.}) Ring(C, Radius, Grid);
-        for (double Sign : {-1., 1.}) Line(C, C + FVector2D(44. * Sign, -76.), Grid);
-        int32 Threats = 0;
+        Fill(Corner,FVector2D(101.,256.),Ink.CopyWithNewOpacity(.52f));
+        for (int32 I=0; I<2; ++I)
+            Button({Corner+RangeButtons[I].Min,Corner+RangeButtons[I].Max},I ? TEXT("+") : TEXT("-"));
+        Text(Code(Current)+TEXT("  RADAR"),Corner+FVector2D(3.,50.),Silver,97.,13.,0.,true);
+        Text(Distance(Metres*100.),Corner+FVector2D(3.,72.),White,97.,18.,0.,true);
+        Line(Corner+FVector2D(3.,87.),Corner+FVector2D(99.,87.),Grid);
+        Button({Corner+FVector2D(1.,216.),Corner+FVector2D(100.,256.)},TEXT("Map [M]"));
+        Circle(C,115.,Ink.CopyWithNewOpacity(.86f));
+        Circle(C,115.,Silver,1.5);
+        Circle(C,119.,Grid,1.);
+        Circle(C,109.,Amber.CopyWithNewOpacity(.075f),0.,-2.38,-.76);
+        for (int32 I=0; I<4; ++I)
+        {
+            const double T = (I+.5)*UE_DOUBLE_PI*.5;
+            Circle(C,119.,Amber,3.,T-.16,T+.16);
+        }
+        for (int32 I=0; I<24; ++I)
+        {
+            const auto V = DirectionAt(I*UE_DOUBLE_PI/12.);
+            Line(C+V*(I%6 ? 106. : 101.), C+V*109., Silver);
+        }
+        for (double R : {36.,73.}) Circle(C,R,Grid,1.);
+        Line(C-FVector2D(108.,0.),C+FVector2D(108.,0.),Grid);
+        Line(C-FVector2D(0.,108.),C+FVector2D(0.,108.),Grid);
+        for (double X : {-9.,9.}) Line(C+FVector2D(X,-122.),C+FVector2D(0.,-129.),White,2.);
+        Triangle(C+FVector2D(-5.,122.),C+FVector2D(5.,122.),C+FVector2D(0.,114.),Amber);
+        const double Sweep = FPlatformTime::Seconds()*1.7;
+        Circle(C,108.,Ice.CopyWithNewOpacity(.03f),0.,Sweep-.62,Sweep);
+        Line(C,C+DirectionAt(Sweep)*108.,Shade(0x23575e));
+        int32 Counts[2]{};
+        TArray<FVector2D,TInlineAllocator<24>> Occupied{C};
         for (const auto& Pin : Chart.Pins)
         {
-            const bool bActive = Selected(Pin) ||
-                (Pin.Key.kind == Kind::Hostile && Pin.Key.id == Pilot.Combat.Selected);
-            const auto V = bearing(Local(Pin.Point - Origin), Ship.yaw, Ship.pitch);
-            const double Range = FMath::Sqrt(V.squared()) / 100.;
-            if (Range > Metres && !bActive) continue;
-            const auto At = C + FVector2D(V.x, V.y) * (88. / (100. * FMath::Max(double(Metres), Range)));
-            if (bActive) Ring(At, 9., Amber);
-            if (FMath::Abs(V.z) > 1000.)
-                Line(At, At + FVector2D(0., V.z > 0. ? -11. : 11.), TintFor(Pin), 1.6f);
-            Mark(At, Pin, 4.);
-            // A tracked contact beyond the current range stays on the rim.
-            if (Pin.Key.kind == Kind::Hostile && Range <= Metres) ++Threats;
+            const bool bActive = Selected(Pin) || (Pin.Key.kind == Kind::Hostile && Pin.Key.id == Pilot.Combat.Selected);
+            const auto V = bearing(Local(Pin.Point-Origin),Ship.yaw,Ship.pitch);
+            const double Span = Metres*100.;
+            const FVector2D Flat(V.x,V.y);
+            const auto Direction = Flat.GetSafeNormal();
+            if (V.squared() > Span*Span)
+            {
+                if (bActive) Arrow(C+Direction*98.,Direction*9.,TintFor(Pin));
+                continue;
+            }
+            if (Pin.Key.kind == Kind::Hostile) ++Counts[0];
+            if (Pin.Key.kind == Kind::Pilot) ++Counts[1];
+            const auto Foot = Direction*(101.*FMath::Loge(1.+63.*Flat.Size()/Span)/FMath::Loge(64.));
+            const auto Point = Foot-FVector2D(0.,FMath::Clamp(V.z/Span*101.,-28.,28.));
+            auto At = C+Point.GetSafeNormal()*FMath::Min(Point.Size(),101.);
+            for (int32 I=1; I<=32 && (FVector2D::Distance(At,C)>102. ||
+                Occupied.ContainsByPredicate([&](FVector2D P) { return FVector2D::Distance(P,At)<17.; })); ++I)
+                At = C+Point+DirectionAt(I*2.4)*(10.*FMath::Sqrt(double(I)));
+            if (FVector2D::Distance(At,C)>102.) At = C+(At-C).GetSafeNormal()*101.;
+            Occupied.Add(At);
+            Line(C+Foot,At,TintFor(Pin)*.45f);
+            Mark(At,Pin,5.5);
+            if (bActive) Brackets(At,10.);
         }
-        Heading(C, {0., -9.});
-        Text(FString::Printf(TEXT("%d hostile%s in range"), Threats, Threats == 1 ? TEXT("") : TEXT("s")),
-            Bounds.Min + FVector2D(15., 235.), Threats ? Coral : Silver, 151.);
-        Text(TEXT("- / +    range"), Bounds.Min + FVector2D(281., 235.), Silver, 129., 1.);
+        Arrow(C,{0.,-11.},White);
+        for (int32 I=0; I<2; ++I)
+        {
+            const auto At = Corner+FVector2D(10.,118.+I*51.);
+            const auto Tint = Counts[I] ? (I ? Ice : Coral) : Silver;
+            if (I) Circle(At,4.,Tint); else Diamond(At,5.,false);
+            Text(I ? TEXT("ALLIES") : TEXT("HOSTILES"),At+FVector2D(14.,0.),Tint,76.,13.);
+            Text(Number(Counts[I]),At+FVector2D(14.,23.),Tint,76.,19.,0.,true);
+        }
         return;
     }
 
     Chart.Hits.Reset();
     Chart.Stems.Reset();
-    Fill(-Offset, Screen, Ink);
-    Fill(MapPanel.Min, MapPanel.GetSize(), Panel);
-    Fill({1380., 140.}, {478., 764.}, Panel);
-    Fill({60., 51.}, {5., 65.}, Ice);
-    Text(UTF8_TO_TCHAR(DorbitFlight::GalaxyGates::locationName(Ship.map)), {85., 67.}, Ice, 650., 0., true);
-    Text(Chart.bNetwork ? TEXT("SECTOR NETWORK    /    Select a destination to mark the next gate") :
-        TEXT("LOCAL SPACE    /    Drag to rotate    /    Wheel to zoom    /    Home to reset"),
-        {85., 103.}, White, 1030.);
-    Fill(Switch.Min, Switch.GetSize(), Grid);
-    Text(Chart.bNetwork ? TEXT("TAB     /     Return to local space") : TEXT("TAB     /     Sector network"),
-        Switch.GetCenter(), White, 435., .5, true);
-    const auto Hit = [&](FVector2D C, FVector2D Half, const FChartPin& Pin)
+    const auto Plate = [&](int32 I, FBox2D Rect)
     {
-        Chart.Hits.Add(FFlightChart::FHit{FBox2D(C - Half, C + Half), Pin.Key});
-    };
-    if (Chart.bNetwork)
-    {
-        const FVector2D Nodes[] = {{188., 500.}, {474., 500.}, {754., 289.}, {836., 673.}, {1168., 673.}};
-        static_assert(UE_ARRAY_COUNT(Nodes) == Routes::Sectors.size());
-        for (int32 I = 0; I < Chart.Pins.Num(); ++I)
-            for (int32 J = I + 1; J < Chart.Pins.Num(); ++J)
-                if (Routes::link(Routes::Sectors[I].id, Routes::Sectors[J].id)) Line(Nodes[I], Nodes[J], Grid, 4.f);
-        for (int32 I = 0; I < Chart.Pins.Num(); ++I)
+        if (I < 0) return;
+        auto& Held = Chart.Plates[I == ArenaCard ? ArenaCard + GateIndex : I];
+        if (!Held.IsValid())
         {
-            const auto& Pin = Chart.Pins[I];
-            const auto At = Nodes[I];
-            const bool bHere = Ship.map == Routes::Sectors[I].id;
-            const auto Tint = bHere ? Mint : I == Pilot.DestinationIndex ? Amber : Ice;
-            Ring(At, 29., Tint);
-            Ring(At, 17., Grid);
-            if (Chart.Focus == Pin.Key) Ring(At, 38., White);
-            Fill(At - FVector2D(6., 6.), {12., 12.}, Tint);
-            Text(Pin.Label, At + FVector2D(0., 62.), Tint, 235., .5, true);
-            if (bHere) Text(TEXT("YOU ARE HERE"), At + FVector2D(0., 94.), Silver, 210., .5);
-            Hit(At + FVector2D(0., 18.), {110., 61.}, Pin);
+            const auto Asset = Code(I);
+            Held.Reset(LoadObject<UTexture2D>(nullptr,*FString::Printf(TEXT("/Game/Trial/Chart%s.Chart%s"),*Asset,*Asset)));
         }
-        Text(TEXT("P   Approach gate      /      J   Jump within 50 m      /      Confirm each leg"),
-            {699., 860.}, Silver, 1000., .5);
+        if (!Held.IsValid()) return;
+        // The importer resizes plates to powers of two for mip generation.
+        // Crop in the original 1600 x 900 artwork's coordinate system.
+        const FVector2D Size(1600.,900.);
+        const auto Area = Rect.GetSize();
+        const auto UV = Area/Size/FMath::Max(Area.X/Size.X,Area.Y/Size.Y);
+        const auto At = Pixel(Rect.Min);
+        DrawTexture(Held.Get(),At.X,At.Y,Area.X*Scale,Area.Y*Scale,
+            (1.-UV.X)*(I==4 ? .82 : .5),(1.-UV.Y)*.5,UV.X,UV.Y);
+    };
+    const auto Figure = [&](FString Label, FString Value, double Right, double Width, FLinearColor Tint = White)
+    {
+        Text(Label,{Right,928.},Silver,Width,14.,1.,true);
+        Text(Value,{Right,953.},Tint,Width,23.,1.);
+    };
+    const auto Description = [&](double Left, FString Category, FString Title, FString Info, FLinearColor Tint, double Right)
+    {
+        Fill({Left,913.},{63.,63.},Tint.CopyWithNewOpacity(.1f));
+        Border({{Left,913.},{Left+63.,976.}},Tint*.4f);
+        Text(Category,{Left+83.,927.},Amber,630.,15.,0.,true);
+        const auto W = Text(Title,{Left+83.,953.},White,355.,28.,0.,true);
+        Text(Info,{Left+118.+W,956.},Silver,Right-Left-118.-W,18.);
+    };
+    const auto Hint = [&](double Left, double Width, FString KeyName, FString ActionName)
+    {
+        Button({{Left,998.},{Left+Width,1025.}},KeyName,14.);
+        Text(ActionName,{Left+Width+10.,1012.},Silver,230.,16.);
+    };
+    const auto CardName = [&](int32 I)
+    {
+        return I == ArenaCard ? FString(UTF8_TO_TCHAR(Arena->arena)) : SectorName(I);
+    };
+    const FString Location = CardName(Current);
+    const int32 Goal = Chart.bNetwork && Pilot.bCampaign ? Objective(Pilot.Combat.View) : INDEX_NONE;
+    const int32 Page = Chart.bJournal ? 2 : Chart.bNetwork ? 1 : 0;
+    const TCHAR* Titles[] = {TEXT("LOCAL SECTOR"),TEXT("CONNECTED MAPS"),TEXT("DISCOVERY JOURNAL")};
+    Fill(-Offset,Screen,FLinearColor(0,0,0,.8f));
+    Fill({28.,28.},{1864.,1024.},Panel);
+    Border({{28.,28.},{1892.,1052.}},Grid,1.5);
+    Text(Page ? Code(Current)+TEXT("   /   ")+Location.ToUpper() : TEXT("LOCAL SECTOR    /    ")+Code(Current),
+        {54.,65.},Amber,960.,16.,0.,true);
+    Text(Page ? FString(Titles[Page]) : Location.ToUpper(),{54.,96.},White,1030.,41.,0.,true);
+    const double GaugeX = Page ? 1558. : 1396.;
+    const auto& Log = Pilot.Combat.View.expedition;
+    const auto& State = Log.state;
+    const double Remaining = Limit(Ship.map)-FVector::Distance(Origin,World(DorbitFlight::MapOneOrigin));
+    if (Goal >= 0)
+    {
+        const int32 Jumps = Path(Current,Goal).Num()-1;
+        Text(TEXT("OBJECTIVE IN ")+Code(Goal),{GaugeX,73.},Silver,350.,15.,1.,true);
+        Text(Jumps ? FString::Printf(TEXT("%d JUMP%s"),Jumps,Jumps == 1 ? TEXT("") : TEXT("S")) : FString(TEXT("HERE")),
+            {GaugeX,98.},Gold,320.,26.,1.);
     }
     else
     {
-        const double Edge = DorbitFlight::GalaxyGates::find(Ship.map) ?
-            DorbitFlight::GalaxyGates::ArenaRadius : DorbitFlight::MapOneRadius;
-        const double Pixels = 446. * Chart.Zoom / Edge;
-        // The horizontal axis is unforeshortened at every tilt. Keep the
-        // scale in the header so it never masks a marker or a hit region.
-        double ScaleCm = 10000.;
-        for (double Cm : {20000., 50000., 100000., 200000.})
-            if (Cm * Pixels <= 160.) ScaleCm = Cm;
-        const double Span = ScaleCm * Pixels * .5;
-        const double Mid = MapPanel.Max.X - 104.;
-        Text(Distance(ScaleCm), {Mid, 67.}, Silver, 160., .5);
-        Line({Mid - Span, 101.}, {Mid + Span, 101.}, Silver, 2.f);
-        for (double X : {Mid - Span, Mid + Span})
-            Line({X, 94.}, {X, 108.}, Silver, 2.f);
-        const auto Base = World(DorbitFlight::MapOneOrigin);
-        const auto Project = [&](FVector Point)
-        {
-            const auto V = project(Local(Point - Base), Chart.Yaw, Chart.Tilt);
-            return Centre + Chart.Pan + FVector2D(V.x, V.y) * Pixels;
-        };
-        const auto Disc = [&](FVector C, double Radius, FLinearColor Tint)
-        {
-            auto Last = Project(C + FVector(Radius, 0., 0.));
-            for (int32 I = 1; I <= 96; ++I)
-            {
-                const double T = 2. * UE_DOUBLE_PI * I / 96.;
-                const auto Next = Project(C + FVector(FMath::Cos(T), FMath::Sin(T), 0.) * Radius);
-                if (Plot.IsInside(Next) && Plot.IsInside(Last)) Line(Last, Next, Tint, 1.4f);
-                Last = Next;
-            }
-        };
-        Disc(Base, Edge, FLinearColor(.6f, .25f, .07f));
-        for (double R : {.25, .5, .75}) Disc(Origin, Edge * R, Grid);
-        Disc(Origin, Chart.Ranges[Chart.RangeIndex] * 100., Ice);
-        const auto Here = Project(Origin);
-        TArray<FVector2D, TInlineAllocator<48>> Filled;
-        if (Plot.IsInside(Here))
-        {
-            Heading(Here, (Project(Origin + FRotator(0., Ship.yaw, 0.).Vector() * Edge) - Here).GetSafeNormal() * 14.);
-            Filled.Add(Here);
-        }
-        const auto Inner = Plot.ExpandBy(-18.);
-        for (const auto& Pin : Chart.Pins)
-        {
-            const auto Spot = Project(Pin.Point);
-            if (!Inner.IsInside(Spot)) continue;
-            const auto Foot = Project(FVector(Pin.Point.X, Pin.Point.Y, Base.Z));
-            if (Plot.IsInside(Foot))
-            {
-                Line(Foot, Spot, Chart.Focus == Pin.Key ? Silver : Grid, 2.f);
-                Chart.Stems.Add(FFlightChart::FStem{Foot, Spot, Pin.Key});
-            }
-            if (Selected(Pin) && Plot.IsInside(Here)) Line(Here, Spot, Amber, 1.7f);
-            // Separate clustered icons without changing the bearing or hit identity.
-            auto At = Spot;
-            for (int32 I = 1; I <= 48; ++I)
-            {
-                if (Inner.IsInside(At) && !Filled.ContainsByPredicate([&](FVector2D Other)
-                    { return FVector2D::Distance(Other, At) < 33.; })) break;
-                const double T = 2.4 * I;
-                At = Spot + FVector2D(FMath::Cos(T), FMath::Sin(T)) * (27. * FMath::Sqrt(double(I)));
-            }
-            if (!Inner.IsInside(At)) continue;
-            Filled.Add(At);
-            if (Spot != At)
-            {
-                Fill(Spot - FVector2D(2.), {4., 4.}, TintFor(Pin));
-                Line(Spot, At, Grid, 1.5f);
-            }
-            if (Pin.Key == Chart.Focus || Selected(Pin)) Ring(At, 15., Selected(Pin) ? Amber : White);
-            Mark(At, Pin, 7.);
-            Hit(At, {15., 15.}, Pin);
-        }
-        Fill({Plot.Min.X, Plot.Max.Y}, {Plot.GetSize().X, MapPanel.Max.Y - Plot.Max.Y}, Ink);
-        const int32 Hovered = Chart.Index(Chart.Focus);
-        if (Hovered < 0)
-            Text(TEXT("Amber boundary    /    Cyan radar range    /    Stems indicate altitude"),
-                {699., 879.}, Silver, 960., .5);
-        else
-        {
-            const auto& Pin = Chart.Pins[Hovered];
-            const auto Delta = Pin.Point - Origin;
-            Text(Pin.Label, {90., 879.}, TintFor(Pin), 500., 0., true);
-            Text(FString::Printf(TEXT("Range   %s       /       Height   %+.0f m"),
-                *Distance(Delta.Size()), Delta.Z / 100.), {1308., 879.}, White, 624., 1.);
-        }
+        Text(Chart.bJournal ? TEXT("RECORDS") : Chart.bNetwork ? TEXT("YOU ARE IN") :
+            Remaining >= 0 ? TEXT("TO THE FLIGHT LIMIT") : TEXT("OUTSIDE THE FLIGHT LIMIT"),{GaugeX,73.},Silver,350.,15.,1.,true);
+        Text(Chart.bJournal ? FString::Printf(TEXT("%d / 20"),int32(FMath::CountBits(State.archive))) :
+            Chart.bNetwork ? Code(Current) : Distance(FMath::Abs(Remaining)),{GaugeX,98.},Remaining < 0 && !Page ? Coral : White,320.,26.,1.);
     }
-    const int32 Index = Chart.Index(Chart.Focus);
-    const int32 Start = FMath::Max(0, Index) / Chart.Rows * Chart.Rows;
-    Text(FString::Printf(TEXT("DESTINATIONS    /    %d - %d  of  %d"), Chart.Pins.IsEmpty() ? 0 : Start + 1,
-        FMath::Min(Start + Chart.Rows, Chart.Pins.Num()), Chart.Pins.Num()), {1403., 173.}, Silver, 420., 0., true);
-    for (int32 I = Start; I < FMath::Min(Start + Chart.Rows, Chart.Pins.Num()); ++I)
+    if (!Page) Button(ResetButton,TEXT("RESET VIEW"));
+    Button(Back,TEXT("BACK TO FLIGHT      M    ESC"));
+    Line({54.,133.},{1866.,133.},Grid);
+    Fill({54.,132.},{86.,4.},Amber);
+    Line({54.,192.},{724.,192.},Grid);
+    for (int32 I=0; I<(Pilot.bCampaign ? 3 : 2); ++I)
+    {
+        if (Page == I)
+        {
+            Fill(Tabs[I].Min,Tabs[I].GetSize(),Shade(0x261f16));
+            Fill({Tabs[I].Min.X,190.},{Tabs[I].GetSize().X,3.},Amber);
+        }
+        Text(Titles[I],Tabs[I].GetCenter(), Page == I ? Amber : Silver, Tabs[I].GetSize().X-20.,18.,.5,true);
+    }
+    Fill(NetworkPanel.Min,NetworkPanel.GetSize(),Ink);
+    Border(NetworkPanel,Grid);
+    Border({{Page ? 54. : 467.,899.},{1866.,989.}},Grid);
+    if (Chart.bJournal)
+    {
+        const int32 Index = Chart.Ledger;
+        const auto Map = Routes::Sectors[Index].id;
+        const auto& Site = Field::Sites[Index];
+        const auto& Memory = Field::Memories[Index];
+        const bool bRecovered = State.recovered(Index);
+        const int32 Stage = Log.stages[Map];
+        for (int32 I=0; I<Field::Count; ++I)
+        {
+            const auto Box = PageButton(I);
+            if (I == Index) Fill(Box.Min,Box.GetSize(),Shade(0x302316));
+            Text(Code(I)+TEXT("   /   ")+SectorName(I),Box.Min+FVector2D(15.,23.),I == Index ? Amber : White,330.,21.,0.,true);
+            for (int32 J=0; J<Field::Hub; ++J)
+                Fill(Box.Min+FVector2D(15.+84.*J,53.),{78.,4.},(State.archive & Field::State::bit(I,J)) ? Mint : Grid);
+        }
+        Plate(Index,{{467.,206.},{1865.,437.}});
+        Fill({467.,206.},{1398.,231.},Ink.CopyWithNewOpacity(.62f));
+        Text(Code(Index)+TEXT("   /   ")+SectorName(Index).ToUpper(),{507.,335.},Tints[Index],1000.,19.,0.,true);
+        Text(UTF8_TO_TCHAR(Site.name),{507.,380.},White,1060.,41.,0.,true);
+        for (int32 I=0; I<6; ++I)
+        {
+            if (I == 5 && !bRecovered && !State.search(Index)) continue;
+            const auto Box = RecordButton(I);
+            const bool bKnown = I < 4 && (State.archive & Field::State::bit(Index,I));
+            const bool bLocated = I >= 4 || State.located(Index,I);
+            const bool bLit = Chart.Record == (I == 5 ? Field::Search : I);
+            const FString Title = I == 5 ? (bRecovered ? UTF8_TO_TCHAR(Memory.title) : TEXT("Trace a lost memory")) :
+                I == 4 ? UTF8_TO_TCHAR(Site.name) : bKnown ? UTF8_TO_TCHAR(Site.signals[I].name) :
+                bLocated ? TEXT("Unidentified signal") : TEXT("Unlocated");
+            if (bLit) Fill(Box.Min,Box.GetSize(),Shade(0x302316));
+            Text(I < 4 ? FString::Printf(TEXT("%02d     %s"),I+1,*Title) : Title,Box.Min+FVector2D(19.,28.),
+                bLit ? Amber : bKnown ? Mint : bLocated ? White : Silver,430.,19.);
+            Line({Box.Min.X,Box.Max.Y},Box.Max,Grid);
+        }
+        const bool bMemory = Chart.Record == Field::Search;
+        const bool bHub = Chart.Record == Field::Hub;
+        const bool bLogged = !bHub && !bMemory && (State.archive & Field::State::bit(Index,Chart.Record));
+        Text(bHub ? TEXT("RECLAMATION") : bMemory ? TEXT("RETURN ADDRESS") : TEXT("FIELD LOG"),{1010.,508.},Amber,720.,17.,0.,true);
+        Text(bHub ? UTF8_TO_TCHAR(Field::Status[Stage]) : bMemory ? (bRecovered ? TEXT("Memory recovered") : TEXT("Trace a lost memory")) :
+            bLogged ? TEXT("Archived") : TEXT("Unidentified signal"),{1010.,553.},White,760.,31.,0.,true);
+        const FString Summary = bMemory ? UTF8_TO_TCHAR(bRecovered ? Memory.log : Memory.hint) :
+            bHub ? (Stage == 3 ? TEXT("Recalibrate the local beacon. Stay within 42 m for three seconds.") :
+                TEXT("Survey all four signals to open field assignments once the facility is online.")) :
+            bLogged ? UTF8_TO_TCHAR(Site.signals[Chart.Record].name) : TEXT("Stay within 42 m for three seconds to archive this signal.");
+        int32 First = 0;
+        for (double Y = 612.; First < Summary.Len(); Y += 32.)
+        {
+            int32 End = FMath::Min(First+68,Summary.Len());
+            if (End < Summary.Len())
+                while (End > First && Summary[End] != TEXT(' ')) --End;
+            if (End == First) End = First+68;
+            Text(Summary.Mid(First,End-First),{1010.,Y},Silver,785.,19.);
+            First = End+1;
+        }
+        Text(FString::Printf(TEXT("Engineering discount    %d%%"),State.discount()),{81.,944.},Mint,560.,20.);
+        Button(Navigate,Current == ArenaCard ? FString(TEXT("Return from the gate arena first")) :
+            bMemory && bRecovered ? FString(TEXT("Memory recovered")) :
+            Current != Index ? TEXT("Plot course to ")+Code(Index) : FString(TEXT("Set waypoint")));
+        Hint(54.,88.,TEXT("ARROWS"),TEXT("Choose a sector or record"));
+        Hint(405.,68.,TEXT("ENTER"),TEXT("Plot"));
+        return;
+    }
+    if (Chart.bNetwork)
+    {
+        for (double X=78.; X<1865.; X+=48.) Line({X,206.},{X,886.},Shade(0x11181d));
+        for (double Y=229.; Y<886.; Y+=48.) Line({55.,Y},{1865.,Y},Shade(0x11181d));
+        FBox2D Cards[] = {{{76.,343.},{447.,749.}},{{541.,343.},{913.,749.}},{{1007.,219.},{1379.,510.}},
+            {{1007.,582.},{1379.,873.}},{{1472.,343.},{1844.,749.}},{{76.,582.},{447.,873.}}};
+        static_assert(UE_ARRAY_COUNT(Cards) == Routes::Sectors.size()+1);
+        const int32 CardCount = Chart.Pins.Num();
+        if (Arena) Cards[0] = FBox2D({76.,219.},{447.,510.});
+        const int32 Focus = Chart.Index(Chart.Focus);
+        const int32 Preview = Focus >= 0 ? Focus : Goal >= 0 ? Goal : Current;
+        const auto Route = Path(Current,Preview);
+        struct FPort { FVector2D At; int32 To; };
+        TArray<FPort,TInlineAllocator<12>> Ports;
+        for (int32 I=0; I<Field::Count; ++I)
+            for (int32 J=I+1; J<CardCount; ++J)
+            {
+                if (J == ArenaCard ? I != 0 : !Routes::link(Routes::Sectors[I].id,Routes::Sectors[J].id)) continue;
+                const int32 A = Route.Find(I), B = Route.Find(J);
+                const bool bActive = A >= 0 && B >= 0 && FMath::Abs(A-B) == 1;
+                const auto Tint = bActive ? Amber : Shade(0x5d7d8e);
+                const auto L = Cards[I], R = Cards[J];
+                FVector2D P(L.Max.X,L.GetCenter().Y), Q(R.Min.X,R.GetCenter().Y);
+                const double Rail = .5*(P.X+Q.X);
+                if (L.Min.X == R.Min.X)
+                {
+                    P = {L.GetCenter().X,L.Max.Y};
+                    Q = {R.GetCenter().X,R.Min.Y};
+                }
+                else if (P.Y != Q.Y)
+                {
+                    if (L.GetSize().Y > R.GetSize().Y) P.Y += FMath::Sign(Q.Y-P.Y)*22.;
+                    else Q.Y -= FMath::Sign(Q.Y-P.Y)*22.;
+                }
+                Ports.Add({P,J});
+                Ports.Add({Q,I});
+                const float Weight = bActive ? 5.f : 3.f;
+                if (P.X != Q.X && P.Y != Q.Y)
+                {
+                    const double Bend = FMath::Sign(Q.Y-P.Y)*19.;
+                    Line(P,{Rail-19.,P.Y},Tint,Weight);
+                    Line({Rail-19.,P.Y},{Rail,P.Y+Bend},Tint,Weight);
+                    Line(Q,{Rail+19.,Q.Y},Tint,Weight);
+                    Line({Rail+19.,Q.Y},{Rail,Q.Y-Bend},Tint,Weight);
+                    P = {Rail,P.Y+Bend};
+                    Q = {Rail,Q.Y-Bend};
+                }
+                Line(P,Q,Tint,Weight);
+                if (bActive) Arrow((P+Q)*.5,(Q-P).GetSafeNormal()*(B>A ? 13. : -13.),Amber);
+            }
+        FString Enemies;
+        for (int32 I=0; I<CardCount; ++I)
+        {
+            const auto Card = Cards[I];
+            const auto Corner = Card.Min;
+            const double X = Corner.X+17., Y = Card.Max.Y;
+            const bool bHere = Current == I;
+            const auto Tint = I == Focus ? Amber : bHere ? White : Tints[I]*.42f;
+            if (bHere || I == Focus) Border(Card.ExpandBy(4.),Tint*.22f,5.);
+            Plate(I,Card);
+            for (int32 J=0; J<80; ++J)
+            {
+                const double Step = Card.GetSize().Y/100.;
+                Fill({Corner.X,Y-(J+1)*Step},{Card.GetSize().X,Step},Ink.CopyWithNewOpacity(.95f*(1.f-J/80.f)));
+            }
+            Border(Card,Tint,bHere || I == Focus ? 2.f : 1.f);
+            Fill({Corner.X,Y-5.},{bHere ? Card.GetSize().X : 87.,5.},Tints[I]);
+            Text(Code(I),{X,Corner.Y+32.},Tints[I],110.,34.,0.,true);
+            double BadgeTop = Corner.Y+12.;
+            const auto Badge = [&](const TCHAR* Caption, FLinearColor Color, double Width)
+            {
+                const FVector2D At(Card.Max.X-Width-11.,BadgeTop);
+                const FVector2D Size(Width,31.);
+                Fill(At,Size,Ink.CopyWithNewOpacity(.91f));
+                Border({At,At+Size},Color);
+                if (Color == White) Arrow(At+FVector2D(16.,15.),{0.,-8.},White);
+                else if (Color == Gold) Fill(At+FVector2D(11.,10.),{10.,10.},Gold);
+                else Circle(At+FVector2D(16.,15.),6.,Amber,2.);
+                Text(Caption,At+FVector2D(33.,15.),Color,Size.X-39.,14.,0.,true);
+                BadgeTop += 38.;
+            };
+            if (bHere) Badge(TEXT("YOU ARE HERE"),White,157.);
+            if (I == Goal) Badge(TEXT("OBJECTIVE"),Gold,129.);
+            if (Route.Num()>1 && Route[1] == I) Badge(TEXT("NEXT GATE"),Amber,129.);
+            Text(Tier(I).ToUpper(),{X,Y-88.},I ? Coral : Silver,300.,16.,0.,true);
+            Text(CardName(I),{X,Y-60.},White,320.,28.,0.,true);
+            const uint32 Map = I == ArenaCard ? Arena->map : Routes::Sectors[I].id;
+            const int32 Slots = I == ArenaCard ? Arena->size() : DorbitFlight::ContactCount;
+            double Next = X+8.;
+            for (int32 J=0; J<Slots; ++J)
+            {
+                const auto Entry = DorbitFlight::rosterSlot(Map,J);
+                int32 Count = 0;
+                for (int32 K=0; K<Slots; ++K)
+                    if (Entry.species == DorbitFlight::rosterSlot(Map,K).species)
+                    {
+                        if (K<J) { Count = 0; break; }
+                        ++Count;
+                    }
+                if (!Count) continue;
+                const FString Model = UTF8_TO_TCHAR(Entry.stats().model);
+                Diamond({Next,Y-28.},7.,Heavy(Entry.species));
+                Next += 34.+Text(Model,{Next+16.,Y-28.},White,82.,17.);
+                if (I == Preview)
+                {
+                    if (!Enemies.IsEmpty()) Enemies += TEXT(", ");
+                    Enemies += Model;
+                    if (Count > 1) Enemies += FString::Printf(TEXT(" ×%d"),Count);
+                }
+            }
+            Chart.Hits.Add({Card,Chart.Pins[I].Key});
+        }
+        for (const auto& Port : Ports)
+        {
+            Circle(Port.At,16.,Ink);
+            Circle(Port.At,10.,Tints[Port.To],3.);
+        }
+        Circle({109.,944.},11.,Tints[Preview],3.);
+        const TCHAR* Status = Preview == Current ? TEXT("YOU ARE HERE") : Preview == Goal ? TEXT("OBJECTIVE") :
+            Preview == ArenaCard ? TEXT("GALAXY GATE") : TEXT("SECTOR");
+        const TCHAR* Services = Preview == ArenaCard ? TEXT(". The only way out leads back to Outpost 01.") :
+            Preview ? TEXT(". No station.") : TEXT(". Repairs, fitting and quest deliveries.");
+        Description(78.,FString(Status)+TEXT("   /   ")+Code(Preview),CardName(Preview),Enemies+Services,Tints[Preview],1360.);
+        Figure(Preview == ArenaCard ? TEXT("ROSTER") : TEXT("HOSTILES"),
+            Number(Preview == ArenaCard ? Arena->size() : DorbitFlight::ContactCount),1528.,108.);
+        if (Preview) Figure(TEXT("THREAT"),Tier(Preview),1650.,112.,Coral);
+        if (Route.Num()>1)
+        {
+            Figure(TEXT("NEXT GATE"),Code(Route[1]),1765.,96.,Amber);
+            Figure(TEXT("JUMPS"),Number(Route.Num()-1),1842.,70.);
+        }
+        Hint(54.,56.,TEXT("CLICK"),TEXT("Plot the next gate"));
+        Hint(282.,78.,TEXT("ARROWS"),TEXT("Choose a sector"));
+        Hint(516.,58.,TEXT("ENTER"),TEXT("Plot"));
+        const bool bSealed = Current == ArenaCard && Run.phase == Rifts::Phase::Fighting;
+        Text(bSealed ? TEXT("Exit sealed until the wave ends") : TEXT("Fly within 50 m of a gate to jump"),
+            {1865.,1012.},bSealed ? Amber : Silver,470.,16.,1.);
+        return;
+    }
+
+    Plate(Current,Plot);
+    Fill(Plot.Min,Plot.GetSize(),Ink.CopyWithNewOpacity(.97f));
+    Fill({54.,205.},{398.,784.},Shade(0x0d151a));
+    Border({{54.,205.},{452.,989.}},Grid);
+    const int32 Count = Chart.Pins.Num();
+    const int32 Focus = Chart.Index(Chart.Focus);
+    const bool bInArena = Current == ArenaCard;
+    const int32 Rows = bInArena ? 6 : Chart.Rows;
+    const int32 Start = FMath::Max(0,Focus)/Rows*Rows;
+    const int32 End = FMath::Min(Count,Start+Rows);
+    const TCHAR* Groups[] = {TEXT("PLACES"),TEXT("OBJECTIVE"),TEXT("HOSTILES"),TEXT("PILOTS"),TEXT("SALVAGE")};
+    int32 Totals[UE_ARRAY_COUNT(Groups)]{};
+    for (int32 I=Start; I<End; ++I) ++Totals[Group(Chart.Pins[I].Key.kind)];
+    int32 Headings = 0;
+    for (int32 N : Totals) Headings += N > 0;
+    const double RowHeight = FMath::Min(54.,((bInArena ? 317. : 743.)-Headings*36.)/FMath::Max(End-Start,1));
+    double Top = 213.;
+    for (int32 I=Start; I<End; ++I)
     {
         const auto& Pin = Chart.Pins[I];
-        const double Y = 226. + (I - Start) * 53.;
-        if (I == Index) Fill({1380., Y - 24.}, {478., 48.}, Grid);
-        if (Selected(Pin)) Fill({1380., Y - 24.}, {4., 48.}, Amber);
-        Mark({1411., Y}, Pin, 6.);
-        Text(Pin.Label, {1435., Y}, I == Index ? White : TintFor(Pin), Chart.bNetwork ? 396. : 280.);
-        if (!Chart.bNetwork)
-            Text(Distance(FVector::Distance(Origin, Pin.Point)), {1838., Y}, Silver, 107., 1.);
-        Hit({1619., Y}, {239., 25.}, Pin);
+        const int32 G = Group(Pin.Key.kind);
+        if (I == Start || Group(Chart.Pins[I-1].Key.kind) != G)
+        {
+            Text(Groups[G],{69.,Top+18.},Silver,120.,15.,0.,true);
+            Line({185.,Top+18.},{409.,Top+18.},Grid);
+            Text(Number(Totals[G]),{438.,Top+18.},Silver,26.,15.,1.,true);
+            Top += 36.;
+        }
+        const double Y = Top+RowHeight*.5;
+        if (I == Focus || Selected(Pin))
+        {
+            Fill({68.,Top},{370.,RowHeight},Shade(0x2a2116));
+            Fill({68.,Top},{5.,RowHeight},Amber);
+        }
+        Mark({96.,Y},Pin,9.);
+        Text(Pin.Label,{119.,Y},White,209.,18.);
+        Text(Distance(FVector::Distance(Origin,Pin.Point)),{425.,Y},I == Focus ? Amber : Silver,92.,17.,1.,true);
+        Chart.Hits.Add({{{68.,Top},{438.,Top+RowHeight}},Pin.Key});
+        Top += RowHeight;
+        Line({68.,Top},{438.,Top},Grid);
     }
-    Text(TEXT("Select a marker or row    /    Up, down and Enter    /    F4 or Esc   Close"),
-        {60., 952.}, White, 1110., 0., true);
-    Text(TEXT("Triangle   Hostile      /      Square   Pilot or cargo      /      Diamond   Landmark or objective"),
-        {60., 999.}, Silver, 1200.);
-    Text(TEXT("FLIGHT LIVE    /    Engines idle"), {1858., 952.}, Amber, 471., 1., true);
-    Text(Index >= 0 && Chart.Pins[Index].bManual ? TEXT("Manual approach required") :
-        TEXT("Press P after selection to approach"), {1858., 999.}, Ice, 480., 1.);
+    if (Count > Rows)
+        Text(FString::Printf(TEXT("Scroll    /    %d - %d of %d"),Start+1,End,Count),{70.,bInArena ? 545. : 969.},Silver,350.,15.);
+    if (bInArena)
+    {
+        const auto& Models = Rifts::Enemies[GateIndex];
+        const auto Stat = [&](double Y, const TCHAR* Label, const FString& Value, FLinearColor Color)
+        {
+            Text(Label,{69.,Y},Silver,101.,16.);
+            Text(Value,{436.,Y},Color,251.,17.,1.,true);
+        };
+        Text(TEXT("GATE RUN"),{69.,573.},Silver,115.,15.,0.,true);
+        Line({176.,573.},{438.,573.},Grid);
+        Stat(599.,TEXT("Boss"),UTF8_TO_TCHAR(Models[2].model),Coral);
+        Stat(624.,TEXT("Lives"),Number(Run.lives),White);
+        Stat(649.,TEXT("Reward"),Number(Arena->reward.credits)+TEXT(" CR"),Amber);
+        Text(TEXT("WAVES"),{69.,679.},Silver,98.,15.,0.,true);
+        Line({150.,679.},{371.,679.},Grid);
+        Text(FString::Printf(TEXT("%u / %u"),Run.wave,Arena->waves),{438.,679.},White,62.,16.,1.,true);
+        const double Pitch = 251./Arena->waves;
+        const uint32 Cleared = Run.phase == Rifts::Phase::Fighting ? Run.wave-1 : Run.wave;
+        for (uint32 Wave=1; Wave<=Arena->waves; ++Wave)
+        {
+            const auto Composition = Arena->counts(Wave,1);
+            const uint32 Units[] = {Composition.runners,Composition.guards,Composition.boss};
+            const bool bActive = Run.phase == Rifts::Phase::Fighting && Wave == Run.wave;
+            const double Y = 696.+(Wave-.5)*Pitch;
+            if (bActive)
+            {
+                Fill({68.,Y-Pitch*.5},{370.,Pitch},Shade(0x302316));
+                Fill({68.,Y-Pitch*.5},{4.,Pitch},Amber);
+            }
+            Text(Number(Wave),{80.,Y},bActive ? Amber : Silver,21.,16.,0.,true);
+            if (Wave <= Cleared)
+            {
+                Line({102.,Y},{106.,Y+4.},Mint,2.);
+                Line({106.,Y+4.},{114.,Y-5.},Mint,2.);
+            }
+            else Diamond({108.,Y},6.,Composition.boss != 0);
+            FString Roster;
+            for (int32 J=0; J<3; ++J)
+            {
+                if (!Units[J]) continue;
+                if (!Roster.IsEmpty()) Roster += TEXT(", ");
+                Roster += UTF8_TO_TCHAR(Models[J].model);
+                if (Units[J]>1) Roster += FString::Printf(TEXT(" ×%u"),Units[J]);
+            }
+            Text(Roster,{126.,Y},Wave <= Cleared ? Silver : White,310.,16.);
+            Line({68.,Y+Pitch*.5},{438.,Y+Pitch*.5},Grid);
+        }
+        Text(TEXT("Counts for one pilot. More pilots draw larger waves."),{69.,967.},Silver,369.,15.);
+    }
+    const FProjection Project(Chart,Ship.map);
+    const auto Base = World(DorbitFlight::MapOneOrigin);
+    const auto Here = Project(Origin);
+    const auto Inside = ChartArea.ExpandBy(-19.);
+    const auto OnCircle = [&](FVector Centre, double R, double T)
+    {
+        return Centre+FVector(-FMath::Sin(T+Chart.Yaw),FMath::Cos(T+Chart.Yaw),0.)*R;
+    };
+    double Step = 5000.;
+    for (double R : {10000.,25000.,50000.,100000.})
+        if (R*3. <= Project.Edge/(Chart.FrameZoom*Chart.Zoom)) Step = R;
+    for (int32 Ring=0; Ring<=4; ++Ring)
+    {
+        const auto Centre = Ring ? Origin : Base;
+        const double R = Ring ? Step*Ring : Project.Edge;
+        auto Previous = Project(OnCircle(Centre,R,0.));
+        for (int32 I=1; I<=144; ++I)
+        {
+            const double T = I*UE_DOUBLE_PI/72.;
+            const auto WorldPoint = OnCircle(Centre,R,T);
+            const auto Next = Project(WorldPoint);
+            if (ChartArea.IsInside(Next) && ChartArea.IsInside(Previous) &&
+                (!Ring || FVector::Distance(WorldPoint,Base) <= Project.Edge))
+            {
+                if (!Ring)
+                {
+                    Line(Previous,Next,Shade(0x372515),7.f);
+                    const auto Tick = Project(OnCircle(Centre,R*(I%12 ? .98 : .96),T));
+                    if (I%4 == 0 && ChartArea.IsInside(Tick)) Line(Next,Tick,Shade(0x925420));
+                }
+                Line(Previous,Next,Ring ? Shade(0x4c5d66) : Amber,Ring ? 1.f : 2.f);
+            }
+            Previous = Next;
+        }
+    }
+
+    // Reserve all icon positions before placing any names. Both the label and
+    // displaced symbol retain the original contact key for click selection.
+    struct FMarker { FVector2D At; int32 Index; };
+    TArray<FMarker,TInlineAllocator<48>> Markers;
+    TArray<FBox2D,TInlineAllocator<96>> Taken;
+    const auto Free = [&](const FBox2D& Area)
+    {
+        return ChartArea.IsInside(Area.Min) && ChartArea.IsInside(Area.Max) &&
+            !Taken.ContainsByPredicate([&](const FBox2D& Other) { return Other.Intersect(Area); });
+    };
+    const auto Reserve = [&](FVector2D Point, int32 I)
+    {
+        Markers.Add({Point,I});
+        Taken.Emplace(Point-FVector2D(17.),Point+FVector2D(17.));
+    };
+    if (Inside.IsInside(Here)) Reserve(Here,INDEX_NONE);
+    for (int32 I=0; I<Count; ++I)
+    {
+        const auto& Pin = Chart.Pins[I];
+        const auto Spot = Project(Pin.Point);
+        if (!Inside.IsInside(Spot)) continue;
+        const auto Foot = Project(FVector(Pin.Point.X,Pin.Point.Y,0.));
+        const auto Tint = TintFor(Pin);
+        if (ChartArea.IsInside(Foot))
+        {
+            Line(Foot,Spot,Tint*.38f,1.4f);
+            Circle(Foot,2.7,Tint);
+            Chart.Stems.Add({Foot,Spot,Pin.Key});
+        }
+        if (Selected(Pin) && Inside.IsInside(Here)) Line(Here,Spot,Amber,2.);
+        auto At = Spot;
+        for (int32 Attempt=1; Attempt<=96 && !Free({At-FVector2D(17.),At+FVector2D(17.)}); ++Attempt)
+            At = Spot+DirectionAt(Attempt*2.4)*(22.*FMath::Sqrt(double(Attempt)));
+        if (!Free({At-FVector2D(17.),At+FVector2D(17.)})) continue;
+        Reserve(At,I);
+        if (At != Spot)
+        {
+            Circle(Spot,2.8,Tint);
+            Line(Spot,At,Tint*.55f,1.4f);
+        }
+        Chart.Hits.Add({{At-FVector2D(16.),At+FVector2D(16.)},Pin.Key});
+    }
+    for (const auto& Item : Markers)
+    {
+        const auto* Pin = Item.Index >= 0 ? &Chart.Pins[Item.Index] : nullptr;
+        const auto At = Item.At;
+        const auto Tint = Pin ? TintFor(*Pin) : White;
+        const bool bActive = Pin && (Selected(*Pin) || Pin->Key == Chart.Focus);
+        const FString Caption = Pin ? Pin->Label : FString(TEXT("YOU"));
+        float W,H;
+        Canvas->TextSize(LabelFont.Get(),Caption,W,H);
+        const FVector2D Half(FMath::Min(116.,W*.5625+8.),15.);
+        for (int32 Choice=0; Choice<26; ++Choice)
+        {
+            const int32 Rank = (Choice+2)/4;
+            const double Sign = Choice%2 ? -1. : 1.;
+            const auto Middle = At+FVector2D(Sign*(Half.X+25.), Rank*(Choice%4 < 2 ? -33. : 33.));
+            const FBox2D Box(Middle-Half,Middle+Half);
+            if (!Free(Box)) continue;
+            Taken.Add(Box);
+            if (Choice > 1) Line(At,Middle-FVector2D(Sign*Half.X,0.),Tint*.5f);
+            Fill(Box.Min,Box.GetSize(),bActive ? Shade(0x3a2712) : Ink);
+            if (bActive) Border(Box,Amber);
+            Text(Caption,Middle,bActive ? White : Tint,Half.X*2.-9.,18.,.5);
+            if (Pin) Chart.Hits.Add({Box,Pin->Key});
+            break;
+        }
+    }
+    for (const auto& Item : Markers)
+    {
+        if (Item.Index == INDEX_NONE)
+        {
+            const auto Forward = FRotator(Ship.pitch,Ship.yaw,0.).Vector();
+            const auto Heading = (Project(Origin+Forward*20000.)-Here).GetSafeNormal();
+            Arrow(Here,Heading*17.,White);
+            continue;
+        }
+        const auto& Pin = Chart.Pins[Item.Index];
+        Mark(Item.At,Pin,IsGate(Pin) ? 16. : !Pin.Key.id && Pin.Key.kind == Kind::Place ? 12. : 10.);
+        if (Selected(Pin) || Item.Index == Focus) Brackets(Item.At,18.);
+    }
+    bool bOuter = true;
+    for (int32 Ring=4; Ring>=0; --Ring)
+    {
+        const double R = Ring ? Step*Ring : Project.Edge;
+        FString Label = Ring ? Distance(R) : FString(TEXT("FLIGHT LIMIT"));
+        if (Ring && R >= 100000.)
+            Label = FMath::Fmod(R,100000.) == 0. ? FString::Printf(TEXT("%.0f km"),R/100000.) :
+                FString::Printf(TEXT("%.1f km"),R/100000.);
+        if (Ring && bOuter) Label += TEXT(" FROM YOU");
+        const FVector2D Half(Label.Len()*4.6+6.,11.);
+        for (int32 Choice=0; Choice<24; ++Choice)
+        {
+            const double T = FMath::DegreesToRadians(38.+Choice*105.);
+            const auto P = OnCircle(Ring ? Origin : Base,R,T);
+            if (Ring && FVector::Distance(P,Base) > Project.Edge) continue;
+            const auto Centre = Project(P);
+            const FBox2D Box(Centre-Half,Centre+Half);
+            if (!Free(Box)) continue;
+            Taken.Add(Box);
+            Fill(Box.Min,Box.GetSize(),Ink);
+            Text(Label,Centre,Ring ? Silver : Amber,2.*Half.X-5.,15.,.5,!Ring);
+            bOuter = false;
+            break;
+        }
+    }
+    Fill(Plot.Min,{Plot.GetSize().X,50.},Ink);
+    Border(Plot,Grid);
+    Line(ChartArea.Min,{Plot.Max.X,ChartArea.Min.Y},Grid);
+    Arrow({493.,230.},{0.,-9.},White);
+    Text(TEXT("YOU"),{512.,230.},Silver,46.,15.);
+    Brackets({575.,230.},8.);
+    Text(TEXT("WAYPOINT"),{593.,230.},Silver,90.,15.);
+    double Legend = 706.;
+    const auto Symbol = [&](FString Label, const FChartPin& Pin)
+    {
+        Mark({Legend,230.},Pin,7.);
+        Legend += 43.+Text(Label,{Legend+17.,230.},Silver,116.,15.);
+    };
+    bool Shown[9]{};
+    for (const auto& Pin : Chart.Pins)
+    {
+        const int32 Icon = Pin.Key.kind == Kind::Hostile ? (Heavy(Pilot.Combat.View.contacts[Pin.Key.id-1].species) ? 3 : 2) :
+            Pin.Key.kind == Kind::Pilot ? 4 : Pin.Key.kind == Kind::Salvage ? 5 : Pin.Key.kind != Kind::Place ? 6 :
+            IsSignal(Pin) ? 7 : IsGate(Pin) ? 1 : !Pin.Key.id ? 0 : 8;
+        const TCHAR* Kinds[] = {TEXT("OUTPOST"),TEXT("GATE"),TEXT("HOSTILE"),TEXT("HEAVY"),TEXT("PILOT"),
+            TEXT("CARGO"),TEXT("OBJECTIVE"),TEXT("UNSURVEYED"),TEXT("FIELD SITE")};
+        if (!Shown[Icon] && Legend < 1600.) Symbol(Kinds[Icon],Pin);
+        Shown[Icon] = true;
+    }
+    Text(FString::Printf(TEXT("ZOOM  %.0f%%"),Chart.Zoom*100.),{1850.,230.},Silver,125.,15.,1.);
+    if (Focus >= 0)
+    {
+        const auto& Pin = Chart.Pins[Focus];
+        const auto D = Pin.Point-Origin;
+        FString Category, Info;
+        double Right = 1635.;
+        if (Pin.Key.kind == Kind::Hostile)
+        {
+            const auto& UnitData = Pilot.Combat.View.contacts[Pin.Key.id-1];
+            const auto& Model = DorbitFlight::ContactCatalog[uint32(UnitData.species)];
+            Category = Heavy(UnitData.species) ? TEXT("HEAVY HOSTILE") : TEXT("HOSTILE");
+            Info = TEXT("Attacks pilots within ")+Distance(Model.detection)+TEXT(".");
+            Figure(TEXT("BOUNTY"),Number(Model.reward)+TEXT(" CR"),1840.,151.,Amber);
+            Figure(TEXT("SHIELD"),Number(int32(Model.shield)),1670.,100.);
+            Figure(TEXT("HULL"),Number(int32(Model.hull)),1555.,105.);
+            Right = 1210.;
+        }
+        else if (IsGate(Pin))
+        {
+            Category = bInArena ? TEXT("ARENA EXIT") : TEXT("GATE");
+            Info = bInArena && Run.phase == Rifts::Phase::Fighting ? TEXT("Exit sealed until the wave ends.") :
+                TEXT("Fly within 50 m and press J to jump.");
+        }
+        else if (Pin.Key.kind == Kind::Place && !Pin.Key.id)
+        {
+            Category = TEXT("OUTPOST");
+            Info = TEXT("Repairs, fitting and quest deliveries within 120 m.");
+        }
+        else if (IsSignal(Pin))
+        {
+            Category = TEXT("UNSURVEYED SITE");
+            Info = TEXT("Stay within 42 m for three seconds to archive a signal.");
+        }
+        else
+        {
+            Category = Pin.Key.kind == Kind::Place ? TEXT("FIELD SITE") : Groups[Group(Pin.Key.kind)];
+            Info = Pin.bManual ? TEXT("Manual approach required.") : TEXT("Set a waypoint and press P to approach.");
+        }
+        const double Edge = Right+206.;
+        Figure(TEXT("HEIGHT"),FMath::Abs(D.Z)<50. ? FString(TEXT("LEVEL")) : FString::Printf(TEXT("%+.0f m"),D.Z/100.),Edge,95.);
+        Figure(TEXT("DISTANCE"),Distance(D.Size()),Edge-105.,112.);
+        Description(490.,(Selected(Pin) ? TEXT("WAYPOINT   /   ") : TEXT(""))+Category,Pin.Label,Info,TintFor(Pin),Right-22.);
+        Mark({522.,944.},Pin,12.);
+    }
+    Hint(54.,56.,TEXT("CLICK"),TEXT("Set waypoint"));
+    Hint(247.,54.,TEXT("DRAG"),TEXT("Rotate"));
+    Hint(390.,65.,TEXT("WHEEL"),TEXT("Zoom"));
 }

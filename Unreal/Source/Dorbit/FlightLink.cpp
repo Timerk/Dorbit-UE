@@ -4,6 +4,7 @@
 
 #include "FlightPilot.h"
 #include "FlightRemoteDrive.h"
+#include "FlightExhaust.h"
 #include "FlightSector.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Misc/App.h"
@@ -601,11 +602,14 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
                 const FVector Nose = Pose.GetUnitAxis(EAxis::X);
                 const double Forward = FVector::DotProduct(FVector(Ship.vx, Ship.vy, Ship.vz), Nose);
                 View.Throttle = DorbitFlight::remoteThrottle(Ship, Forward, View.Throttle, Seconds);
-                const double Length = 46. + 255. * View.Throttle;
-                const float Power = .097f + .903f * float(FMath::SmoothStep(46., 230., Length));
-                const FLinearColor Light = FLinearColor(.046f, .62f, 2.4f) * Power;
+                const auto Engine = DorbitFlight::Exhaust::ForHull(Ship.model);
+                const auto RGB = Engine.Ion;
+                const auto Hue = FLinearColor::FromSRGBColor(FColor(uint8(RGB >> 16), uint8(RGB >> 8), uint8(RGB)));
+                const float Boost = FMath::SmoothStep(.55f, 1.f, View.Throttle);
+                const auto Light = Hue * (.23f + 2.17f * FMath::SmoothStep(0.f, .72f, View.Throttle));
                 for (const auto& Port : Sector->GetExhausts(Ship.model))
-                    RemoteDrives.Append(Pose.TransformPosition(Port.Origin), -Nose, Port.Radius, Length, Light);
+                    RemoteDrives.Append(Pose.TransformPosition(Port.Origin), -Nose, Port.Radius * Engine.Width,
+                        Engine.Extent(Port.Radius, FMath::Max(.12f, View.Throttle), Boost), Light);
             }
             else View.Throttle = 0.f;
             if (bPairTest && I == 0 && Remote->IsRegistered() && Remote->GetStaticMesh())

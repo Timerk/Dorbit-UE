@@ -1,5 +1,10 @@
 #include "FlightSector.h"
 #include "FlightAlienDrive.h"
+#include "FlightEquipmentFX.h"
+#include "FlightExhaust.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#endif
 #include "SectorWorld.h"
 #include "PilotAccount.h"
 
@@ -203,6 +208,19 @@ void AFlightSector::BuildStation()
     Pad({25,16,660}, {.39f,.66f,1.f}, 7.f, 20);
 }
 
+void AFlightSector::SetBounce(FLinearColor DustTint, uint32 MapId)
+{
+    // Let the belt colour the shadow side of the hull and silhouetted rock.
+    // Keep a cool component even in the hot sectors so steel reads as steel.
+    const FLinearColor Blue(.37f,.64f,1.f);
+    const float Peak = FMath::Max3(DustTint.R, DustTint.G, DustTint.B);
+    const float Mix = MapId && Peak > 0.f ? .36f : 0.f;
+    Bounce->SetLightColor(FMath::Lerp(Blue, DustTint / FMath::Max(.01f, Peak), Mix));
+    const FVector Rim = MapId ? -Sun->GetForwardVector() + FVector(.15, .12, -.18)
+                              : FVector(.71, -.67, -.24);
+    Bounce->SetWorldRotation(Rim.Rotation());
+}
+
 void AFlightSector::BuildSky()
 {
     Sky = Model(TEXT("/Engine/BasicShapes/Sphere.Sphere"), FVector::ZeroVector, 60000.);
@@ -214,6 +232,7 @@ void AFlightSector::BuildSky()
     Colony->SetCastShadow(false);
     Colony->SetMaterial(0, SkySurface);
     Sun = NewObject<UDirectionalLightComponent>(this);
+    Bounce = NewObject<UDirectionalLightComponent>(this);
     SetBackdrop(0);
     Sun->SetLightColor(FLinearColor(1.f,.828f,.658f));
     Sun->SetIntensity(6.6f);
@@ -229,9 +248,6 @@ void AFlightSector::BuildSky()
 
     // Broad cool bounce picks out the fractured faces on the shadow side of
     // the basalt. Keep the primary shadow direction fixed to the solar disc.
-    auto* Bounce = NewObject<UDirectionalLightComponent>(this);
-    Bounce->SetWorldRotation(FVector(.71, -.67, -.24).Rotation());
-    Bounce->SetLightColor(FLinearColor(.37f,.64f,1.f));
     Bounce->SetIntensity(1.74f);
     Bounce->SetLightSourceAngle(14.f);
     Bounce->SetCastShadows(false);
@@ -281,6 +297,8 @@ void AFlightSector::BeginPlay()
 #if WITH_EDITOR
     bFleetMotion = bOffline && bTest && FApp::IsUnattended() &&
         FParse::Value(FCommandLine::Get(), TEXT("DorbitFleetMotion="), MotionRun) && MotionRun > 0;
+    bSalvoMotion = bOffline && bTest && FApp::IsUnattended() &&
+        FParse::Value(FCommandLine::Get(), TEXT("DorbitSalvoMotion="), MotionRun) && MotionRun > 0;
 #endif
     bJourney = bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitJourney"));
     bReturning = bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitReturn"));
@@ -341,6 +359,8 @@ void AFlightSector::MoveTarget(const DorbitFlight::ContactView& Target, const FV
         bAssetsReady &= Mesh != nullptr;
         Unit->EmptyOverrideMaterials();
         Unit->SetStaticMesh(Mesh);
+        // Clear the shared hull's assault paint when the next wave reuses this slot.
+        Unit->SetCustomPrimitiveDataFloat(1, Name ? 1.f : 0.f);
         if (Target.species == Kind::Custodian) Unit->CreateDynamicMaterialInstance(0);
         Unit->SetWorldScale3D(FVector(Stats.scale));
         ContactModels[Id - 1] = SpeciesIndex;
@@ -468,8 +488,7 @@ void AFlightSector::UpdateContactDrive(const DorbitFlight::ContactView& Target, 
     const auto& Layout = DorbitFlight::AlienDrive::forModel(Target.species);
     const auto& Pose = Unit->GetComponentTransform();
     const FVector Axis = Pose.TransformVectorNoScale(FVector(-1., bReduceMotion ? 0. : Flow.Slip, 0.)).GetSafeNormal();
-    const auto RGB = Target.species == DorbitFlight::Species::Harbinger ||
-        Target.species == DorbitFlight::Species::ShieldDrone ? 0xff3146u : Layout.color;
+    const auto RGB = Layout.color;
     const FLinearColor Hue = FLinearColor::FromSRGBColor(FColor(uint8(RGB >> 16), uint8(RGB >> 8), uint8(RGB)));
     const float Power = float((.23 + Flow.Throttle) * (1. - FMath::SmoothStep(110000., 150000., Distance)));
     for (const auto& Port : Layout.ports)
@@ -563,10 +582,22 @@ void AFlightSector::SetDrive(const UStaticMeshComponent& Hull, uint32 HullIndex,
         // prevents the previous boost from flashing across a fresh hull.
         Demand *= float(1. - FMath::SmoothStep(100., 1000., -Forward));
     }
-    const float Response = Demand > Throttle ? 12.f : 3.5f;
-    Throttle = FMath::FInterpTo(Throttle, Demand, GetWorld()->GetDeltaSeconds(), Response);
-    const double Length = 46. + 255. * Throttle;
+    const auto Profile = DorbitFlight::Exhaust::ForHull(HullIndex);
+    auto Linear = [](unsigned RGB)
+    {
+        return FLinearColor::FromSRGBColor(FColor(uint8(RGB >> 16), uint8(RGB >> 8), uint8(RGB)));
+    };
+    const float Response = Demand > Throttle ? Profile.Rise : Profile.Fall;
+    Throttle += (Demand - Throttle) * (1.f - FMath::Exp(-Response * GetWorld()->GetDeltaSeconds()));
+    // Cruise tops out at .55. Use the filtered upper range for boost heat
+    // so the lens cools with its jet when the pilot releases the key.
+    const float Boost = FMath::SmoothStep(.55f, 1.f, Throttle);
+    const float Thrust = FMath::Max(.12f, Throttle);
+    const FLinearColor Hot(.342f, .787f, 1.f);
+    const auto Ion = Linear(Profile.Ion);
+    const auto Lens = FMath::Lerp(Linear(Profile.Lens), Hot, .18f + .28f * Boost);
     FVector Centre = FVector::ZeroVector;
+    double MaxRadius = 0.;
     for (int32 I = 0; I < Jets.Num(); ++I)
     {
         const bool bActive = Ports.IsValidIndex(I);
@@ -574,20 +605,52 @@ void AFlightSector::SetDrive(const UStaticMeshComponent& Hull, uint32 HullIndex,
         if (!bActive) continue;
         const auto& Port = Ports[I];
         Centre += Port.Origin;
-        const double Scale = Port.Radius / 14.;
+        MaxRadius = FMath::Max(MaxRadius, double(Port.Radius));
+        const double Length = Profile.Extent(Port.Radius, Thrust, Boost);
         const FVector Nozzle = Port.Origin - FVector(.5 * Length, 0., 0.);
+        // The sphere encloses both the aperture and the expanding gas. The
+        // shader measures each in the banked nozzle frame, in centimetres.
         Jets[I]->SetWorldTransform(FTransform(HullTransform.GetRotation(),
-            HullTransform.TransformPosition(Nozzle), FVector((Length + 110.) * .01, .78 * Scale, .68 * Scale)));
+            HullTransform.TransformPosition(Nozzle), FVector(Length + 8. * Port.Radius,
+                6. * Port.Radius, 6. * Port.Radius) * .01));
         if (auto* Surface = Cast<UMaterialInstanceDynamic>(Jets[I]->GetMaterial(0)))
         {
             Surface->SetVectorParameterValue(TEXT("Axis"), DirectionColor(-HullTransform.GetUnitAxis(EAxis::X)));
+            Surface->SetVectorParameterValue(TEXT("Lateral"), DirectionColor(HullTransform.GetUnitAxis(EAxis::Y)));
+            Surface->SetVectorParameterValue(TEXT("Gas"), Ion);
+            Surface->SetVectorParameterValue(TEXT("Lens"), Lens);
+            Surface->SetVectorParameterValue(TEXT("Shape"), FLinearColor(Profile.Width, Profile.Height, Profile.NeckPower));
+            Surface->SetVectorParameterValue(TEXT("Drive"), FLinearColor(Thrust, Boost, float(Profile.Shape)));
+            Surface->SetScalarParameterValue(TEXT("Seed"), bReduceMotion ? -1.f : I * .37f);
             Surface->SetScalarParameterValue(TEXT("Extent"), Length);
             Surface->SetScalarParameterValue(TEXT("Radius"), Port.Radius);
         }
     }
-    ExhaustLight->SetWorldLocation(HullTransform.TransformPosition(Centre / Ports.Num() - FVector(71., 0., 0.)));
+    ExhaustLight->SetWorldLocation(HullTransform.TransformPosition(Centre / Ports.Num() - FVector(MaxRadius * 2., 0., 0.)));
+    ExhaustLight->SetLightColor(FMath::Lerp(Ion, Hot, .18f + .28f * Boost));
     ExhaustLight->SetIntensity(32.f + 235.f * Throttle);
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDorbitExhaustTest, "Dorbit.Flight.Exhaust",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
+    EAutomationTestFlags::CommandletContext | EAutomationTestFlags::ProductFilter)
+
+bool FDorbitExhaustTest::RunTest(const FString& Parameters)
+{
+    using namespace DorbitFlight;
+    const auto Slot = Exhaust::ForHull(Waymark);
+    TestTrue(TEXT("Waymark has a flat slot"), Slot.Shape == Exhaust::Aperture::Slot && Slot.Width > 2.f * Slot.Height);
+    TestTrue(TEXT("Waymark boost neck in centimetres"), FMath::IsNearlyEqual(Slot.Extent(14., 1., 1.), 218.4, .001));
+    const auto Reactor = Exhaust::ForHull(shipModel("aegis"));
+    const auto Watchpost = Exhaust::ForHull(shipModel("defcom"));
+    TestTrue(TEXT("Reactor lenses differ while the gas matches"), Reactor.Ion == Watchpost.Ion && Reactor.Lens != Watchpost.Lens);
+    const auto Driftward = Exhaust::ForHull(shipModel("yamato"));
+    TestTrue(TEXT("Driftward's lower pair has shorter amber plumes"), Driftward.Ion == 0xff922c &&
+        Driftward.Extent(7., 1., 1.) < Driftward.Extent(13.5, 1., 1.));
+    return true;
+}
+#endif
 
 namespace
 {
@@ -661,6 +724,12 @@ void AFlightSector::ClearCombatFX()
     Fragments.Reset();
 }
 
+namespace
+{
+constexpr float ShieldBreachDelay = .09f;
+const FLinearColor HullFlashColor(1.f,.24f,.024f);
+}
+
 void AFlightSector::FireLaser(uint32 Id, const FVector& Start, const FVector& End, EFlightImpact Impact, bool bLocalShot)
 {
     if (Motion.IsValidIndex(Id - 1) && Motion[Id - 1].bReturning) return;
@@ -699,7 +768,7 @@ void AFlightSector::FireLaser(uint32 Id, const FVector& Start, const FVector& En
     Shield->SetVisibility(bShieldStrike);
     CastChecked<UMaterialInstanceDynamic>(Shield->GetMaterial(0))->SetVectorParameterValue(
         TEXT("Hit"), DirectionColor(ShieldHit));
-    const FLinearColor Color = bShieldStrike ? FLinearColor(.07f,.52f,1.f) : FLinearColor(1.f,.24f,.024f);
+    const FLinearColor Color = bShieldStrike ? FLinearColor(.07f,.52f,1.f) : HullFlashColor;
     FlashPower = (bDetonating ? 39000.f : 4200.f) * float(ImpactScale);
     if (bReduceMotion) FlashPower *= .45f;
     Flash->SetLightColor(Color);
@@ -725,9 +794,12 @@ void AFlightSector::FireLaser(uint32 Id, const FVector& Start, const FVector& En
         for (int32 I = 0; I < Count; ++I)
         {
             const FVector Velocity = (Direction + Random.VRand() * (I % 3 ? .13 : .47)) * Speed * Random.FRandRange(.32f,1.2f);
-            const float Life = Random.FRandRange(.42f,1.f) * (bDetonating ? 1.17f : .38f);
+            const float Life = Random.FRandRange(.42f,1.f) * (bDetonating ? .55f : .38f);
+            // Only a few hot chips leave long trails, as in Godot's combat_spark shader.
+            const float TrailScale = bDetonating ?
+                .28f + FMath::Square(FMath::Frac((Fragments.Num() + .5f) * .618034f)) : 1.f;
             Fragments.Add(FEjecta{Origin, Velocity, Delay + static_cast<float>(Random.FRandRange(0.,.034)), Life,
-                static_cast<float>(Random.FRandRange(7.,20.)), static_cast<float>(Random.FRandRange(.021,.071))});
+                static_cast<float>(Random.FRandRange(7.,20.)), TrailScale * static_cast<float>(Random.FRandRange(.021,.071))});
         }
     }
     UpdateCombatFX(0.f);
@@ -739,7 +811,7 @@ void AFlightSector::TrackLaser(const FVector& Start, const FVector& HullRight)
     const FVector Target = bDetonating ? BurstCenter : TargetPosition(ImpactTarget);
     const FVector Delta = Target - Start;
     const double Distance = Delta.Size();
-    const double Radius = bShieldStrike && !(bShieldBreak && PulseAge >= .09f) ? ShieldReach : HullReach;
+    const double Radius = bShieldStrike && !(bShieldBreak && PulseAge >= ShieldBreachDelay) ? ShieldReach : HullReach;
     for (auto& Beam : Beams) Beam->SetVisibility(Distance > Radius);
     if (Distance <= Radius) return;
     const FVector Path = Delta * (1. - Radius / Distance);
@@ -781,7 +853,10 @@ void AFlightSector::ScatterShield(float Age)
             const FVector Normal = Frame.RotateVector((Cell / ShieldAxes).GetSafeNormal());
             const double T = FMath::Max(0., Age - .063 * R);
             const FVector Drift = (Normal + Frame.RotateVector(Offset)) * Random.FRandRange(630.,1430.) + Random.VRand() * 335.;
-            const FVector Pos = TargetPosition(ImpactTarget) + Frame.RotateVector(Cell * ShieldAxes) + Drift * T;
+            // Peel the two banks away from the breach along the tilted seam.
+            const double Bank = FVector::DotProduct(Offset, V + U * .26) < 0. ? -1. : 1.;
+            const double Peel = bReduceMotion ? 0. : .74 * Bank * (1. - FMath::Square(1. - T / .65));
+            const FVector Pos = TargetPosition(ImpactTarget) + Frame.RotateVector((Cell + V * Peel) * ShieldAxes) + Drift * T;
             const FQuat Spin(Random.VRand(), T * Random.FRandRange(-15.,15.));
             const FQuat Rest = FRotationMatrix::MakeFromZX(Normal, Frame.RotateVector(U * ShieldAxes)).ToQuat();
             const double Scale = Pitch * (1.-.94*FMath::SmoothStep(.11,.41,T));
@@ -797,6 +872,12 @@ void AFlightSector::ScatterShield(float Age)
 
 void AFlightSector::UpdateCombatFX(float Age)
 {
+    const bool bBreach = bShieldBreak && Age >= ShieldBreachDelay;
+    if (bBreach && PulseAge < ShieldBreachDelay)
+    {
+        Flash->SetLightColor(HullFlashColor);
+        CastChecked<UMaterialInstanceDynamic>(Strike->GetMaterial(0))->SetVectorParameterValue(TEXT("Tint"), HullFlashColor);
+    }
     PulseAge = Age;
     if (Age >= (bDetonating ? 2.4f : .41f))
     {
@@ -806,12 +887,15 @@ void AFlightSector::UpdateCombatFX(float Age)
     auto* PC = GetWorld()->GetFirstPlayerController();
     if (!PC || !PC->PlayerCameraManager) return;
     const FVector Eye = PC->PlayerCameraManager->GetCameraLocation();
-    const bool bAtShield = bShieldStrike && !(bShieldBreak && Age >= .09f);
+    const bool bAtShield = bShieldStrike && !bBreach;
+    // Restart only the hull flash. Reduced motion keeps a single fading pulse.
+    const bool bSecondFlash = bBreach && !bReduceMotion;
+    const float FlashAge = bSecondFlash ? Age - ShieldBreachDelay : Age;
     const FQuat Frame = Contacts[ImpactTarget - 1]->GetComponentQuat();
     const FVector Contact = bDetonating ? BurstCenter : TargetPosition(ImpactTarget) +
         Frame.RotateVector(LocalImpact) * (bAtShield ? ShieldReach : HullReach);
     Flash->SetWorldLocation(Contact);
-    Flash->SetIntensity(FlashPower * FMath::Exp(-Age * (bDetonating ? 8.f : 17.f)));
+    Flash->SetIntensity(FlashPower * FMath::Exp(-FlashAge * (bDetonating ? 8.f : 17.f)));
     MuzzleLight->SetIntensity(bShowBeams ? 930.f * FMath::Exp(-Age * 26.f) : 0.f);
     auto SetAge = [](UStaticMeshComponent* Effect, float T)
     {
@@ -823,14 +907,14 @@ void AFlightSector::UpdateCombatFX(float Age)
     if (bShieldStrike)
     {
         Shield->SetWorldLocationAndRotation(TargetPosition(ImpactTarget), Frame);
-        SetAge(Shield, Age / (bShieldBreak ? .23f : .38f));
+        SetAge(Shield, Age / (bShieldBreak ? ShieldBreachDelay : .38f));
         if (bShieldBreak) ScatterShield(Age);
     }
     const FVector Right = PC->PlayerCameraManager->GetCameraRotation().RotateVector(FVector::RightVector);
     const FQuat View = FRotationMatrix::MakeFromZX(Eye - Contact, Right).ToQuat();
-    const float Span = float(ImpactScale) * (bDetonating ? 12.f + 45.f * FMath::Sqrt(Age) : (bShieldStrike ? 6.f : 8.f));
+    const float Span = float(ImpactScale) * (bDetonating ? 12.f + 45.f * FMath::Sqrt(Age) : (bAtShield ? 6.f : 8.f));
     Strike->SetWorldTransform(FTransform(View, Contact, FVector(Span, Span, 1.)));
-    SetAge(Strike, Age / (bDetonating ? .59f : .24f));
+    SetAge(Strike, FlashAge / (bDetonating ? KillFlashSeconds : (bSecondFlash ? .18f : .24f)));
 
     const bool bNewTracers = Tracers->GetInstanceCount() == 0;
     bool bTracersRemaining = false;
@@ -1058,11 +1142,11 @@ void AFlightSector::CheckLaunchMenu()
     case 31: Key(EKeys::Escape, false); break;
     case 32:
         bAssetsReady &= !Pilot->Deck.bOpen && Pilot->Deck.Slots[0] == FFlightDeck::Pulse1;
-        Key(EKeys::F4);
+        Key(EKeys::M);
         break;
     case 33:
         bAssetsReady &= Pilot->Chart.bOpen && !Pilot->Chart.bNetwork;
-        Key(EKeys::F4, false);
+        Key(EKeys::M, false);
         Capture(TEXT("SectorChart.png"));
         break;
     case 34: Key(EKeys::Tab); break;
@@ -1071,10 +1155,34 @@ void AFlightSector::CheckLaunchMenu()
         Key(EKeys::Tab, false);
         Capture(TEXT("NetworkChart.png"));
         break;
-    case 36: Key(EKeys::Escape); break;
-    case 37: Key(EKeys::Escape, false); break;
-    case 38: Capture(TEXT("Radar.png")); break;
-    case 39:
+    case 36: case 38: case 40: Key(EKeys::Right); break;
+    case 37: case 39: Key(EKeys::Right, false); break;
+    case 41:
+        Key(EKeys::Right, false);
+        Capture(TEXT("NetworkRoute.png"));
+        break;
+    case 42: Key(EKeys::Enter); break;
+    case 43:
+        Key(EKeys::Enter, false);
+        bAssetsReady &= !Pilot->Chart.bOpen && Pilot->DestinationIndex == 3 && Pilot->HasWaypoint();
+        Capture(TEXT("Radar.png"));
+        break;
+    case 44: Key(EKeys::N); break;
+    case 45:
+        Key(EKeys::N, false);
+        bAssetsReady &= Pilot->Chart.bOpen && Pilot->Chart.bJournal;
+        Capture(TEXT("Discovery.png"));
+        break;
+    case 46: Key(EKeys::Escape); break;
+    case 47: Key(EKeys::Escape, false); break;
+    case 48: Key(EKeys::F4); break;
+    case 49:
+        Key(EKeys::F4, false);
+        bAssetsReady &= Pilot->Chart.bOpen && !Pilot->Chart.bJournal && !Pilot->Chart.bNetwork;
+        break;
+    case 50: Key(EKeys::M); break;
+    case 51: Key(EKeys::M, false); break;
+    case 52:
         if (bAssetsReady && !Pilot->Chart.bOpen && Pilot->Chart.bRevealed && !Menu.Visible() &&
             !Pilot->Link && !Pilot->bSaveError)
         {
@@ -1186,6 +1294,60 @@ bool AFlightSector::CheckRollCallShot(AFlightPilot& Pilot, APlayerController& PC
     return true;
 }
 
+void AFlightSector::CheckSalvoMotion()
+{
+    auto* PC = GetWorld()->GetFirstPlayerController();
+    auto* Pilot = PC ? Cast<AFlightPilot>(PC->GetPawn()) : nullptr;
+    auto Fail = [this](const TCHAR* Reason)
+    {
+        UE_LOG(LogFlightTrial, Error, TEXT("Salvo failed at tick %d: %s"), MotionTick, Reason);
+        bTest = false;
+        FPlatformMisc::RequestExit(false);
+    };
+    if (TimeInFlight > 8.f) return Fail(TEXT("timeout"));
+    if (!Pilot || TimeInFlight < 1.f) return;
+    if (!bAssetsReady || !Pilot->bTrial || !Pilot->Solo || Pilot->Guest || Pilot->Link ||
+        !Pilot->Menu.Path.IsEmpty() || !Pilot->Deck.Path.IsEmpty() || Pilot->IsHUDHidden())
+        return Fail(TEXT("expected the offline gallery and flight HUD"));
+    const int32 Tick = MotionTick++;
+    if (Tick == 0)
+    {
+        // Put the disposable gallery pilot in range of both real Map One Scouts.
+        Pilot->ResetFlight();
+        if (FParse::Param(FCommandLine::Get(), TEXT("DorbitSalvoSide")))
+            Pilot->TourPose(FVector(64900., 2100., 29200.), FRotator(-68., 28., 0.));
+        else Pilot->TourPose(FVector(46500., 9050., 5000.), FRotator(6., 11., 0.));
+        Pilot->Solo->seed(5489u);
+        auto& Rack = Pilot->Solo->pilot(0).rockets;
+        Rack.capacity = Rack.loaded = 3;
+        Rack.ammo[DorbitFlight::FirstLauncherRound] = 100;
+    }
+    if (Tick == 30 || Tick == 36)
+    {
+        Pilot->SelectTarget(Tick == 30 ? 2 : 3);
+        // Gallery input omits equipment bindings. Exercise the same command
+        // construction, simulation, acknowledgement and FX path as F and G.
+        Pilot->QueueRocket(Tick == 30 ? Pilot->Kite : Pilot->Rook);
+    }
+    const auto& View = Pilot->Combat.View;
+    if (Tick == 70 || Tick == 262)
+        UE_LOG(LogFlightTrial, Display, TEXT("Salvo tick=%d press=%u result=%u flying=%u ammo=%u/%u hits=%u misses=%u"),
+            Tick, View.handledPress, uint32(View.rocketResult), View.inFlight, View.rockets[0], View.rockets[4], View.hits, View.missed);
+    if (Tick == 70 && (View.inFlight != 4 || View.projectiles[0].target != 2 || View.projectiles[3].target != 3 ||
+        !Pilot->EquipmentFX || !Pilot->EquipmentFX->HasWake())) return Fail(TEXT("missing simultaneous paths"));
+    if (Tick >= 20 && Tick < 260 && Tick % 2 == 0)
+    {
+        const auto File = FString::Printf(TEXT("Salvo-%lld/Frame-%03d.png"), MotionRun, (Tick - 20) / 2);
+        FScreenshotRequest::RequestScreenshot(
+            FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / File), false, false);
+    }
+    if (Tick != 262) return;
+    if (View.inFlight || View.rockets[0] != 99 || View.rockets[4] != 97 || View.hits + View.missed != 4 ||
+        !Pilot->EquipmentFX || Pilot->EquipmentFX->HasWake()) return Fail(TEXT("resolution or smoke expiry"));
+    UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_SALVO_OK frames=120 hits=%u missed=%u"), View.hits, View.missed);
+    FPlatformMisc::RequestExit(false);
+}
+
 void AFlightSector::CheckFleetMotion()
 {
     using namespace DorbitFlight;
@@ -1257,6 +1419,13 @@ void AFlightSector::CheckFleetMotion()
         if (!Mesh || Mesh->GetName() != Name || !Pilot->HullMesh->IsVisible() ||
             Pilot->Combat.View.yard.active != Index || Pilot->Drive.Ship.model != Index ||
             Pilot->SpeedMetres() < 1.f) return Fail(TEXT("expected moving hull"));
+        if (Tick == 20)
+        {
+            const auto& View = Pilot->Combat.View;
+            const auto ShieldCapacity = shipStats(ownerProfile(View)).generators.shield;
+            if (ShieldCapacity <= 0. || ShieldCapacity != Pilot->Solo->pilot(0).generators.shield ||
+                View.pilotShield != ShieldCapacity) return Fail(TEXT("incorrect starting shield gauge"));
+        }
         const int32 Ports = GetExhausts(Index).Num();
         if (!Ports || Ports > Jets.Num()) return Fail(TEXT("invalid exhaust count"));
         for (int32 I = 0; I < Jets.Num(); ++I)
@@ -1279,6 +1448,7 @@ void AFlightSector::RunSmokeTest()
 {
 #if WITH_EDITOR
     if (bFleetMotion) return CheckFleetMotion();
+    if (bSalvoMotion) return CheckSalvoMotion();
 #endif
     APlayerController* PC = GetWorld()->GetFirstPlayerController();
     AFlightPilot* Pilot = PC ? Cast<AFlightPilot>(PC->GetPawn()) : nullptr;
@@ -1380,6 +1550,11 @@ void AFlightSector::RunSmokeTest()
         }
         else if (Phase == 1 && bShieldBreak && bFragments && PulseAge >= .1f && PulseAge < .21f)
         {
+            if (Shield->IsVisible() || !Strike->IsVisible())
+            {
+                UE_LOG(LogFlightTrial, Error, TEXT("Expected exposed hull and visible strike %.3f s after shield break"), PulseAge);
+                bAssetsReady = false;
+            }
             Capture(bClose ? TEXT("CloseBreak.png") : TEXT("ShieldBreak.png"));
             ++SmokeStep;
         }
@@ -1397,6 +1572,11 @@ void AFlightSector::RunSmokeTest()
         }
         else if (Phase == 4 && bDetonating && PulseAge >= (bClose ? .94f : .6f))
         {
+            if (bClose && Tracers->GetInstanceCount() != 0)
+            {
+                UE_LOG(LogFlightTrial, Error, TEXT("Blast sparks still present in the smoke at %.3f s"), PulseAge);
+                bAssetsReady = false;
+            }
             Capture(bClose ? TEXT("CloseSmoke.png") : TEXT("Debris.png"));
             ++SmokeStep;
         }
@@ -1515,6 +1695,8 @@ void AFlightSector::CheckUpgrade()
     const auto& Ship = Pilot->Drive.Ship;
     auto Key = [&](FKey Name, bool bDown = true)
     {
+        if (Name == EKeys::N) PC->InputKey(FInputKeyEventArgs::CreateSimulated(
+            EKeys::LeftAlt, bDown ? IE_Pressed : IE_Released, bDown ? 1.f : 0.f));
         PC->InputKey(FInputKeyEventArgs::CreateSimulated(Name, bDown ? IE_Pressed : IE_Released, bDown ? 1.f : 0.f));
     };
     auto Next = [&](FKey Name)
@@ -1920,6 +2102,7 @@ void AFlightSector::CheckCrew()
         if (Waiting == 5 && CrewKey.IsValid())
         {
             Key(CrewKey, false);
+            if (CrewKey == EKeys::N) Key(EKeys::LeftAlt, false);
             CrewKey = FKey();
         }
         --Waiting;
@@ -1927,6 +2110,7 @@ void AFlightSector::CheckCrew()
     }
     const auto Press = [&](FKey Name)
     {
+        if (Name == EKeys::N) Key(EKeys::LeftAlt, true);
         Key(Name, true);
         CrewKey = Name;
         ++SmokeStep;
@@ -1981,6 +2165,31 @@ void AFlightSector::CheckCrew()
                 Capture(TEXT("FirstLight.png"));
             return;
         case 6:
+        {
+            // After verifying the tracked job and intercept, stage a shared
+            // defense warning during the guest's real Far dish scan. Another
+            // pilot can already have commissioned the outpost in this sector.
+            auto& World = *Pilot->Solo;
+            auto& Live = World.pilot(0);
+            Live.jobs.tracked = -1;
+            const auto Axis = Mission::flightPoint(Mission::Hubs[0]) - Ship.position();
+            const auto Facing = FVector(Axis.x, Axis.y, Axis.z).Rotation();
+            Ship.yaw = float(Facing.Yaw + 6.);
+            Ship.pitch = float(Facing.Pitch);
+            Pilot->SetActorRotation(FRotator(Ship.pitch, Ship.yaw, 0.));
+            DorbitFlight::Ship Ships[DorbitFlight::Capacity]{Ship};
+            std::mt19937 Random(24);
+            for (int I = 0; I < DorbitFlight::Assault::FirstDelay && !World.assault.active(); ++I)
+                World.assault.advance(World.fight(0), Ships, World.gates.keys, Live.defender(), true, false, Random);
+            ++SmokeStep;
+            return;
+        }
+        case 7:
+            if (View.assault.phase == DorbitFlight::Assault::Phase::Warning && Tracked < 0 &&
+                Story.step == FirstLight && View.campaign.scanning >= 60)
+                Capture(TEXT("DefenseScan.png"));
+            return;
+        case 8:
             UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_INTERCEPT_OK memory=1 contacts=%u"),
                 View.contacts[DorbitFlight::ContactCount].id);
             UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, true);
@@ -2178,9 +2387,13 @@ void AFlightSector::CheckOutpost(AFlightPilot& Pilot, APlayerController* PC, TFu
     if (Event.lanes != (1 << Lane) || !Core->IsVisible() || !Core->GetStaticMesh() ||
         Scout.respawn || !Contacts[WorldContacts]->IsVisible() || !Contacts[WorldContacts]->GetStaticMesh()) return;
     const FVector BeaconPoint = Core->GetComponentLocation();
+    // Cycle to a different emitter so the attack indicator and selection
+    // cannot accidentally pass as the same cue in the flight capture.
+    const auto& SelectedEmitter = A::Emitters[(Lane + 1) % 3];
+    const FVector SelectedPoint(SelectedEmitter.point.x, SelectedEmitter.point.y, SelectedEmitter.point.z);
     if (SmokeStep == 19)
     {
-        if (!Pilot.HasWaypoint() || !Pilot.WaypointPosition().Equals(BeaconPoint))
+        if (!Pilot.HasWaypoint() || !Pilot.WaypointPosition().Equals(SelectedPoint))
         {
             Press(EKeys::N);
             --SmokeStep;
@@ -2198,6 +2411,7 @@ void AFlightSector::CheckOutpost(AFlightPilot& Pilot, APlayerController* PC, TFu
         Waiting = 12;
         return;
     }
+    if (!Pilot.HasWaypoint() || !Pilot.WaypointPosition().Equals(SelectedPoint)) return;
     if (SmokeStep == 20)
     {
         FVector2D Pixel;
@@ -2208,11 +2422,23 @@ void AFlightSector::CheckOutpost(AFlightPilot& Pilot, APlayerController* PC, TFu
             !Pilot.ProjectContact(*PC, Scout.id, Pixel, Radius) || Pixel.X < 650) return;
         return Capture(TEXT("Assault.png"));
     }
-    if (Grade != Engineering::MaxLevel + 1 || Fit.enabled != Utilities::Ammo) return;
+    // Start the real approach inside its arrival radius. The guidance must
+    // still identify the emitter after the navigator switches itself off.
+    if (Pilot.Drive.Navigator.status() == FlightAutopilot::Status::Off)
+    {
+        SectorRoutes::place(Craft, SelectedEmitter.point - Vector{1600., 0., 0.});
+        Pilot.SetActorRotation(FRotator::ZeroRotator);
+        Press(EKeys::P);
+        --SmokeStep;
+        return;
+    }
+    if (Pilot.Drive.Navigator.enabled() || Pilot.Drive.Navigator.status() != FlightAutopilot::Status::Arrived ||
+        Grade != Engineering::MaxLevel + 1 || Fit.enabled != Utilities::Ammo) return;
     UE_LOG(LogFlightTrial, Display,
-        TEXT("DORBIT_OUTPOST_OK hunter=%u quartermaster=1 credits=%u revision=%u wave=%u scouts=%u lane=%d"),
-        Engineering::level(Grade), View.credits, View.revision, Event.wave, Event.left, Lane + 1);
-    ++SmokeStep;
+        TEXT("DORBIT_OUTPOST_OK hunter=%u quartermaster=1 credits=%u revision=%u wave=%u scouts=%u lane=%d arrived=%s"),
+        Engineering::level(Grade), View.credits, View.revision, Event.wave, Event.left, Lane + 1,
+        UTF8_TO_TCHAR(SelectedEmitter.name));
+    Capture(TEXT("DefenseArrival.png"));
 }
 
 void AFlightSector::CheckDefense(AFlightPilot& Pilot, APlayerController* PC, TFunctionRef<void(const TCHAR*)> Capture)
@@ -2288,6 +2514,7 @@ void AFlightSector::CheckDefense(AFlightPilot& Pilot, APlayerController* PC, TFu
     case 22: case 25: case 28: case 38:
     {
         // Clear each ordinary wave, including the first of a second assault.
+        if (SmokeStep == 22) Pilot.Drive.CancelRoute();
         const uint32 Wave = SmokeStep == 38 ? 1 : 1 + (SmokeStep - 22) / 3;
         if (Event.phase != A::Phase::Fighting || Event.wave != Wave || Event.left != (Wave == 1 ? 3 : 4)) return Fail();
         for (uint32 I = 0; I < Event.left; ++I) if (!Fire(I)) return Fail();
@@ -2455,6 +2682,7 @@ void AFlightSector::CheckArena(AFlightPilot* Pilot, APlayerController* PC)
         }
         return;
     case 5:
+    {
         if (Ship.map != Gates::Vashar || VisibleSector != Ship.map || Run.phase != Gates::Phase::Fighting ||
             Run.wave != 1 || Run.pilots != 1 || Run.lives != Gates::Lives ||
             !DorbitFlight::validRoster(View, Ship.map)) return;
@@ -2479,6 +2707,21 @@ void AFlightSector::CheckArena(AFlightPilot* Pilot, APlayerController* PC)
         if (MotionRun > 0) MotionTick = 60;
         return;
     }
+    case 6: Press(EKeys::M); return;
+    case 7: case 9:
+    {
+        const bool bNetwork = ArenaStep == 9;
+        if (!Pilot->Chart.bOpen || Pilot->Chart.bNetwork != bNetwork ||
+            (bNetwork && Pilot->Chart.Pins.Num() != 6)) return;
+        const TCHAR* File = bNetwork ? TEXT("ArenaNetwork.png") : TEXT("ArenaLocal.png");
+        FScreenshotRequest::RequestScreenshot(
+            FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / File), false, false);
+        ++ArenaStep;
+        return;
+    }
+    case 8: Press(EKeys::Tab); return;
+    case 10: Press(EKeys::Escape); return;
+    }
 }
 
 // The standalone test puts the returning automation guest beside each
@@ -2488,7 +2731,7 @@ void AFlightSector::CheckRoutes()
 {
     using namespace DorbitFlight::SectorRoutes;
     // Select M3, then M5, then home. Intermediate jumps must retain the
-    // final destination and point at the next gate without another M press.
+    // final destination and point at the next gate without another Alt+M.
     struct FLeg { uint32 From, To, Goal; };
     static constexpr FLeg Route[] = {
         {0, 1, 2}, {1, 2, 2}, {2, 3, LastLight}, {3, LastLight, LastLight},
@@ -2515,12 +2758,12 @@ void AFlightSector::CheckRoutes()
     }
     if (SmokeStep == int32(UE_ARRAY_COUNT(Route)))
     {
-        if (ArenaStep < 6 || (ArenaStep == 6 && Waiting))
+        if (ArenaStep < 11 || (ArenaStep == 11 && Waiting))
         {
             CheckArena(Pilot, PC);
             return;
         }
-        ArenaStep = 7;
+        ArenaStep = 12;
         // After the real guest journey, preview the widest fitting panels.
         // Freeze the pawn and change only its local HUD snapshot. The saved
         // account and simulation still hold the Pinhole flown through the gates.
@@ -2567,6 +2810,7 @@ void AFlightSector::CheckRoutes()
         if (Waiting == 4)
         {
             Key(EKeys::M, false);
+            Key(EKeys::LeftAlt, false);
             Key(EKeys::J, false);
         }
         --Waiting;
@@ -2578,6 +2822,7 @@ void AFlightSector::CheckRoutes()
         if (Ship.jumpCooldown || Pilot->Action) return;
         if (!bGoalSelected)
         {
+            Key(EKeys::LeftAlt, true);
             Key(EKeys::M, true);
             Waiting = 4;
             return;
