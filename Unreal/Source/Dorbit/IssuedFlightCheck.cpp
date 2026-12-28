@@ -197,7 +197,8 @@ void FIssuedFlightCheck::CheckAudio(AFlightPilot& Pilot)
     if (!Meter->Read(Peak, Signal)) return;
     if (bVoice)
     {
-        if (Peak < .001f || Signal < 7.) return Finish(TEXT("Incomplete speech after the hold"));
+        if (Peak < .001f || Signal < 7. || Signal > 8.4)
+            return Finish(TEXT("Expected only the complete Roll Call briefing after the hold"));
         UE_LOG(LogIssuedFlight, Display, TEXT("DORBIT_ISSUED_VOICE peak=%.5f active_ms=%.1f held_ms=9000"), Peak, Signal * 1000.);
         return Finish();
     }
@@ -220,6 +221,9 @@ void FIssuedFlightCheck::CheckAudio(AFlightPilot& Pilot)
         if (!FFlightRadio::CheckVoiceBank(LongestLineMs))
             return Finish(TEXT("Incomplete or corrupt dialogue bank"));
         UE_LOG(LogIssuedFlight, Display, TEXT("DORBIT_RADIO_BANK count=201 longest_decode_ms=%.3f"), LongestLineMs);
+        // A rejoin may have queued the first campaign line. Isolate the
+        // interrupted briefing so another clip cannot satisfy the meter.
+        Pilot.Radio.Clear();
         if (!Pilot.Radio.Play(&Pilot, TEXT("roll_0_brief")))
             Finish(TEXT("Could not start the Roll Call briefing"));
         return;

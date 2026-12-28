@@ -377,6 +377,17 @@ bool FFlightRadioTest::RunTest(const FString& Parameters)
     Receiver.Tick(nullptr, false, false);
     TestTrue(TEXT("Late completion cannot cross a session reset"), !Receiver.IsBusy() &&
         Receiver.Current.IsEmpty() && Receiver.Pending.IsEmpty());
+    Receiver.Current = TEXT("roll_0_brief");
+    Receiver.Decoding = Deferred;
+    Receiver.Tick(nullptr, false, false);
+    TestTrue(TEXT("A failed decode releases the line"), !Receiver.IsBusy() && Receiver.Current.IsEmpty());
+    Receiver.Current = TEXT("roll_0_brief");
+    Receiver.Decoding = MakeShared<FDecodedRadioLine, ESPMode::ThreadSafe>();
+    Receiver.Listen({TEXT("archive_0")});
+    TestTrue(TEXT("Manual replay replaces a pending decode"), !Receiver.IsBusy() &&
+        Receiver.Pending.Num() == 1 && Receiver.Pending[0] == TEXT("roll_0_brief") &&
+        Receiver.Manual.Num() == 1 && Receiver.Manual[0] == TEXT("archive_0"));
+    Receiver.Clear();
     EncounterView Old{}, New{};
     New.expedition.state.archive = 1;
     Receiver.Observe(Old, New, true, false);

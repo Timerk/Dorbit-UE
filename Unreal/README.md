@@ -1270,8 +1270,9 @@ joined. This halves the time for future standard shipments to one second
 per unit with a 30-second minimum. Shipping shows the pilot's rate.
 Changing the setting leaves the current order and express fees alone.
 
-Stop the Linux server and back up the pilot directory. From the build
-directory, run the following command using the same directory and ID you
+Stop the Linux server and back up the pilot directory. Sign in as the
+server account that owns the profile. From the build directory, run
+the following command using the same directory and ID you
 used for access. Use `off` to restore the normal rate. Restart the server
 with its usual arguments.
 

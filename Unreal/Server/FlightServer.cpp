@@ -231,6 +231,12 @@ int setPremium(const char* id, const char* mode)
         std::fprintf(stderr, "Expected an existing, valid issued profile. Sign in once before enabling Premium.\n");
         return 1;
     }
+    // Replacement uses a private temporary file owned by the caller.
+    if (status.st_uid != geteuid())
+    {
+        std::fprintf(stderr, "Run this command as the server account that owns the profile.\n");
+        return 1;
+    }
     const unsigned enabled = !std::strcmp(mode, "on");
     if (record.profile.premium != enabled)
     {
