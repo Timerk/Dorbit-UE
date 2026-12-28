@@ -4,6 +4,7 @@
 #include "../Source/Dorbit/FlightTiming.h"
 #include "../Source/Dorbit/PilotAccount.h"
 #include "PlayerTrading.h"
+#include "PilotRegistry.h"
 #include <sys/stat.h>
 #include <dirent.h>
 #include <arpa/inet.h>
@@ -24,6 +25,8 @@ using namespace DorbitFlight;
 constexpr int TicksPerSecond = 60;
 constexpr int TickNs = 1000000000 / TicksPerSecond;
 const char* directory = "profiles";
+bool issued = false;
+PilotAccess::Registry registry;
 Collider world[1024]{};
 int count = 0;
 volatile std::sig_atomic_t stopping = 0;
@@ -45,7 +48,7 @@ bool loadWorld(const char* path)
 }
 
 struct Pilot;
-bool join(Pilot& pilot, const Input& input);
+bool join(Pilot& pilot, const TradeStore::Key& key);
 PlayerTrading trades;
 void detach(Pilot& pilot);
 
@@ -58,6 +61,10 @@ struct Pilot
     std::size_t filled = 0;
     int idle = 0;
     bool joined = false;
+    PilotAccess::Challenge challenge{};
+    PilotAccess::Response response{};
+    std::size_t challengeSent = 0;
+    std::chrono::steady_clock::time_point expires{};
     Ship ship{};
     PilotAccount account;
     TradeStore::Key token{};
@@ -97,8 +104,34 @@ struct Pilot
         *this = Pilot{};
     }
 
+    bool authenticate()
+    {
+        if (std::chrono::steady_clock::now() >= expires) return false;
+        if (challengeSent < sizeof(challenge))
+        {
+            const auto n = send(socket, reinterpret_cast<const char*>(&challenge) + challengeSent,
+                sizeof(challenge) - challengeSent, MSG_NOSIGNAL);
+            if (n < 0) return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+            if (!n) return false;
+            challengeSent += n;
+            if (challengeSent < sizeof(challenge)) return true;
+        }
+        const auto n = recv(socket, reinterpret_cast<char*>(&response) + filled, sizeof(response) - filled, 0);
+        if (n < 0) return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+        if (!n) return false;
+        filled += n;
+        if (filled < sizeof(response)) return true;
+        // Exactly one attempt per connection. The first snapshot acknowledges it.
+        TradeStore::Key key{};
+        if (!registry.verify(challenge, response, key) || !join(*this, key)) return false;
+        joined = true;
+        filled = 0;
+        return true;
+    }
+
     bool receive()
     {
+        if (issued && !joined) return authenticate();
         // Bound each peer's work per tick. The queue consumes one command per simulation step.
         if (++idle > (joined ? 15 : 60) * TicksPerSecond) return false;
         for (int i = 0; i < 8; ++i)
@@ -112,8 +145,10 @@ struct Pilot
             // Combat checks ship life again before spending any ammunition.
             if (partial.life == ship.life && !partial.valid(rosterSize(ship.map))) return false;
             if (!inputs.receive(partial)) return false;
-            if (!joined && !join(*this, partial)) return false;
-            if (std::memcmp(token.data(), partial.profile, sizeof(token))) return false;
+            TradeStore::Key key{};
+            std::copy_n(partial.profile, key.size(), key.begin());
+            if (!joined && !join(*this, key)) return false;
+            if (key != (issued ? TradeStore::Key{} : token)) return false;
             joined = true;
             idle = 0;
             filled = 0;
@@ -175,10 +210,8 @@ bool restoreConstruction()
     return closedir(profiles) == 0 && ok;
 }
 
-bool join(Pilot& pilot, const Input& input)
+bool join(Pilot& pilot, const TradeStore::Key& key)
 {
-    TradeStore::Key key{};
-    std::copy_n(input.profile, key.size(), key.begin());
     if (key == TradeStore::Key{}) return false;
     for (const auto& peer : pilots)
         if (peer.joined && peer.token == key) return false;
@@ -199,6 +232,11 @@ void acceptPilot(int listener)
     {
         auto& pilot = pilots[i];
         if (pilot.socket >= 0) continue;
+        if (issued)
+        {
+            if (!registry.begin(pilot.challenge)) break;
+            pilot.expires = std::chrono::steady_clock::now() + std::chrono::seconds(PilotAccess::TimeoutSeconds);
+        }
         const int yes = 1;
         setsockopt(peer, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
         pilot.id = nextId++;
@@ -242,12 +280,10 @@ int tick(int listener, TradeStore::Store& store)
         }
     }
     battle.advance(snapshot.ships, commands, {world, count});
-    static std::uint32_t storyTick = 0;
-    ++storyTick;
     for (int i = 0; i < Capacity; ++i)
     {
         if (!pilots[i].joined) continue;
-        pilots[i].account.progress(snapshot.ships[i], battle.pilot(i), storyTick);
+        pilots[i].account.progress(snapshot.ships[i], battle.pilot(i), battle.campaignTick());
         // Never publish a debit, pickup or reward before it reaches disk.
         if (!pilots[i].settle(battle.pilot(i)))
         {
@@ -315,11 +351,18 @@ int main(int argc, char** argv)
     const char* host = "127.0.0.1";
     const char* map = "map1.colliders";
     long port = 7777;
+    bool selected = false;
     for (int i = 1; i < argc; i += 2)
     {
         if (i + 1 == argc) return 2;
         if (!std::strcmp(argv[i], "--bind")) host = argv[i+1];
-        else if (!std::strcmp(argv[i], "--profiles")) directory = argv[i+1];
+        else if (!std::strcmp(argv[i], "--profiles") || !std::strcmp(argv[i], "--pilots"))
+        {
+            if (selected) return 2;
+            selected = true;
+            issued = !std::strcmp(argv[i], "--pilots");
+            directory = argv[i+1];
+        }
         else if (!std::strcmp(argv[i], "--map")) map = argv[i+1];
         else if (!std::strcmp(argv[i], "--port"))
         {
@@ -329,13 +372,20 @@ int main(int argc, char** argv)
         }
         else return 2;
     }
+#ifdef DORBIT_PRIVATE_ONLY
+    if (issued)
+    {
+        std::fprintf(stderr, "Pilot access requires the native Linux OpenSSL build\n");
+        return 2;
+    }
+#endif
     if (!loadWorld(map))
     {
         std::fprintf(stderr, "Missing or invalid Map One collision file %s\n", map);
         return 1;
     }
     struct stat status{};
-    if ((mkdir(directory, 0700) && errno != EEXIST) || stat(directory, &status) || !S_ISDIR(status.st_mode))
+    if ((!issued && mkdir(directory, 0700) && errno != EEXIST) || stat(directory, &status) || !S_ISDIR(status.st_mode))
     {
         std::perror("Cannot open server profiles");
         return 1;
@@ -344,6 +394,11 @@ int main(int argc, char** argv)
     if (!store.openAndRecover())
     {
         std::fprintf(stderr, "Cannot lock server profiles or recover pending trade\n");
+        return 1;
+    }
+    if (!registry.open(directory, issued))
+    {
+        std::fprintf(stderr, "Check --pilots directory, registry contents and permissions. Private mode requires a separate directory.\n");
         return 1;
     }
     if (!restoreConstruction())

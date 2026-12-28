@@ -49,6 +49,7 @@ int main(int argc, char** argv)
         world.update(builder.campaign, builder.expedition);
         assert(world.stages()[0] == 3 && world.stages()[Campaign::LastLight] == 2);
         assert(helper.expedition.archive == 0x80000 && helper.expedition.repairs[0] == 1);
+        assert(!helper.expedition.memories);
         assert(!helper.expedition.legs[4] && !helper.expedition.repairs[4]);
         world.update(helper.campaign, helper.expedition);
         assert(world.stages()[0] == 2 && world.sorties[0] == 2 && world.repairs[0] == 1);
@@ -106,6 +107,7 @@ int main(int argc, char** argv)
         p.skills.levels[5] == 2 && p.skills.levels[8] == 1);
     assert(p.campaign.complete() && p.campaign.channel == (guest ? Campaign::Channel::Public : Campaign::Channel::Private));
     assert(p.jobs.tracked == 1 && p.jobs.steps[1] == 3 && p.jobs.endings[0] == 2 && p.jobs.endings[2] == 1);
+    assert(p.expedition.memories == 17 && p.expedition.discount() == 10);
     assert(p.expedition.signals == 0xf002f && p.expedition.archive == 0xf000f);
     assert(p.expedition.legs[0] == 6 && p.expedition.legs[4] == 7 && p.expedition.repairs[4] == 1);
     if (guest) assert(account.stages()[0] == 3 && account.stages()[Campaign::LastLight] == 2);

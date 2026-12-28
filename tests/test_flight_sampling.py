@@ -33,39 +33,48 @@ class TrafficTest(unittest.TestCase):
         with patch.object(wire.socket, "create_connection", side_effect=peers):
             return wire.fly_traffic("127.0.0.1:7777", player, deadline or time.monotonic() + 10)
 
-    def test_v24_record_boundaries_and_separate_locks(self):
+    def test_v25_record_boundaries_and_separate_locks(self):
         command = wire.command(bytes(16), wire.VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
                                encounter=7, target=2, rocket_target=3, rocket_life=9)
-        self.assertEqual((wire.VERSION, len(command)), (0x18425244, 128))
+        self.assertEqual((wire.VERSION, len(command)), (0x19425244, 128))
         self.assertEqual(struct.unpack_from("<3I", command, 116), (2, 3, 9))
         data = packet(1, 1, 0)
-        self.assertEqual(len(data), 7368)
+        self.assertEqual(len(data), 7372)
         struct.pack_into("<3I", data, 1844, 4, 599, 59)  # Final engine reserve.
         struct.pack_into("<I", data, 1856 + 4 * 124 + 32, 5)
+        struct.pack_into("<3I", data, 1856 + 6 * 124 + 32, 7, 10, 3)
         struct.pack_into("<4I", data, 4336, 2, 3, 3, 9)
         struct.pack_into("<3I", data, 96, 7, 42, 8)  # Sector, gate cooldown and model.
         struct.pack_into("<4I", data, 4352, 15, 8, 258, 1)
         struct.pack_into("<I", data, 7036, 59)
-        struct.pack_into("<4BIHBB", data, 7040, 63, 0, 0, 0, 910, 220, 2, 0)
+        struct.pack_into("<4BIHBB", data, 7040, 63, 0, 0, 0, 910, 220, 2, 62)
         struct.pack_into("<b7Bb3B", data, 7052, 2, 2, 5, 1, 2, 1, 0, 0, 0, 27, 0, 0)
         struct.pack_into("<18I", data, 7064, *range(18))
         struct.pack_into("<5I", data, 1116, 3, 1, 2, 4500, 2)
         struct.pack_into("<13I", data, 7136, 0, 1, 11, 5, 2, 3, 900, 1, 9, 0, 1, 100000, 6)
         struct.pack_into("<12II12BI12B10I", data, 7188, *range(48))
-        struct.pack_into("<12I8BbBH", data, 7308, 15, 15, 6, *([0] * 9), 3, 2, 2, 2, 0, 0, 0, 2, 5, 179, 0)
+        struct.pack_into("<13I8BbBH", data, 7308, 15, 15, 6, *([0] * 9), 17, 3, 2, 2, 2, 0, 0, 0, 2, 5, 179, 0)
         _, _, ships, view, contacts, targets, yard, campaign, jobs, gate, hunts, trade, field = wire.snapshot(peer_with(data))
         self.assertEqual(trade, tuple(range(48)))
         self.assertEqual(gate, tuple(range(18)))
         self.assertEqual(hunts, {0: (3, 1, 2, 4500, 2), 1: (5, 2, 3, 900, 1), 11: (9, 0, 1, 100000, 6)})
         self.assertEqual(field[:3], (15, 15, 6))
-        self.assertEqual(field[12:], (3, 2, 2, 2, 0, 0, 0, 2, 5, 179, 0))
+        self.assertEqual(field[12:], (17, 3, 2, 2, 2, 0, 0, 0, 2, 5, 179, 0))
         self.assertEqual(jobs, (2, 2, 5, 1, 2, 1, 0, 0, 0, 27, 0, 0))
         self.assertEqual(ships[1][20:], (7, 42, 8))
         self.assertEqual(yard[:4], (15, 8, 258, 1))
         self.assertEqual(yard[-1], 59)
-        self.assertEqual(campaign, (63, 0, 0, 0, 910, 220, 2, 0))
+        self.assertEqual(campaign, (63, 0, 0, 0, 910, 220, 2, 62))
         self.assertEqual(view[-3:], (4, 599, 59))
         self.assertEqual(contacts[4][8], 5)
+        self.assertEqual(contacts[6][8:11], (7, 10, 3))
+        data[7051] = 65
+        with self.assertRaises(ValueError):
+            wire.snapshot(peer_with(data))
+        data[7051] = 0
+        struct.pack_into("<I", data, 7356, 32)
+        with self.assertRaises(ValueError):
+            wire.snapshot(peer_with(data))
         self.assertEqual(targets, (2, 3, 3, 9))
 
     def test_gate_rosters_keep_the_same_private_offsets(self):
@@ -141,6 +150,7 @@ class PairSamplingTest(unittest.TestCase):
                 process.poll.return_value = None
 
             def start(args, **kwargs):
+                self.assertNotIn("DORBIT_PILOT_FILE", kwargs["env"])
                 self.assertIn(trial.REPO / "tools/background.py", args)
                 self.assertIn("-DorbitTenPilots", args)
                 self.assertNotIn("-UseFixedTimeStep", args)
@@ -152,7 +162,8 @@ class PairSamplingTest(unittest.TestCase):
                 (session / "Formation.png").touch()
                 return player
 
-            with patch.object(trial.subprocess, "Popen", side_effect=start), \
+            with patch.dict(trial.os.environ, DORBIT_PILOT_FILE="unused.pilot.json"), \
+                    patch.object(trial.subprocess, "Popen", side_effect=start), \
                     patch.object(wire, "fly_traffic", side_effect=ConnectionError), self.assertRaises(ConnectionError):
                 trial.fly_pair("127.0.0.1:7777", testing=True, pilots=10)
             for process in wingman, player:

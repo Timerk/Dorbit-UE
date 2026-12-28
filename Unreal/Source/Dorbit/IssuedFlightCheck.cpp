@@ -1,0 +1,181 @@
+#include "IssuedFlightCheck.h"
+
+#if WITH_EDITOR
+#include "FlightLink.h"
+#include "FlightPilot.h"
+#include "StationRules.h"
+#include "AudioDevice.h"
+#include "Engine/World.h"
+#include "ISubmixBufferListener.h"
+#include "Misc/App.h"
+#include "Misc/CommandLine.h"
+#include "Misc/ScopeLock.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogIssuedFlight, Log, All);
+
+// Observe the output of the offline main mix. Keep only levels and durations,
+// never a recording. Each cue must be separated by rendered silence.
+class FIssuedMeter final : public ISubmixBufferListener
+{
+public:
+    bool IsRenderingAudio() const override { return true; }
+
+    void OnNewSubmixBuffer(const USoundSubmix*, float* Data, int32 Count, int32 Channels,
+        int32 Rate, double) override
+    {
+        float Level = 0.f;
+        for (int32 I = 0; I < Count; ++I) Level = FMath::Max(Level, FMath::Abs(Data[I]));
+        const double Duration = double(Count) / Channels / Rate;
+        FScopeLock Guard(&Lock);
+        Peak = FMath::Max(Peak, Level);
+        if (Level > .0001f)
+        {
+            Signal += Duration;
+            Quiet = 0.;
+        }
+        else Quiet += Duration;
+    }
+
+    bool Read(float& OutPeak, double& OutSignal)
+    {
+        FScopeLock Guard(&Lock);
+        if (Quiet < .15) return false;
+        OutPeak = Peak;
+        OutSignal = Signal;
+        Peak = 0.f;
+        Signal = Quiet = 0.;
+        return true;
+    }
+
+private:
+    FCriticalSection Lock;
+    float Peak = 0.f;
+    double Signal = 0., Quiet = 0.;
+};
+
+FIssuedFlightCheck::~FIssuedFlightCheck()
+{
+    if (Meter && Device.IsValid())
+        Device->UnregisterSubmixBufferListener(Meter.ToSharedRef(), Device->GetMainSubmixObject());
+}
+
+void FIssuedFlightCheck::Finish(const TCHAR* Error)
+{
+    bFinished = true;
+    if (Error)
+    {
+        UE_LOG(LogIssuedFlight, Error, TEXT("%s"), Error);
+    }
+    else
+    {
+        UE_LOG(LogIssuedFlight, Display, TEXT("DORBIT_ISSUED_%s_OK"), bRejected ? TEXT("REJECTED") : TEXT("ACCEPTED"));
+    }
+    FPlatformMisc::RequestExit(false);
+}
+
+bool FIssuedFlightCheck::Start(const FString& Mode, const FString& Server)
+{
+    // Validate before constructing a link (which could otherwise create a
+    // development key) or taking the offline guest branch in BeginPlay.
+    bRejected = Mode == TEXT("rejected");
+    FString UserDir, Host, PortText;
+    int32 Port = 0;
+    if ((!bRejected && Mode != TEXT("accepted")) || !FApp::IsUnattended() ||
+        !FParse::Value(FCommandLine::Get(), TEXT("UserDir="), UserDir) || UserDir.IsEmpty() ||
+        FParse::Param(FCommandLine::Get(), TEXT("DorbitPairTest")) ||
+        FPlatformMisc::GetEnvironmentVariable(TEXT("DORBIT_PILOT_FILE")).IsEmpty() ||
+        !Server.Split(TEXT(":"), &Host, &PortText) || Host != TEXT("127.0.0.1") ||
+        !LexTryParseString(Port, *PortText) || Port < 1 || Port > 65535 || PortText != LexToString(Port))
+    {
+        Finish(TEXT("Invalid issued flight check configuration"));
+        return false;
+    }
+    Deadline = FPlatformTime::Seconds() + 45.;
+    return true;
+}
+
+void FIssuedFlightCheck::Tick(AFlightPilot& Pilot, float Seconds)
+{
+    if (bFinished) return;
+    if (FPlatformTime::Seconds() >= Deadline) return Finish(TEXT("Issued flight check timed out"));
+    auto& Link = *Pilot.Link;
+    if (!Link.bIssued || !Link.bCredentialReady || Link.Profile.IsValid())
+        return Finish(TEXT("Issued pilot file was not loaded"));
+
+    // Docking is a normal station request with a receipt and no purchase.
+    if (!bRejected && Link.Ready() && !Link.Encounter().handled)
+    {
+        Pilot.Action = DorbitFlight::Dock;
+        Pilot.Request = 1;
+        Pilot.Transaction = Link.Encounter().revision + 1;
+    }
+    const double Retry = Link.RetryAt;
+    const auto Nonce = Link.Challenge.nonce;
+    Pilot.Fly({}, Seconds);
+    if (Link.RetryAt != Retry)
+    {
+        if (!bRejected || !Link.bClosedAfterProof || Nonce == FirstNonce)
+            return Finish(TEXT("Unexpected connection failure or repeated challenge"));
+        FirstNonce = Nonce;
+        UE_LOG(LogIssuedFlight, Display, TEXT("DORBIT_ISSUED_CLOSED"));
+        if (++Closures == 2) Finish();
+        return;
+    }
+    if (!Link.Ready()) return;
+    if (bRejected || !Link.bProofSent || Link.Pilots != 1 || Link.World.ships[0].id != Link.World.owner)
+        return Finish(TEXT("Unexpected join or non-isolated server"));
+    const auto& Fight = Link.Encounter();
+    if (!Fight.handled) return;
+    if (Fight.handled != 1 || Fight.result != uint32(DorbitFlight::StationResult::Ok) ||
+        !Link.World.ack || !Link.World.ships[0].docked)
+        return Finish(TEXT("Invalid docking receipt"));
+    if (!FirstOwner)
+    {
+        UE_LOG(LogIssuedFlight, Display, TEXT("DORBIT_ISSUED_DOCK ack=%u"), Link.World.ack);
+        FirstOwner = Link.World.owner;
+        FirstNonce = Link.Challenge.nonce;
+        Link.Disconnect(true);
+        Pilot.Drive = {};
+        return;
+    }
+    if (Link.World.owner == FirstOwner || Link.Challenge.nonce == FirstNonce)
+        return Finish(TEXT("Rejoin did not establish a fresh session"));
+    CheckAudio(Pilot);
+}
+
+void FIssuedFlightCheck::CheckAudio(AFlightPilot& Pilot)
+{
+    if (!Meter)
+    {
+        UE_LOG(LogIssuedFlight, Display, TEXT("DORBIT_ISSUED_REJOIN ack=%u"), Pilot.Link->World.ack);
+        Device = Pilot.GetWorld()->GetAudioDevice();
+        if (!Device.IsValid() || !Device->IsNonRealtime()) return Finish(TEXT("No offline audio mixer"));
+        Meter = MakeShared<FIssuedMeter, ESPMode::ThreadSafe>();
+        Device->RegisterSubmixBufferListener(Meter.ToSharedRef(), Device->GetMainSubmixObject());
+        // Unattended runs normally disable feedback. Use the launcher's fresh UserDir.
+        Pilot.Menu.Load(FPaths::ProjectSavedDir() / TEXT("IssuedFlight.ini"));
+        return;
+    }
+    float Peak;
+    double Signal;
+    if (!Meter->Read(Peak, Signal)) return;
+    using ECue = FFlightMenu::ECue;
+    static constexpr ECue Cues[] = {ECue::Click, ECue::Pulse, ECue::Damage};
+    static const TCHAR* Names[] = {TEXT("CLICK"), TEXT("LASER"), TEXT("DAMAGE")};
+    if (Cue == INDEX_NONE)
+    {
+        if (Signal > 0.) return Finish(TEXT("Expected silence before feedback"));
+    }
+    else
+    {
+        // The 35, 120 and 200 ms effects should be distinguishable even with
+        // mixer block rounding and quiet tails below the meter threshold.
+        if (Peak < .001f || Signal < PreviousSignal + .01)
+            return Finish(TEXT("Missing or indistinct feedback in the offline mix"));
+        PreviousSignal = Signal;
+        UE_LOG(LogIssuedFlight, Display, TEXT("DORBIT_ISSUED_%s peak=%.5f active_ms=%.1f"), Names[Cue], Peak, Signal * 1000.);
+    }
+    if (++Cue == int32(UE_ARRAY_COUNT(Cues))) return Finish();
+    Pilot.Menu.Play(&Pilot, Cues[Cue]);
+}
+#endif

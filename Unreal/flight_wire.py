@@ -6,7 +6,7 @@ import struct
 import time
 
 
-VERSION = 0x18425244
+VERSION = 0x19425244
 INPUT = struct.Struct("<IIbbbBffII")
 HEADER = struct.Struct("<III")
 SHIP = struct.Struct("<I10f13I")
@@ -30,7 +30,7 @@ GATE_OFFSET = JOBS_OFFSET + ROLL_CALL.size
 HUNTS_OFFSET = GATE_OFFSET + GATE.size
 HUNTS = struct.Struct("<3I5I5I")
 TRADE_OFFSET = HUNTS_OFFSET + HUNTS.size
-FIELD_LOG = struct.Struct("<12I8BbBH")
+FIELD_LOG = struct.Struct("<13I8BbBH")
 FIELD_OFFSET = TRADE_OFFSET + TRADE.size
 SNAPSHOT_SIZE = FIELD_OFFSET + FIELD_LOG.size
 
@@ -59,7 +59,7 @@ def snapshot(peer, deadline=None):
     ships = {record[0]: record[1:] for record in SHIP.iter_unpack(packet[HEADER.size:VIEW_OFFSET]) if record[0]}
     if owner not in ships:
         raise ValueError("Missing pilot in flight snapshot")
-    count = {4: 13, 5: 16, 6: 20}.get(ships[owner][20], 5)
+    count = {4: 13, 5: 16, 6: 20}.get(ships[owner][20], 7)
     contacts = list(CONTACT.iter_unpack(packet[CONTACT_OFFSET:CONTACT_OFFSET + count * CONTACT.size]))
     targets = TARGETS.unpack_from(packet, TARGET_OFFSET)
     yard = YARD.unpack_from(packet, YARD_OFFSET)
@@ -73,6 +73,8 @@ def snapshot(peer, deadline=None):
     gate = GATE.unpack_from(packet, GATE_OFFSET)
     trade = TRADE.unpack_from(packet, TRADE_OFFSET)
     field = FIELD_LOG.unpack_from(packet, FIELD_OFFSET)
+    if field[12] > 31 or field[-1] or campaign[-1] > 64:
+        raise ValueError("Invalid expedition or campaign record")
     return owner, ack, ships, view, contacts, targets, yard, campaign, jobs, gate, hunts, trade, field
 
 

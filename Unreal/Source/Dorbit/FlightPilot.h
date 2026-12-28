@@ -5,6 +5,7 @@
 #include "GameFramework/Pawn.h"
 #include "OfflineWingman.h"
 #include "FlightAutopilot.h"
+#include "FlightMenu.h"
 #include "FoundryForecast.h"
 #include "RollCallGuide.h"
 #include "TradeDraft.h"
@@ -74,6 +75,7 @@ struct FSentinelCombat
 {
     DorbitFlight::EncounterView View;
     uint32 Selected = 0, Focus = 1;
+    double InterceptReceiptUntil = 0.;
     bool bAuto = false, bAnchored = false;
 };
 
@@ -104,12 +106,17 @@ public:
 private:
     friend class AFlightHUD;
     friend class AFlightSector;
+#if WITH_EDITOR
+    friend class FIssuedFlightCheck;
+    TSharedPtr<class FIssuedFlightCheck> IssuedCheck;
+#endif
     TSharedPtr<FFlightLink> Link;
 
     UPROPERTY()
     TObjectPtr<UStaticMeshComponent> HullMesh;
     TWeakObjectPtr<AFlightSector> Sector;
     TWeakObjectPtr<APlayerController> MouseOwner;
+    FFlightMenu Menu;
     FWaymarkDrive Drive;
     FSentinelCombat Combat;
     TUniquePtr<DorbitFlight::SectorWorld> Solo;
@@ -199,6 +206,9 @@ private:
     TObjectPtr<UFont> KeyFont;
     UPROPERTY(Transient)
     TObjectPtr<UFont> SpeedFont;
+    UPROPERTY(Transient)
+    TObjectPtr<UFont> MenuFont;
+    void DrawFlightMenu(const AFlightPilot& Pilot);
     static const TCHAR* TradeMessage(DorbitFlight::TradeResult Result);
     void DrawTrade(AFlightPilot& Pilot, float Scale);
 

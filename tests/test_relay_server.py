@@ -61,8 +61,9 @@ class RelayServerTest(unittest.TestCase):
             # test action, position override or profile upload on the socket.
             path, = (Path(work) / "profiles").glob("*.profile")
             data = bytearray(path.read_bytes())
-            self.assertEqual((len(data), struct.unpack_from("<I", data, 4)[0]), (3552, 17))
+            self.assertEqual((len(data), struct.unpack_from("<I", data, 4)[0]), (3556, 18))
             data[3400] = 22
+            struct.pack_into("<I", data, 3548, 17)  # Only the builder has M1 and M5 memories.
             struct.pack_into("<3I", data, 3500, 15, 15, 6)
             digest = 2166136261
             for byte in data[:-4]:
@@ -72,7 +73,7 @@ class RelayServerTest(unittest.TestCase):
 
             with authority(work) as (peer, endpoint):
                 owner, _, ships, view, _, _, _, story, *_, field = send(peer, helper, action=270, request=1)
-                self.assertEqual((story[0], field[:12], field[12]), (0, (0,) * 12, 3))
+                self.assertEqual((story[0], field[:13], field[13]), (0, (0,) * 13, 3))
                 self.assertNotEqual(view[34], 0)
                 self.assertEqual(ships[owner][15], 0)
                 # Fly up and to starboard between the launch lane and the
@@ -88,14 +89,15 @@ class RelayServerTest(unittest.TestCase):
                         yaw, pitch, int(distance > 24000), 0) for i in (1, 2, 3)))
                     seq += 3
                     _, _, ships, view, *_, field = wire.snapshot(peer)
-                    if field[12] == 2:
+                    if field[13] == 2:
                         break
-                self.assertEqual((field[7], field[12], view[41]), (1, 2, 1), ships[owner])
+                self.assertEqual((field[7], field[13], view[41]), (1, 2, 1), ships[owner])
                 self.assertLessEqual(math.dist(ships[owner][:3], goal), 4200)
                 balance = view[17]
                 with socket.create_connection(endpoint, timeout=3) as observer:
                     other, _, _, _, _, _, _, story, *_, public = send(observer, builder)
-                    self.assertEqual((story[0], public[:3], public[7], public[12]), (22, (15, 15, 6), 0, 2))
+                    self.assertEqual((story[0], public[:3], public[7], public[13]), (22, (15, 15, 6), 0, 2))
+                    self.assertEqual((field[12], public[12]), (0, 17))
                     for _ in range(12):
                         seq += 1
                         _, _, ships, view, *_, field = send(peer, helper, seq, action=270, request=2)
@@ -116,5 +118,5 @@ class RelayServerTest(unittest.TestCase):
                     self.assertEqual(result[33], 2)  # Previous life was discarded.
             with authority(work) as (peer, _):
                 owner, _, ships, view, *_, field = send(peer, helper)
-                self.assertEqual((ships[owner][15], view[17], field[7], field[12]), (0, balance, 1, 2))
-                self.assertEqual(field[20:], (-1, 0, 0))
+                self.assertEqual((ships[owner][15], view[17], field[7], field[13]), (0, balance, 1, 2))
+                self.assertEqual(field[21:], (-1, 0, 0))

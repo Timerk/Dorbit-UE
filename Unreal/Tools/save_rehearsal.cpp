@@ -8,7 +8,7 @@
 namespace Rehearsal
 {
 using namespace DorbitFlight;
-static_assert(StationStorage::Record{}.version == 17);
+static_assert(StationStorage::Record{}.version == 18);
 
 struct Reader
 {
@@ -186,7 +186,7 @@ const char* convert(std::istream& source, ProfileKind& kind, StationProfile& p)
     Reader in{source};
     p = {};
     std::string mode;
-    if (!in.tag("rehearsal-v17") || !(source >> mode) || (mode != "guest" && mode != "server") ||
+    if (!in.tag("rehearsal-v18") || !(source >> mode) || (mode != "guest" && mode != "server") ||
         !in.number(p.credits) || !in.number(p.revision)) return "pilot";
     kind = mode == "guest" ? ProfileKind::Offline : ProfileKind::Server;
     if (!in.tag("ammo") || !in.number(p.ammo) || !in.array(p.arms.pulse) ||
@@ -202,7 +202,7 @@ const char* convert(std::istream& source, ProfileKind& kind, StationProfile& p)
     if (!p.gates.valid()) return "gate progress";
     auto& chart = p.expedition;
     if (!in.tag("expedition") || !in.number(chart.signals) || !in.number(chart.archive) ||
-        !in.array(chart.legs) || !in.array(chart.repairs) || !chart.valid()) return "expedition";
+        !in.array(chart.legs) || !in.array(chart.repairs) || !in.number(chart.memories) || !chart.valid()) return "expedition";
     if (!in.tag("research") || !in.number(p.points) || !in.number(p.skills.resets) ||
         !in.array(p.skills.levels) || !p.skills.valid()) return "research";
     unsigned channel;

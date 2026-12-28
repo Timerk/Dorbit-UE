@@ -1,7 +1,7 @@
 # Offline pilot import rehearsal
 
 This tool converts **synthetic copies** of Godot `pilots.json` into separate
-disposable UE v17 test stores. It reads no account files and makes no service
+disposable UE v18 test stores. It reads no account files and makes no service
 calls. It cannot authorize a login, merge stores or switch live players.
 
 Run the complete rehearsal on Linux x86-64 with Python 3.10+ and a C++17
@@ -13,7 +13,7 @@ python3 -m unittest discover -s tests -p test_save_rehearsal.py -v
 
 The [tests](../tests/test_save_rehearsal.py) generate all copies in temporary
 directories. Linux also compiles both C++ programs, imports both kinds and
-checks the 3,552-byte records through the [native reader](../tests/save_rehearsal.cpp).
+checks the 3,556-byte records through the [native reader](../tests/save_rehearsal.cpp).
 This includes all twelve hunt targets, a two-pilot trade already reflected
 in a checkpoint, both campaign endings, an unfinished mission, Roll Call,
 gate operations, surveys, relay reconstruction, journal replay, a timed
@@ -92,7 +92,10 @@ Use a fresh destination after investigating the failure.
   legs and repairs. The intel count must equal the number of archived
   sites. Four-counter ledgers retain any Last Light survey bits and start
   its leg and repair counters at zero. Last Light uses the fifth ledger
-  slot even though its map ID is 7. A missing chart starts empty.
+  slot even though its map ID is 7. The optional five-bit memory mask uses
+  the same sector order. Memories can be found before a survey. Missing
+  masks start at zero and the conversion never pays these rewards again.
+  A missing chart starts empty.
 * A legacy `contract` or up to three `contracts` keep their targets, progress,
   required counts, credit rewards and research. A missing research reward
   uses the original offer's value. The converter pays nothing. A ready run
@@ -146,8 +149,8 @@ It cannot establish ownership, detect a missing whole journal suffix after
 the checkpoint or prove that two different inputs with identical projected
 values were the same backup. Keep an independent baseline manifest.
 
-Unsupported progress stops the run, including joining state, recovered
-expedition memories, premium transport, engineered items, cargo or slot expanders,
+Unsupported progress stops the run, including joining state, premium
+transport, engineered items, cargo or slot expanders,
 ammo or generator controllers and disabled Watchdogs in storage. Duplicate
 hull models, missing Waymark, impossible slots, excess cargo, inconsistent
 job durations, timestamps outside UE's range, insufficient revision budgets

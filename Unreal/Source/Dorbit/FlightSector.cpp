@@ -280,11 +280,13 @@ void AFlightSector::BeginPlay()
     UpdateConstruction({}, false);
     BuildDust();
     BuildSky();
-    for (const auto& Home : DorbitFlight::MapOneContacts)
+    for (uint32 I = 0; I < DorbitFlight::WorldContacts; ++I)
     {
+        const auto Home = DorbitFlight::rosterSlot(0, I);
         const auto& Stats = Home.stats();
         const auto& P = Home.position;
         Contacts.Add(Model(UTF8_TO_TCHAR(Stats.model), FVector(P.x, P.y, P.z), Stats.scale));
+        Contacts.Last()->SetVisibility(I < DorbitFlight::ContactCount);
     }
     Contacts[0]->SetWorldRotation(FRotator(0, 180, 0));
     const TCHAR* Sphere = TEXT("/Engine/BasicShapes/Sphere.Sphere");
@@ -313,6 +315,31 @@ void AFlightSector::MoveTarget(uint32 Id, const FVector& Position, const FVector
     Unit->SetVisibility(bVisible);
     if (VisibleSector == 0 && Id == 1) Unit->SetWorldLocation(Position); // Keep the gallery's authored bank.
     else Unit->SetWorldLocationAndRotation(Position, Facing.Rotation());
+}
+
+void AFlightSector::ShowMemory(const FVector& Centre, bool bVisible)
+{
+    if (bVisible && MemoryFragments.IsEmpty())
+    {
+        for (int32 I = 0; I < 9; ++I)
+        {
+            auto* Fragment = Glow(TEXT("/Engine/BasicShapes/Sphere.Sphere"),
+                FLinearColor(1.f, .58f, .055f), TEXT("M_Beacon"));
+            Fragment->SetWorldScale3D(FVector(.75, .75, 2.8));
+            MemoryFragments.Add(Fragment);
+        }
+    }
+    const double Phase = GetWorld()->GetTimeSeconds() * .7;
+    for (int32 I = 0; I < MemoryFragments.Num(); ++I)
+    {
+        auto* Fragment = MemoryFragments[I].Get();
+        Fragment->SetVisibility(bVisible);
+        if (!bVisible) continue;
+        const double Angle = I * 2.4 + Phase;
+        const double Radius = 330. + 160. * (I % 3);
+        const FVector Offset(Radius * FMath::Cos(Angle), Radius * FMath::Sin(Angle), 140. * (I - 4));
+        Fragment->SetWorldLocationAndRotation(Centre + Offset, FRotator(Angle * 40., I * 50., Phase * 60.));
+    }
 }
 
 void AFlightSector::RefreshContactModels()
@@ -668,7 +695,50 @@ void AFlightSector::RunSmokeTest()
         const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / Name);
         FScreenshotRequest::RequestScreenshot(File, false, false);
     };
-    if (Pilot && SmokeStep == 0 && TimeInFlight > 2.f)
+    // Exercise modal input before the tour's first movement command.
+    if (Pilot && SmokeStep == 0 && MenuStep < 6 && TimeInFlight > .5f + MenuStep * .2f)
+    {
+        const auto Key = [&](FKey Name, bool bDown = true)
+        {
+            PC->InputKey(FInputKeyEventArgs::CreateSimulated(Name, bDown ? IE_Pressed : IE_Released, bDown ? 1.f : 0.f));
+        };
+        const auto& Menu = Pilot->Menu;
+        switch (MenuStep++)
+        {
+        case 0:
+            Key(EKeys::F6);
+            break;
+        case 1:
+            Key(EKeys::F6, false);
+            Key(EKeys::Down);
+            Key(EKeys::W);
+            Key(EKeys::N);
+            break;
+        case 2:
+            Key(EKeys::Down, false);
+            Key(EKeys::N, false);
+            Key(EKeys::Right);
+            break;
+        case 3:
+            bAssetsReady &= Menu.bOpen && Menu.bInvert && Menu.Path.IsEmpty() && !Pilot->HasWaypoint();
+            Capture(TEXT("FlightMenu.png"));
+            Key(EKeys::Right, false);
+            Key(EKeys::Escape);
+            Key(EKeys::H);
+            break;
+        case 4:
+            bAssetsReady &= Menu.bOpen && Menu.bReleasing && !Pilot->IsHUDHidden();
+            Key(EKeys::Escape, false);
+            Key(EKeys::H, false);
+            Key(EKeys::W, false);
+            break;
+        case 5:
+            bAssetsReady &= !Menu.bOpen && !Pilot->HasWaypoint() && Pilot->SpeedMetres() < .01f;
+            if (!bAssetsReady) UE_LOG(LogFlightTrial, Error, TEXT("Flight menu or input isolation failed"));
+            break;
+        }
+    }
+    else if (Pilot && SmokeStep == 0 && TimeInFlight > 2.f)
     {
         CheckField();
         Capture(TEXT("Approach.png"));
@@ -1262,6 +1332,50 @@ void AFlightSector::CheckCrew()
         ++SmokeStep;
         Waiting = 5;
     };
+    // Only after capturing and checking the unchanged return profile, fly
+    // through one cache and one hostile story site on this disposable guest.
+    if (bCrewReturn && SmokeStep >= 2)
+    {
+        namespace Field = DorbitFlight::Expedition;
+        namespace Mission = DorbitFlight::Campaign;
+        const auto Cache = Field::memory(0);
+        auto& Ship = Pilot->Drive.Ship;
+        const auto& Survey = View.expedition.state;
+        constexpr uint8 FirstLight = uint8(Mission::index("first_light"));
+        if (!Pilot->Solo || Ship.map || Ship.rescue) return;
+        switch (SmokeStep)
+        {
+        case 2:
+            if (Survey.receiving(Ship) && MemoryFragments.Num() == 9 && MemoryFragments[0]->IsVisible())
+                Capture(TEXT("LostMemory.png"));
+            return;
+        case 3:
+            DorbitFlight::SectorRoutes::place(Ship, Cache);
+            ++SmokeStep;
+            return;
+        case 4:
+            if (Survey.recovered(0) && !MemoryFragments[0]->IsVisible() && View.credits == 20300 && View.points == 2)
+            {
+                auto& Live = Pilot->Solo->pilot(0);
+                Live.campaign = {FirstLight};
+                DorbitFlight::SectorRoutes::place(Ship, Mission::site(Live.campaign, 0).position);
+                Ship.yaw = 180;
+                Pilot->SetActorRotation(FRotator(0., Ship.yaw, 0.));
+                ++SmokeStep;
+            }
+            return;
+        case 5:
+            if (View.campaign.intercept == FirstLight + 1 && !View.contacts[DorbitFlight::ContactCount].respawn &&
+                Contacts[DorbitFlight::ContactCount]->IsVisible())
+                Capture(TEXT("FirstLight.png"));
+            return;
+        case 6:
+            UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_INTERCEPT_OK memory=1 contacts=%u"),
+                View.contacts[DorbitFlight::ContactCount].id);
+            UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, true);
+            return;
+        }
+    }
     namespace Hunts = DorbitFlight::Hunts;
     const bool bHunts = Hunts::count(View) == 3 && Hunts::valid(View) &&
         Hunts::find(View, DorbitFlight::Species::Scout) && Hunts::find(View, DorbitFlight::Species::Sentinel) &&
@@ -1348,6 +1462,13 @@ void AFlightSector::CheckCrew()
     UE_LOG(LogFlightTrial, Display,
         TEXT("DORBIT_CREW_OK returning=%d step=%d tracked=%d hunts=%d credits=%u revision=%u"),
         int32(bCrewReturn), int32(Story.step), Tracked, Hunts::count(View), View.credits, View.revision);
+    if (bCrewReturn)
+    {
+        const auto Cache = DorbitFlight::Expedition::memory(0);
+        DorbitFlight::SectorRoutes::place(Pilot->Drive.Ship, Cache - DorbitFlight::Vector{7500., 0., 0.});
+        ++SmokeStep;
+        return;
+    }
     UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, true);
 }
 

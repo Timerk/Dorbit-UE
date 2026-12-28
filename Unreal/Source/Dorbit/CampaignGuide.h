@@ -33,8 +33,11 @@ inline std::string instructions(const Mission& m, int map)
     case Type::LabShip: return "B, then Tab to Shipping. Select ore with Up/Down, add with Right and dispatch with 1.";
     case Type::Research: return "B, then Tab to Research. Choose an unlocked skill and press 1 to learn it.";
     case Type::Deliver: return "Bring 5 Cinderite within 120 m of Outpost 01. Slow to 8 m/s, wait 5 s after a hit and press L then 1.";
-    case Type::Kill: return std::string("Follow the gold bearing to a patrol (") + m.kind +
-        "). Tab to lock a visible target, Space to fire. Contribute damage to share credit.";
+    case Type::Kill:
+        if (std::string_view(m.kind) == "Scout")
+            return "Leave protection and release cruise. Follow the gold bearing. Tab to lock a Scout, Space to fire.";
+        return std::string("Follow the gold bearing to a patrol (") + m.kind +
+            "). Tab to lock a visible target, Space to fire. Contribute damage to share credit.";
     default: break;
     }
     const std::string_view id = m.id;
@@ -79,6 +82,8 @@ inline Marker marker(const EncounterView& view, const Ship& ship)
             std::string_view(m->kind) != ContactCatalog[std::uint32_t(unit.species)].model) continue;
         const auto& point = loot ? unit.drop : unit.position;
         const Vector here{point.x, point.y, point.z};
+        if (!loot && unit.id > ContactCount && unit.target == ship.id)
+            return {m->kind, here};
         if (!nearest.name || (here - ship.position()).squared() < (nearest.position - ship.position()).squared())
             nearest = {loot ? "Cargo" : m->kind, here};
     }

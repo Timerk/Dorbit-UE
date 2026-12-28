@@ -122,8 +122,12 @@ multi-pilot ledger and account recovery are still required before live use.
 The private trial advances 18,000 CR on a fresh profile to make the two-laser
 hunt and third laser purchase possible on the automated route.
 The original four-laser captures use a disposable gallery. This is a new UE
-format. Godot schema 8 import, extra equipment and preflight menus
-remain open. Temporary server keys are for isolated test networks only.
+format. The [offline rehearsal](SAVE_REHEARSAL.md) supports synthetic
+Godot ledgers through schema 8, including recovered memories. Live account
+migration, extra equipment and preflight menus remain open. The
+[flight menu](README.md#flight-menu) stores device settings separately.
+[Operator-issued pilots](README.md#operator-issued-pilots) use the native
+Linux build. Keep temporary server keys on isolated test networks.
 
 ### Map One survival
 
@@ -450,9 +454,19 @@ fixed checkpoint that offers guidance from each incoming gate, including
 reward, reconnect and second-pilot isolation.
 `test_campaign_private_and_durable` checks owner isolation and skip retries.
 
-The five patrol slots in each connected sector cover all mission kill targets.
-Godot's two extra reinforcement slots per sector and live interceptor waves
-remain separate work.
+[StoryIntercepts.h](Source/Dorbit/StoryIntercepts.h) dispatches the two
+Scout hunts and 24 defenders across 17 sites using the same sector clock
+as moving objectives. World slots 06 and 07 have fixed species and start
+dormant. An active life uses ordinary combat, contributors, hunts and loot.
+Disengagement retires it. Dispatch increments the generation so old lasers
+and rockets cannot transfer to its replacement. The director remembers the
+last response by account and sector until authority shutdown, including
+the saved Scout kill count for tutorial waves. Pilots can join a partial
+wave without refilling it. Arena pools stay under the gate director.
+
+[Story encounter tests](../tests/story_intercepts.cpp) check all authored
+approaches against sector collision, grace and attack timing, shared
+kills, private alerts, stale locks, retreat, retries and reconnects.
 
 ### Shared construction and local relays
 
@@ -484,8 +498,21 @@ pending rockets and controls, and preserves the sector encounter.
 The client uses existing cooked kit pieces for the outpost panels, Aegis
 repairs, work lights and beacon arches. The approach dish uses its exported
 lamp instances and a moving glow. Stage changes leave collision unchanged.
-These are simplified visuals. Memory caches, engineering discounts and
-assault setbacks are outside this campaign pass.
+The five memory caches use the sector coordinates, search offsets, clues
+and logs in expedition_sites.gd. The client uses pooled beacon meshes for
+the fragments. Recovery uses the authoritative position and pays in the
+same checkpoint as the five-bit mask. Each recovered memory earns a 5%
+engineering discount. Applying that discount awaits engineering services.
+Assault setbacks and the original effects remain open.
+
+Profile v18 appends the four-byte memory mask at offset 3,548 before the
+checksum. The loader accepts v1 through v17 with no recovered memories.
+Protocol v25 keeps the 128-byte input and 20 contact records. The owner
+campaign byte at offset 7,051 carries a one-based intercept warning
+(zero when idle). The private field log grows to 64 bytes with a memory
+mask at offset 7,356 before the shared stages. Snapshots are 7,372 bytes.
+Rebuild both ends together and resolve any pending trade with its original
+server before upgrading.
 
 The Ubuntu workflows run the [portable cases](../tests/expedition.cpp) and
 the [loopback test](../tests/test_relay_server.py) with a matching binary.
@@ -646,7 +673,7 @@ possible so balance values have one source during the transition.
 ### Before calling gameplay complete
 
 - Run the [offline import rehearsal](SAVE_REHEARSAL.md) with synthetic
-  server and guest copies in separate v17 stores. Check inventory, mission
+  server and guest copies in separate v18 stores. Check inventory, mission
   choices, timed jobs, combat replay and relay reconstruction across pilots.
   Repeat the import to detect duplicate grants. The rehearsal uses anonymous
   profiles. Live account migration and a full server restore still need

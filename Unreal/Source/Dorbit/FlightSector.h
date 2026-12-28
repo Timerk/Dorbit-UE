@@ -44,6 +44,7 @@ public:
     static FVector MapPoint(const FVector& GodotMetres);
     void ShowSector(uint32 MapId);
     void ShowRift(uint32 MapId);
+    void ShowMemory(const FVector& Centre, bool bVisible);
     void UpdateConstruction(const DorbitFlight::Expedition::View& Log, bool bLit);
     void Visit(AFlightPilot* Pilot, int32 Stop);
 
@@ -126,6 +127,8 @@ private:
 
     UPROPERTY()
     TArray<TObjectPtr<UStaticMeshComponent>> Contacts;
+    UPROPERTY()
+    TArray<TObjectPtr<UStaticMeshComponent>> MemoryFragments;
     uint32 ImpactTarget = 1;
     double ImpactScale = 1.;
     UPROPERTY()
@@ -181,6 +184,7 @@ private:
     float FlashPower = 0.f;
     float Throttle = 0.f;
     int32 SmokeStep = 0;
+    int32 MenuStep = 0;
     bool bTest = false;
     bool bAssetsReady = true;
 };

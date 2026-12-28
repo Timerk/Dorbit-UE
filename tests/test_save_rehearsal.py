@@ -41,7 +41,7 @@ def hunt(kind, digit, progress, required, reward, **terms):
 def returning(channel="public"):
     gear = save.starter()
     gear.update(revision=82, active_ship="large", story={"step": 64, "progress": 0, "channel": channel},
-                expedition={"signals": 0xf002f, "archive": 0xf000f, "intel": 8, "memories": 0,
+                expedition={"signals": 0xf002f, "archive": 0xf000f, "intel": 8, "memories": 17,
                             "routes": [6, 0, 0, 0, 7], "repairs": [0, 0, 0, 0, 1]},
                 side_quests={"tracked": 1, "steps": [2, 3, 4], "endings": [2, 0, 1]},
                 gates={"sylith": {"parts": 999, "signal": "available", "progress": 0},
@@ -135,8 +135,8 @@ class ReaderTest(Copies):
         self.guest(returning())
         before = self.contents()
         rows = self.payload()
-        self.assertEqual(rows[0], ("rehearsal-v17", "guest", 7654321, 82))
-        self.assertIn(("expedition", 0xf002f, 0xf000f, 6, 0, 0, 0, 7, 0, 0, 0, 0, 1), rows)
+        self.assertEqual(rows[0], ("rehearsal-v18", "guest", 7654321, 82))
+        self.assertIn(("expedition", 0xf002f, 0xf000f, 6, 0, 0, 0, 7, 0, 0, 0, 0, 1, 17), rows)
         self.assertIn(("story", 64, 0, 2), rows)
         self.assertIn(("jobs", 1, 2, 3, 4, 2, 0, 1), rows)
         self.assertIn(("gate", "vashar", 13, 1, 7), rows)
@@ -156,13 +156,20 @@ class ReaderTest(Copies):
     def test_four_counter_and_absent_surveys(self):
         pilot = pending()
         self.guest(pilot)
-        self.assertIn(("expedition", 0x80000, 0x80000, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0), self.payload())
+        self.assertIn(("expedition", 0x80000, 0x80000, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0), self.payload())
         del pilot["equipment"]["expedition"]
         self.guest(pilot)
-        self.assertIn(("expedition",) + (0,) * 12, self.payload())
+        self.assertIn(("expedition",) + (0,) * 13, self.payload())
+
+    def test_memories_are_independent_of_archived_sites(self):
+        pilot = pending()
+        pilot["equipment"]["expedition"]["memories"] = 31
+        self.guest(pilot)
+        self.assertIn(("expedition", 0x80000, 0x80000, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 31), self.payload())
 
     def test_bad_surveys(self):
-        for changes in (dict(memories=1), dict(intel=7), dict(signals=15), dict(signals=1 << 20),
+        for changes in (dict(memories=32), dict(memories=-1), dict(memories=True),
+                        dict(intel=7), dict(signals=15), dict(signals=1 << 20),
                         dict(routes=[0] * 4), dict(repairs=[0] * 6), dict(routes=[0, 1, 0, 0, 0]),
                         dict(routes=[0] * 3, repairs=[0] * 3), dict(repairs=[0] * 4 + [save.LIMIT + 1]),
                         dict(repairs=[False] * 5), dict(stages=[2] * 5)):
@@ -430,8 +437,8 @@ class ProfileTest(Copies):
             subprocess.run(command, check=True, timeout=30)
             profile = output / kind / name
             original = profile.read_bytes()
-            self.assertEqual(len(original), 3552)
-            self.assertEqual(original[:8], b"DBRP\x11\0\0\0")
+            self.assertEqual(len(original), 3556)
+            self.assertEqual(original[:8], b"DBRP\x12\0\0\0")
             subprocess.run([*command, "--verify"], check=True, timeout=30)
             self.assertEqual(original, profile.read_bytes())
             self.assertEqual(self.contents(), before)

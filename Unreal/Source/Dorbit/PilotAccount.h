@@ -42,7 +42,9 @@ inline StationProfile ownerProfile(const EncounterView& view)
 inline bool validOwner(const EncounterView& view, const Ship& ship)
 {
     const auto p = ownerProfile(view);
-    if (!view.campaign.valid() || !view.jobs.valid() || !view.gate.valid(ship.map, ship.rescue != 0) ||
+    if (!view.campaign.valid() ||
+        (view.campaign.intercept && Campaign::Steps[view.campaign.intercept - 1].map != int(ship.map)) ||
+        !view.jobs.valid() || !view.gate.valid(ship.map, ship.rescue != 0) ||
         !view.expedition.valid(p.campaign) || (view.expedition.ticks &&
             (Expedition::index(ship.map) < 0 || ship.rescue || ship.docked)) ||
         !p.valid() || view.capacity != std::uint32_t(p.arms.capacity()) ||
@@ -422,7 +424,7 @@ struct PilotAccount
         view.owned = profile.owned;
         view.yard = profile.yard;
         view.stored = storedLaser(profile, 1);
-        view.campaign = {profile.campaign, flightTick, scan.ticks, scan.channel};
+        view.campaign = {profile.campaign, flightTick, scan.ticks, scan.channel, view.campaign.intercept};
         view.jobs = {profile.jobs, attempt.activity};
         view.expedition = {profile.expedition, stages(), std::int8_t(survey.slot), std::uint8_t(survey.ticks)};
         view.racks = profile.arms.owned;

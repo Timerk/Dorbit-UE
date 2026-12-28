@@ -73,6 +73,7 @@ struct SentinelState
     std::array<Bolt, 5> bolts{};
     std::array<std::uint32_t, Capacity> victims{};
     bool chargeHit = false;
+    bool paid = false; // Distinguish an assisted kill from a retreat or escort-only kill.
     int shotsLeft = 0;
     ContactTactics tactics{};
     GalaxyGates::Boss boss{};
@@ -113,6 +114,8 @@ struct SentinelPilot
     Hunts::Run hunt{};
     Hunts::Slots hunts{};
     Campaign::State campaign{};
+    std::uint8_t intercept = 0; // Owner's radio warning, mission number (one-based).
+    int warningTicks = 0, scoutRetry = 0;
     RollCall::State jobs{};
     GalaxyGates::Progress gates{};
     GalaxyGates::Id victory = 0;
@@ -317,7 +320,7 @@ public:
             if (!enemy.openingGuard()) fly(enemy, chosen >= 0 ? &inputs[chosen] : nullptr, field, course);
         }
         for (auto& enemy : enemies)
-            if (!arena && (waiting & enemy.mask()) && !--enemy.respawn) reset(enemy, true);
+            if (!arena && enemy.id <= ContactCount && (waiting & enemy.mask()) && !--enemy.respawn) reset(enemy, true);
         patrolTime += TickSeconds;
     }
 
@@ -506,8 +509,14 @@ private:
         // Only the director changes arena generations. Losing the last
         // target during rescue must not detach the survivor from its wave.
         enemy.life = GalaxyGates::find(sector) ? old.life : old.life + 1;
-        if (!respawn || old.openingGuard()) enemy.position = old.position;
-        if (!respawn)
+        if (enemy.id > ContactCount && !GalaxyGates::find(sector))
+        {
+            // A retreat ends the life without a wreck or a patrol respawn.
+            enemy.respawn = 1;
+            enemy.hull = enemy.shield = 0.;
+        }
+        else if (!respawn || old.openingGuard()) enemy.position = old.position;
+        if (!respawn && !enemy.respawn)
         {
             enemy.shield = old.shield;
             enemy.hull = old.hull;
@@ -591,6 +600,11 @@ private:
     void award(SentinelState& enemy, SentinelPilot* home)
     {
         enemy.respawn = enemy.stats().respawn;
+        if (enemy.id > ContactCount && !GalaxyGates::find(sector))
+        {
+            enemy.respawn = 1;
+            enemy.shield = 0.;
+        }
         enemy.phase = LancePhase::Idle;
         enemy.phaseTicks = 0;
         enemy.travel = 0;
@@ -606,6 +620,7 @@ private:
             else if (home && (home[i].arenaContributed & enemy.mask())) contributors[count++] = &home[i];
         }
         if (!count) return; // An unaided escort earns no drop.
+        enemy.paid = true;
         dropBox(enemy);
         // All connected contributors, including those awaiting rescue. Rank
         // by peer ID, independent of slot order or which shot was lethal.

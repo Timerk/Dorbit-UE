@@ -233,6 +233,7 @@ void pendingPayout(bool interrupt)
         initial.gates.gates[0] = {7, GalaxyGates::SignalState::Active, 2};
         initial.expedition.signals = initial.expedition.archive = 15;
         initial.expedition.legs[0] = 3 + i;
+        initial.expedition.memories = 1u << i;
         for (unsigned action : {540u, 541u, 551u})
             assert(applyStation(initial, {}, {}, StationAction(action), initial.revision + 1) == StationResult::Ok);
         initial.hunt.progress = 1;
@@ -300,6 +301,7 @@ void pendingPayout(bool interrupt)
             assert(p.credits == (i ? 6000u : ProfileLimit - (interrupt ? 500 : 5500)));
             assert(p.points == (i ? 0u : 2u) && Hunts::count(p) == (i ? 3 : 2));
             assert(p.jobs.tracked == 1 && p.jobs.steps[1] == 3 && p.gates.gates[0].progress == 2);
+            assert(p.expedition.memories == (1u << i));
             assert(p.expedition.archive == 15 && p.expedition.legs[0] == 3u + i);
             assert(Hunts::find(p, Species::Scout)->progress == 1 && Hunts::find(p, Species::Custodian));
         }

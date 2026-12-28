@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "FlightPrediction.h"
+#include "PilotAccess.h"
 #include "Encounter.h"
 #include "SocketSubsystem.h"
 #include "Sockets.h"
@@ -15,6 +16,7 @@ class FFlightLink
 {
 public:
     explicit FFlightLink(const FString& Endpoint);
+    ~FFlightLink();
     static bool IsWingman();
     static bool IsFormationFrame(const struct FImage& Frame, FIntPoint Player, FIntPoint Wingman);
     static FString ProfileRoot(bool bAutomation);
@@ -27,8 +29,13 @@ public:
     bool Ready() const { return World.owner != 0; }
 
 private:
+#if WITH_EDITOR
+    friend class FIssuedFlightCheck;
+    bool bClosedAfterProof = false;
+#endif
     void CaptureFormation(AFlightPilot& Pilot, const UStaticMeshComponent& Hull, const UStaticMeshComponent& Remote);
     void Connect();
+    bool Authenticate();
     bool Exchange(double Now, DorbitFlight::Field Field);
     bool AcceptSnapshot(DorbitFlight::Field Field);
     void Disconnect(bool bPlanned = false);
@@ -42,6 +49,11 @@ private:
     FShipView Views[DorbitFlight::Capacity];
     FString Endpoint;
     FGuid Profile;
+    DorbitFlight::PilotAccess::Credential Credential{};
+    DorbitFlight::PilotAccess::Challenge Challenge{};
+    DorbitFlight::PilotAccess::Response Response{};
+    bool bIssued = false, bCredentialReady = false, bProofSent = false;
+    int32 ProofBytes = 0;
     int32 WarmupFrames = 3;
     FUniqueSocket Socket;
     TArray<uint8> Outgoing;

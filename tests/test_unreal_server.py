@@ -81,7 +81,7 @@ class FlightPackageTest(unittest.TestCase):
                 patch.object(trial.shutil, "copyfile"), patch.object(trial, "check_capture") as capture, \
                 patch.object(trial, "checked_log") as log, patch("builtins.print"):
             crew = "DORBIT_CREW_OK returning=0 step=1 tracked=0 hunts=3 credits=18300 revision=4"
-            returning = crew.replace("returning=0", "returning=1")
+            returning = crew.replace("returning=0", "returning=1") + "\nDORBIT_INTERCEPT_OK memory=1 contacts=6"
             log.side_effect = ["", first, route, crew, returning]
             trial.check_package()
             self.assertEqual([call.args[0].name for call in capture.call_args_list], [
@@ -89,8 +89,8 @@ class FlightPackageTest(unittest.TestCase):
                 "Sector2.png", "Sector3.png", "Sector4.png", "Sector5.png",
                 "Arena.png", "LongspanLasers.png", "LongspanGenerators.png", "HuntBoard.png", "HuntsDocked.png",
                 "HuntsFlight.png", "Journal.png", "RollCall.png",
-                "CrewJump.png", "CrewReturn.png"])
-            for bad in (returning.replace("step=1", "step=0"), returning.replace("tracked=0", "tracked=-1"),
+                "CrewJump.png", "CrewReturn.png", "LostMemory.png", "FirstLight.png"])
+            for bad in (returning.replace("memory=1", "memory=0"), returning.replace("step=1", "step=0"), returning.replace("tracked=0", "tracked=-1"),
                         returning.replace("credits=18300", "credits=18600"), returning.replace("hunts=3", "hunts=2"),
                         returning.replace("revision=4", "revision=5")):
                 log.side_effect = ["", first, route, crew, bad]
@@ -155,8 +155,8 @@ class FlightServerTest(unittest.TestCase):
         self.parked = [yard[i:i + 54] for i in range(24, len(yard), 54)]
         self.boosts = [view[i:i + 3] for i in range(len(view) - 12, len(view), 3)]
         self.fight = view[:125] + view[173:-12]
-        rosters = {0: (0, 1, 1, 0, 2), 1: (3, 3, 3, 4, 4), 2: (5, 5, 5, 6, 6),
-                   3: (7, 7, 7, 8, 8), 7: (9, 9, 10, 10, 11),
+        rosters = {0: (0, 1, 1, 0, 2, 1, 0), 1: (3, 3, 3, 4, 4, 3, 4), 2: (5, 5, 5, 6, 6, 4, 3),
+                   3: (7, 7, 7, 8, 8, 4, 4), 7: (9, 9, 10, 10, 11, 9, 10),
                    4: (12,) * 8 + (13,) * 4 + (14,), 5: (15,) * 10 + (16,) * 5 + (17,),
                    6: (18,) * 14 + (19,) * 5 + (20,)}
         self.assertEqual(ships[owner][22], self.active)
@@ -269,7 +269,7 @@ class FlightServerTest(unittest.TestCase):
         good = self.connect()
         good.sendall(self.command(good, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
         owner, _ = self.read(good)
-        for bad in ((0, 0, 0, 0, 0, 0, 0), (0x14425244, 0, 0, 0, 0, 0, 0),
+        for bad in ((0, 0, 0, 0, 0, 0, 0), (0x18425244, 0, 0, 0, 0, 0, 0),
                     (VERSION, 2, 0, 0, 0, 0, 0),
                     (VERSION, 0, 0, 0, 1, float("nan"), 0)):
             with self.connect() as peer:
@@ -281,7 +281,7 @@ class FlightServerTest(unittest.TestCase):
         with self.connect() as control:
             control.sendall(self.command(control, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
             pilot, _ = self.read(control)
-            for args in (dict(target=6), dict(rocket_target=6),
+            for args in (dict(target=8), dict(rocket_target=8),
                          dict(manifest=(1,) * 8), dict(pulse=4), dict(weapon=10, press=1), dict(batches=0), dict(batches=10001), dict(weapon=1),
                          dict(action=253, request=1, transaction=1, batches=1000001),
                          dict(action=259, request=1, transaction=1),
@@ -674,14 +674,14 @@ class FlightServerTest(unittest.TestCase):
                                       action=501, request=1, transaction=1))
             self.read(peer)
             self.assertEqual(self.story[0], 10)
-            self.assertEqual(self.field[:20], (0,) * 20)
+            self.assertEqual(self.field[:21], (0,) * 21)
             other.sendall(self.command(other, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
                                        action=270, request=1, batches=1))
             owner, ships = self.read(other)
             self.assertEqual((self.story[0], self.fight[33], ships[owner][15]), (0, 1, 0))
             self.assertNotEqual(self.fight[34], 0)
-            self.assertEqual(self.field[:20], (0,) * 20)
-            self.assertEqual(self.field[20:], (-1, 0, 0))
+            self.assertEqual(self.field[:21], (0,) * 21)
+            self.assertEqual(self.field[21:], (-1, 0, 0))
 
     def test_roll_call_private_and_durable(self):
         key = os.urandom(16)
@@ -765,7 +765,7 @@ class FlightServerTest(unittest.TestCase):
                                       action=11, request=1, transaction=1))
             self.read(peer)
             self.assertEqual(self.fight[43], 100)
-            self.assertEqual([unit[6:8] for unit in self.contacts[1:]], [
+            self.assertEqual([unit[6:8] for unit in self.contacts[1:5]], [
                 (500, 1000), (500, 1000), (2000, 4000), (5000, 10000)])
 
         def fly(start, stop, combat=None):

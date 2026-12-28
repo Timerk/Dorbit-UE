@@ -245,11 +245,83 @@ void transit(Field home)
     }
 }
 
-void migrateCommerce(ProfileKind kind)
+void memories(Field home, ProfileKind kind)
+{
+    Session run, observer;
+    constexpr auto file = "memory.profile";
+    run.open(file, kind);
+    observer.open("", kind);
+    auto& p = run.pilot;
+    auto& ship = run.ship;
+    unsigned balance = p.credits;
+    for (const auto sector : SectorRoutes::Sectors)
+    {
+        const auto map = sector.id;
+        const int i = E::index(map);
+        const auto point = E::memory(map);
+        const auto search = E::location(map, E::Search);
+        const auto field = sectorField(map, home);
+        assert(FlightPath::clear(field, point, point) && FlightPath::clear(field, search, search));
+        auto leads = p.expedition;
+        assert(!leads.search(i));
+        leads.signals = leads.archive = E::State::bit(i, 1);
+        assert(!leads.search(i));
+        leads.archive |= E::State::bit(i, 3);
+        leads.signals = leads.archive;
+        assert(leads.search(i) && *E::Memories[i].hint && *E::Memories[i].log);
+        ship.map = map;
+        place(ship, search);
+        run.hold(1);
+        assert(p.expedition.receiving(ship) && !p.expedition.recovered(i));
+        place(ship, point);
+        ship.docked = 1;
+        run.hold(1);
+        ship.docked = 0;
+        ship.rescue = 1;
+        run.hold(1);
+        ship.rescue = 0;
+        ship.x += 2001;
+        run.hold(1);
+        assert(!p.expedition.recovered(i) && p.credits == balance);
+        --ship.x;
+        ship.vx = 22000;
+        run.hold(1);
+        balance += 2000 * (i + 1);
+        assert(p.expedition.recovered(i) && !p.expedition.receiving(ship));
+        assert(p.credits == balance && p.points == 2u * (i + 1) && !p.expedition.archive);
+        assert(!run.view().ticks && run.view().state.discount() == 5 * (i + 1));
+        assert(!observer.view().state.memories);
+        run.open(file, kind);
+        ship.map = map;
+        place(ship, point);
+        run.hold();
+        assert(p.credits == balance && p.expedition.recovered(i) && !p.expedition.search(i));
+    }
+    assert(run.view().state.memories == 31 && p.credits == 48000 && p.points == 10);
+    auto rollback = run.account.checkpoint();
+    rollback.expedition.memories = 15;
+    assert(!run.account.save(rollback));
+    auto bad = run.view();
+    bad.state.memories = 32;
+    assert(!bad.valid({}));
+    observer.ship.map = 4;
+    place(observer.ship, E::memory(0));
+    observer.hold();
+    assert(!observer.view().state.memories && !observer.view().state.receiving(observer.ship));
+    observer.ship.map = 0;
+    observer.pilot.credits = ProfileLimit - 1;
+    observer.pilot.points = 999999;
+    observer.hold(1);
+    assert(observer.pilot.credits == ProfileLimit && observer.pilot.points == 1000000);
+    assert(observer.view().state.memories == 1);
+    assert(!std::remove(file));
+}
+
+void migrateCommerce(ProfileKind kind, unsigned version)
 {
     constexpr auto file = "commerce.profile";
     StationStorage::Record old{};
-    old.version = 16;
+    old.version = version;
     old.kind = kind;
     auto& p = old.profile;
     p.credits = 82513;
@@ -265,8 +337,13 @@ void migrateCommerce(ProfileKind kind)
     p.hunts.more[0].progress = 1;
     assert(p.valid());
 
-    // The v16 checksum follows the last hunt directly. It is not survey data.
-    constexpr std::size_t payload = 3500;
+    if (version == 17)
+    {
+        p.expedition.signals = p.expedition.archive = 15;
+        p.expedition.legs[0] = 4;
+    }
+    // Never consume an old checksum as survey or memory data.
+    const std::size_t payload = version == 16 ? 3500 : 3548;
     const auto* bytes = reinterpret_cast<const unsigned char*>(&old);
     const auto digest = StationStorage::digestBytes(bytes, payload);
     std::ofstream out(file, std::ios::binary);
@@ -279,11 +356,12 @@ void migrateCommerce(ProfileKind kind)
     assert(!std::memcmp(&account.profile, &p, sizeof(p)));
     assert(account.stages()[0] == 2);
     auto next = account.checkpoint();
-    next.expedition.signals = next.expedition.archive = 1;
+    assert(!next.expedition.memories);
+    next.expedition.memories = 16;
     assert(account.save(next));
     StationStorage::Record saved{};
     assert(StationStorage::readRecord(file, saved) == Result::Ok);
-    assert(saved.version == 17 && saved.digest() == saved.checksum);
+    assert(saved.version == 18 && saved.digest() == saved.checksum);
     assert(!std::memcmp(&saved.profile, &next, sizeof(next)));
     assert(!std::remove(file));
 }
@@ -365,8 +443,12 @@ int main(int argc, char** argv)
         assert(in >> c.position.x >> c.position.y >> c.position.z >> c.extent.x >> c.extent.y >> c.extent.z >> c.radius);
     transit({shapes.data(), count});
     validation();
-    migrateCommerce(ProfileKind::Offline);
-    migrateCommerce(ProfileKind::Server);
+    for (auto kind : {ProfileKind::Offline, ProfileKind::Server})
+    {
+        migrateCommerce(kind, 16);
+        migrateCommerce(kind, 17);
+        memories({shapes.data(), count}, kind);
+    }
     campaignAndRepair(ProfileKind::Offline);
     campaignAndRepair(ProfileKind::Server);
 }

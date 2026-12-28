@@ -97,3 +97,5 @@ Exports/
 # Private standalone flight authority state
 *.profile
 *.profile.tmp.*
+pilots.access*
+*.pilot.json

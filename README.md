@@ -23,7 +23,9 @@ The first preparation uses headless Godot 4.7.2 to recreate Map One from
 selected files at a pinned Dorbit revision. The exported scene is cached
 locally. No previous checkout is required. The packaged client and Linux
 server run independently of Godot. For a server-only build on Linux, run
-`python3 Unreal/trial.py server` with a C++17 compiler.
+`python3 Unreal/trial.py server` with a C++17 compiler and OpenSSL development
+files. See [operator-issued pilots](Unreal/README.md#operator-issued-pilots)
+for private group access.
 
 ## Set up a checkout
 

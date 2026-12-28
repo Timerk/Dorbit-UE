@@ -303,10 +303,10 @@ def industry(lab, ships, legacy):
 
 def expedition(gear):
     if "expedition" not in gear:
-        return ("expedition",) + (0,) * 12
+        return ("expedition",) + (0,) * 13
     state = fields(gear["expedition"], ("signals", "archive", "intel", "routes", "repairs"),
                    "expedition", ("memories",))
-    require(whole(state.get("memories", 0), 31) == 0, "unsupported expedition memories")
+    memories = whole(state.get("memories", 0), 31)
     signals = whole(state["signals"], 0xfffff)
     archive = whole(state["archive"], 0xfffff)
     require(not archive & ~signals and whole(state["intel"], 20) == archive.bit_count(),
@@ -320,7 +320,7 @@ def expedition(gear):
     fixes = [whole(n) for n in repairs] + [0] * (5 - len(repairs))
     for i, count in enumerate(legs):
         require(not count or (archive >> (4 * i)) & 15 == 15, "route without completed survey")
-    return "expedition", signals, archive, *legs, *fixes
+    return "expedition", signals, archive, *legs, *fixes, memories
 
 
 def progress(gear):
@@ -361,7 +361,7 @@ def rows(pilot, version, kind):
     gear = pilot["equipment"]
     ships = gear["ships"]
     revision = whole(gear["revision"])
-    yield "rehearsal-v17", kind, pilot["credits"], revision
+    yield "rehearsal-v18", kind, pilot["credits"], revision
     yield "ammo", *ammo(pilot["ammo"])
     yield from progress(gear)
     yield "industry", int("skylab" in pilot)

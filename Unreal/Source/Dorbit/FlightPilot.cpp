@@ -6,6 +6,7 @@
 #include "GateNavigation.h"
 #include "PilotAccount.h"
 #include "FlightLink.h"
+#include "IssuedFlightCheck.h"
 #include "FlightSector.h"
 #include "Camera/CameraTypes.h"
 #include "CanvasItem.h"
@@ -109,9 +110,18 @@ void AFlightPilot::BeginPlay()
     Super::BeginPlay();
     Shapes = FWaymarkDrive::LoadField();
     FString Server;
-    if (FParse::Value(FCommandLine::Get(), TEXT("FlightServer="), Server))
-        Link = MakeShared<FFlightLink>(Server);
+    const bool bOnline = FParse::Value(FCommandLine::Get(), TEXT("FlightServer="), Server);
+#if WITH_EDITOR
+    FString Mode;
+    if (FParse::Value(FCommandLine::Get(), TEXT("DorbitIssued="), Mode))
+    {
+        IssuedCheck = MakeShared<FIssuedFlightCheck>();
+        if (!IssuedCheck->Start(Mode, Server)) return;
+    }
+#endif
+    if (bOnline) Link = MakeShared<FFlightLink>(Server);
     if (FFlightLink::IsWingman()) return;
+    Menu.Load(FFlightMenu::SettingsPath());
     // The editor import commandlet creates this asset after module startup.
     HullMesh->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Trial/Waymark.Waymark")));
     bTrial = FParse::Param(FCommandLine::Get(), TEXT("DorbitSmoke")) ||
@@ -155,6 +165,9 @@ void AFlightPilot::EndPlay(const EEndPlayReason::Type Reason)
     {
         UE_LOG(LogTemp, Error, TEXT("Cannot save remaining guest ammunition and boosts on exit"));
     }
+#if WITH_EDITOR
+    IssuedCheck.Reset();
+#endif
     Link.Reset();
     Super::EndPlay(Reason);
 }
@@ -183,7 +196,7 @@ void AFlightPilot::ResetFlight()
         if (EscortMesh)
         {
             Escort = MakeUnique<DorbitFlight::OfflineWingman>();
-            if (!bCrewCheck) GConfig->GetBool(TEXT("Dorbit.Offline"), TEXT("Wingman"), Escort->enabled, GGameUserSettingsIni);
+            if (!Menu.Path.IsEmpty()) GConfig->GetBool(TEXT("Dorbit.Offline"), TEXT("Wingman"), Escort->enabled, GGameUserSettingsIni);
             EscortShots = 0;
             bEscortPulse = false;
             EscortMesh->SetVisibility(false);
@@ -716,21 +729,10 @@ void AFlightPilot::StationInput(APlayerController& PC)
 
 void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
 {
-    if (Link && Link->Ready() && TradeInput(PC))
-    {
-        Drive.CancelRoute();
-        Drive.EvadeRequest = 0;
-        Combat.bAuto = false;
-        PendingLook = FVector2D::ZeroVector;
-        DorbitFlight::Input Idle;
-        Idle.yaw = Drive.Ship.yaw;
-        Idle.pitch = Drive.Ship.pitch;
-        Fly(Idle, Seconds);
-        HullMesh->SetWorldLocation(GetActorLocation() + Drive.Presentation());
-        if (Sector.IsValid()) Sector->SetDrive(HullMesh->GetComponentTransform(), 0, false);
-        return;
-    }
-    const bool bDrag = PC.IsInputKeyDown(EKeys::RightMouseButton);
+    Menu.SampleFrames(FPlatformTime::Seconds());
+    const bool bTrading = !Menu.bOpen && Link && Link->Ready() && TradeInput(PC);
+    const bool bIdle = bTrading || Menu.Poll(PC, !bStation && !Drive.Navigator.enabled());
+    const bool bDrag = !bIdle && PC.IsInputKeyDown(EKeys::RightMouseButton);
     if (MouseOwner.Get() != &PC || bSteering != bDrag)
     {
         MouseOwner = &PC;
@@ -757,16 +759,30 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
     else if (bDrag && PC.PlayerInput)
     {
         // Raw deltas avoid applying the project's mouse-axis sensitivity a second time.
-        const double DegreesPerCount = FMath::RadiansToDegrees(0.003);
-        PendingLook.X += PC.PlayerInput->GetRawKeyValue(EKeys::MouseX) * DegreesPerCount;
-        PendingLook.Y += PC.PlayerInput->GetRawKeyValue(EKeys::MouseY) * DegreesPerCount;
+        PendingLook += Menu.Look(PC.PlayerInput->GetRawKeyValue(EKeys::MouseX),
+            PC.PlayerInput->GetRawKeyValue(EKeys::MouseY));
+    }
+    if (bIdle)
+    {
+        Drive.CancelRoute();
+        Drive.EvadeRequest = 0;
+        Combat.bAuto = false;
+        PendingLook = FVector2D::ZeroVector;
+        DorbitFlight::Input Idle;
+        Idle.yaw = Drive.Ship.yaw;
+        Idle.pitch = Drive.Ship.pitch;
+        Fly(Idle, Seconds);
+        HullMesh->SetRelativeRotation(FRotator::ZeroRotator);
+        HullMesh->SetWorldLocation(GetActorLocation() + Drive.Presentation());
+        if (Sector.IsValid()) Sector->SetDrive(HullMesh->GetComponentTransform(), 0, false);
+        return;
     }
 
     if (PC.WasInputKeyJustPressed(EKeys::H)) bHideHUD = !bHideHUD;
     if (Escort && PC.WasInputKeyJustPressed(EKeys::BackSpace))
     {
         Escort->enabled = !Escort->enabled;
-        if (!bCrewCheck)
+        if (!Menu.Path.IsEmpty())
         {
             GConfig->SetBool(TEXT("Dorbit.Offline"), TEXT("Wingman"), Escort->enabled, GGameUserSettingsIni);
             GConfig->Flush(false, GGameUserSettingsIni);
@@ -778,7 +794,7 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
         OrbitYaw = 28.f;
     }
     if (bDrag) bInspect = false;
-    if (bInspect) OrbitYaw = FMath::Fmod(OrbitYaw + 15.f * Seconds, 360.f);
+    if (bInspect && !Menu.bReducedMotion) OrbitYaw = FMath::Fmod(OrbitYaw + 15.f * Seconds, 360.f);
     StationInput(PC);
     if (!Link && bTrial && PC.WasInputKeyJustPressed(EKeys::R))
     {
@@ -842,6 +858,7 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
                 if (Log.stages[Map] >= 2) Stops.Add(FieldWaypoint + Field::Beacon);
                 for (int32 I = 0; I < Field::Hub; ++I)
                     if (Log.state.located(Field::index(Map), I)) Stops.Add(FieldWaypoint + I);
+                if (Log.state.search(Field::index(Map))) Stops.Add(FieldWaypoint + Field::Search);
             }
             const int32 Next = Stops.Find(Waypoint) + 1;
             Waypoint = Stops.IsValidIndex(Next) ? Stops[Next] : INDEX_NONE;
@@ -860,7 +877,8 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
             for (uint32 I = 0; I < Count; ++I)
             {
                 Combat.Focus = Combat.Focus % Count + 1;
-                if (!DorbitFlight::GalaxyGates::find(Drive.Ship.map) || !Combat.View.contacts[Combat.Focus - 1].respawn) break;
+                if ((!DorbitFlight::GalaxyGates::find(Drive.Ship.map) && Combat.Focus <= DorbitFlight::ContactCount) ||
+                    !Combat.View.contacts[Combat.Focus - 1].respawn) break;
             }
         }
         FVector2D Mouse;
@@ -986,8 +1004,9 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
     Fly(Command, Seconds);
     if (bGuided && (!Link || Link->Ready())) SetActorRotation(FRotator(Drive.Ship.pitch, Drive.Ship.yaw, 0.));
     const double Bank = FMath::FInterpTo(HullMesh->GetRelativeRotation().Roll, Input.Y * FMath::RadiansToDegrees(0.23), Seconds, 5.0);
-    HullMesh->SetRelativeRotation(FRotator(0, 0, Bank));
-    VerticalFov = FMath::FInterpTo(VerticalFov, (Drive.Ship.boost || Drive.Ship.cruising) ? 73.f : 65.f, Seconds, 3.f);
+    HullMesh->SetRelativeRotation(FRotator(0, 0, Menu.bReducedMotion ? 0. : Bank));
+    VerticalFov = Menu.bReducedMotion ? 65.f :
+        FMath::FInterpTo(VerticalFov, (Drive.Ship.boost || Drive.Ship.cruising) ? 73.f : 65.f, Seconds, 3.f);
     HullMesh->SetWorldLocation(GetActorLocation() + Drive.Presentation());
     if (Sector.IsValid())
     {
@@ -1025,7 +1044,11 @@ void AFlightPilot::Fly(DorbitFlight::Input Command, float Seconds)
         Link->Update(*this, *HullMesh, Drive, Command, Field, Seconds);
         if (!Link->Ready())
         {
-            if (Combat.bAnchored && Sector.IsValid()) Sector->ResetTargets();
+            if (Combat.bAnchored && Sector.IsValid())
+            {
+                Sector->ResetTargets();
+                Sector->ShowMemory(FVector::ZeroVector, false);
+            }
             Combat = {};
             Trade = {};
             TradeNoticeUntil = 0.;
@@ -1054,7 +1077,7 @@ void AFlightPilot::Fly(DorbitFlight::Input Command, float Seconds)
         }
         if (Escort) Escort->advance(*Solo, Ships, Inputs, Field);
         else Solo->advance(Ships, Inputs, Field);
-        if (Guest && bCampaign) Guest->progress(Ships[0], Solo->pilot(0));
+        if (Guest && bCampaign) Guest->progress(Ships[0], Solo->pilot(0), Solo->campaignTick());
         if (Guest && !Guest->settle(Solo->pilot(0)))
         {
             bSaveError = true;
@@ -1082,7 +1105,17 @@ void AFlightPilot::UpdateJournal(const DorbitFlight::EncounterView& View)
     if (Local >= 0 && bRadioReady && Chart != Previous)
     {
         SurveyReceipt = TEXT("New signal located    /    L for local survey");
-        if (Chart.repairs[Local] != Previous.repairs[Local]) SurveyReceipt = TEXT("Relay recalibrated    /    Service restored");
+        if (Chart.recovered(Local) && !Previous.recovered(Local))
+        {
+            SurveyReceipt = FString::Printf(TEXT("%s    /    Memory recovered    /    L for log"),
+                UTF8_TO_TCHAR(Expedition::Memories[Local].title));
+            if (Waypoint == FieldWaypoint + Expedition::Search)
+            {
+                Drive.CancelRoute();
+                Waypoint = INDEX_NONE;
+            }
+        }
+        else if (Chart.repairs[Local] != Previous.repairs[Local]) SurveyReceipt = TEXT("Relay recalibrated    /    Service restored");
         else if (Chart.legs[Local] != Previous.legs[Local])
         {
             const auto Next = Chart.route(Map, View.expedition.stages[Map]);
@@ -1149,7 +1182,13 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
         Waypoint = INDEX_NONE;
     }
     if (bCampaign) UpdateJournal(View);
-    if (Sector.IsValid()) Sector->UpdateConstruction(View.expedition, View.campaign.state.beaconLit());
+    if (Sector.IsValid())
+    {
+        Sector->UpdateConstruction(View.expedition, View.campaign.state.beaconLit());
+        const bool bReceiving = bCampaign && View.expedition.state.receiving(Drive.Ship);
+        const auto Point = bReceiving ? DorbitFlight::Expedition::memory(Drive.Ship.map) : DorbitFlight::Vector{};
+        Sector->ShowMemory(FVector(Point.x, Point.y, Point.z), bReceiving);
+    }
     const auto Old = Combat.View;
     Combat.View = View;
     Trade.refresh(View.trade);
@@ -1249,7 +1288,24 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
         Combat.Selected = 0;
         Combat.bAuto = false;
     }
-    if (DorbitFlight::GalaxyGates::find(Drive.Ship.map) && View.contacts[Combat.Focus - 1].respawn)
+    // Point at a new arrival without taking a lock or changing an existing one.
+    if (!HasTarget() && View.campaign.intercept && View.campaign.intercept != Old.campaign.intercept)
+        for (uint32 I = DorbitFlight::ContactCount; I < DorbitFlight::WorldContacts; ++I)
+            if (!View.contacts[I].respawn && View.contacts[I].target == Drive.Ship.id)
+            {
+                Combat.Focus = View.contacts[I].id;
+                break;
+            }
+    // Interceptors retire instead of counting down to another patrol.
+    // Keep the payout visible briefly without locking the next target.
+    const bool bArena = DorbitFlight::GalaxyGates::find(Drive.Ship.map) != nullptr;
+    const bool bRetired = !bArena && Combat.Focus > DorbitFlight::ContactCount &&
+        View.contacts[Combat.Focus - 1].respawn;
+    if (!bRetired) Combat.InterceptReceiptUntil = 0.;
+    else if (!Old.contacts[Combat.Focus - 1].respawn && View.contacts[Combat.Focus - 1].share)
+        Combat.InterceptReceiptUntil = FPlatformTime::Seconds() + 2.5;
+    if ((bArena || (bRetired && FPlatformTime::Seconds() >= Combat.InterceptReceiptUntil)) &&
+        View.contacts[Combat.Focus - 1].respawn)
         for (const auto& Unit : View.contacts)
             if (Unit.id && !Unit.respawn) { Combat.Focus = Unit.id; break; }
     HullMesh->SetVisibility(!View.rescue && !Drive.Ship.docked);
@@ -1260,6 +1316,16 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
     // The existing effect pool displays one strike. Give the local shot
     // priority and keep its beam on the actual victim across lock changes.
     const bool bPulse = View.shots > Old.shots;
+    if (!bNew && View.life == Old.life)
+    {
+        // A generator swap or expiring boost can clamp a full shield to
+        // the new capacity. Neither event is a hit.
+        const bool bShieldHit = View.pilotShield < Old.pilotShield && View.pilotShield <
+            float(View.boosts.stats(DorbitFlight::shipStats(DorbitFlight::ownerProfile(View)).generators).shield);
+        if (!Drive.Ship.docked && (View.pilotHull < Old.pilotHull || bShieldHit))
+            Menu.Play(this, FFlightMenu::ECue::Damage);
+        else if (bPulse) Menu.Play(this, FFlightMenu::ECue::Pulse);
+    }
     uint32 ImpactId = bPulse ? View.shotTarget : (View.hits > Old.hits ? View.hitTarget : 0);
     const bool bWingShot = !ImpactId && Escort && EscortMesh->IsVisible() && Escort->shots != EscortShots;
     if (Escort) EscortShots = Escort->shots;
@@ -1272,7 +1338,7 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
         const FVector End = bNew || Unit.respawn || Unit.life != Previous.life ? Target :
             FMath::VInterpTo(Sector->TargetPosition(Unit.id), Target, GetWorld()->GetDeltaSeconds(), 20.f);
         Sector->MoveTarget(Unit.id, End, FVector(Unit.facing.x, Unit.facing.y, Unit.facing.z), !Unit.respawn);
-        if (!ImpactId && !Previous.respawn && Unit.respawn) ImpactId = Unit.id;
+        if (!ImpactId && !Previous.respawn && Unit.respawn && Unit.life == Previous.life) ImpactId = Unit.id;
     }
     if (bNew) bTrackPulse = bEscortPulse = false;
     if (ImpactId) bEscortPulse = bWingShot;
@@ -1294,6 +1360,13 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
 void AFlightPilot::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+#if WITH_EDITOR
+    if (IssuedCheck)
+    {
+        IssuedCheck->Tick(*this, DeltaSeconds);
+        return;
+    }
+#endif
     if (FFlightLink::IsWingman())
     {
         if (Link) Fly({}, DeltaSeconds);
@@ -1379,6 +1452,7 @@ void AFlightHUD::BeginPlay()
     LabelFont = MakeFont(TEXT("Regular"), 12);
     KeyFont = MakeFont(TEXT("Bold"), 12);
     SpeedFont = MakeFont(TEXT("BoldCondensed"), 34);
+    MenuFont = MakeFont(TEXT("Regular"), 22);
 }
 
 void AFlightHUD::DrawHUD()
@@ -1386,10 +1460,16 @@ void AFlightHUD::DrawHUD()
     Super::DrawHUD();
     APlayerController* PC = GetOwningPlayerController();
     AFlightPilot* Pilot = PC ? Cast<AFlightPilot>(PC->GetPawn()) : nullptr;
-    if (!Canvas || !Pilot || Pilot->bHideHUD || !Pilot->Sector.IsValid() || !LabelFont) return;
+    if (!Canvas || !Pilot || !LabelFont) return;
 
     const float Scale = FMath::Min(Canvas->SizeX / 1920.f, Canvas->SizeY / 1080.f);
     if (Scale <= 0.f) return;
+    if (Pilot->Menu.bOpen)
+    {
+        DrawFlightMenu(*Pilot);
+        return;
+    }
+    if (Pilot->bHideHUD || !Pilot->Sector.IsValid()) return;
     if (Pilot->Trade.open)
     {
         DrawTrade(*Pilot, Scale);
@@ -1487,6 +1567,7 @@ void AFlightHUD::DrawHUD()
         Next -= Label(Action, Next, Footer, Muted, LabelFont, 1.f) + 8;
         Next -= Label(Key, Next, Footer, White, KeyFont, 1.f) + 26;
     };
+    RightHint(TEXT("F6"), TEXT("Help / settings"));
     RightHint(TEXT("H"), TEXT("HUD"));
     if (!Pilot->Link && Pilot->bTrial) RightHint(TEXT("R"), TEXT("Reset"));
     RightHint(TEXT("C"), TEXT("Orbit"));
@@ -1494,6 +1575,8 @@ void AFlightHUD::DrawHUD()
     RightHint(TEXT("N"), TEXT("Waypoint"));
     if (!Pilot->bTrial) RightHint(TEXT("M"), TEXT("Sector"));
     RightHint(TEXT("P"), Drive.Navigator.enabled() ? TEXT("Cancel route") : TEXT("Autopilot"));
+    if (Pilot->Menu.bPerformance && Pilot->Menu.FPS)
+        Label(FString::Printf(TEXT("%d FPS"), Pilot->Menu.FPS), W * .5f, Footer, Ice, KeyFont, .5f);
 
     const FVector Origin = Pilot->GetActorLocation();
     namespace Galaxy = DorbitFlight::GalaxyGates;
@@ -1557,7 +1640,25 @@ void AFlightHUD::DrawHUD()
             const int32 At = Field::endpoint(Drive.Ship);
             const int32 Sample = Log.state.nearby(Drive.Ship, Stage);
             FString Prompt;
-            if (Log.ticks)
+            if (Log.state.receiving(Drive.Ship))
+            {
+                const auto V = Field::memory(Map);
+                const FVector Cache(V.x, V.y, V.z);
+                const double Distance = FVector::Distance(Origin, Cache);
+                const FLinearColor MemoryGold(1.f, .79f, .22f);
+                Prompt = FString::Printf(TEXT("LOST MEMORY    /    %s    /    Pass within 20 m of the gold fragments"),
+                    *FlightRange(Distance));
+                if (Distance < 13500.)
+                {
+                    FVector2D Pixel;
+                    if (PC->ProjectWorldLocationToScreen(Cache, Pixel, true) &&
+                        Pixel.X >= 64 * Scale && Pixel.X <= (W - 64) * Scale &&
+                        Pixel.Y >= 96 * Scale && Pixel.Y <= (H - 184) * Scale)
+                        Label(TEXT("MEMORY"), Pixel.X / Scale, Pixel.Y / Scale + 24, MemoryGold, KeyFont, .5f);
+                    else Bearing(Cache, MemoryGold, 46.f);
+                }
+            }
+            else if (Log.ticks)
                 Prompt = FString::Printf(TEXT("%s    %.1f / 3 s    Hold within 42 m"),
                     Log.slot == Field::Beacon ? TEXT("Recalibrating") : TEXT("Sampling"), Log.ticks / 60.);
             else if (Sample >= 0)
@@ -2479,9 +2580,25 @@ void AFlightHUD::DrawHUD()
                     if (Target >= 0)
                         Label(FString::Printf(TEXT("%s    /    %s"), Target == Field::Beacon ? TEXT("Repair") : TEXT("Next stop"),
                             UTF8_TO_TCHAR(Field::name(Map, Target))), Board, Y + 440, Gold, KeyFont);
-                    Lines(TEXT("Hold within 42 m for 3 seconds to scan. Survey four signals for repeat circuits at an online facility. Two circuits jam the relay. Anyone can recalibrate at the local beacon."),
-                        Board, Y + 482, 540, Muted);
-                    Label(TEXT("J    Jump within 65 m of either online endpoint"), Board, Y + 596, Ice, LabelFont);
+                    const auto& Memory = Field::Memories[SectorSlot];
+                    if (Log.state.recovered(SectorSlot))
+                    {
+                        Label(UTF8_TO_TCHAR(Memory.title), Board, Y + 474, Gold, KeyFont);
+                        Label(FString::Printf(TEXT("Future engineering  -%d%%"), Log.state.discount()),
+                            Board + 540, Y + 474, Ice, LabelFont, 1.f);
+                        Lines(UTF8_TO_TCHAR(Memory.log), Board, Y + 506, 540, White);
+                    }
+                    else if (Log.state.search(SectorSlot))
+                    {
+                        Label(TEXT("Lost memory    /    N select search area    P plot"), Board, Y + 474, Gold, KeyFont);
+                        Lines(UTF8_TO_TCHAR(Memory.hint), Board, Y + 508, 540, White);
+                        Label(TEXT("Pass within 20 m of the gold fragments."), Board, Y + 590, Muted, LabelFont);
+                    }
+                    else
+                    {
+                        Lines(TEXT("Hold within 42 m for 3 seconds to scan. Two archives reveal a memory search area. Survey four signals for repeat circuits at an online facility."), Board, Y + 482, 540, Muted);
+                        Label(TEXT("J    Jump within 65 m of either online endpoint"), Board, Y + 596, Ice, LabelFont);
+                    }
                 }
             }
             else if (!Pilot->bStation && Jobs.tracked >= 0)
@@ -2522,7 +2639,9 @@ void AFlightHUD::DrawHUD()
                             X, Row + 7, Gold, KeyFont);
                     }
                     else if (Current->type == Story::Type::Kill && int32(Drive.Ship.map) == Story::destination(*Current))
-                        Label(TEXT("Waiting for patrol to respawn"), X, Row + 7, Gold, KeyFont);
+                        Label(std::string_view(Current->kind) == "Scout" ?
+                            TEXT("Leave protection and release cruise for a Scout") : TEXT("Waiting for patrol to respawn"),
+                            X, Row + 7, Gold, KeyFont);
                     if (Drive.Destination == StoryDestination &&
                         Drive.Navigator.status() == DorbitFlight::FlightAutopilot::Status::Blocked)
                         Label(TEXT("Route blocked    /    Steer clear and try again"), X, 304, Amber, KeyFont);
@@ -2570,7 +2689,15 @@ void AFlightHUD::DrawHUD()
             {
                 if (!Drive.Ship.docked && !Fight.rescue)
                     Side::DrawSites(Jobs, Info, Drive.Ship, *PC, Scale, W, H, KeyFont, Label, Stroke, Bearing);
-                if (FPlatformTime::Seconds() < Pilot->RadioUntil && !Pilot->Transmission.IsEmpty())
+                if (Fight.campaign.intercept)
+                {
+                    const auto& Alert = Story::Steps[Fight.campaign.intercept - 1];
+                    DrawRect(Ink, (Left - 16) * Scale, 404 * Scale, 602 * Scale, 142 * Scale);
+                    Label(TEXT("INTERCEPT    /    Tab to lock    Space to fire"), Left, 430, Amber, KeyFont);
+                    const auto* Warning = Alert.site.intercept ? Alert.site.warning : "Scout inbound. Follow the gold bearing.";
+                    Lines(UTF8_TO_TCHAR(Warning), Left, 464, 564, White);
+                }
+                else if (FPlatformTime::Seconds() < Pilot->RadioUntil && !Pilot->Transmission.IsEmpty())
                 {
                     const auto& Rows = Wrap(Pilot->Transmission, 564.f);
                     DrawRect(Ink, (Left - 16) * Scale, 404 * Scale, 602 * Scale, (62 + Rows.Num() * 24) * Scale);
@@ -2790,6 +2917,14 @@ void AFlightHUD::DrawHUD()
     }
     if (Focus.respawn)
     {
+        if (Combat.Focus > DorbitFlight::ContactCount)
+        {
+            if (FPlatformTime::Seconds() < Combat.InterceptReceiptUntil)
+                Label(FString::Printf(TEXT("%s DESTROYED    +%u CR"), *ContactName, Focus.share),
+                    Right, Base - 29, Amber, KeyFont, 1.f);
+            Label(TEXT("Intercept clear    /    Tab for next"), Right, Base, White, LabelFont, 1.f);
+            return;
+        }
         Label(ContactName + TEXT(" DESTROYED") + (Focus.share ? FString::Printf(TEXT("   +%u CR"), Focus.share) : FString()),
             Right, Base - 29, Amber, KeyFont, 1.f);
         Label(FString::Printf(TEXT("Respawn %u s    Kills %u    /    Tab for next"), (Focus.respawn + 59) / 60,
