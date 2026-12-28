@@ -4,6 +4,8 @@
 #include "FlightTiming.h"
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/FileManager.h"
+#include "ImageUtils.h"
 #include "IPAddress.h"
 #include "Misc/CommandLine.h"
 #include "UnrealClient.h"
@@ -252,6 +254,75 @@ bool FFlightLink::Exchange(double Now, DorbitFlight::Field Field)
     return Now - LastPacket <= (World.owner ? 15. : 60.);
 }
 
+bool FFlightLink::IsFormationFrame(const FImage& Frame, FIntPoint Player, FIntPoint Wingman)
+{
+    if (Frame.SizeX != 1920 || Frame.SizeY != 1080 || Frame.Format != ERawImageFormat::BGRA8) return false;
+    const auto Pixels = Frame.AsBGRA8();
+    auto Brightness = [&](int32 X, int32 Y)
+    {
+        const auto& Pixel = Pixels[Y * Frame.SizeX + X];
+        return FMath::Max3(Pixel.R, Pixel.G, Pixel.B);
+    };
+    // A black viewport can already contain a fully rendered HUD. Sample broad
+    // areas of the docks away from the top and bottom instrument strips.
+    for (int32 Left : {240, 1380})
+    {
+        int32 Lit = 0;
+        for (int32 Y = 304; Y < 656; Y += 16)
+            for (int32 X = Left; X < Left + 304; X += 16)
+                Lit += Brightness(X, Y) > 20;
+        if (Lit < 140) return false; // One third of 19 x 22 samples.
+    }
+    // Require distinct, in-frame projections with detail around both hulls.
+    if (FMath::Abs(Player.X - Wingman.X) < 128) return false;
+    for (const FIntPoint Centre : {Player, Wingman})
+    {
+        if (Centre.X < 64 || Centre.Y < 64 || Centre.X >= Frame.SizeX - 64 || Centre.Y >= Frame.SizeY - 64)
+            return false;
+        int32 Dark = 0, Bright = 0;
+        for (int32 Y = Centre.Y - 64; Y < Centre.Y + 64; Y += 4)
+            for (int32 X = Centre.X - 64; X < Centre.X + 64; X += 4)
+            {
+                const auto Value = Brightness(X, Y);
+                Dark += Value < 72;
+                Bright += Value > 96;
+            }
+        if (Dark < 16 || Bright < 16) return false;
+    }
+    return true;
+}
+
+void FFlightLink::CaptureFormation(AFlightPilot& Pilot, const UStaticMeshComponent& Hull, const UStaticMeshComponent& Remote)
+{
+    if (FScreenshotRequest::IsScreenshotRequested()) return;
+    // The launcher adds its eight traffic pilots as soon as Formation.png
+    // exists. Keep it private until a completed frame passes verification.
+    const FString Probe = FPaths::ChangeExtension(Capture, TEXT("pending.png"));
+    if (FormationFrames == 20)
+    {
+        FImage Frame;
+        if (FImageUtils::LoadImage(*Probe, Frame) && IsFormationFrame(Frame, PlayerPixel, WingmanPixel) &&
+            IFileManager::Get().Move(*Capture, *Probe))
+        {
+            bCaptured = true;
+            UE_LOG(LogFlightLink, Display, TEXT("DORBIT_FORMATION_OK"));
+            return;
+        }
+        UE_LOG(LogFlightLink, Warning, TEXT("Formation not visible yet, retrying before departure"));
+        FormationFrames = 0;
+    }
+    if (!Hull.IsVisible() || !Remote.IsVisible() || !Hull.GetStaticMesh() ||
+        Hull.GetLastRenderTimeOnScreen() <= 0.f || Remote.GetLastRenderTimeOnScreen() <= 0.f) return;
+    auto* PC = CastChecked<APlayerController>(Pilot.GetController());
+    FVector2D Local, Other;
+    if (!PC->ProjectWorldLocationToScreen(Hull.GetComponentLocation(), Local, true) ||
+        !PC->ProjectWorldLocationToScreen(Remote.GetComponentLocation(), Other, true)) return;
+    if (++FormationFrames < 20) return;
+    PlayerPixel = Local.IntPoint();
+    WingmanPixel = Other.IntPoint();
+    FScreenshotRequest::RequestScreenshot(Probe, false, false);
+}
+
 void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWaymarkDrive& Drive,
     DorbitFlight::Input Command, DorbitFlight::Field Field, float Seconds)
 {
@@ -419,18 +490,7 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
                 const FVector Position = Remote->GetComponentLocation();
                 bOtherMoved |= Position.X - View.Start.X > 1500.;
                 if (!bCaptured && !bNew && Pilots == 2 && !Capture.IsEmpty())
-                {
-                    auto* PC = CastChecked<APlayerController>(Pilot.GetController());
-                    int32 Width, Height;
-                    PC->GetViewportSize(Width, Height);
-                    FVector2D Pixel;
-                    if (PC->ProjectWorldLocationToScreen(Position, Pixel, true) &&
-                        Pixel.X > 0 && Pixel.X < Width && Pixel.Y > 0 && Pixel.Y < Height)
-                    {
-                        FScreenshotRequest::RequestScreenshot(Capture, false, false);
-                        bCaptured = true;
-                    }
-                }
+                    CaptureFormation(Pilot, Hull, *Remote);
             }
         }
     }

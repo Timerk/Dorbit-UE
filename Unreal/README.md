@@ -152,6 +152,12 @@ py -3.12 Unreal/trial.py check-pair --endpoint 127.0.0.1:7777
 py -3.12 Unreal/trial.py check-pair --endpoint 127.0.0.1:7777 --pilots 10
 ```
 
+The player waits for both hulls to render after rejoining. It checks a
+temporary image for scenery and detail around both projected ships before
+publishing `Formation.png` and logging `DORBIT_FORMATION_OK`. A blank frame
+retries within the existing flight timeout. Inspect both captures for
+ship placement and scenery after the checks.
+
 Both runs use one offscreen 1920 × 1080 player with the local pair settings
 (70% internal resolution, 60 FPS cap) and one headless wingman. After the
 reconnect and two-ship capture, the optional run adds eight independent TCP
