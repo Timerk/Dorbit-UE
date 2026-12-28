@@ -35,13 +35,14 @@ inline bool protectedOnMapOne(Vector point)
 }
 
 constexpr int Capacity = 10;
+constexpr std::uint32_t ContactCount = 5;
 constexpr double TickSeconds = 1. / 60.;
 constexpr double Radians = 3.141592653589793 / 180.;
 constexpr float PitchLimit = float(1.48 / Radians);
 constexpr float TurnLimit = 48.f; // 720 degrees/s plus 50 ms banked allowance.
 
 // Fixed records for the two little-endian x86-64 targets. TCP may split any record.
-constexpr std::uint32_t Version = 0x0F425244;
+constexpr std::uint32_t Version = 0x10425244;
 constexpr std::uint32_t Dock = 5, Launch = 6, Repair = 7;
 enum class StationAction : std::uint32_t
 {
@@ -56,7 +57,9 @@ enum class StationAction : std::uint32_t
     BuyGenerator = 116, FitGenerator = 130, StoreGenerator = 214, LastGenerator = 219,
     BuyLaser = 220, FitLaser = 225, StoreLaser = 245, LastLaser = 248, StoreRack, Dispatch, Express, FinishShipment,
     BuyCreditRobot = 253, BuyAdvancedRobot = 256, LastRobot = 258,
-    SellAmount, SellResource, Refine
+    SellAmount, SellResource, Refine,
+    // Four groups in BoostGroup order for each command.
+    ApplyBoost = 262, ReplaceBoost = 266, LastBoost = 269
 };
 
 inline bool collectorOrder(StationAction action)
@@ -100,14 +103,19 @@ struct Input
 
     Cargo manifest{};
 
+    // One-based Map One roster IDs. Zero means no lock. A pending rocket
+    // press keeps its own ID and generation while the laser lock can change.
+    std::uint32_t target = 0, rocketTarget = 0, rocketLife = 0;
+
     bool valid() const
     {
         const bool shipping = action == std::uint32_t(StationAction::Dispatch) ||
             action == std::uint32_t(StationAction::Express);
-        const bool cargo = action >= std::uint32_t(StationAction::SellAmount) && action <= std::uint32_t(StationAction::Refine);
+        const bool cargo = action >= std::uint32_t(StationAction::SellAmount) && action <= std::uint32_t(StationAction::LastBoost);
         if (cargo && (batches != 1 || cargoSelection(StationAction(action), manifest) == manifest.size())) return false;
         return (shipping || cargo || manifest == Cargo{}) && version == Version &&
-            action <= std::uint32_t(StationAction::Refine) && (!action || request) &&
+            target <= ContactCount && rocketTarget <= ContactCount &&
+            action <= std::uint32_t(StationAction::LastBoost) && (!action || request) &&
             validOrderSize(StationAction(action), batches) && pulse < 4 && weapon <= 9 && (!weapon || (press && !action)) &&
             sequence && forward >= -1 && forward <= 1 && right >= -1 && right <= 1 &&
             up >= -1 && up <= 1 && boost <= 1 && fire <= 1 && cruise <= 1 && evade <= 1 &&
@@ -184,7 +192,7 @@ inline Vector rotate(const Ship& ship, Vector local)
 }
 
 // One Pilot.simulate_input tick, including all state needed to rewind and replay it.
-inline void simulate(Ship& ship, const Input& input, Field field)
+inline void simulate(Ship& ship, const Input& input, Field field, std::uint32_t enginePercent = 0)
 {
     if (ship.rescue || input.life != ship.life) return;
     if (ship.docked)
@@ -226,7 +234,7 @@ inline void simulate(Ship& ship, const Input& input, Field field)
     }
     else
     {
-        const Vector desired = thrust * (ship.boost ? ship.speed + 4200. : ship.speed);
+        const Vector desired = thrust * (ship.boost ? ship.speed + 42. * (100 + enginePercent) : ship.speed);
         const double rate = velocity.dot(desired) < 0. ? 8000. :
             (desired.squared() < velocity.squared() ? 6000. : 4000.);
         const Vector next = velocity + (desired - velocity).limited(rate * ship.thrustMultiplier() * TickSeconds);

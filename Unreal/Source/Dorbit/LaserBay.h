@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Cargo.h"
+#include "ResourceBoosts.h"
 #include <type_traits>
 
 namespace DorbitFlight
@@ -51,14 +52,17 @@ struct LaserBay
         }
         return required <= revision;
     }
-    double damage(std::uint32_t targeting) const
+    double damage(std::uint32_t targeting, const ResourceBoosts& boosts = {}) const
     {
         double total = 0.;
+        auto enhanced = boosts.groups[LaserBoost].remaining;
         for (auto item : slots)
         {
             if (!item || item > LaserCatalog.size()) continue;
             const auto& spec = LaserCatalog[item - 1];
-            total += spec.damage * (1. + spec.alienBonus + .01 * targeting);
+            const double base = spec.damage * (1. + spec.alienBonus + .01 * targeting);
+            total += base * (enhanced ? 1. + boosts.bonus(LaserBoost) : 1.);
+            if (enhanced) --enhanced;
         }
         return total;
     }

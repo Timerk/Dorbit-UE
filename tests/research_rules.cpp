@@ -74,11 +74,12 @@ void combat()
     account.equip(pilot, true);
     REQUIRE(pilot.rockets.accuracyBonus == .10 && pilot.rockets.damageBonus == .15);
     SentinelInput sample[Capacity]{};
-    sample[0] = {1, fight.enemy.position - Vector{18000,0,0}, {1,0,0}, true, fight.enemy.life, 0};
+    sample[0] = {1, fight.enemies[0].position - Vector{18000,0,0}, {1,0,0}, true, fight.enemies[0].life, 0};
+    sample[0].target = 1;
     auto step = [&]() { fight.step(sample, [](Vector, Vector) { return true; }); };
     step();
-    REQUIRE(std::abs(fight.enemy.hull - (4000. - 65. * 1.12 * .2)) < .0001);
-    fight.enemy.hull = 1;
+    REQUIRE(std::abs(fight.enemies[0].hull - (4000. - 65. * 1.12 * .2)) < .0001);
+    fight.enemies[0].hull = 1;
     pilot.reload = 0;
     step();
     REQUIRE(pilot.kills == 1 && pilot.share == 1875 && pilot.credits == 1875);

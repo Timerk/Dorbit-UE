@@ -211,7 +211,7 @@ void migrate(const ProfileFile& file)
     REQUIRE(!profile.points && !profile.hunt.run && profile.fitted == 2 && cargoUnits(profile.cargo) == 26);
     REQUIRE(fs::file_size(file.path) == 56);
     REQUIRE(file.transact(profile, {}, {}, Action::AcceptHunt, 3) == Result::Ok);
-    REQUIRE(fs::file_size(file.path) == 672);
+    REQUIRE(fs::file_size(file.path) == sizeof(StationStorage::Record));
     REQUIRE(profile.arms.rockets == StarterRockets);
     REQUIRE(file.load(profile) == Result::Ok && profile.hunt.run == 3 && profile.hunt.required == 2);
     ++fields[5];

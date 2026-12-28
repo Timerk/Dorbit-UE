@@ -11,6 +11,7 @@
 #include "LaserBay.h"
 #include "Shipment.h"
 #include "ShipRefining.h"
+#include "ResourceBoosts.h"
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -51,10 +52,11 @@ struct StationProfile
     Generators generators{};
     LaserBay bay{};
     Shipment shipment{};
+    ResourceBoosts boosts{};
 
     bool valid() const
     {
-        return generators.valid(revision) && kit.valid(revision) && skills.valid() && foundry.valid() &&
+        return boosts.valid(revision) && generators.valid(revision) && kit.valid(revision) && skills.valid() && foundry.valid() &&
             arms.valid(revision) && credits <= ProfileLimit && ammo <= ProfileLimit && revision <= ProfileLimit &&
             bay.valid(owned, fitted, revision) &&
             shipment.valid(revision, skills.hold(), foundry.lastUtc) &&
@@ -87,7 +89,8 @@ enum class StationResult
     CatchingUp, FixedModule, Building, MaxLevel, NeedBasic, NeedOre, NoJob, Unbuilt,
     SkillMax, SkillLocked, ResearchCap, NeedPoint, NeedStock, NoSkills, HoldFull,
     MissingExtra, ExtraFitted, RobotStarted, RobotStopped, Repaired, CombatLock, UnavailableGenerator, SlotOccupied, NoGenerator, EmptySlot, RewardLaser,
-    InTransit, NoShipment, NoTransport, NoManifest, NoSpace, QueueFull, NeedCargo, NoRecipe, NeedIngredients
+    InTransit, NoShipment, NoTransport, NoManifest, NoSpace, QueueFull, NeedCargo, NoRecipe, NeedIngredients,
+    IncompatibleBoost, ConfirmBoost, ReserveFull
 };
 
 inline std::uint32_t repairCost(double hull, std::uint32_t balance, double maximum = 116000.)
@@ -288,6 +291,24 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         break;
     default:
     {
+        if (action >= StationAction::ApplyBoost && action <= StationAction::LastBoost)
+        {
+            const auto i = cargoSelection(action, manifest);
+            if (batches != 1 || i == manifest.size() || manifest[i] > MaxRefineOrder) return Result::Invalid;
+            const auto group = (std::uint32_t(action) - std::uint32_t(StationAction::ApplyBoost)) % BoostCount;
+            if (!boostPercent(group, i)) return Result::IncompatibleBoost;
+            if (manifest[i] > profile.cargo[i]) return Result::NeedCargo;
+            auto& current = profile.boosts.groups[group];
+            const bool replace = current.remaining && current.resource != i;
+            if (replace && action < StationAction::ReplaceBoost) return Result::ConfirmBoost;
+            const auto added = manifest[i] * boostUnits(group);
+            if (!replace && current.remaining > ProfileLimit - added) return Result::ReserveFull;
+            if (replace) current = {};
+            current.resource = std::uint32_t(i);
+            current.remaining += added;
+            profile.cargo[i] -= manifest[i];
+            break;
+        }
         if (action >= StationAction::BuyLaser && action <= StationAction::LastLaser)
         {
             auto& bay = profile.bay;
@@ -433,7 +454,7 @@ inline std::uint32_t digestBytes(const unsigned char* bytes, size_t count)
 
 struct Record
 {
-    std::uint32_t magic = 0x50524244, version = 10; // DBRP
+    std::uint32_t magic = 0x50524244, version = 11; // DBRP
     ProfileKind kind;
     StationProfile profile;
     std::uint32_t checksum = 0;
@@ -444,7 +465,7 @@ struct Record
         return digestBytes(bytes, sizeof(Record) - sizeof(checksum));
     }
 };
-static_assert(sizeof(StationProfile) == 656 && sizeof(Record) == 672);
+static_assert(sizeof(StationProfile) == 704 && sizeof(Record) == 720);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, hunt) == 64);
 
 using Result = StationResult;
@@ -456,6 +477,7 @@ static_assert(offsetof(Record, profile) + offsetof(StationProfile, kit) == 488);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, generators) == 512);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, bay) == 592);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, shipment) == 624);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, boosts) == 668);
 // Verify old records at their exact length before extending them in memory.
 // V1 ended at cargo, v2 at research points and v3 at the armory. V4 added industry, v5 research and v6 repair gear.
 inline Result decode(const unsigned char* data, size_t count, Record& record)
@@ -465,7 +487,7 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
         std::memcpy(&record, data, count);
         return Result::Ok;
     }
-    constexpr std::size_t lengths[] = {0, 56, 80, 128, 288, 300, 324, 404, 436, 492};
+    constexpr std::size_t lengths[] = {0, 56, 80, 128, 288, 300, 324, 404, 436, 492, 672};
     if (count < lengths[1] || count >= sizeof(Record)) return Result::Corrupt;
     std::uint32_t checksum;
     const auto payload = count - sizeof(checksum);
@@ -478,6 +500,14 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
     std::memcpy(dest, data, 52);
     if (!record.version || record.version >= sizeof(lengths) / sizeof(lengths[0]) ||
         count != lengths[record.version]) return Result::Corrupt;
+    if (record.version == 10)
+    {
+        // The entire v10 payload is an unchanged prefix of v11.
+        std::memcpy(dest, data, payload);
+        record.version = Record{}.version;
+        record.checksum = record.digest();
+        return Result::Ok;
+    }
     const std::size_t cargoEnd = record.version < 9 ? 52 : 64;
     if (cargoEnd == 64) std::memcpy(dest + 52, data + 52, 12);
     const std::size_t afterLab = cargoEnd + (296 - 64);
@@ -651,7 +681,7 @@ struct ProfileFile
         }
         if (next.revision < current.revision || next.revision > current.revision + 1 ||
             (next.revision == current.revision &&
-                (next.owned != current.owned || next.fitted != current.fitted ||
+                (!next.boosts.spentFrom(current.boosts) || next.owned != current.owned || next.fitted != current.fitted ||
                  next.arms.fitted != current.arms.fitted || next.arms.owned != current.arms.owned ||
                  next.skills.levels != current.skills.levels || next.skills.resets != current.skills.resets ||
                  std::memcmp(&next.kit, &current.kit, sizeof(RepairKit)) != 0 ||

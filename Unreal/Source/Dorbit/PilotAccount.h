@@ -24,7 +24,7 @@ struct PilotAccount
     ProfileKind kind = ProfileKind::Offline;
     StationResult result = StationResult::Ok;
     std::uint32_t handled = 0;
-    int wait = 0, pendingAmmoTicks = 0;
+    int wait = 0, pendingTicks = 0;
 
     bool open(std::string file, ProfileKind source)
     {
@@ -45,6 +45,8 @@ struct PilotAccount
         pilot.credits = profile.credits;
         pilot.rounds = int(profile.ammo);
         pilot.lasers = int(profile.bay.installed());
+        pilot.bay = profile.bay;
+        pilot.boosts = profile.boosts;
         pilot.fittedDamage = profile.bay.damage(profile.skills.bonus(Skill::Targeting));
         pilot.multiplier = 1;
         pilot.cargo = profile.cargo;
@@ -54,8 +56,9 @@ struct PilotAccount
         pilot.rockets.ammo = profile.arms.rockets;
         pilot.rockets.equip(profile.arms.capacity());
         pilot.skills = profile.skills;
-        pilot.generators = profile.generators.stats(profile.skills.bonus(Skill::Capacitors),
+        pilot.baseStats = profile.generators.stats(profile.skills.bonus(Skill::Capacitors),
             profile.skills.bonus(Skill::Harmonics));
+        pilot.generators = pilot.boosts.stats(pilot.baseStats);
         if (spawn || pilot.kit.model != profile.kit.model) pilot.requested = pilot.repairing = false;
         pilot.kit = profile.kit;
         pilot.rockets.accuracyBonus = .01 * pilot.skills.bonus(Skill::Guidance);
@@ -100,15 +103,24 @@ struct PilotAccount
     {
         if (!inventoryChanged(pilot))
         {
-            if (!ammunitionChanged(pilot)) return true;
-            if (kind == ProfileKind::Offline && !flush && ++pendingAmmoTicks < 60) return true;
+            const bool ammo = ammunitionChanged(pilot);
+            const auto& old = profile.boosts.groups;
+            const auto& live = pilot.boosts.groups;
+            if (!ammo && old == live) return true;
+            // Keep time-only changes in memory for up to five seconds on the
+            // server. Checkpoint expiry immediately, even during rescue.
+            const bool expired = (old[EngineBoost].remaining && !live[EngineBoost].remaining) ||
+                (old[ShieldBoost].remaining && !live[ShieldBoost].remaining);
+            const int interval = kind == ProfileKind::Offline ? 60 : (ammo ? 1 : 300);
+            if (!flush && !expired && ++pendingTicks < interval) return true;
         }
-        pendingAmmoTicks = 0;
+        pendingTicks = 0;
         auto next = checkpoint();
         next.credits = pilot.credits;
         next.ammo = std::uint32_t(pilot.rounds);
         next.arms.pulse = pilot.pulse;
         next.arms.rockets = pilot.rockets.ammo;
+        next.boosts = pilot.boosts;
         next.cargo = pilot.cargo;
         next.hunt = pilot.hunt;
         next.points = pilot.points;
@@ -138,7 +150,6 @@ struct PilotAccount
         }
         if (wait) --wait;
         if (!input.action || input.request <= handled || input.life != ship.life) return true;
-        if (!settle(pilot, true)) return false;
         handled = input.request;
         const StationVisit visit{ship.docked != 0, !pilot.respawn, (360 - pilot.shieldDelay) / 60.};
         if (wait)
@@ -147,6 +158,7 @@ struct PilotAccount
             return true;
         }
         wait = 6;
+        if (!settle(pilot, true)) return false;
         if (input.action == Repair)
         {
             if (!visit.alive) result = StationResult::Dead;
@@ -204,7 +216,7 @@ struct PilotAccount
             ship.locked = locked;
             ship.life = ++pilot.life;
             pilot.requested = pilot.repairing = false;
-            pilot.contributed = false;
+            pilot.contributed = 0;
             result = StationResult::Ok;
             return true;
         }

@@ -13,6 +13,7 @@
 #include <cstring>
 #include <ctime>
 #include <chrono>
+#include <csignal>
 
 namespace
 {
@@ -22,6 +23,8 @@ constexpr int TickNs = 1000000000 / TicksPerSecond;
 const char* directory = "profiles";
 Collider world[1024]{};
 int count = 0;
+volatile std::sig_atomic_t stopping = 0;
+void stop(int) { stopping = 1; }
 
 bool loadWorld(const char* path)
 {
@@ -61,10 +64,12 @@ struct Pilot
 
     bool settle(const SentinelPilot& state)
     {
-        if (!account.ammunitionChanged(state) && !account.inventoryChanged(state)) return true;
+        if (!account.ammunitionChanged(state) && !account.inventoryChanged(state) &&
+            state.boosts.groups == account.profile.boosts.groups) return true;
         using namespace std::chrono;
         const auto start = steady_clock::now();
         if (!account.settle(state)) return false;
+        if (account.pendingTicks) return true;
         const long long elapsed = duration_cast<microseconds>(steady_clock::now() - start).count();
         ++commits;
         totalMicros += elapsed;
@@ -72,8 +77,13 @@ struct Pilot
         return true;
     }
 
-    void leave()
+    void leave(const SentinelPilot& state, bool flush = true)
     {
+        if (joined && flush && !account.settle(state, true))
+        {
+            std::fprintf(stderr, "Cannot save remaining boosts for pilot %u\n", id);
+            std::exit(1);
+        }
         if (commits) std::printf("Pilot %u combat saves %u mean %lld us max %lld us\n",
             id, commits, totalMicros / commits, slowestMicros);
         std::printf("Pilot %u left\n", id);
@@ -174,12 +184,16 @@ int tick(int listener)
     {
         auto& pilot = pilots[i];
         if (pilot.socket < 0) continue;
-        if (!pilot.receive()) pilot.leave();
+        if (!pilot.receive()) pilot.leave(battle.fight.pilots[i]);
         else if (pilot.joined)
         {
             commands[i] = pilot.inputs.consume(pilot.ship);
             if (!pilot.account.request(commands[i], pilot.ship, battle.fight.pilots[i], i))
-                pilot.leave();
+            {
+                // Publication may have succeeded before a durability error.
+                // Never flush the pre-transaction live reserves over it.
+                pilot.leave(battle.fight.pilots[i], false);
+            }
             else
             {
                 snapshot.ships[i] = pilot.ship;
@@ -208,7 +222,7 @@ int tick(int listener)
         if (!pilot.joined) continue;
         auto view = observe(battle.fight, i);
         pilot.account.describe(view);
-        if (!pilot.publish(snapshot, view)) pilot.leave();
+        if (!pilot.publish(snapshot, view)) pilot.leave(battle.fight.pilots[i]);
     }
     return active;
 }
@@ -276,9 +290,11 @@ int main(int argc, char** argv)
     }
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     std::printf("DORBIT_SERVER_READY %s:%ld %d colliders\n", host, port, count);
+    std::signal(SIGINT, stop);
+    std::signal(SIGTERM, stop);
     timespec deadline{};
     clock_gettime(CLOCK_MONOTONIC, &deadline);
-    for (;;)
+    while (!stopping)
     {
         using namespace std::chrono;
         const auto start = steady_clock::now();
@@ -292,4 +308,7 @@ int main(int argc, char** argv)
             deadline = now;
         while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &deadline, nullptr) == EINTR) {}
     }
+    recordTick(0, 0.); // Flush the final window on orderly shutdown.
+    for (int i = 0; i < Capacity; ++i)
+        if (pilots[i].socket >= 0) pilots[i].leave(battle.fight.pilots[i]);
 }

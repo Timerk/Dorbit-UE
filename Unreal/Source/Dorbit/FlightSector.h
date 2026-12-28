@@ -32,10 +32,10 @@ public:
     AFlightSector();
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaSeconds) override;
-    FVector TargetPosition() const;
-    void MoveTarget(const FVector& Position);
-    void SetTargetVisible(bool bVisible);
-    void FireLaser(const FVector& Start, const FVector& End, EFlightImpact Impact, bool bLocalShot);
+    FVector TargetPosition(uint32 Id) const;
+    void MoveTarget(uint32 Id, const FVector& Position, const FVector& Facing, bool bVisible);
+    void ResetTargets();
+    void FireLaser(uint32 Id, const FVector& Start, const FVector& End, EFlightImpact Impact, bool bLocalShot);
     void TrackLaser(const FVector& Start, const FVector& HullRight);
     void SetDrive(const FTransform& HullTransform, float Power, bool bBoost);
     static FVector MapPoint(const FVector& GodotMetres);
@@ -75,7 +75,6 @@ private:
     };
     TArray<FFreightRun> Runs;
     TArray<TPair<UStaticMeshComponent*, double>> Rings;
-    TArray<TPair<UStaticMeshComponent*, FTransform>> Patrol;
     TArray<USphereComponent*> Rocks;
     TArray<UStaticMeshComponent*> Spinning;
     UPROPERTY()
@@ -94,7 +93,9 @@ private:
     FVector DriftSpeed = FVector::ZeroVector;
 
     UPROPERTY()
-    TObjectPtr<UStaticMeshComponent> Enemy;
+    TArray<TObjectPtr<UStaticMeshComponent>> Contacts;
+    uint32 ImpactTarget = 1;
+    double ImpactScale = 1.;
     UPROPERTY()
     TObjectPtr<UStaticMeshComponent> Sky;
     UPROPERTY()

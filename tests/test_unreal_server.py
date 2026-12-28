@@ -87,10 +87,12 @@ class FlightServerTest(unittest.TestCase):
         return peer
 
     def read(self, peer):
-        owner, self.ack, ships, view = flight_wire.snapshot(peer)
+        owner, self.ack, ships, view, self.contacts, self.targets = flight_wire.snapshot(peer)
         # Per collector: two queues, twelve activation times, count and kind mask.
         self.collectors = [view[i:i + 16] for i in (125, 141, 157)]
-        self.fight = view[:125] + view[173:]
+        self.boosts = [view[i:i + 3] for i in range(len(view) - 12, len(view), 3)]
+        self.fight = view[:125] + view[173:-12]
+        self.assertEqual([unit[8:10] for unit in self.contacts], [(1, 0), (2, 1), (3, 1), (4, 0), (5, 2)])
         return owner, ships
 
     def test_bad_commands_close_only_the_sender(self):
@@ -108,11 +110,16 @@ class FlightServerTest(unittest.TestCase):
         with self.connect() as control:
             control.sendall(self.command(control, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
             pilot, _ = self.read(control)
-            for args in (dict(manifest=(1,) * 8), dict(pulse=4), dict(weapon=10, press=1), dict(batches=0), dict(batches=10001), dict(weapon=1),
+            for args in (dict(target=6), dict(rocket_target=6),
+                         dict(manifest=(1,) * 8), dict(pulse=4), dict(weapon=10, press=1), dict(batches=0), dict(batches=10001), dict(weapon=1),
                          dict(action=253, request=1, transaction=1, batches=1000001),
                          dict(action=259, request=1, transaction=1),
                          dict(action=260, request=1, transaction=1, manifest=(2,) + (0,) * 7),
                          dict(action=261, request=1, transaction=1, manifest=(1,) * 8),
+                         dict(action=262, request=1, transaction=1),
+                         dict(action=265, request=1, transaction=1, manifest=(1,) * 8),
+                         dict(action=269, request=1, transaction=1, batches=2, manifest=(1,) + (0,) * 7),
+                         dict(action=270, request=1, transaction=1),
                          dict(weapon=1, press=1, action=10, request=1, transaction=1)):
                 with self.connect() as peer:
                     peer.sendall(self.command(peer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0, **args))
@@ -303,14 +310,37 @@ class FlightServerTest(unittest.TestCase):
             self.assertEqual(ships[pilot][18], 1)
             self.assertEqual(self.fight[36:42], (3, 1, 2, 4500, 2, 0))
             self.assertEqual((self.fight[23], self.fight[31], self.fight[21]), (units, sale, views[0][21]))
+            # Spend one Emberglass and one Jadesteel on independent groups.
+            # Only the owner sees the reserves. The clock runs while docked.
+            engine = (0, 0, 0, 0, 1, 0, 0, 0)
+            for i, action, order in [(2, 262, 4), (3, 265, 5)]:
+                resumed.sendall(self.command(resumed, VERSION, i, 0, 0, 0, 0, 0, 0, 0, 0,
+                                             action=action, request=i, transaction=order, life=1,
+                                             manifest=engine if action == 265 else (0, 0, 0, 1, 0, 0, 0, 0)))
+                for _ in range(5):
+                    _, ships = self.read(resumed)
+                self.assertEqual(self.fight[32:35], (order, i, 0))
+            self.assertEqual(self.boosts[:3], [(3, 10, 0), (0,) * 3, (0,) * 3])
+            self.assertEqual(self.boosts[3][:2], (4, 600))
+            self.assertEqual(ships[pilot][19], 4510)
+            elapsed = self.boosts[3][2]
+            self.read(resumed)
+            self.assertEqual(self.boosts[3][2], elapsed + 3)
+            with self.connect() as observer:
+                observer.sendall(self.command(observer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
+                self.read(observer)
+                self.assertEqual(self.boosts, [(0,) * 3] * 4)
+            self.read(resumed)
+            units -= 2
+            sale -= 240
             # Sell one Cinderite, the rest of that type, then the remaining hold.
             # Replaying each sale must leave all counters and credits unchanged.
             ore = self.fight[183:]
             one = (1,) + (0,) * 7
             for i, action, order, sold, gain in [
-                (2, 259, 4, 1, 10), (3, 259, 4, 1, 10),
-                (4, 260, 5, ore[0], ore[0] * 10), (5, 260, 5, ore[0], ore[0] * 10),
-                (6, 1, 6, units, sale), (7, 1, 6, units, sale),
+                (4, 259, 6, 1, 10), (5, 259, 6, 1, 10),
+                (6, 260, 7, ore[0], ore[0] * 10), (7, 260, 7, ore[0], ore[0] * 10),
+                (8, 1, 8, units, sale), (9, 1, 8, units, sale),
             ]:
                 resumed.sendall(self.command(resumed, VERSION, i, 0, 0, 0, 0, 0, 0, 0, 0,
                                              action=action, request=i, transaction=order, life=1,
@@ -321,6 +351,18 @@ class FlightServerTest(unittest.TestCase):
                 self.assertEqual(self.fight[31], sale - gain)
                 self.assertEqual(self.fight[183:], (ore[0] - sold,) + ore[1:] if action != 1 else (0,) * 8)
                 self.assertEqual(self.fight[34], i % 2)  # Ok, then Duplicate
+            before = self.boosts[3]
+            resumed.shutdown(socket.SHUT_WR)
+            while resumed.recv(4096):
+                pass
+        with self.connect(key) as retry:
+            retry.sendall(self.command(retry, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+                                       action=265, request=1, transaction=5, manifest=engine))
+            pilot, ships = self.read(retry)
+            self.assertEqual(self.fight[32:35], (8, 1, 1))
+            self.assertEqual(self.boosts[0], (3, 10, 0))
+            self.assertEqual(ships[pilot][19], 4510)
+            self.assertLess(self.boosts[3][1] * 60 - self.boosts[3][2], before[1] * 60 - before[2])
 
     def test_profile_requires_one_nonzero_stable_key(self):
         owner = self.connect()
@@ -387,6 +429,66 @@ class FlightServerTest(unittest.TestCase):
             for _ in range(4):
                 self.read(peer)
             self.assertEqual((self.fight[59], self.fight[63]), (2, 4))
+
+    def test_two_scouts_and_independent_rocket_lock(self):
+        peers = [self.connect(), self.connect()]
+        # Fly the same gap between the towers as the portable corridor case.
+        for peer in peers:
+            peer.sendall(self.command(peer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+                                      action=11, request=1, transaction=1))
+            self.read(peer)
+            self.assertEqual(self.fight[43], 100)
+            self.assertEqual([unit[6:8] for unit in self.contacts[1:]], [
+                (500, 1000), (500, 1000), (2000, 4000), (5000, 10000)])
+
+        def fly(start, stop, combat=None):
+            for seq in range(start, stop, 3):
+                for i, peer in enumerate(peers):
+                    kwargs = combat[i] if combat else {}
+                    peer.sendall(b"".join(self.command(
+                        peer, VERSION, j, int(j < 167), 0, 0, 0, -7 if j < 242 else 20,
+                        8 if j < 242 else -8, int(j < 167), 0, **kwargs) for j in range(seq, seq + 3)))
+                for peer in peers:
+                    self.read(peer)
+
+        fly(2, 272)
+        lives = [unit[10] for unit in self.contacts[1:3]]
+        stale = [dict(fire=1, pulse=2, target=i+2, encounter=life+1,
+                      weapon=1, press=1, rocket_target=i+2, rocket_life=life+1)
+                 for i, life in enumerate(lives)]
+        fly(272, 287, stale)
+        for peer in peers:
+            self.read(peer)
+            self.assertEqual(self.fight[15], 0)
+            self.assertEqual((self.fight[43], self.fight[45], self.fight[59], self.fight[63]), (100, 100, 1, 6))
+
+        # One laser hit on each Scout. Pilot one's rocket is already homing
+        # on Scout 03 when both pilots focus their lasers on Scout 02.
+        split = [dict(fire=1, pulse=2, target=i+2, encounter=life) for i, life in enumerate(lives)]
+        split[0].update(weapon=1, press=2, rocket_target=3, rocket_life=lives[1])
+        fly(287, 299, split)
+        for i, peer in enumerate(peers):
+            self.read(peer)
+            self.assertEqual(self.targets[0], i+2)
+            self.assertEqual(self.targets[2:], (3, lives[1]) if i == 0 else (0, 0))
+            self.assertEqual([unit[6:8] for unit in self.contacts[1:3]], [(344, 961), (344, 961)])
+            self.assertEqual(self.fight[45], 99 + i)
+
+        shared = [dict(fire=1, pulse=2, target=2, encounter=lives[0])] * 2
+        fly(299, 452, shared)
+        total = 0
+        for i, peer in enumerate(peers):
+            self.read(peer)
+            self.assertEqual(self.fight[16:18], (1, 18050))
+            self.assertEqual(self.fight[43], 100 - self.fight[15])
+            total += self.fight[15]
+            self.assertEqual(self.fight[60] + self.fight[61], 1 - i)
+            scout, other = self.contacts[1:3]
+            self.assertGreater(scout[11], 0)
+            self.assertEqual((scout[7], scout[15], other[11], other[15]), (0, 150, 0, 0))
+            self.assertIn(scout[30], range(9, 17))
+            self.assertGreater(other[7], 0)
+        self.assertEqual(total, 9)  # Eight hits on Scout 02 and one on Scout 03.
 
     def test_zz_authority_debits_one_rocket_for_repeated_press(self):
         key = os.urandom(16)
@@ -487,6 +589,8 @@ class FlightServerTest(unittest.TestCase):
             for i, (action, index, amount, result) in enumerate([
                 (259, 0, 0xffffffff, 56), (260, 7, 1, 56), (261, 7, 1, 57),
                 (261, 6, 1, 58), (261, 3, 10000, 3),
+                (262, 3, 1, 56), (263, 4, 1, 59), (264, 3, 1, 59), (265, 7, 1, 59),
+                (269, 4, 10000, 3),
             ], 1):
                 order = [0] * 8
                 order[index] = amount

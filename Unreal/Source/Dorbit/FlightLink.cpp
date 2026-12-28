@@ -150,16 +150,35 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
     {
         return FMath::IsFinite(P.x) && FMath::IsFinite(P.y) && FMath::IsFinite(P.z);
     };
+    if (Fight.shotTarget > DorbitFlight::ContactCount || Fight.hitTarget > DorbitFlight::ContactCount ||
+        Fight.projectileTarget > DorbitFlight::ContactCount || (Fight.shots && !Fight.shotTarget) ||
+        (Fight.hits && !Fight.hitTarget) || (Fight.inFlight && (!Fight.projectileTarget || !Fight.projectileLife)))
+        return false;
+    for (uint32 I = 0; I < DorbitFlight::ContactCount; ++I)
+    {
+        const auto& Unit = Fight.contacts[I];
+        const auto& Home = DorbitFlight::MapOneContacts[I];
+        if (Unit.id != I + 1 || Unit.species != Home.species || !Unit.life ||
+            !Finite(Unit.position) || !Finite(Unit.facing) || !Finite(Unit.drop) ||
+            !(Unit.hull >= 0 && Unit.hull <= Home.stats().hull) ||
+            !(Unit.shield >= 0 && Unit.shield <= Home.stats().shield) ||
+            Unit.respawn > uint32(Home.stats().respawn) || Unit.phase > DorbitFlight::LancePhase::Charging ||
+            Unit.incoming > 7 || Unit.warning > uint32(Home.stats().windUp)) return false;
+        for (const auto& Bolt : Unit.bolts) if (!Finite(Bolt)) return false;
+    }
     const auto starter = Fight.bay.count(1);
     if (Fight.stored > DorbitFlight::ProfileLimit + 1 || Fight.revision > DorbitFlight::ProfileLimit ||
         !Fight.bay.valid(Fight.stored + starter, starter, Fight.revision) ||
         Fight.lasers != int32(Fight.bay.installed())) return false;
-    if (!Fight.generators.valid(Fight.revision) || !Fight.kit.valid(Fight.revision) || Fight.repairing > 1 ||
+    if (!Fight.boosts.valid(Fight.revision) || !Fight.generators.valid(Fight.revision) || !Fight.kit.valid(Fight.revision) || Fight.repairing > 1 ||
         !Fight.skills.valid() || !Fight.foundry.valid() || !Finite(Fight.projectile) || Fight.inFlight > 20 || Fight.loaded > Fight.capacity || Fight.capacity > 5 ||
         !Finite(Fight.target) || !Finite(Fight.bolt) || !Finite(Fight.drop) ||
         !FMath::IsFinite(Fight.hull) || !FMath::IsFinite(Fight.shield) ||
         !FMath::IsFinite(Fight.pilotHull) || !FMath::IsFinite(Fight.pilotShield) ||
         Fight.respawn < 0 || Fight.respawn > 720 || Fight.rescue < 0 || Fight.rescue > 180) return false;
+    const auto Stats = Fight.boosts.stats(Fight.generators.stats(
+        Fight.skills.bonus(DorbitFlight::Skill::Capacitors), Fight.skills.bonus(DorbitFlight::Skill::Harmonics)));
+    if (Fight.pilotShield < 0.f || Fight.pilotShield > float(Stats.shield)) return false;
     const auto units = DorbitFlight::cargoUnits(Fight.hold);
     if (!Fight.shipment.valid(Fight.revision, Fight.skills.hold(), Fight.foundry.lastUtc) ||
         units > (Fight.shipment.sequence ? 1u : 2u) * Fight.skills.hold() || Fight.cargo != int32(units)) return false;
@@ -174,15 +193,16 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
         ++Pilots;
         if (!FMath::IsFinite(Ship.budget) || Ship.budget < 0 || Ship.budget > DorbitFlight::TurnLimit ||
             FMath::Abs(Ship.pitch) > DorbitFlight::PitchLimit || FMath::Abs(Ship.yaw) > 180.f ||
-            Ship.speed < 3300 || Ship.speed > 9300 || Ship.energy < 0 || Ship.energy > 100 || Ship.boost > 1 || Ship.cruising > 1 || Ship.braking > 1 ||
+            Ship.speed < 3300 || Ship.speed > 11160 || Ship.energy < 0 || Ship.energy > 100 || Ship.boost > 1 || Ship.cruising > 1 || Ship.braking > 1 ||
             Ship.burst > 18 || Ship.cooldown > 150 || Ship.velocity().squared() > 40000. * 40000.) return false;
         if (Ship.id == Incoming.owner)
         {
-            if (Self || Ship.speed != uint32(Fight.generators.stats().speed * 100.)) return false;
+            if (Self || Ship.speed != Stats.speedCm()) return false;
             Self = &Ship;
         }
     }
-    if (!Self || Self->life != Fight.life || Incoming.ack > SentThrough || !Owner.reconcile(*Self, Incoming.ack, Field)) return false;
+    if (!Self || Self->life != Fight.life || Incoming.ack > SentThrough ||
+        !Owner.reconcile(*Self, Incoming.ack, Field, Fight.boosts.groups[DorbitFlight::EngineBoost])) return false;
     if (bPairTest)
     {
         // Empty authority, wingman first. The player reconnects in slot one
@@ -280,10 +300,13 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
         if (Owner.ship.x >= 16000 && Fight.revision == 2 && !Fight.kills)
         {
             Command.fire = 1;
+            Command.target = 1;
             Command.encounter = Fight.encounter;
             if (Fight.rockets[0] == 100)
             {
                 Command.weapon = 1;
+                Command.rocketTarget = 1;
+                Command.rocketLife = Fight.encounter;
                 Command.press = Fight.handledPress + 1;
             }
         }

@@ -41,7 +41,8 @@ int main()
     auto& pilot = fight.pilots[0];
     account.equip(pilot, true);
     SentinelInput sample[Capacity]{};
-    sample[0] = {1, fight.enemy.position - Vector{18000,0,0}, {1,0,0}, true, fight.enemy.life, 0};
+    sample[0] = {1, fight.enemies[0].position - Vector{18000,0,0}, {1,0,0}, true, fight.enemies[0].life, 0};
+    sample[0].target = 1;
     sample[0].pulse = 1;
     auto step = [&]() { fight.step(sample, [](Vector, Vector) { return true; }); };
     pilot.pulse[0] = 3;
@@ -50,7 +51,7 @@ int main()
     pilot.pulse[0] = 4;
     step();
     assert(pilot.volley == Volley::Fired && !pilot.pulse[0] && pilot.shots == 1);
-    assert(std::abs(fight.enemy.hull - (4000. - 530.25 * 2. * .2)) < .001);
+    assert(std::abs(fight.enemies[0].hull - (4000. - 530.25 * 2. * .2)) < .001);
     for (unsigned i = 0; i < 4; ++i) buy(245 + i, S::Ok);
     assert(!profile.bay.installed() && !profile.fitted && profile.owned == 1);
     account.profile = profile;

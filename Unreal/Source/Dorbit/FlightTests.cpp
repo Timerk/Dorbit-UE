@@ -260,7 +260,7 @@ bool FSentinelCombatTest::RunTest(const FString& Parameters)
     Ships[0].x = 13500;
     Input Inputs[Capacity]{};
     auto& Fire = Inputs[0];
-    Fire.fire = Fire.encounter = 1;
+    Fire.fire = Fire.target = Fire.encounter = 1;
     Battle.fight.bind(0, 1, 4, 3);
     auto& Pilot = Battle.fight.pilots[0];
     Battle.advance(Ships, Inputs, Map);
@@ -271,7 +271,7 @@ bool FSentinelCombatTest::RunTest(const FString& Parameters)
     Pilot.rounds = 100;
     for (int I = 0; I < 300; ++I) Battle.advance(Ships, Inputs, Map);
     TestTrue(TEXT("Twelve charged volleys"), Pilot.rounds == 52 && Pilot.shots == 12);
-    TestTrue(TEXT("One reward"), Pilot.kills == 1 && Pilot.credits == 1500 && Battle.fight.enemy.respawn);
+    TestTrue(TEXT("One reward"), Pilot.kills == 1 && Pilot.credits == 1500 && Battle.fight.enemies[0].respawn);
     TestTrue(TEXT("Took return fire"), Pilot.hull < 116000 && Pilot.hull > 0);
     const auto Drop = Battle.fight.boxes[0].position;
     Ships[0].x = float(Drop.x);
@@ -279,7 +279,7 @@ bool FSentinelCombatTest::RunTest(const FString& Parameters)
     Ships[0].z = float(Drop.z);
     for (int I = 0; I < 740; ++I) Battle.advance(Ships, Inputs, Map);
     TestTrue(TEXT("Pickup and stale fire after respawn"), cargoUnits(Pilot.cargo) >= 23 &&
-        Pilot.shots == 12 && Battle.fight.enemy.hull == 4000);
+        Pilot.shots == 12 && Battle.fight.enemies[0].hull == 4000);
     TestFalse(TEXT("Station wall blocks lasers"), clearSegment(Map, {}, {40000, 0, 0}));
     return true;
 }

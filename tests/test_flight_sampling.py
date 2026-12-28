@@ -10,7 +10,7 @@ from Unreal import flight_wire as wire, trial
 
 
 def packet(owner, ack, x, hull=3000, count=10):
-    data = bytearray(wire.VIEW_OFFSET + wire.ENCOUNTER.size)
+    data = bytearray(wire.SNAPSHOT_SIZE)
     wire.HEADER.pack_into(data, 0, wire.VERSION, owner, ack)
     for i in range(count):
         struct.pack_into("<If", data, wire.HEADER.size + i * wire.SHIP.size, i + 1, x)
@@ -32,6 +32,21 @@ class TrafficTest(unittest.TestCase):
         player.poll.side_effect = [None, None, 0]
         with patch.object(wire.socket, "create_connection", side_effect=peers):
             return wire.fly_traffic("127.0.0.1:7777", player, deadline or time.monotonic() + 10)
+
+    def test_v16_record_boundaries_and_separate_locks(self):
+        command = wire.command(bytes(16), wire.VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+                               encounter=7, target=2, rocket_target=3, rocket_life=9)
+        self.assertEqual((wire.VERSION, len(command)), (0x10425244, 128))
+        self.assertEqual(struct.unpack_from("<3I", command, 116), (2, 3, 9))
+        data = packet(1, 1, 0)
+        self.assertEqual(len(data), 2372)
+        struct.pack_into("<3I", data, 1724, 4, 599, 59)  # Final engine reserve.
+        struct.pack_into("<I", data, 1736 + 4 * 124 + 32, 5)
+        struct.pack_into("<4I", data, 2356, 2, 3, 3, 9)
+        _, _, _, view, contacts, targets = wire.snapshot(peer_with(data))
+        self.assertEqual(view[-3:], (4, 599, 59))
+        self.assertEqual(contacts[4][8], 5)
+        self.assertEqual(targets, (2, 3, 3, 9))
 
     def test_isolated_clients_turn_and_send_three_inputs_per_snapshot(self):
         peers = [peer_with(packet(i, 3, 7000), packet(i, 6, 1000)) for i in range(3, 11)]
