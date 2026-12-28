@@ -23,14 +23,33 @@ constexpr std::uint32_t TradeSeconds = 120;
 constexpr unsigned TradeGenerators = unsigned(LaserCatalog.size());
 constexpr unsigned TradeRacks = TradeGenerators + unsigned(GeneratorCatalog.size());
 constexpr unsigned TradeExtras = TradeRacks + 2;
-constexpr unsigned TradeModels = TradeExtras + 3;
+constexpr unsigned TradeUtilities = TradeExtras + 3;
+constexpr unsigned TradeModels = TradeUtilities + unsigned(Utilities::Catalog.size());
+
+// Keep IDs 1..28 for plain stock. Each engineered ID names one model and
+// grade, never an index into a mutable inventory or a private item ID.
+constexpr unsigned FirstUpgrade = 32;
+constexpr unsigned EndUpgrade = FirstUpgrade + Engineering::Models * Engineering::Grades;
+static_assert(EndUpgrade <= 512);
+constexpr unsigned tradeModel(unsigned code)
+{
+    return code < FirstUpgrade ? code : 1 + (code - FirstUpgrade) / Engineering::Grades;
+}
+constexpr unsigned tradeGrade(unsigned code)
+{
+    return code < FirstUpgrade ? 0 : 1 + (code - FirstUpgrade) % Engineering::Grades;
+}
+constexpr bool tradeItem(unsigned code)
+{
+    return code <= TradeModels || (code >= FirstUpgrade && code < EndUpgrade);
+}
 
 // Sorted one-based model IDs, then zero padding. Repeated models require
 // distinct stored units. No ship slot, credential or purchase ID goes over the wire.
 struct TradeOffer
 {
     std::uint32_t credits = 0;
-    std::array<std::uint8_t, 12> items{};
+    std::array<std::uint16_t, 12> items{};
 
     bool operator==(const TradeOffer& b) const { return credits == b.credits && items == b.items; }
     bool empty() const { return !credits && !items.front(); }
@@ -41,23 +60,33 @@ struct TradeOffer
     {
         if (credits > ProfileLimit) return false;
         for (unsigned i = 0; i < items.size(); ++i)
-            if (items[i] > TradeModels || (items[i] && i && (!items[i-1] || items[i] < items[i-1]))) return false;
+            if (!tradeItem(items[i]) || (items[i] && i && (!items[i-1] || items[i] < items[i-1]))) return false;
         return true;
+    }
+
+    // Retain the 128-byte input, including all 128 bits of the invitation.
+    // Offer batches is one plus the mask of ninth item bits (plain offers = 1).
+    unsigned batches() const
+    {
+        unsigned mask = 0;
+        for (unsigned i = 0; i < items.size(); ++i) mask |= (items[i] >> 8) << i;
+        return mask + 1;
     }
 
     Cargo encode(const TradeToken& token) const
     {
         Cargo data{token[0], token[1], token[2], token[3], credits};
         for (unsigned i = 0; i < items.size(); ++i)
-            data[5 + i / 4] |= std::uint32_t(items[i]) << (8 * (i % 4));
+            data[5 + i / 4] |= std::uint32_t(items[i] & 255) << (8 * (i % 4));
         return data;
     }
 
-    static TradeOffer decode(const Cargo& data)
+    static TradeOffer decode(const Cargo& data, unsigned batches = 1)
     {
         TradeOffer offer{data[4]};
         for (unsigned i = 0; i < offer.items.size(); ++i)
-            offer.items[i] = std::uint8_t(data[5 + i / 4] >> (8 * (i % 4)));
+            offer.items[i] = std::uint16_t(std::uint8_t(data[5 + i / 4] >> (8 * (i % 4))) |
+                (((batches - 1) >> i & 1u) << 8));
         return offer;
     }
 };
@@ -69,6 +98,14 @@ inline std::uint32_t tradeStock(const ShipStock& stock, unsigned model)
     if (model <= TradeRacks) return stock.generators[model - TradeGenerators - 1];
     if (model <= TradeExtras) return stock.racks[model - TradeRacks - 1];
     return stock.extras[model - TradeExtras - 1];
+}
+
+inline std::uint32_t tradeAvailable(const ShipStock& stock, const Engineering::State& grades, unsigned code)
+{
+    if (!code || !tradeItem(code)) return 0;
+    const auto model = tradeModel(code);
+    const auto total = tradeStock(stock, model);
+    return model <= Engineering::Models ? grades.count(model, tradeGrade(code), total) : total;
 }
 
 struct TradeView
@@ -96,5 +133,5 @@ struct TradeView
             (joined ? version != 0 : !version && !confirmed && !otherConfirmed && own.empty() && other.empty());
     }
 };
-static_assert(sizeof(TradeView) == 120);
+static_assert(sizeof(TradeView) == 144);
 }

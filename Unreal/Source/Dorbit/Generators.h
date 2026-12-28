@@ -131,19 +131,25 @@ struct Generators
     // Pass Research::bonus(Capacitors) and bonus(Harmonics) in whole percent.
     template<std::size_t N>
     static GeneratorStats stats(const std::array<std::uint32_t, N>& fitting, double speed,
-        std::uint32_t capacitors, std::uint32_t harmonics)
+        std::uint32_t capacitors, std::uint32_t harmonics, const std::array<std::uint8_t, N>& grades = {})
     {
         GeneratorStats result{speed, speed + 42.};
-        for (auto model : fitting)
+        for (std::size_t i = 0; i < N; ++i)
         {
+            const auto model = fitting[i];
             if (model == Empty) continue;
             if (model >= GeneratorCatalog.size()) return {};
             const auto& spec = GeneratorCatalog[model];
-            result.speed += spec.speed;
-            result.boost += spec.speed;
-            result.shield += spec.shield;
-            result.absorption += spec.shield * spec.absorption;
-            result.regenBonus += spec.regenBonus;
+            const auto grade = grades[i];
+            const auto primary = grade <= 10 ? grade : 0;
+            const auto alternate = grade > 10 ? grade - 10 : 0;
+            const auto cruise = spec.speed * (1. + .01 * primary);
+            const auto capacity = spec.shield * (1. + .004 * primary);
+            result.speed += cruise;
+            result.boost += cruise + spec.speed * .02 * alternate;
+            result.shield += capacity;
+            result.absorption += capacity * spec.absorption;
+            result.regenBonus += spec.regenBonus + (spec.shield ? .004 * alternate : 0.);
         }
         if (result.shield > 0.)
         {

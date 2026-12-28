@@ -1,0 +1,28 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+class APlayerController;
+
+struct FFlightLaunch
+{
+    enum class EPage { Closed, Home, Address, Connecting, Quit };
+    enum class EAction { None, Play, Settings, Connect, Cancel, Disconnect, Exit };
+    EPage Page = EPage::Closed;
+    int32 Row = 0;
+    bool bEnabled = false, bProbe = false, bReleasing = false;
+    FString Host = TEXT("127.0.0.1"), Port = TEXT("7777");
+    FString Notice;
+
+    void Open(EPage Next, int32 Focus = 0, FString Message = {});
+    bool Visible() const { return Page != EPage::Closed; }
+    FString Endpoint() const { return Host + TEXT(":") + Port; }
+    bool Validate();
+    void Load(const FString& File);
+    void Joined();
+    EAction Poll(APlayerController& PC, bool bOnline, bool bCanResume);
+
+private:
+    FString Path;
+    bool bReplace = true;
+};

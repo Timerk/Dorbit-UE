@@ -1,7 +1,7 @@
 # Offline pilot import rehearsal
 
 This tool converts **synthetic copies** of Godot `pilots.json` into separate
-disposable UE v18 test stores. It reads no account files and makes no service
+disposable UE v20 test stores. It reads no account files and makes no service
 calls. It cannot authorize a login, merge stores or switch live players.
 
 Run the complete rehearsal on Linux x86-64 with Python 3.10+ and a C++17
@@ -13,18 +13,20 @@ python3 -m unittest discover -s tests -p test_save_rehearsal.py -v
 
 The [tests](../tests/test_save_rehearsal.py) generate all copies in temporary
 directories. Linux also compiles both C++ programs, imports both kinds and
-checks the 3,552-byte records through the [native reader](../tests/save_rehearsal.cpp).
+checks the 5,500-byte records through the [native reader](../tests/save_rehearsal.cpp).
 This includes all twelve hunt targets, a two-pilot trade already reflected
 in a checkpoint, both campaign endings, an unfinished mission, Roll Call,
-gate operations, surveys, relay reconstruction, journal replay, a timed
-build, robot expiry and delivery.
+gate operations, surveys, relay reconstruction, all six engineering paths,
+duplicate spares, all four utilities, journal replay, a timed build,
+robot expiry and delivery to an expanded parked hold.
 A second server pilot has a full wallet and two pending hunts. Spending
 allows one payout. Retrying the purchase and opening the profile twice
 must preserve that single payout. Other platforms run the Python cases.
 
 The format reference is Dorbit [8f50b76e](https://github.com/Timerk/Dorbit/tree/8f50b76e),
 especially `scripts/pilot_store.gd`, `offline_store.gd`, `combat_journal.gd`,
-`expedition.gd`, `expedition_sites.gd`, `tests/pilot_persistence_test.gd`
+`equipment.gd`, `extras.gd`, `engineering.gd`, `expedition.gd`, `expedition_sites.gd`,
+`tests/extras_test.gd`, `tests/pilot_persistence_test.gd`
 and `tests/combat_journal_test.gd`.
 The game reads neither these ledgers nor the conversion protocol.
 
@@ -57,7 +59,8 @@ for kind in guest server; do
 done
 ```
 
-The helper is an implementation detail.
+Rebuild the helper and use the Python reader from the same checkout.
+Both use the private `rehearsal-v20` format.
 Only run it through the front end, which supplies a private staging directory.
 
 Each run validates the entire copy. A refusal reports the first error and,
@@ -113,6 +116,29 @@ Use a fresh destination after investigating the failure.
   Traded starter gear may be absent or stored on another pilot. Only the
   resulting inventory and balances transfer. No trade executes on import.
   Timed reserves round up to the next 60 Hz tick. Shot counts stay integral.
+* Stowaway (`cargo-expander`) doubles the hold before Cargo Compression.
+  The converter checks the shipment against the fitted recipient, including
+  parked ships. Junction (`slot-cpu-1`) must occupy a base extra slot.
+  Both added slots retain their occupants, including a Mender or Watchdog,
+  even if a base slot is empty. Item order in the ledger does not matter.
+* Fitted Quartermaster (`ammo-cpu`) and Regulator (`generator-cpu`) keep
+  their boolean `enabled` flags, which default to off. Watchdog defaults
+  to on. Only Quartermaster accepts `ammo_type`, one of `x1` (default),
+  `x2` or `x3`, including when disabled. Conversion never buys ammunition
+  or applies boosts. Check settings before flying a disposable working
+  copy, since enabled controllers can spend credits and cargo in flight.
+  Each utility counts once toward the revision budget for ownership and
+  once more if installed.
+* Each laser, shield or engine copy may have a whole `level` from 1 to 10
+  and a matching `specialization`. Omit both for factory equipment. Lasers
+  accept Power or Hunter, shields Capacity or Recovery, and engines Cruise
+  or Sprint, including the starter Ion. Launchers and extras cannot have
+  either field. The helper uses the [game catalog](Source/Dorbit/EngineeringState.h)
+  to check the path and preserves the exact slot on active and parked hulls.
+  Stored copies with the same model, path and level share a count. Factory
+  copies remain available separately. No materials are spent or refunded.
+  The original revision must cover every level across all copies in addition
+  to the usual ownership and fitting requirements.
 * Stock, power flags, levels, build deadlines, allocation turn, collector
   activation times, kinds and queues, and shipment sequence, manifest,
   dispatch hull and times survive. Fractional production rounds to the
@@ -150,9 +176,10 @@ the checkpoint or prove that two different inputs with identical projected
 values were the same backup. Keep an independent baseline manifest.
 
 Unsupported progress stops the run, including joining state, premium
-transport, engineered items, cargo or slot expanders,
-ammo or generator controllers and disabled Watchdogs in storage. Duplicate
-hull models, missing Waymark, impossible slots, excess cargo, inconsistent
+transport and invalid engineering data. UE stores spares by count. The
+converter refuses a stored Watchdog switched off, a stored spending
+controller switched on or a stored Quartermaster set to `x2` or `x3`.
+Duplicate hull models, missing Waymark, impossible slots, excess cargo, inconsistent
 job durations, timestamps outside UE's range, insufficient revision budgets
 and unknown fields also fail. Some legitimate Godot trades or bulk purchases
 cannot meet the UE revision rules. Preserve those copies for
@@ -165,8 +192,9 @@ future work. Do not edit away progress to manufacture a passing import.
    after conversion. No output belongs in the source directory.
 2. Keep the verified UE results untouched. Use another disposable copy for
    clock advancement and reload tests. Check a parked shipment recipient,
-   robot expiry, wallet, ammunition, story endings and fitted versus stored
-   counts before and after reload.
+   robot expiry, wallet, ammunition, story endings, fitted grades and stored
+   counts by model, path and level before and after reload. Check which
+   items Junction releases, the cargo limit and both controller settings.
 3. Recreate both input directories from the baseline at fresh paths. Check
    their bytes against the manifest and repeat `--verify` against the original
    UE test stores. A missing or mismatched journal fails the drill.

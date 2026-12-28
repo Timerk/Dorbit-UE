@@ -6,7 +6,7 @@ import struct
 import time
 
 
-VERSION = 0x19425244
+VERSION = 0x1C425244
 INPUT = struct.Struct("<IIbbbBffII")
 HEADER = struct.Struct("<III")
 SHIP = struct.Struct("<I10f13I")
@@ -18,7 +18,7 @@ YARD = struct.Struct("<4I11I9I" + "54I" * 12)
 CAMPAIGN = struct.Struct("<4BIHBB")
 ROLL_CALL = struct.Struct("<b7Bb3B")
 GATE = struct.Struct("<18I")
-TRADE = struct.Struct("<12II12BI12B10I")
+TRADE = struct.Struct("<12II12HI12H10I")
 CAPACITY = 10
 VIEW_OFFSET = HEADER.size + SHIP.size * CAPACITY
 CONTACT_OFFSET = VIEW_OFFSET + ENCOUNTER.size
@@ -32,7 +32,15 @@ HUNTS = struct.Struct("<3I5I5I")
 TRADE_OFFSET = HUNTS_OFFSET + HUNTS.size
 FIELD_LOG = struct.Struct("<13I8BbBH")
 FIELD_OFFSET = TRADE_OFFSET + TRADE.size
-SNAPSHOT_SIZE = FIELD_OFFSET + FIELD_LOG.size
+# Per hull, 15 laser grades then 15 generator grades. Stored quantities
+# follow in model order with twenty path/level combinations per model.
+ENGINEERING_OFFSET = FIELD_OFFSET + FIELD_LOG.size
+ENGINEERING = struct.Struct("<360B380I")
+ASSAULT = struct.Struct("<8B2H8B")
+ASSAULT_OFFSET = ENGINEERING_OFFSET + ENGINEERING.size
+UTILITIES_OFFSET = ASSAULT_OFFSET + ASSAULT.size
+UTILITIES = struct.Struct("<4I48B")
+SNAPSHOT_SIZE = UTILITIES_OFFSET + UTILITIES.size
 
 
 def command(key, *args, fire=0, encounter=0, life=0, action=0, request=0, transaction=0,
@@ -44,7 +52,7 @@ def command(key, *args, fire=0, encounter=0, life=0, action=0, request=0, transa
         encounter if rocket_life is None else rocket_life)
 
 
-def snapshot(peer, deadline=None):
+def snapshot(peer, deadline=None, *, engineering=False, utilities=False):
     packet = bytearray()
     while len(packet) < SNAPSHOT_SIZE:
         if deadline is not None and time.monotonic() >= deadline:
@@ -60,6 +68,8 @@ def snapshot(peer, deadline=None):
     if owner not in ships:
         raise ValueError("Missing pilot in flight snapshot")
     count = {4: 13, 5: 16, 6: 20}.get(ships[owner][20], 7)
+    if not ships[owner][20] and struct.unpack_from("<I", packet, CONTACT_OFFSET + 7 * CONTACT.size + 32)[0]:
+        count = 19
     contacts = list(CONTACT.iter_unpack(packet[CONTACT_OFFSET:CONTACT_OFFSET + count * CONTACT.size]))
     targets = TARGETS.unpack_from(packet, TARGET_OFFSET)
     yard = YARD.unpack_from(packet, YARD_OFFSET)
@@ -75,7 +85,19 @@ def snapshot(peer, deadline=None):
     field = FIELD_LOG.unpack_from(packet, FIELD_OFFSET)
     if field[12] > 31 or field[-1] or campaign[-1] > 64:
         raise ValueError("Invalid expedition or campaign record")
-    return owner, ack, ships, view, contacts, targets, yard, campaign, jobs, gate, hunts, trade, field
+    grades = ENGINEERING.unpack_from(packet, ENGINEERING_OFFSET)
+    if max(grades[:360]) > 20 or max(grades[360:]) > 2_000_000_000:
+        raise ValueError("Invalid engineering record")
+    assault = ASSAULT.unpack_from(packet, ASSAULT_OFFSET)
+    limits = (6, 4, 5, 7, 3, 6, 12, 15, 180, 600, 100, 100, 100, 100, 100, 100, 1, 1)
+    if any(value > limit for value, limit in zip(assault, limits)):
+        raise ValueError("Invalid Outpost assault record")
+    result = owner, ack, ships, view, contacts, targets, yard, campaign, jobs, gate, hunts, trade, field, assault
+    if engineering:
+        result += (grades,)
+    if utilities:
+        result += (UTILITIES.unpack_from(packet, UTILITIES_OFFSET),)
+    return result
 
 
 class TrafficPilot:

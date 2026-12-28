@@ -6,9 +6,11 @@
 #include "OfflineWingman.h"
 #include "FlightAutopilot.h"
 #include "FlightMenu.h"
+#include "FlightLaunch.h"
 #include "FoundryForecast.h"
 #include "RollCallGuide.h"
 #include "TradeDraft.h"
+#include "EngineeringBoard.h"
 #include "FlightPilot.generated.h"
 
 namespace DorbitFlight { struct PilotAccount; }
@@ -69,12 +71,13 @@ struct FWaymarkDrive
 
 enum class EFlightImpact { Shield, ShieldBreak, Hull, Destruction };
 
-enum class EServicePanel : uint8 { Services, Armory, Foundry, Research, Extras, Generators, Lasers, Shipping, Cargo, Boosts, Shipyard, Journal, RollCall, Count, Hunts, Galaxy };
+enum class EServicePanel : uint8 { Services, Armory, Foundry, Research, Extras, Generators, Lasers, Shipping, Cargo, Boosts, Shipyard, Journal, RollCall, Count, Hunts, Galaxy, Engineering };
 
 struct FSentinelCombat
 {
     DorbitFlight::EncounterView View;
     uint32 Selected = 0, Focus = 1;
+    double InterceptReceiptUntil = 0.;
     bool bAuto = false, bAnchored = false;
 };
 
@@ -105,6 +108,10 @@ public:
 private:
     friend class AFlightHUD;
     friend class AFlightSector;
+#if WITH_EDITOR
+    friend class FIssuedFlightCheck;
+    TSharedPtr<class FIssuedFlightCheck> IssuedCheck;
+#endif
     TSharedPtr<FFlightLink> Link;
 
     UPROPERTY()
@@ -112,6 +119,15 @@ private:
     TWeakObjectPtr<AFlightSector> Sector;
     TWeakObjectPtr<APlayerController> MouseOwner;
     FFlightMenu Menu;
+    FFlightLaunch MainMenu;
+    TSharedPtr<FFlightLink> Joining;
+    FWaymarkDrive ParkedDrive;
+    FRotator ParkedFacing = FRotator::ZeroRotator;
+    TUniquePtr<DorbitFlight::OfflineWingman> ParkedEscort;
+    void OpenGuest();
+    bool PollLaunch(APlayerController& PC, float Seconds);
+    void LeaveServer(const FString& Message);
+    void ResetSessionControls();
     FWaymarkDrive Drive;
     FSentinelCombat Combat;
     TUniquePtr<DorbitFlight::SectorWorld> Solo;
@@ -130,12 +146,16 @@ private:
     bool bForecast = false, bCollectors = false;
     uint32 CollectorIndex = 0, RobotCount = 1;
     uint32 ForecastOre = 0, ForecastHour = DorbitFlight::FoundryForecast::Hours;
+    bool bUtilities = false;
+    uint32 UtilityIndex = 0;
     uint32 ModuleIndex = 0, SkillIndex = 0, GeneratorIndex = 0, SlotIndex = 2;
     DorbitFlight::Cargo Manifest{};
     uint32 ResourceIndex = 0;
     uint32 CargoIndex = 0, CargoAmount = 1;
     uint32 BoostIndex = 0, BoostAmount = 1;
     uint32 LaserIndex = 0, LaserSlot = 1;
+    DorbitFlight::Engineering::Board Workshop;
+    DorbitFlight::Cargo WorkshopOrder{};
     uint32 Pulse = 0, Kite = 0, Rook = 4;
     uint32 Batches = 1, OrderedBatches = 1;
     uint32 Weapon = 0, Press = 0, AimTarget = 0, AimLife = 0;
@@ -204,6 +224,7 @@ private:
     UPROPERTY(Transient)
     TObjectPtr<UFont> MenuFont;
     void DrawFlightMenu(const AFlightPilot& Pilot);
+    void DrawLaunch(const AFlightPilot& Pilot);
     static const TCHAR* TradeMessage(DorbitFlight::TradeResult Result);
     void DrawTrade(AFlightPilot& Pilot, float Scale);
 

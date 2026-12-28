@@ -17,7 +17,7 @@ class GameRulesTest(unittest.TestCase):
                             "-fno-exceptions", "-fno-rtti", source, "-o", exe],
                            cwd=work, check=True, timeout=90)
             args = [exe]
-            if name in ("flight_autopilot", "map_one_contacts", "campaign_play", "roll_call", "expedition", "story_intercepts"):
+            if name in ("flight_autopilot", "map_one_contacts", "campaign_play", "roll_call", "expedition", "story_intercepts", "station_assault"):
                 args.append(source.parents[1] / "Unreal/Server/map1.colliders")
             if snapshots:
                 packets = Path(work) / "snapshots.bin"
@@ -42,7 +42,8 @@ class GameRulesTest(unittest.TestCase):
                 for pilot in (3, 4):
                     sender.sendall(data[:wire.SNAPSHOT_SIZE])
                     data = data[wire.SNAPSHOT_SIZE:]
-                    owner, _, ships, _, contacts, _, _, story, jobs, gate, hunts, trade, field = wire.snapshot(reader)
+                    owner, _, ships, _, contacts, _, _, story, jobs, gate, hunts, trade, field, assault = wire.snapshot(reader)
+                    self.assertEqual(assault, (0,) * 18)
                     self.assertEqual((owner, list(ships)), (pilot, [pilot]))
                     self.assertEqual(ships[pilot][20], arena if pilot == 3 else 0)
                     self.assertEqual(jobs[0], pilot - 2)
@@ -75,6 +76,23 @@ class GameRulesTest(unittest.TestCase):
         self.run_rules("campaign")
         self.run_rules("campaign_play")
 
+    def test_station_assault(self):
+        from Unreal import flight_wire as wire
+
+        data = self.run_rules("station_assault", snapshots=True)
+        self.assertEqual(len(data), wire.SNAPSHOT_SIZE)
+        sender, reader = socket.socketpair()
+        with sender, reader:
+            reader.settimeout(2)
+            sender.sendall(data)
+            owner, _, ships, view, contacts, *_, assault, grades, utilities = wire.snapshot(
+                reader, engineering=True, utilities=True)
+        self.assertEqual((ships[owner][19], view[11], view[21]), (4108, 1012, 9998))
+        self.assertEqual((grades[30], grades[45], grades[46]), (12, 3, 1))
+        self.assertEqual((utilities[:4], utilities[8:12]), ((1, 0, 1, 0), (5, 0, 4, 2)))
+        self.assertEqual((len(contacts), assault[:3], assault[6]), (19, (2, 1, 1), 3))
+        self.assertAlmostEqual(sum(contacts[7][6:8]), 1500 - 65 * 1.012 * 2.6, places=3)
+
     def test_story_intercepts(self):
         self.run_rules("story_intercepts")
 
@@ -99,11 +117,17 @@ class GameRulesTest(unittest.TestCase):
     def test_generators(self):
         self.run_rules("generators")
 
+    def test_utilities(self):
+        self.run_rules("utilities")
+
     def test_mender(self):
         self.run_rules("repair_kit")
 
     def test_research(self):
         self.run_rules("research_rules")
+
+    def test_engineering(self):
+        self.run_rules("engineering")
 
     def test_shipyard(self):
         self.run_rules("shipyard")

@@ -130,7 +130,24 @@ int main(int argc, char** argv)
     assert(active.lasers[14] == 5 && active.generators[14] == Generators::WardFlux && active.rack == 2);
     assert(active.robot == 2 && active.controller && !active.enabled);
     assert(parked.lasers[0] == 1 && parked.generators[1] == Generators::Ion && parked.cargo[2] == 37);
-    assert(p.owned == 2 && !p.fitted && storedLaser(p, 1) == 1 && storedGenerator(p, Generators::WardFlux) == 0);
+    assert(parked.robot == 1 && parked.controller && parked.enabled);
+    const auto& utilities = p.utilities;
+    assert((utilities.owned == std::array<std::uint32_t, 4>{3, 4, 3, 2}));
+    for (unsigned i = 0; i < Utilities::Catalog.size(); ++i) assert(storedExtra(p, 3 + i) == 1);
+    const auto& supply = utilities.hulls[p.yard.active];
+    assert(supply.fitted == (Utilities::Junction | Utilities::Ammo | Utilities::Boost));
+    assert(supply.expanded == (Utilities::Ammo | Utilities::Boost) && supply.enabled == supply.expanded && supply.pulse == 2);
+    assert(utilities.hulls[Waymark].expanded == (Utilities::Watchdog | Utilities::Hold));
+    assert(shipHold(p, Waymark) == 864 && shipHold(p, 0) == 216);
+    assert(!utilities.hulls[0].enabled && utilities.hulls[0].pulse == 1);
+    assert(p.owned == 4 && !p.fitted && storedLaser(p, 1) == 3 && storedGenerator(p, Generators::WardFlux) == 0);
+    const auto& grades = p.engineering;
+    assert(grades.fitted[p.yard.active].lasers[14] == 20 && grades.fitted[p.yard.active].generators[14] == 13);
+    assert(grades.fitted[Waymark].lasers[0] == 1 && grades.fitted[Waymark].generators[1] == 15);
+    assert(!grades.fitted[Waymark].generators[0]);
+    assert(grades.count(1, 0, storedLaser(p, 1)) == 1 && grades.count(1, 12, storedLaser(p, 1)) == 2);
+    assert(grades.stored[Engineering::modelId(false, Generators::WardIV) - 1][3] == 1);
+    assert(grades.stored[Engineering::modelId(false, Generators::VectorVI) - 1][1] == 1);
     assert(storedRack(p, 2) == 0 && storedExtra(p, 2) == 0);
     assert(storedGenerator(p, Generators::WardIV) == 1 && storedGenerator(p, Generators::Ion) == (guest ? 0u : 1u));
     for (unsigned i = 0; i < p.cargo.size(); ++i)
@@ -144,8 +161,8 @@ int main(int argc, char** argv)
     assert(lab.level[0] == 1 && lab.finish[0] == 200060);
     assert(lab.robots[0].count == 12 && lab.robots[0].advancedMask == 2 &&
         lab.robots[0].credit == 3 && lab.robots[0].advanced == 1 && lab.robots[0].expires(0) == 200030);
-    assert(p.shipment.sequence == 81 && p.shipment.departure == 199990 && p.shipment.arrival == 200070);
-    assert(p.yard.recipient == 0 && p.yard.parked[0].cargo[0] == 5 && p.shipment.manifest[0] == 40);
+    assert(p.shipment.sequence == 81 && p.shipment.departure == 199790 && p.shipment.arrival == 200070);
+    assert(p.yard.recipient == 0 && p.yard.parked[0].cargo[0] == 5 && p.shipment.manifest[0] == 140);
 
     Ship ship{1};
     SentinelPilot pilot;
@@ -153,15 +170,22 @@ int main(int argc, char** argv)
     assert(account.request({}, ship, pilot, 0, 200069) && p.shipment.sequence == 81);
     assert(account.request({}, ship, pilot, 0, 200070) && !p.shipment.sequence);
     assert(lab.level[0] == 2 && !lab.finish[0] && !lab.robots[0].advanced && lab.robots[0].credit == 3);
-    assert(p.yard.parked[0].cargo[0] == 45 && p.cargo[0] == 10);
+    assert(p.yard.parked[0].cargo[0] == 145 && p.cargo[0] == 10);
     PilotAccount reopened;
     assert(reopened.open(argv[2], kind));
     reopened.equip(pilot, true);
     assert(reopened.request({}, ship, pilot, 0, 200070));
-    assert(!reopened.profile.shipment.sequence && reopened.profile.yard.parked[0].cargo[0] == 45);
+    assert(!reopened.profile.shipment.sequence && reopened.profile.yard.parked[0].cargo[0] == 145);
     assert(reopened.profile.credits == 7654321 && reopened.profile.ammo == p.ammo);
     assert(!(reopened.profile.gates != p.gates) && reopened.profile.campaign == p.campaign &&
         !(reopened.profile.jobs != p.jobs) && Hunts::count(reopened.profile) == 3);
     assert(reopened.profile.boosts.groups == p.boosts.groups && reopened.profile.points == 27);
     assert(!(reopened.profile.expedition != p.expedition));
+    assert(std::memcmp(&reopened.profile.engineering, &grades, sizeof(grades)) == 0);
+    assert(std::memcmp(&reopened.profile.utilities, &utilities, sizeof(utilities)) == 0);
+    // Removing Junction after import releases its exact two occupants.
+    auto& changed = reopened.profile;
+    assert(applyStation(changed, {}, {}, StationAction(589), changed.revision + 1) == StationResult::Ok);
+    assert(changed.kit.model == 2 && changed.kit.controller && !changed.kit.enabled);
+    assert(storedExtra(changed, 5) == 2 && storedExtra(changed, 6) == 2 && changed.valid());
 }

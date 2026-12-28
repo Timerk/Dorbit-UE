@@ -25,7 +25,11 @@ locally. No previous checkout is required. The packaged client and Linux
 server run independently of Godot. For a server-only build on Linux, run
 `python3 Unreal/trial.py server` with a C++17 compiler and OpenSSL development
 files. See [operator-issued pilots](Unreal/README.md#operator-issued-pilots)
-for private group access.
+for private group access. Use matching v28 client and server builds.
+The [upgrade and rollback guide](Unreal/README.md#rehearse-a-release-and-rollback)
+covers profile backups and checking engineered gear after a trade.
+Use [synthetic copies](Unreal/SAVE_REHEARSAL.md) to rehearse Godot imports
+into separate v20 test stores.
 
 ## Set up a checkout
 

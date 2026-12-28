@@ -270,6 +270,7 @@ void AFlightSector::BeginPlay()
 {
     Super::BeginPlay();
     bTest = FParse::Param(FCommandLine::Get(), TEXT("DorbitSmoke"));
+    bMenuCheck = FParse::Param(FCommandLine::Get(), TEXT("DorbitMenu"));
     FString Server;
     const bool bOffline = !FParse::Value(FCommandLine::Get(), TEXT("FlightServer="), Server);
     bJourney = bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitJourney"));
@@ -315,6 +316,47 @@ void AFlightSector::MoveTarget(uint32 Id, const FVector& Position, const FVector
     Unit->SetVisibility(bVisible);
     if (VisibleSector == 0 && Id == 1) Unit->SetWorldLocation(Position); // Keep the gallery's authored bank.
     else Unit->SetWorldLocationAndRotation(Position, Facing.Rotation());
+}
+
+void AFlightSector::ShowAssault(const DorbitFlight::EncounterView& View, bool bRefresh)
+{
+    const auto& Event = View.assault;
+    const bool bShow = !VisibleSector && Event.visible(View.campaign.state.step);
+    if (bShow && Emitters.IsEmpty())
+    {
+        for (const auto& Lane : DorbitFlight::Assault::Emitters)
+        {
+            auto* Core = Glow(TEXT("/Engine/BasicShapes/Sphere.Sphere"), FLinearColor::White, TEXT("M_Beacon"));
+            Core->SetWorldLocation(FVector(Lane.point.x, Lane.point.y, Lane.point.z));
+            Emitters.Add(Core);
+        }
+    }
+    for (int32 I = 0; I < Emitters.Num(); ++I)
+    {
+        auto* Core = Emitters[I].Get();
+        Core->SetVisibility(bShow);
+        if (!bShow) continue;
+        const bool bMarked = (Event.lanes & (1u << I)) != 0;
+        const bool bOnline = Event.jam ? Event.repaired[I] == 100 : Event.integrity[I] > 0;
+        const auto Color = !bOnline ? FLinearColor(.62f,.04f,.02f) :
+            bMarked ? FLinearColor(1.f,.38f,.06f) : FLinearColor(.05f,.85f,1.f);
+        if (auto* Surface = Cast<UMaterialInstanceDynamic>(Core->GetMaterial(0)))
+            Surface->SetVectorParameterValue(TEXT("Tint"), Color);
+        const double Pulse = bMarked ? 1. + .15 * FMath::Sin(GetWorld()->GetTimeSeconds() * 5.) : 1.;
+        Core->SetWorldScale3D(FVector(4.,4.,11.) * Pulse);
+    }
+    if (!bRefresh || VisibleSector || !View.contacts[DorbitFlight::WorldContacts].id) return;
+    while (Contacts.Num() < int32(DorbitFlight::FleetContacts))
+        Contacts.Add(Model(TEXT("Scout"), FVector::ZeroVector, 1.));
+    for (uint32 I = DorbitFlight::WorldContacts; I < DorbitFlight::FleetContacts; ++I)
+    {
+        using Kind = DorbitFlight::Species;
+        const auto Species = View.contacts[I].species;
+        const TCHAR* Name = Species == Kind::Heavy || Species == Kind::Harbinger ? TEXT("Heavy") :
+            Species == Kind::Sentinel ? TEXT("Sentinel") : TEXT("Scout");
+        Contacts[I]->SetStaticMesh(TrialAsset<UStaticMesh>(Name));
+        Contacts[I]->SetWorldScale3D(FVector(DorbitFlight::ContactCatalog[uint32(Species)].scale));
+    }
 }
 
 void AFlightSector::ShowMemory(const FVector& Centre, bool bVisible)
@@ -366,6 +408,7 @@ void AFlightSector::RefreshContactModels()
 
 void AFlightSector::ResetTargets()
 {
+    for (auto& Core : Emitters) Core->SetVisibility(false);
     for (int32 I = 0; I < Contacts.Num(); ++I) Contacts[I]->SetVisibility(!VisibleSector && I < int32(DorbitFlight::ContactCount));
     ClearCombatFX();
     ShotIndex = 0;
@@ -451,7 +494,7 @@ void AFlightSector::FireLaser(uint32 Id, const FVector& Start, const FVector& En
 {
     ClearCombatFX();
     ImpactTarget = Id;
-    ImpactScale = DorbitFlight::rosterSlot(VisibleSector, Id - 1).stats().scale / 1.15;
+    ImpactScale = Contacts[Id - 1]->GetComponentTransform().GetScale3D().X / 1.15;
     Shield->SetWorldScale3D(FVector(9.3 * ImpactScale));
     bShowBeams = bLocalShot;
     ImpactNormal = (Start - End).GetSafeNormal();
@@ -681,9 +724,104 @@ void AFlightSector::Tick(float DeltaSeconds)
         SkySurface->SetVectorParameterValue(TEXT("MoonOffset"), DirectionColor(MoonOffset + Offset));
     }
     if (bTest) RunSmokeTest();
+    else if (bMenuCheck) CheckLaunchMenu();
     else if (bCrew) CheckCrew();
     else if (bCheckRoutes) CheckRoutes();
     else if (bJourney || bReturning) CheckUpgrade();
+}
+
+void AFlightSector::CheckLaunchMenu()
+{
+    using Page = FFlightLaunch::EPage;
+    auto* PC = GetWorld()->GetFirstPlayerController();
+    auto* Pilot = PC ? Cast<AFlightPilot>(PC->GetPawn()) : nullptr;
+    if (TimeInFlight > 20.f)
+    {
+        UE_LOG(LogFlightTrial, Error, TEXT("Menu check timed out at step %d"), MenuStep);
+        FPlatformMisc::RequestExit(false);
+        return;
+    }
+    if (!Pilot || TimeInFlight < .8f + MenuStep * .25f) return;
+    const auto Key = [&](FKey Name, bool bDown = true)
+    {
+        PC->InputKey(FInputKeyEventArgs::CreateSimulated(Name, bDown ? IE_Pressed : IE_Released, bDown ? 1.f : 0.f));
+    };
+    const auto Capture = [](const TCHAR* Name)
+    {
+        FScreenshotRequest::RequestScreenshot(FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / Name), false, false);
+    };
+    const auto& Menu = Pilot->MainMenu;
+    switch (MenuStep++)
+    {
+    case 0:
+        bAssetsReady &= Menu.Page == Page::Home && !Pilot->Guest && !Pilot->Link && Pilot->Menu.Path.IsEmpty();
+        Capture(TEXT("MainMenu.png"));
+        Key(EKeys::W);
+        Key(EKeys::N);
+        break;
+    case 1:
+        Key(EKeys::W, false);
+        Key(EKeys::N, false);
+        Key(EKeys::Down);
+        break;
+    case 2:
+        Key(EKeys::Down, false);
+        Key(EKeys::Enter);
+        break;
+    case 3:
+        bAssetsReady &= Menu.Page == Page::Address && Menu.Row == 2 && !Pilot->HasWaypoint();
+        Key(EKeys::Enter, false);
+        Capture(TEXT("Connection.png"));
+        break;
+    case 4: Key(EKeys::Up); break;
+    case 5: Key(EKeys::Up, false); Key(EKeys::Zero); break;
+    case 6: Key(EKeys::Zero, false); Key(EKeys::Down); break;
+    case 7: Key(EKeys::Down, false); Key(EKeys::Enter); break;
+    case 8:
+        bAssetsReady &= Menu.Page == Page::Address && Menu.Row == 1 && Menu.Port == TEXT("0") &&
+            !Menu.Notice.IsEmpty() && !Pilot->Joining && !Pilot->Guest;
+        Key(EKeys::Enter, false);
+        Key(EKeys::Escape);
+        break;
+    case 9: Key(EKeys::Escape, false); Key(EKeys::Up); break;
+    case 10: Key(EKeys::Up, false); Key(EKeys::Enter); break;
+    case 11:
+        bAssetsReady &= !Menu.Visible() && Pilot->Guest && Pilot->Solo && !Pilot->bSaveError;
+        Key(EKeys::Enter, false);
+        break;
+    case 12: Key(EKeys::W); break;
+    case 13: Key(EKeys::F7); break;
+    case 14:
+        PausedX = Pilot->Drive.Ship.x;
+        bAssetsReady &= Menu.Page == Page::Home && PausedX > 0.;
+        Key(EKeys::W, false);
+        Key(EKeys::F7, false);
+        Key(EKeys::F6);
+        break;
+    case 15:
+        bAssetsReady &= Pilot->Menu.bOpen;
+        Key(EKeys::F6, false);
+        Key(EKeys::Escape);
+        break;
+    case 16:
+        bAssetsReady &= !Pilot->Menu.bOpen && Menu.Page == Page::Home && Pilot->Drive.Ship.x == PausedX;
+        Key(EKeys::Escape, false);
+        Key(EKeys::Enter);
+        break;
+    case 17: Key(EKeys::Enter, false); break;
+    case 18:
+        if (bAssetsReady && !Menu.Visible() && !Menu.bReleasing && Pilot->Drive.Ship.x > PausedX &&
+            !Pilot->Link && !Pilot->bSaveError)
+        {
+            UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_MENU_OK invalid_port=1 guest=1 resumed=1"));
+        }
+        else
+        {
+            UE_LOG(LogFlightTrial, Error, TEXT("Menu navigation, isolation or guest resume failed"));
+        }
+        FPlatformMisc::RequestExit(false);
+        break;
+    }
 }
 
 void AFlightSector::RunSmokeTest()

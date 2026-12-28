@@ -38,19 +38,19 @@ FString FFlightLink::ProfileRoot(bool bAutomation)
     return FPaths::Combine(FPlatformProcess::UserSettingsDir(), TEXT("DorbitUE"));
 }
 
-FFlightLink::FFlightLink(const FString& InEndpoint) : Endpoint(InEndpoint)
+FFlightLink::FFlightLink(const FString& InEndpoint, bool bRequireIssued) : Endpoint(InEndpoint)
 {
     // Separate local tokens for each private server. Never send the guest profile.
     FString Name = Endpoint.Replace(TEXT(":"), TEXT("-"));
     if (Name.Contains(TEXT("/")) || Name.Contains(TEXT("\\"))) return;
     bPairTest = FParse::Param(FCommandLine::Get(), TEXT("DorbitPairTest"));
-    if (!bPairTest)
+    if (bRequireIssued || !bPairTest)
     {
         const FString File = FPlatformMisc::GetEnvironmentVariable(TEXT("DORBIT_PILOT_FILE"));
-        if (!File.IsEmpty())
+        if (bRequireIssued || !File.IsEmpty())
         {
             bIssued = true;
-            bCredentialReady = LoadPilotCredential(File, Credential);
+            bCredentialReady = !File.IsEmpty() && LoadPilotCredential(File, Credential);
             return; // A configured credential must never fall back to a test key.
         }
     }
@@ -123,6 +123,9 @@ DorbitFlight::Input FFlightLink::Follow(const DorbitFlight::Snapshot& State, boo
 
 void FFlightLink::Connect()
 {
+#if WITH_EDITOR
+    bClosedAfterProof = false;
+#endif
     ConnectedAt = LastPacket = FPlatformTime::Seconds();
     FString Host, PortText;
     int32 Port = 0;
@@ -150,7 +153,7 @@ void FFlightLink::Disconnect(bool bPlanned)
         UE_LOG(LogFlightLink, Error, TEXT("Unexpected pair disconnect"));
         FPlatformMisc::RequestExit(false);
     }
-    UE_LOG(LogFlightLink, Warning, TEXT("Flight server connection closed"));
+    if (!bPlanned) UE_LOG(LogFlightLink, Warning, TEXT("Flight server connection closed"));
     Socket.Reset();
     for (auto& View : Views)
     {
@@ -181,7 +184,7 @@ FString FFlightLink::Status() const
     else if (!Profile.IsValid()) return TEXT("Cannot open server profile key");
     if (!WarmupFrames && !Socket) return TEXT("Disconnected    /    Retrying connection");
     if (!World.owner) return TEXT("Connecting to flight server");
-    return FString::Printf(TEXT("Flight test    /    Pilot %u    /    %d in sector"), World.owner, Pilots);
+    return FString::Printf(TEXT("Online    /    Pilot %u    /    %d in sector"), World.owner, Pilots);
 }
 
 bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
@@ -217,7 +220,7 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
             FMath::Abs(Ship.pitch) > DorbitFlight::PitchLimit || FMath::Abs(Ship.yaw) > 180.f ||
             Ship.model >= DorbitFlight::ShipCatalog.size() ||
             Ship.speed < DorbitFlight::ShipCatalog[Ship.model].speed * 100 ||
-            Ship.speed > (DorbitFlight::ShipCatalog[Ship.model].speed + 10 * DorbitFlight::ShipCatalog[Ship.model].generators) * 120 ||
+            Ship.speed > (DorbitFlight::ShipCatalog[Ship.model].speed + 11 * DorbitFlight::ShipCatalog[Ship.model].generators) * 120 ||
             Ship.energy < 0 || Ship.energy > 100 || Ship.boost > 1 || Ship.cruising > 1 || Ship.braking > 1 ||
             Ship.burst > 18 || Ship.cooldown > 150 || Ship.velocity().squared() > 60000. * 60000.) return false;
         if (Ship.id == Incoming.owner)
@@ -227,7 +230,8 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
         }
     }
     if (!Self || Self->life != Fight.life || Incoming.ack > SentThrough ||
-        !Owner.reconcile(*Self, Incoming.ack, DorbitFlight::sectorField(MapId, Field), Fight.boosts.groups[DorbitFlight::EngineBoost])) return false;
+        !Owner.reconcile(*Self, Incoming.ack, DorbitFlight::sectorField(MapId, Field),
+            Fight.boosts.groups[DorbitFlight::EngineBoost], DorbitFlight::shipStats(DorbitFlight::ownerProfile(Fight)).generators)) return false;
     if (bPairTest)
     {
         // Empty authority, wingman first. The player reconnects in slot one
@@ -288,8 +292,16 @@ bool FFlightLink::Exchange(double Now, DorbitFlight::Field Field)
     for (int32 I = 0; I < 16 && Socket->Wait(ESocketWaitConditions::WaitForRead, FTimespan::Zero()); ++I)
     {
         int32 Bytes = 0;
-        if (!Socket->Recv(reinterpret_cast<uint8*>(&Incoming) + Received, sizeof(Incoming) - Received, Bytes)
-            || Bytes <= 0) return false;
+        const bool bRead = Socket->Recv(reinterpret_cast<uint8*>(&Incoming) + Received, sizeof(Incoming) - Received, Bytes);
+        if (!bRead || Bytes <= 0)
+        {
+#if WITH_EDITOR
+            // The issued server closes without a rejection packet. Exclude timeouts,
+            // would-block, partial snapshots and failures after a successful join.
+            bClosedAfterProof = !bRead && !Bytes && bProofSent && !Received && !World.owner;
+#endif
+            return false;
+        }
         Received += Bytes;
         if (Received == sizeof(Incoming))
         {

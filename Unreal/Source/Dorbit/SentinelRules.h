@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ContactTactics.h"
+#include "AssaultState.h"
 #include "CampaignState.h"
 #include "Expedition.h"
 #include "RollCall.h"
@@ -73,6 +74,9 @@ struct SentinelState
     std::array<Bolt, 5> bolts{};
     std::array<std::uint32_t, Capacity> victims{};
     bool chargeHit = false;
+    bool raider = false, hunter = false, barrier = false;
+    Vector emitter{};
+    double commandHull = 0.;
     bool paid = false; // Distinguish an assisted kill from a retreat or escort-only kill.
     int shotsLeft = 0;
     ContactTactics tactics{};
@@ -80,7 +84,7 @@ struct SentinelState
     bool flagship() const
     {
         return base.species == Species::Mothership || base.species == Species::Siegebreaker ||
-            base.species == Species::Ascendant;
+            base.species == Species::Ascendant || commandHull > 0.;
     }
     std::uint32_t shots = 0, launches = 0;
 
@@ -116,6 +120,8 @@ struct SentinelPilot
     Campaign::State campaign{};
     std::uint8_t intercept = 0; // Owner's radio warning, mission number (one-based).
     int warningTicks = 0, scoutRetry = 0;
+    double assaultDamage = 0.; // Consumed by the session director after this step.
+    bool defender() const { return id && !escort && campaign.step >= Assault::Unlock; }
     RollCall::State jobs{};
     GalaxyGates::Progress gates{};
     GalaxyGates::Id victory = 0;
@@ -133,6 +139,7 @@ struct SentinelPilot
     RocketWeapons rockets{};
     Research skills{};
     RepairKit kit{};
+    bool expandedHold = false;
     GeneratorStats generators = Generators{}.stats();
     bool requested = false, repairing = false;
 
@@ -162,9 +169,10 @@ struct SentinelPilot
     bool launched = false;
     std::uint32_t model = Waymark;
     std::array<std::uint32_t, MaxLasers> laserSlots{};
+    std::array<std::uint8_t, MaxLasers> laserGrades{};
 
     double maximumHull() const { return skills.hull(ShipCatalog[model].hull); }
-    std::uint32_t holdCapacity() const { return shipHold(model, skills); }
+    std::uint32_t holdCapacity() const { return shipHold(model, skills, expandedHold); }
 };
 
 struct SentinelBox
@@ -184,6 +192,7 @@ class SentinelRules
 {
 public:
     std::uint32_t sector = 0;
+    bool fleetPaused = false;
     std::vector<SentinelState> enemies{
         SentinelState(1), SentinelState(2), SentinelState(3), SentinelState(4), SentinelState(5)};
     SentinelPilot pilots[Capacity]{};
@@ -276,10 +285,23 @@ public:
                 waiting |= enemy.mask();
                 continue;
             }
+            if (enemy.raider && fleetPaused) continue;
             if (enemy.reload) --enemy.reload;
-            recover(enemy.shield, enemy.stats().shield, enemy.shieldDelay);
+            if (!enemy.commandHull) recover(enemy.shield, enemy.stats().shield, enemy.shieldDelay);
             if (enemy.memory) --enemy.memory;
-            if (enemy.target && nearest(enemy, inputs, gallery) < 0) reset(enemy, false, home);
+            if (enemy.target && nearest(enemy, inputs, gallery) < 0)
+            {
+                if (!enemy.raider) reset(enemy, false, home);
+                else
+                {
+                    // Resume the siege after a sortie, keeping the same health and life.
+                    enemy.target = 0;
+                    enemy.phase = LancePhase::Idle;
+                    enemy.phaseTicks = 0;
+                    enemy.travel = 0.;
+                    enemy.bolts = {};
+                }
+            }
         }
         for (int i = 0; i < Capacity; ++i)
             if (pilots[i].id) tickRockets(pilots[i], inputs[i], home);
@@ -297,19 +319,19 @@ public:
             ++pilot.shots;
             pilot.shotTarget = locked->id;
             auto& reserve = pilot.boosts.groups[LaserBoost];
-            const double damage = reserve.remaining ? LaserBay::damage(pilot.laserSlots, pilot.skills.bonus(Skill::Targeting), pilot.boosts) :
+            const double damage = reserve.remaining ? LaserBay::damage(pilot.laserSlots, pilot.skills.bonus(Skill::Targeting), pilot.boosts, pilot.laserGrades) :
                 pilot.fittedDamage > 0. ? pilot.fittedDamage : double(TernDamage) * pilot.lasers;
             reserve.consume(pilot.lasers);
             strike(*locked, pilot, damage * (type ? int(type + 1) : pilot.multiplier), home);
         }
         for (auto& enemy : enemies)
         {
-            if (enemy.respawn) continue;
+            if (enemy.respawn || (enemy.raider && fleetPaused)) continue;
             const int chosen = nearest(enemy, inputs, gallery);
             Vector course{};
             if (chosen < 0)
             {
-                if (enemy.rest && !--enemy.rest) enemy.hull = enemy.stats().hull;
+                if (!enemy.raider && enemy.rest && !--enemy.rest) enemy.hull = enemy.stats().hull;
             }
             else
             {
@@ -458,7 +480,7 @@ private:
     template<class Clear>
     Volley gate(const SentinelState& enemy, const SentinelInput& input, const SentinelPilot& pilot, Clear& clear) const
     {
-        if (enemy.respawn || pilot.respawn) return Volley::Unavailable;
+        if (enemy.respawn || pilot.respawn || (enemy.raider && fleetPaused)) return Volley::Unavailable;
         if (input.life != pilot.life || input.encounter != enemy.life) return Volley::Stale;
         if (pilot.reload) return Volley::Reload;
         if (input.safe()) return Volley::Protection;
@@ -488,6 +510,12 @@ private:
         {
             const auto& pilot = pilots[i];
             if (!pilot.id || pilot.respawn || inputs[i].safe()) continue;
+            if (enemy.raider)
+            {
+                const bool provoked = enemy.memory && enemy.lastAttacker == pilot.id;
+                if ((!provoked && (!enemy.hunter || !pilot.defender())) ||
+                    (inputs[i].position - enemy.emitter).squared() > 69000. * 69000.) continue;
+            }
             if ((enemy.openingGuard() || gallery) && !(pilot.contributed & enemy.mask()) &&
                 enemy.escortAttacker != pilot.id) continue;
             const double d2 = (inputs[i].position - enemy.position).squared();
@@ -496,7 +524,7 @@ private:
                 best = d2;
                 chosen = i;
             }
-            if (enemy.memory && pilot.id == enemy.lastAttacker && d2 < 4. * spec.leash * spec.leash)
+            if (enemy.memory && pilot.id == enemy.lastAttacker && d2 < (enemy.raider ? 46000. * 46000. : 4. * spec.leash * spec.leash))
                 fallback = i;
         }
         return chosen >= 0 ? chosen : fallback;
@@ -529,11 +557,20 @@ private:
 
     void strike(SentinelState& enemy, SentinelPilot& pilot, double amount, SentinelPilot* home)
     {
+        if (enemy.barrier || (enemy.raider && fleetPaused)) return;
+        const auto before = enemy.hull + enemy.shield;
         if (pilot.escort) enemy.escortAttacker = pilot.id;
         else pilot.contributed |= enemy.mask();
         enemy.lastAttacker = pilot.id;
         enemy.memory = 300;
-        damage(enemy.shield, enemy.hull, enemy.shieldDelay, amount, .8);
+        if (enemy.commandHull && enemy.shield > 0.)
+        {
+            // Gate the shield break immediately, even for simultaneous rockets.
+            enemy.shield = std::fmax(0., enemy.shield - amount);
+            enemy.barrier = !enemy.shield;
+        }
+        else damage(enemy.shield, enemy.hull, enemy.shieldDelay, amount, .8);
+        if (enemy.raider && pilot.defender()) pilot.assaultDamage += before - enemy.hull - enemy.shield;
         if (enemy.hull == 0) award(enemy, home);
     }
 
@@ -551,7 +588,7 @@ private:
         rack.tick(frame, [this](std::uint32_t id, std::uint32_t life, Vector& position)
         {
             auto* enemy = contact(id);
-            if (!enemy || enemy->respawn || enemy->life != life) return false;
+            if (!enemy || enemy->respawn || (enemy->raider && fleetPaused) || enemy->life != life) return false;
             position = enemy->position;
             return true;
         }, [&](const RocketResolution& event)
@@ -582,7 +619,7 @@ private:
         }
         if (input.docked) return;
         const auto* enemy = contact(input.rocketTarget);
-        if (enemy && !enemy->respawn && input.rocketLife == enemy->life)
+        if (enemy && !enemy->respawn && !(enemy->raider && fleetPaused) && input.rocketLife == enemy->life)
         {
             frame.target = enemy->id;
             frame.encounter = enemy->life;
@@ -675,7 +712,8 @@ private:
             if (bolt.remaining <= 0.) continue;
             const double step = std::fmin(bolt.remaining, spec.projectileSpeed * TickSeconds);
             const Vector start = bolt.position, end = start + bolt.direction * step;
-            if (!clear(start, end))
+            if ((charge && enemy.raider && (end - Outpost01).squared() < Assault::Clearance * Assault::Clearance) ||
+                !clear(start, end))
             {
                 bolt.remaining = 0.;
                 if (charge) enemy.phaseTicks = 150;
@@ -689,6 +727,7 @@ private:
             for (int i = 0; i < Capacity; ++i)
             {
                 if (!pilots[i].id || pilots[i].respawn || inputs[i].safe() ||
+                    (enemy.raider && !pilots[i].defender() && !pilots[i].escort && enemy.lastAttacker != pilots[i].id) ||
                     enemy.victims[i] == pilots[i].id || enemy.chargeHit) continue;
                 const Vector delta = inputs[i].position - start;
                 const double along = std::fmax(0., std::fmin(step, delta.dot(bolt.direction)));
@@ -923,7 +962,7 @@ private:
         if (enemy.flagship())
         {
             tactics.focus = pilot.id;
-            const auto course = enemy.boss.steer(sector, enemy.hull, enemy.shield, pilot.position - enemy.position, pilot.velocity);
+            const auto course = enemy.boss.steer(sector, enemy.hull, enemy.shield, pilot.position - enemy.position, pilot.velocity, enemy.commandHull);
             tactics.canFire = enemy.boss.canFire;
             return course;
         }
@@ -993,12 +1032,30 @@ private:
             const auto goal = enemy.mapOne() ? chosen->position - offset.limited(spec.range * .55) : enemy.position + course;
             destination = home + (goal - home).limited(leash);
         }
+        if (enemy.raider)
+        {
+            if (enemy.base.species == Species::ShieldDrone) destination = home;
+            else if (chosen) destination = enemy.emitter + (destination - enemy.emitter).limited(Assault::Tether);
+        }
         const auto line = (chosen ? chosen->position : destination) - enemy.position;
         if (line.squared() > 1.) enemy.facing = line * (1. / std::sqrt(line.squared()));
         if (chosen && enemy.flagship() && enemy.boss.aim.squared()) enemy.facing = enemy.boss.aim;
         const auto desired = (destination - enemy.position).limited(speed);
         enemy.velocity = enemy.velocity + (desired - enemy.velocity).limited(2200. * TickSeconds);
+        const auto previous = enemy.position;
         field.move(enemy.position, enemy.velocity);
+        if (enemy.raider && (enemy.position - Outpost01).squared() < Assault::Clearance * Assault::Clearance)
+        {
+            // Slide around the launch corridor when switching to another emitter.
+            const auto normal = GalaxyGates::Boss::normalized(previous - Outpost01);
+            auto tangent = desired - normal * desired.dot(normal);
+            if (tangent.squared() < 1.) tangent = attackRight(normal);
+            enemy.position = previous;
+            enemy.velocity = GalaxyGates::Boss::normalized(tangent) * speed;
+            field.move(enemy.position, enemy.velocity);
+            if ((enemy.position - Outpost01).squared() < Assault::Clearance * Assault::Clearance)
+                enemy.position = previous;
+        }
     }
 };
 }

@@ -337,13 +337,14 @@ void migrateCommerce(ProfileKind kind, unsigned version)
     p.hunts.more[0].progress = 1;
     assert(p.valid());
 
-    if (version == 17)
+    if (version >= 17)
     {
         p.expedition.signals = p.expedition.archive = 15;
         p.expedition.legs[0] = 4;
     }
+    if (version == 18) p.expedition.memories = 3;
     // Never consume an old checksum as survey or memory data.
-    const std::size_t payload = version == 16 ? 3500 : 3548;
+    const std::size_t payload = version == 16 ? 3500 : version == 17 ? 3548 : 3552;
     const auto* bytes = reinterpret_cast<const unsigned char*>(&old);
     const auto digest = StationStorage::digestBytes(bytes, payload);
     std::ofstream out(file, std::ios::binary);
@@ -356,12 +357,12 @@ void migrateCommerce(ProfileKind kind, unsigned version)
     assert(!std::memcmp(&account.profile, &p, sizeof(p)));
     assert(account.stages()[0] == 2);
     auto next = account.checkpoint();
-    assert(!next.expedition.memories);
-    next.expedition.memories = 16;
+    assert(next.expedition.memories == p.expedition.memories);
+    next.expedition.memories |= 16;
     assert(account.save(next));
     StationStorage::Record saved{};
     assert(StationStorage::readRecord(file, saved) == Result::Ok);
-    assert(saved.version == 18 && saved.digest() == saved.checksum);
+    assert(saved.version == 20 && saved.digest() == saved.checksum);
     assert(!std::memcmp(&saved.profile, &next, sizeof(next)));
     assert(!std::remove(file));
 }
@@ -447,6 +448,7 @@ int main(int argc, char** argv)
     {
         migrateCommerce(kind, 16);
         migrateCommerce(kind, 17);
+        migrateCommerce(kind, 18);
         memories({shapes.data(), count}, kind);
     }
     campaignAndRepair(ProfileKind::Offline);

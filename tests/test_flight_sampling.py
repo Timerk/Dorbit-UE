@@ -33,13 +33,13 @@ class TrafficTest(unittest.TestCase):
         with patch.object(wire.socket, "create_connection", side_effect=peers):
             return wire.fly_traffic("127.0.0.1:7777", player, deadline or time.monotonic() + 10)
 
-    def test_v25_record_boundaries_and_separate_locks(self):
+    def test_v28_record_boundaries_and_separate_locks(self):
         command = wire.command(bytes(16), wire.VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
                                encounter=7, target=2, rocket_target=3, rocket_life=9)
-        self.assertEqual((wire.VERSION, len(command)), (0x19425244, 128))
+        self.assertEqual((wire.VERSION, len(command)), (0x1C425244, 128))
         self.assertEqual(struct.unpack_from("<3I", command, 116), (2, 3, 9))
         data = packet(1, 1, 0)
-        self.assertEqual(len(data), 7372)
+        self.assertEqual(len(data), 9360)
         struct.pack_into("<3I", data, 1844, 4, 599, 59)  # Final engine reserve.
         struct.pack_into("<I", data, 1856 + 4 * 124 + 32, 5)
         struct.pack_into("<3I", data, 1856 + 6 * 124 + 32, 7, 10, 3)
@@ -52,9 +52,10 @@ class TrafficTest(unittest.TestCase):
         struct.pack_into("<18I", data, 7064, *range(18))
         struct.pack_into("<5I", data, 1116, 3, 1, 2, 4500, 2)
         struct.pack_into("<13I", data, 7136, 0, 1, 11, 5, 2, 3, 900, 1, 9, 0, 1, 100000, 6)
-        struct.pack_into("<12II12BI12B10I", data, 7188, *range(48))
-        struct.pack_into("<13I8BbBH", data, 7308, 15, 15, 6, *([0] * 9), 17, 3, 2, 2, 2, 0, 0, 0, 2, 5, 179, 0)
-        _, _, ships, view, contacts, targets, yard, campaign, jobs, gate, hunts, trade, field = wire.snapshot(peer_with(data))
+        struct.pack_into("<12II12HI12H10I", data, 7188, *range(48))
+        struct.pack_into("<13I8BbBH", data, 7332, 15, 15, 6, *([0] * 9), 17, 3, 2, 2, 2, 0, 0, 0, 2, 5, 179, 0)
+        _, _, ships, view, contacts, targets, yard, campaign, jobs, gate, hunts, trade, field, assault = wire.snapshot(peer_with(data))
+        self.assertEqual(assault, (0,) * 18)
         self.assertEqual(trade, tuple(range(48)))
         self.assertEqual(gate, tuple(range(18)))
         self.assertEqual(hunts, {0: (3, 1, 2, 4500, 2), 1: (5, 2, 3, 900, 1), 11: (9, 0, 1, 100000, 6)})
@@ -72,10 +73,44 @@ class TrafficTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             wire.snapshot(peer_with(data))
         data[7051] = 0
-        struct.pack_into("<I", data, 7356, 32)
+        struct.pack_into("<I", data, 7380, 32)
         with self.assertRaises(ValueError):
             wire.snapshot(peer_with(data))
         self.assertEqual(targets, (2, 3, 3, 9))
+
+    def test_engineering_suffix_and_ninth_trade_bit(self):
+        data = packet(1, 1, 0)
+        struct.pack_into("<H", data, 7188 + 52, 411)
+        data[7396 + 30] = 11
+        struct.pack_into("<I", data, 9272, 2)
+        decoded = wire.snapshot(peer_with(data), engineering=True)
+        self.assertEqual((decoded[11][13], decoded[-1][30], decoded[-1][-1]), (411, 11, 2))
+        self.assertEqual(len(wire.snapshot(peer_with(data))), 14)
+        struct.pack_into("<4I", data, 9296, 1, 0, 1, 0)
+        data[-4:] = bytes((5, 0, 4, 2))
+        grades, utilities = wire.snapshot(peer_with(data), engineering=True, utilities=True)[-2:]
+        self.assertEqual((grades[-1], utilities[:4], utilities[-4:]), (2, (1, 0, 1, 0), (5, 0, 4, 2)))
+        self.assertEqual(wire.snapshot(peer_with(data), utilities=True)[-1], utilities)
+        data[7396 + 30] = 21
+        with self.assertRaises(ValueError):
+            wire.snapshot(peer_with(data))
+        command = wire.command(bytes(16), wire.VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0, action=570,
+                               request=3, transaction=4, manifest=(1, 1, 0, 11, 1, 12, 0, 0))
+        self.assertEqual(struct.unpack_from("<8I", command, 84), (1, 1, 0, 11, 1, 12, 0, 0))
+
+    def test_m1_assault_summary_and_last_fleet_slot(self):
+        data = packet(1, 1, 0)
+        for index in range(7, 19):
+            struct.pack_into("<3I", data, 1856 + index * 124 + 32, index + 1, 0 if index < 13 else 1, 7)
+        state = (2, 2, 5, 5, 0, 0, 12, 1, 0, 0, 80, 90, 100, 0, 0, 0, 0, 0)
+        struct.pack_into("<8B2H8B", data, 9276, *state)
+        struct.pack_into("<I", data, 9272, 2)  # Final stored grade immediately before the assault.
+        *result, grades = wire.snapshot(peer_with(data), engineering=True)
+        self.assertEqual((grades[-1], result[-1]), (2, state))
+        self.assertEqual((len(result[4]), result[4][-1][8:11]), (19, (19, 1, 7)))
+        data[9276 + 5] = 7
+        with self.assertRaises(ValueError):
+            wire.snapshot(peer_with(data))
 
     def test_gate_rosters_keep_the_same_private_offsets(self):
         for sector, count in ((4, 13), (5, 16), (6, 20)):

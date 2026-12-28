@@ -143,7 +143,7 @@ struct Pilot
             if (filled != sizeof(Input)) continue;
             // A stale pre-transfer command may still name the prior roster.
             // Combat checks ship life again before spending any ammunition.
-            if (partial.life == ship.life && !partial.valid(rosterSize(ship.map))) return false;
+            if (partial.life == ship.life && !partial.valid(output.encounter.contactCount(ship.map))) return false;
             if (!inputs.receive(partial)) return false;
             TradeStore::Key key{};
             std::copy_n(partial.profile, key.size(), key.begin());
@@ -279,7 +279,25 @@ int tick(int listener, TradeStore::Store& store)
             }
         }
     }
+    battle.commissioned = construction.stages()[0] >= 2;
     battle.advance(snapshot.ships, commands, {world, count});
+    // Connected contributors settle below with their last volley. The rest
+    // have already flushed on disconnect. Never create an absent profile.
+    for (const auto& entry : battle.assault.awards)
+    {
+        const auto path = TradeStore::path(directory, entry.first);
+        const ProfileFile storeFile{path.c_str(), ProfileKind::Server};
+        StationProfile before;
+        if (storeFile.load(before) != StationResult::Ok) std::exit(1);
+        auto after = before;
+        entry.second.apply(after.credits, after.points, after.arms.pulse[2]);
+        if (storeFile.commit(before, after) != StationResult::Ok)
+        {
+            std::fprintf(stderr, "Cannot save absent assault contributor, stopping before publication\n");
+            std::exit(1);
+        }
+    }
+    battle.assault.awards.clear();
     for (int i = 0; i < Capacity; ++i)
     {
         if (!pilots[i].joined) continue;

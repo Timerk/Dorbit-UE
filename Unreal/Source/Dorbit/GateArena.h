@@ -127,12 +127,16 @@ struct Boss
 
     // Call once per engaged simulation tick. A phase change restarts wind-up.
     // The volley remains committed through a target change or shield recharge.
-    Vector steer(Id map, double hull, double shield, Vector offset, Vector velocity)
+    Vector steer(Id map, double hull, double shield, Vector offset, Vector velocity,
+            double commandHull = 0.)
     {
         canFire = false;
         const auto* gate = find(map);
-        if (!gate || !(hull > 0)) return {};
-        const auto& spec = *enemy(map, gate->size() - 1);
+        if ((!gate && !commandHull) || !(hull > 0)) return {};
+        // The Harbinger uses the same sweep pattern as the Mothership.
+        const auto* spec = gate ? enemy(map, gate->size() - 1) : nullptr;
+        const double range = spec ? spec->range : 28000.;
+        const double maximum = spec ? spec->hull : commandHull;
         ++clock;
         const double distance = std::sqrt(offset.squared());
         if (distance < 10.) return {0,1000,0};
@@ -141,14 +145,14 @@ struct Boss
             Vector{forward.z,0,-forward.x} : Vector{-forward.y,forward.x,0});
         const Vector up{forward.y * right.z - forward.z * right.y, forward.z * right.x - forward.x * right.z,
             forward.x * right.y - forward.y * right.x};
-        const auto advance = forward * std::fmax(0., distance - spec.range * .72);
+        const auto advance = forward * std::fmax(0., distance - range * .72);
         aim = forward;
-        if (distance > spec.range + 2000.)
+        if (distance > range + 2000.)
         {
             bearing = {};
             return advance;
         }
-        const unsigned stage = hull <= spec.hull * .4 ? 3 : shield <= 0 ? 2 : 1;
+        const unsigned stage = hull <= maximum * .4 ? 3 : shield <= 0 ? 2 : 1;
         const bool siege = map == Korrath, choir = map == Sylith;
         const unsigned windUp = siege ? 96 : 69;
         const unsigned duration = siege ? 192 : choir ? 99 : 138;
@@ -175,7 +179,7 @@ struct Boss
             if (choir) shift = (sweep > 0 ? 1 : sweep < 0 ? -1 : 0) * .18;
             aim = normalized(bearing + axis * (side * shift));
         }
-        if (distance > spec.range) return advance;
+        if (distance > range) return advance;
         canFire = active >= 0. && active < duration && aim.dot(forward) >= std::cos(13. * Radians);
         if (siege) return active >= duration ? advance : Vector{};
         return advance + (choir ? up : right) * (side * 4500.);

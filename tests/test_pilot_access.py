@@ -250,7 +250,7 @@ class PilotAccessTest(unittest.TestCase):
     def test_client_rejects_bad_files_and_wrong_protocol(self):
         challenge = CHALLENGE.pack(b"PLC1", wire.VERSION, os.urandom(32))
         valid = self.first.read_bytes()
-        previous = CHALLENGE.pack(b"PLC1", 0x18425244, os.urandom(32))
+        previous = CHALLENGE.pack(b"PLC1", 0x1B425244, os.urandom(32))
         for payload in [previous + valid, challenge + b"{}", challenge + valid + b"trailing",
                         challenge + valid.replace(b"alex", b"ALEX"), challenge + valid.replace(b"token", b"id"),
                         challenge + valid.replace(b'"token": "', b'"token": "0'),

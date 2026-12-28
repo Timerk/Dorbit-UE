@@ -13,10 +13,28 @@ FString TradeName(uint32 Model)
 {
     using namespace DorbitFlight;
     if (!Model) return TEXT("Credits");
+    if (const auto Grade = tradeGrade(Model))
+    {
+        const auto Id = tradeModel(Model);
+        return FString::Printf(TEXT("%s +%u %s"), UTF8_TO_TCHAR(Engineering::name(Id)), Engineering::level(Grade),
+            UTF8_TO_TCHAR(Engineering::path(Id, Grade > Engineering::MaxLevel)));
+    }
     if (Model <= TradeGenerators) return UTF8_TO_TCHAR(LaserCatalog[Model - 1].name);
     if (Model <= TradeRacks) return UTF8_TO_TCHAR(GeneratorCatalog[Model - TradeGenerators - 1].name);
+    if (Model > TradeUtilities) return UTF8_TO_TCHAR(Utilities::Catalog[Model - TradeUtilities - 1].name);
     const TCHAR* Other[] = {TEXT("Rook I"), TEXT("Rook II"), TEXT("Mender I"), TEXT("Mender II"), TEXT("Watchdog")};
     return Other[Model - TradeRacks - 1];
+}
+
+// Keep factory models in catalogue order. Append only owned specializations.
+TArray<uint32> TradeRows(const DorbitFlight::EncounterView& View, const DorbitFlight::TradeOffer& Draft)
+{
+    using namespace DorbitFlight;
+    TArray<uint32> Rows;
+    for (unsigned Code = 0; Code <= TradeModels; ++Code) Rows.Add(Code);
+    for (unsigned Code = FirstUpgrade; Code < EndUpgrade; ++Code)
+        if (View.engineering.stored[tradeModel(Code) - 1][tradeGrade(Code) - 1] || Draft.count(Code)) Rows.Add(Code);
+    return Rows;
 }
 }
 
@@ -50,7 +68,7 @@ void AFlightPilot::SendTrade(DorbitFlight::TradeAction Command)
     const auto& View = Combat.View.trade;
     Action = uint32(Command);
     Request = Combat.View.handled + 1;
-    OrderedBatches = 1;
+    OrderedBatches = Command == A::Offer ? Trade.offer.batches() : 1;
     Transaction = 0;
     TradePayload = {};
     if (Command == A::Invite) TradePayload[0] = Trade.selected;
@@ -111,8 +129,12 @@ bool AFlightPilot::TradeInput(APlayerController& PC)
         return true;
     }
     if (View.confirmed) return true;
-    if (bUp) Trade.model = (Trade.model + TradeModels) % (TradeModels + 1);
-    if (bDown) Trade.model = (Trade.model + 1) % (TradeModels + 1);
+    if (bUp || bDown)
+    {
+        const auto Rows = TradeRows(Combat.View, Trade.offer);
+        const auto Row = FMath::Max(0, Rows.IndexOfByKey(Trade.model));
+        Trade.model = Rows[(Row + (bDown ? 1 : Rows.Num() - 1)) % Rows.Num()];
+    }
     const bool bLess = PC.WasInputKeyJustPressed(EKeys::Left);
     const bool bMore = PC.WasInputKeyJustPressed(EKeys::Right);
     if (PC.WasInputKeyJustPressed(EKeys::Home)) Trade.offer = {};
@@ -131,7 +153,7 @@ bool AFlightPilot::TradeInput(APlayerController& PC)
     {
         ShipStock Stock;
         Stock.load(ownerProfile(Combat.View));
-        Trade.adjust(bMore, tradeStock(Stock, Trade.model));
+        Trade.adjust(bMore, tradeAvailable(Stock, Combat.View.engineering, Trade.model));
     }
     if (bSend) SendTrade(A::Offer);
     else if (PC.WasInputKeyJustPressed(EKeys::Two) && Trade.canConfirm(View)) SendTrade(A::Confirm);
@@ -187,12 +209,13 @@ void AFlightHUD::DrawTrade(AFlightPilot& Pilot, float Scale)
     ShipStock Stock;
     Stock.load(ownerProfile(Pilot.Combat.View));
     Line(TEXT("STORAGE    /    Up or Down"), 40, 150, Ice, true);
-    const auto First = FMath::Min(Draft.model > 5 ? Draft.model - 5 : 0u, TradeModels - 11);
+    const auto Rows = TradeRows(Pilot.Combat.View, Draft.offer);
+    const auto First = FMath::Clamp(Rows.IndexOfByKey(Draft.model) - 5, 0, Rows.Num() - 12);
     for (uint32 Row = 0; Row < 12; ++Row)
     {
-        const auto Model = First + Row;
+        const auto Model = Rows[First + Row];
         const bool bSelected = Model == Draft.model;
-        const auto Available = Model ? tradeStock(Stock, Model) : Pilot.Combat.View.credits;
+        const auto Available = Model ? tradeAvailable(Stock, Pilot.Combat.View.engineering, Model) : Pilot.Combat.View.credits;
         Line(FString::Printf(TEXT("%s   %s    %u"), bSelected ? TEXT(">") : TEXT(" "), *TradeName(Model), Available),
             40, 202.f + Row * 33.f, bSelected ? Amber : Available ? White : Muted, bSelected);
     }
@@ -203,7 +226,7 @@ void AFlightHUD::DrawTrade(AFlightPilot& Pilot, float Scale)
             bConfirmed ? TEXT("CONFIRMED") : TEXT("REVIEW")), Left, 150, bUnsent ? Amber : Ice, true);
         Line(FString::Printf(TEXT("%u CR    +    %u / 12 items"), Offer.credits, Offer.size()), Left, 202, White, true);
         int32 Row = 0;
-        for (unsigned Model = 1; Model <= TradeModels; ++Model)
+        for (unsigned Model = 1; Model < EndUpgrade; ++Model)
             if (const auto Count = Offer.count(Model))
                 Line(FString::Printf(TEXT("%u   x   %s"), Count, *TradeName(Model)), Left, 246.f + Row++ * 29.f, White);
     };

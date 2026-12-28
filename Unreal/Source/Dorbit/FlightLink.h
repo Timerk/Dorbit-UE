@@ -15,7 +15,7 @@ struct FWaymarkDrive;
 class FFlightLink
 {
 public:
-    explicit FFlightLink(const FString& Endpoint);
+    explicit FFlightLink(const FString& Endpoint, bool bRequireIssued = false);
     ~FFlightLink();
     static bool IsWingman();
     static FString ProfileRoot(bool bAutomation);
@@ -26,8 +26,14 @@ public:
     const DorbitFlight::EncounterView& Encounter() const { return World.encounter; }
     const DorbitFlight::Snapshot& Snapshot() const { return World; }
     bool Ready() const { return World.owner != 0; }
+    bool Failed() const { return RetryAt != 0. || (bIssued && !bCredentialReady); }
+    void Leave() { Disconnect(true); }
 
 private:
+#if WITH_EDITOR
+    friend class FIssuedFlightCheck;
+    bool bClosedAfterProof = false;
+#endif
     void Connect();
     bool Authenticate();
     bool Exchange(double Now, DorbitFlight::Field Field);

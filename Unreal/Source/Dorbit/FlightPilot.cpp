@@ -2,10 +2,13 @@
 
 #include "FlightCore.h"
 #include "CampaignGuide.h"
+#include "AssaultHUD.h"
 #include "RollCallHUD.h"
+#include "EngineeringHUD.h"
 #include "GateNavigation.h"
 #include "PilotAccount.h"
 #include "FlightLink.h"
+#include "IssuedFlightCheck.h"
 #include "FlightSector.h"
 #include "Camera/CameraTypes.h"
 #include "CanvasItem.h"
@@ -19,6 +22,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerInput.h"
 #include "InputCoreTypes.h"
+#include "Misc/App.h"
 #include "Misc/ConfigCacheIni.h"
 
 namespace
@@ -27,6 +31,8 @@ constexpr int32 StoryDestination = 10000;
 constexpr int32 JobDestination = 10001;
 constexpr int32 RiftWaypoint = 10002;
 constexpr int32 FieldWaypoint = 100;
+constexpr int32 EmitterWaypoint = 200;
+bool IsEmitter(int32 Id) { return Id >= EmitterWaypoint && Id < EmitterWaypoint + 3; }
 constexpr uint32 BoostResources[] = {DorbitFlight::FoundryBalance::Emberglass, DorbitFlight::FoundryBalance::Jadesteel,
     DorbitFlight::FoundryBalance::Sunsteel, DorbitFlight::FoundryBalance::Violetite};
 
@@ -109,45 +115,66 @@ void AFlightPilot::BeginPlay()
     Super::BeginPlay();
     Shapes = FWaymarkDrive::LoadField();
     FString Server;
-    if (FParse::Value(FCommandLine::Get(), TEXT("FlightServer="), Server))
-        Link = MakeShared<FFlightLink>(Server);
+    const bool bOnline = FParse::Value(FCommandLine::Get(), TEXT("FlightServer="), Server);
+#if WITH_EDITOR
+    FString Mode;
+    if (FParse::Value(FCommandLine::Get(), TEXT("DorbitIssued="), Mode))
+    {
+        IssuedCheck = MakeShared<FIssuedFlightCheck>();
+        if (!IssuedCheck->Start(Mode, Server)) return;
+    }
+#endif
+    if (bOnline) Link = MakeShared<FFlightLink>(Server);
     if (FFlightLink::IsWingman()) return;
     Menu.Load(FFlightMenu::SettingsPath());
     // The editor import commandlet creates this asset after module startup.
     HullMesh->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Trial/Waymark.Waymark")));
     bTrial = FParse::Param(FCommandLine::Get(), TEXT("DorbitSmoke")) ||
         FParse::Param(FCommandLine::Get(), TEXT("DorbitTour"));
-    if (!Link && !bTrial)
+    const bool bJourney = FParse::Param(FCommandLine::Get(), TEXT("DorbitJourney")) ||
+        FParse::Param(FCommandLine::Get(), TEXT("DorbitReturn"));
+    bCrewCheck = FParse::Param(FCommandLine::Get(), TEXT("DorbitCrew")) ||
+        FParse::Param(FCommandLine::Get(), TEXT("DorbitCrewReturn"));
+    const bool bPair = FParse::Param(FCommandLine::Get(), TEXT("DorbitPairTest"));
+    bCampaign = !bTrial && !bJourney && !bPair;
+    MainMenu.bProbe = FParse::Param(FCommandLine::Get(), TEXT("DorbitMenu"));
+    if (!Link && bCampaign && !bCrewCheck && FApp::CanEverRender() &&
+        (MainMenu.bProbe || (!FApp::IsUnattended() && GetWorld()->WorldType == EWorldType::Game)))
     {
-        const bool bJourney = FParse::Param(FCommandLine::Get(), TEXT("DorbitJourney")) ||
-            FParse::Param(FCommandLine::Get(), TEXT("DorbitReturn"));
-        bCrewCheck = FParse::Param(FCommandLine::Get(), TEXT("DorbitCrew")) ||
-            FParse::Param(FCommandLine::Get(), TEXT("DorbitCrewReturn"));
-        const bool bAutomation = bCrewCheck || bJourney;
-        FString Root = FFlightLink::ProfileRoot(bAutomation) /
-            (bAutomation ? TEXT("Automation") : TEXT("Offline"));
-        if (bCrewCheck) Root /= TEXT("Crew");
-        // Two editor launches share a fresh profile without touching an earlier run.
-        uint64 JourneyId = 0;
-        if (bAutomation && FParse::Value(FCommandLine::Get(), TEXT("DorbitJourneyId="), JourneyId))
-            Root /= LexToString(JourneyId);
-        const FString Path = Root / TEXT("guest.profile");
-        Guest = MakeShared<DorbitFlight::PilotAccount>();
-        bSaveError = !IFileManager::Get().MakeDirectory(*Root, true) ||
-            !Guest->open(TCHAR_TO_UTF8(*Path), DorbitFlight::ProfileKind::Offline);
-        // The packaged hunt and its return/route check use the original solo script.
-        if (!bJourney && !bSaveError)
-        {
-            EscortMesh = NewObject<UStaticMeshComponent>(this);
-            EscortMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-            EscortMesh->SetStaticMesh(HullMesh->GetStaticMesh());
-            EscortMesh->SetVisibility(false);
-            EscortMesh->RegisterComponent();
-        }
+        MainMenu.Load(Menu.Path.IsEmpty() ? FString() : FFlightLink::ProfileRoot(false) / TEXT("Server.txt"));
+        TourPose(FVector::ZeroVector, FRotator::ZeroRotator);
+        return;
     }
-    bCampaign = !bTrial && !FParse::Param(FCommandLine::Get(), TEXT("DorbitJourney")) &&
-        !FParse::Param(FCommandLine::Get(), TEXT("DorbitReturn")) && !FParse::Param(FCommandLine::Get(), TEXT("DorbitPairTest"));
+    if (!Link && !bTrial) OpenGuest();
     ResetFlight();
+}
+
+void AFlightPilot::OpenGuest()
+{
+    const bool bJourney = FParse::Param(FCommandLine::Get(), TEXT("DorbitJourney")) ||
+        FParse::Param(FCommandLine::Get(), TEXT("DorbitReturn"));
+    const bool bAutomation = bCrewCheck || bJourney || MainMenu.bProbe;
+    FString Root = FFlightLink::ProfileRoot(bAutomation) /
+        (bAutomation ? TEXT("Automation") : TEXT("Offline"));
+    if (bCrewCheck) Root /= TEXT("Crew");
+    if (MainMenu.bProbe) Root /= TEXT("Menu");
+    // Two editor launches share a fresh profile without touching an earlier run.
+    uint64 JourneyId = 0;
+    if (bAutomation && FParse::Value(FCommandLine::Get(), TEXT("DorbitJourneyId="), JourneyId))
+        Root /= LexToString(JourneyId);
+    const FString Path = Root / TEXT("guest.profile");
+    Guest = MakeShared<DorbitFlight::PilotAccount>();
+    bSaveError = !IFileManager::Get().MakeDirectory(*Root, true) ||
+        !Guest->open(TCHAR_TO_UTF8(*Path), DorbitFlight::ProfileKind::Offline);
+    // The packaged hunt and its return/route check use the original solo script.
+    if (!bJourney && !bSaveError)
+    {
+        EscortMesh = NewObject<UStaticMeshComponent>(this);
+        EscortMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        EscortMesh->SetStaticMesh(HullMesh->GetStaticMesh());
+        EscortMesh->SetVisibility(false);
+        EscortMesh->RegisterComponent();
+    }
 }
 
 void AFlightPilot::EndPlay(const EEndPlayReason::Type Reason)
@@ -156,6 +183,10 @@ void AFlightPilot::EndPlay(const EEndPlayReason::Type Reason)
     {
         UE_LOG(LogTemp, Error, TEXT("Cannot save remaining guest ammunition and boosts on exit"));
     }
+    Joining.Reset();
+#if WITH_EDITOR
+    IssuedCheck.Reset();
+#endif
     Link.Reset();
     Super::EndPlay(Reason);
 }
@@ -241,7 +272,7 @@ void AFlightPilot::TourPose(const FVector& Location, const FRotator& Facing)
 void AFlightPilot::SelectTarget(uint32 Id)
 {
     FindSector();
-    if (Sector.IsValid() && Id && Id <= DorbitFlight::rosterSize(Drive.Ship.map) && !Combat.View.contacts[Id - 1].respawn)
+    if (Sector.IsValid() && Id && Id <= Combat.View.contactCount(Drive.Ship.map) && !Combat.View.contacts[Id - 1].respawn)
     {
         if (Combat.Selected != Id) Combat.bAuto = false;
         Combat.Focus = Combat.Selected = Id;
@@ -283,7 +314,7 @@ bool AFlightPilot::ProjectContact(APlayerController& PC, uint32 Id, FVector2D& S
     PC.GetPlayerViewPoint(Eye, View);
     const double Depth = FMath::Max(1.0, FVector::DotProduct(Target - Eye, View.Vector()));
     const double FocalLength = 0.5 * Height / FMath::Tan(FMath::DegreesToRadians(Lens() * 0.5f));
-    const double Size = 375.0 * DorbitFlight::rosterSlot(Drive.Ship.map, Id - 1).stats().scale / 1.15;
+    const double Size = 375.0 * DorbitFlight::ContactCatalog[uint32(Combat.View.contacts[Id - 1].species)].scale / 1.15;
     Radius = FMath::Clamp(Size * FocalLength / Depth, 12.0, Height * 0.25);
     return ClearSight(Eye, Target);
 }
@@ -319,6 +350,11 @@ FVector AFlightPilot::WaypointPosition() const
         const auto& P = Portal->position;
         return FVector(P.x, P.y, P.z);
     }
+    if (IsEmitter(Waypoint))
+    {
+        const auto V = DorbitFlight::Assault::Emitters[Waypoint - EmitterWaypoint].point;
+        return FVector(V.x, V.y, V.z);
+    }
     if (Waypoint >= FieldWaypoint)
     {
         const auto V = DorbitFlight::Expedition::location(Drive.Ship.map, Waypoint - FieldWaypoint);
@@ -339,6 +375,8 @@ FString AFlightPilot::WaypointName() const
         const auto* Gate = DorbitFlight::GalaxyGates::find(Combat.View.gate.openMap());
         return Gate ? FString(UTF8_TO_TCHAR(Gate->name)) : FString();
     }
+    if (IsEmitter(Waypoint))
+        return FString(TEXT("Emitter ")) + UTF8_TO_TCHAR(DorbitFlight::Assault::Emitters[Waypoint - EmitterWaypoint].name);
     if (Waypoint >= FieldWaypoint)
     {
         const auto* Name = DorbitFlight::Expedition::name(Drive.Ship.map, Waypoint - FieldWaypoint);
@@ -407,6 +445,23 @@ void AFlightPilot::StationInput(APlayerController& PC)
         JournalPage = Combat.View.campaign.state.step;
         ConfirmChapter = INDEX_NONE;
     }
+    if (bStation && PC.WasInputKeyJustPressed(EKeys::Zero))
+    {
+        Workshop = {};
+        const auto Active = Combat.View.yard.active;
+        Workshop.selected = Engineering::key({1, Active, 0});
+        if (Panel == EServicePanel::Lasers || Panel == EServicePanel::Generators)
+        {
+            const bool bLaser = Panel == EServicePanel::Lasers;
+            const auto Fit = shipLoadout(ownerProfile(Combat.View), Active);
+            const auto Slot = bLaser ? LaserSlot : SlotIndex;
+            const auto Model = bLaser ? Fit.lasers[Slot] : Fit.generators[Slot];
+            if (bLaser ? Model != 0 : Model != Generators::Empty)
+                Workshop.selected = Engineering::key({Engineering::modelId(bLaser, Model), Active, Slot});
+        }
+        Panel = EServicePanel::Engineering;
+        return;
+    }
     if (bStation && Panel == EServicePanel::Services && PC.WasInputKeyJustPressed(EKeys::Seven))
         Panel = EServicePanel::Shipyard;
     if (bStation && Panel == EServicePanel::Services && PC.WasInputKeyJustPressed(EKeys::Eight))
@@ -417,6 +472,40 @@ void AFlightPilot::StationInput(APlayerController& PC)
     else if (PC.WasInputKeyJustPressed(EKeys::R)) Action = Repair;
     else if (!bStation && PC.WasInputKeyJustPressed(EKeys::J))
         Action = uint32(StationAction::Jump);
+    else if (bStation && Panel == EServicePanel::Engineering)
+    {
+        const auto Inventory = ownerProfile(Combat.View);
+        const int Direction = PC.WasInputKeyJustPressed(EKeys::Up) ? -1 : PC.WasInputKeyJustPressed(EKeys::Down) ? 1 : 0;
+        const auto Item = Workshop.find(Inventory, Direction);
+        if (!Item.model) return;
+        Workshop.selected = Engineering::key(Item);
+        if (Direction)
+        {
+            Workshop.preview = Engineering::MaxLevel;
+            Workshop.alternate = false;
+            return;
+        }
+        if (!Item.grade)
+        {
+            if (PC.WasInputKeyJustPressed(EKeys::Left)) Workshop.alternate = false;
+            if (PC.WasInputKeyJustPressed(EKeys::Right)) Workshop.alternate = true;
+        }
+        const auto Current = Engineering::level(Item.grade);
+        if (PC.WasInputKeyJustPressed(EKeys::Three))
+            Workshop.preview = Workshop.rank(Item) == Engineering::MaxLevel ? Current + 1 : Workshop.rank(Item) + 1;
+        if (PC.WasInputKeyJustPressed(EKeys::One) && Current < Engineering::MaxLevel)
+        {
+            Action = uint32(StationAction::Engineer);
+            WorkshopOrder = Item.order(Workshop.target(Item));
+        }
+        else if (PC.WasInputKeyJustPressed(EKeys::Two) && Item.ship == Engineering::Storage)
+        {
+            const auto Free = Workshop.freeSlot(Inventory, Item);
+            if (Free == Engineering::Slots) return;
+            Action = uint32(StationAction::FitCopy);
+            WorkshopOrder = Item.order(Free);
+        }
+    }
     else if (bStation && Panel == EServicePanel::Galaxy)
     {
         if (PC.WasInputKeyJustPressed(EKeys::Up)) GateIndex = (GateIndex + 2) % 3;
@@ -573,16 +662,41 @@ void AFlightPilot::StationInput(APlayerController& PC)
     {
         const auto& Kit = Combat.View.kit;
         const bool bConfirm = PC.IsInputKeyDown(EKeys::LeftShift) || PC.IsInputKeyDown(EKeys::RightShift);
-        if (PC.WasInputKeyJustPressed(EKeys::One) && (bConfirm || !Kit.owned[0])) Action = uint32(StationAction::BuyMenderI);
-        if (PC.WasInputKeyJustPressed(EKeys::Two) && (bConfirm || !Kit.owned[1])) Action = uint32(StationAction::BuyMenderII);
-        if (PC.WasInputKeyJustPressed(EKeys::Three) && (bConfirm || !Kit.owned[2])) Action = uint32(StationAction::BuyWatchdog);
-        if (PC.WasInputKeyJustPressed(EKeys::Four)) Action = uint32(StationAction::FitMenderI);
-        if (PC.WasInputKeyJustPressed(EKeys::Five)) Action = uint32(StationAction::FitMenderII);
-        if (PC.WasInputKeyJustPressed(EKeys::Six)) Action = uint32(StationAction::FitWatchdog);
-        if (PC.WasInputKeyJustPressed(EKeys::Seven)) Action = uint32(StationAction::StoreMender);
-        if (PC.WasInputKeyJustPressed(EKeys::Eight)) Action = uint32(StationAction::StoreWatchdog);
-        if (PC.WasInputKeyJustPressed(EKeys::Nine))
-            Action = uint32(Kit.enabled ? StationAction::DisableWatchdog : StationAction::EnableWatchdog);
+        if (PC.WasInputKeyJustPressed(EKeys::Left) || PC.WasInputKeyJustPressed(EKeys::Right))
+            bUtilities = !bUtilities;
+        if (bUtilities)
+        {
+            if (PC.WasInputKeyJustPressed(EKeys::Up)) UtilityIndex = (UtilityIndex + 3) % 4;
+            if (PC.WasInputKeyJustPressed(EKeys::Down)) UtilityIndex = (UtilityIndex + 1) % 4;
+            const auto& Stock = Combat.View.utilities;
+            const auto& Fit = Stock.hulls[Combat.View.yard.active];
+            if (PC.WasInputKeyJustPressed(EKeys::One) && (bConfirm || !Stock.owned[UtilityIndex]))
+                Action = uint32(StationAction::BuyUtility) + UtilityIndex;
+            else if (PC.WasInputKeyJustPressed(EKeys::Two)) Action = uint32(StationAction::FitUtility) + UtilityIndex;
+            else if (PC.WasInputKeyJustPressed(EKeys::Three)) Action = uint32(StationAction::StoreUtility) + UtilityIndex;
+            else if (PC.WasInputKeyJustPressed(EKeys::Four))
+            {
+                if (UtilityIndex == 2) Action = uint32((Fit.enabled & Utilities::Ammo) ?
+                    StationAction::DisableAmmo : StationAction::EnableAmmo);
+                if (UtilityIndex == 3) Action = uint32((Fit.enabled & Utilities::Boost) ?
+                    StationAction::DisableBoost : StationAction::EnableBoost);
+            }
+            else if (PC.WasInputKeyJustPressed(EKeys::Five) && UtilityIndex == 2)
+                Action = uint32(StationAction::SelectPulseI) + (Fit.pulse + 1) % 3;
+        }
+        else
+        {
+            if (PC.WasInputKeyJustPressed(EKeys::One) && (bConfirm || !Kit.owned[0])) Action = uint32(StationAction::BuyMenderI);
+            if (PC.WasInputKeyJustPressed(EKeys::Two) && (bConfirm || !Kit.owned[1])) Action = uint32(StationAction::BuyMenderII);
+            if (PC.WasInputKeyJustPressed(EKeys::Three) && (bConfirm || !Kit.owned[2])) Action = uint32(StationAction::BuyWatchdog);
+            if (PC.WasInputKeyJustPressed(EKeys::Four)) Action = uint32(StationAction::FitMenderI);
+            if (PC.WasInputKeyJustPressed(EKeys::Five)) Action = uint32(StationAction::FitMenderII);
+            if (PC.WasInputKeyJustPressed(EKeys::Six)) Action = uint32(StationAction::FitWatchdog);
+            if (PC.WasInputKeyJustPressed(EKeys::Seven)) Action = uint32(StationAction::StoreMender);
+            if (PC.WasInputKeyJustPressed(EKeys::Eight)) Action = uint32(StationAction::StoreWatchdog);
+            if (PC.WasInputKeyJustPressed(EKeys::Nine))
+                Action = uint32(Kit.enabled ? StationAction::DisableWatchdog : StationAction::EnableWatchdog);
+        }
     }
     else if (bStation && Panel == EServicePanel::Research)
     {
@@ -718,8 +832,9 @@ void AFlightPilot::StationInput(APlayerController& PC)
 void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
 {
     Menu.SampleFrames(FPlatformTime::Seconds());
-    const bool bTrading = !Menu.bOpen && Link && Link->Ready() && TradeInput(PC);
-    const bool bIdle = bTrading || Menu.Poll(PC, !bStation && !Drive.Navigator.enabled());
+    const bool bLaunching = MainMenu.bEnabled && PollLaunch(PC, Seconds);
+    const bool bTrading = !bLaunching && !Menu.bOpen && Link && Link->Ready() && TradeInput(PC);
+    const bool bIdle = bLaunching || bTrading || Menu.Poll(PC, !bStation && !Drive.Navigator.enabled());
     const bool bDrag = !bIdle && PC.IsInputKeyDown(EKeys::RightMouseButton);
     if (MouseOwner.Get() != &PC || bSteering != bDrag)
     {
@@ -756,6 +871,7 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
         Drive.EvadeRequest = 0;
         Combat.bAuto = false;
         PendingLook = FVector2D::ZeroVector;
+        if (bLaunching && !Link) return;
         DorbitFlight::Input Idle;
         Idle.yaw = Drive.Ship.yaw;
         Idle.pitch = Drive.Ship.pitch;
@@ -830,6 +946,8 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
             TArray<int32, TInlineAllocator<12>> Stops;
             if (!Map)
             {
+                if (Combat.View.assault.visible(Combat.View.campaign.state.step))
+                    for (int32 I = 0; I < 3; ++I) Stops.Add(EmitterWaypoint + I);
                 if (Combat.View.gate.openMap()) Stops.Add(RiftWaypoint);
                 Stops.Append({0, 1, 2, 3});
             }
@@ -856,7 +974,7 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
     const bool bClick = !bDrag && PC.WasInputKeyJustPressed(EKeys::LeftMouseButton);
     if (!bStation && !Drive.Ship.docked && (!Link || Link->Ready()) && !Combat.View.rescue)
     {
-        const uint32 Count = DorbitFlight::rosterSize(Drive.Ship.map);
+        const uint32 Count = Combat.View.contactCount(Drive.Ship.map);
         if (PC.WasInputKeyJustPressed(EKeys::Y))
         {
             // Browse even off-screen bearings, without granting a firing lock.
@@ -990,6 +1108,7 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
     }
     const bool bGuided = Drive.Navigator.enabled();
     Fly(Command, Seconds);
+    if (MainMenu.Visible()) return; // A lost connection may have restored a parked guest.
     if (bGuided && (!Link || Link->Ready())) SetActorRotation(FRotator(Drive.Ship.pitch, Drive.Ship.yaw, 0.));
     const double Bank = FMath::FInterpTo(HullMesh->GetRelativeRotation().Roll, Input.Y * FMath::RadiansToDegrees(0.23), Seconds, 5.0);
     HullMesh->SetRelativeRotation(FRotator(0, 0, Menu.bReducedMotion ? 0. : Bank));
@@ -1013,6 +1132,7 @@ void AFlightPilot::Fly(DorbitFlight::Input Command, float Seconds)
     Command.life = Combat.View.life;
     Command.batches = Action ? OrderedBatches : 1;
     if (DorbitFlight::tradeAction(Action)) Command.manifest = TradePayload;
+    if (DorbitFlight::engineeringOrder(DorbitFlight::StationAction(Action))) Command.manifest = WorkshopOrder;
     if (Action == uint32(DorbitFlight::StationAction::Dispatch) ||
         Action == uint32(DorbitFlight::StationAction::Express)) Command.manifest = Manifest;
     if (Action == uint32(DorbitFlight::StationAction::SellAmount) || Action == uint32(DorbitFlight::StationAction::Refine))
@@ -1047,6 +1167,7 @@ void AFlightPilot::Fly(DorbitFlight::Input Command, float Seconds)
             SurveyUntil = 0.;
             DeliveryUntil = 0.;
             bStation = false;
+            if (MainMenu.bEnabled) LeaveServer(TEXT("Connection lost. Check the server and reconnect."));
         }
         else if (!FFlightLink::IsWingman()) PresentCombat(Link->Encounter());
         return;
@@ -1164,7 +1285,8 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
         ChooseGate();
     }
     if (Sector.IsValid()) Sector->ShowRift(Drive.Ship.map ? 0 : View.gate.openMap());
-    if (!Drive.Ship.map && Waypoint == RiftWaypoint && View.gate.openMap() != Combat.View.gate.openMap())
+    if ((IsEmitter(Waypoint) && !View.assault.visible(View.campaign.state.step)) ||
+        (!Drive.Ship.map && Waypoint == RiftWaypoint && View.gate.openMap() != Combat.View.gate.openMap()))
     {
         Drive.CancelRoute();
         Waypoint = INDEX_NONE;
@@ -1190,6 +1312,33 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
     namespace Hunts = DorbitFlight::Hunts;
     const auto Order = DorbitFlight::StationAction(Action);
     const bool bConfirmed = Action && View.handled == Request && View.result == uint32(DorbitFlight::StationResult::Ok);
+    if (bConfirmed && DorbitFlight::engineeringOrder(Order))
+    {
+        auto Item = DorbitFlight::Engineering::Item::read(WorkshopOrder);
+        if (Order == DorbitFlight::StationAction::Engineer) Item.grade = WorkshopOrder[5];
+        else
+        {
+            Item.ship = View.yard.active;
+            Item.slot = WorkshopOrder[5];
+        }
+        Workshop.selected = DorbitFlight::Engineering::key(Item);
+    }
+    if (Combat.bAnchored && View.revision == Old.revision && View.yard.active == Old.yard.active)
+    {
+        const auto& Fit = View.utilities.hulls[View.yard.active];
+        const bool bRestocked = (Fit.enabled & DorbitFlight::Utilities::Ammo) &&
+            (Fit.pulse ? View.pulse[Fit.pulse - 1] > Old.pulse[Fit.pulse - 1] : View.rounds > Old.rounds);
+        const bool bRefilled = (Fit.enabled & DorbitFlight::Utilities::Boost) &&
+            (View.boosts.groups[DorbitFlight::ShieldBoost].remaining > Old.boosts.groups[DorbitFlight::ShieldBoost].remaining ||
+             View.boosts.groups[DorbitFlight::EngineBoost].remaining > Old.boosts.groups[DorbitFlight::EngineBoost].remaining);
+        if ((bRestocked || bRefilled) && FPlatformTime::Seconds() >= PayoutUntil)
+        {
+            HuntReceipt = bRestocked ? FString::Printf(TEXT("Quartermaster    +10,000 rounds    -%u CR"),
+                DorbitFlight::Utilities::refillPrice(Fit.pulse)) : FString{};
+            if (bRefilled) HuntReceipt += TEXT("    Regulator applied cargo boosts");
+            PayoutUntil = FPlatformTime::Seconds() + 4.;
+        }
+    }
     FString Paid;
     uint32 Credits = 0, Points = 0;
     for (const auto& Offer : Hunts::Offers)
@@ -1269,7 +1418,10 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
         Panel = EServicePanel::Services;
         Drive.EvadeRequest = 0;
     }
-    if (HasTarget() && (View.rescue || View.life != Old.life ||
+    // Outpost reinforcements leave the roster at the end of an assault.
+    const uint32 NewCount = View.contactCount(Drive.Ship.map);
+    if (Combat.Focus > NewCount) Combat.Focus = 1;
+    if (HasTarget() && (Combat.Selected > NewCount || View.rescue || View.life != Old.life ||
         View.contacts[Combat.Selected - 1].respawn ||
         View.contacts[Combat.Selected - 1].life != Old.contacts[Combat.Selected - 1].life))
     {
@@ -1284,7 +1436,15 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
                 Combat.Focus = View.contacts[I].id;
                 break;
             }
-    if ((DorbitFlight::GalaxyGates::find(Drive.Ship.map) || Combat.Focus > DorbitFlight::ContactCount) &&
+    // Interceptors and assault ships retire instead of respawning on patrol.
+    // Keep the payout visible briefly without locking the next target.
+    const bool bArena = DorbitFlight::GalaxyGates::find(Drive.Ship.map) != nullptr;
+    const bool bRetired = !bArena && Combat.Focus > DorbitFlight::ContactCount &&
+        View.contacts[Combat.Focus - 1].respawn;
+    if (!bRetired) Combat.InterceptReceiptUntil = 0.;
+    else if (!Old.contacts[Combat.Focus - 1].respawn && View.contacts[Combat.Focus - 1].share)
+        Combat.InterceptReceiptUntil = FPlatformTime::Seconds() + 2.5;
+    if ((bArena || (bRetired && FPlatformTime::Seconds() >= Combat.InterceptReceiptUntil)) &&
         View.contacts[Combat.Focus - 1].respawn)
         for (const auto& Unit : View.contacts)
             if (Unit.id && !Unit.respawn) { Combat.Focus = Unit.id; break; }
@@ -1293,12 +1453,18 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
 
     const bool bNew = !Combat.bAnchored;
     Combat.bAnchored = true;
+    Sector->ShowAssault(View, bNew || Old.assault.wave != View.assault.wave ||
+        Old.assault.stage != View.assault.stage || Old.contacts[DorbitFlight::WorldContacts].id != View.contacts[DorbitFlight::WorldContacts].id);
     // The existing effect pool displays one strike. Give the local shot
     // priority and keep its beam on the actual victim across lock changes.
     const bool bPulse = View.shots > Old.shots;
     if (!bNew && View.life == Old.life)
     {
-        if (View.pilotHull < Old.pilotHull || View.pilotShield < Old.pilotShield)
+        // A generator swap or expiring boost can clamp a full shield to
+        // the new capacity. Neither event is a hit.
+        const bool bShieldHit = View.pilotShield < Old.pilotShield && View.pilotShield <
+            float(View.boosts.stats(DorbitFlight::shipStats(DorbitFlight::ownerProfile(View)).generators).shield);
+        if (!Drive.Ship.docked && (View.pilotHull < Old.pilotHull || bShieldHit))
             Menu.Play(this, FFlightMenu::ECue::Damage);
         else if (bPulse) Menu.Play(this, FFlightMenu::ECue::Pulse);
     }
@@ -1321,7 +1487,7 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
     if (bEscortPulse && !EscortMesh->IsVisible()) bTrackPulse = bEscortPulse = false;
     const FVector Muzzle = bEscortPulse ? EscortMesh->GetComponentLocation() + EscortMesh->GetForwardVector() * 70. :
         GetActorLocation() + Drive.Presentation() + GetActorForwardVector() * 70.;
-    if (!bNew && ImpactId && ImpactId <= DorbitFlight::rosterSize(Drive.Ship.map))
+    if (!bNew && ImpactId && ImpactId <= Combat.View.contactCount(Drive.Ship.map))
     {
         const auto& Unit = View.contacts[ImpactId - 1];
         const EFlightImpact Impact = Unit.respawn ? EFlightImpact::Destruction :
@@ -1336,6 +1502,13 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
 void AFlightPilot::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+#if WITH_EDITOR
+    if (IssuedCheck)
+    {
+        IssuedCheck->Tick(*this, DeltaSeconds);
+        return;
+    }
+#endif
     if (FFlightLink::IsWingman())
     {
         if (Link) Fly({}, DeltaSeconds);
@@ -1438,6 +1611,11 @@ void AFlightHUD::DrawHUD()
         DrawFlightMenu(*Pilot);
         return;
     }
+    if (Pilot->MainMenu.Visible())
+    {
+        DrawLaunch(*Pilot);
+        return;
+    }
     if (Pilot->bHideHUD || !Pilot->Sector.IsValid()) return;
     if (Pilot->Trade.open)
     {
@@ -1537,6 +1715,7 @@ void AFlightHUD::DrawHUD()
         Next -= Label(Key, Next, Footer, White, KeyFont, 1.f) + 26;
     };
     RightHint(TEXT("F6"), TEXT("Help / settings"));
+    if (Pilot->MainMenu.bEnabled) RightHint(TEXT("F7"), TEXT("Main menu"));
     RightHint(TEXT("H"), TEXT("HUD"));
     if (!Pilot->Link && Pilot->bTrial) RightHint(TEXT("R"), TEXT("Reset"));
     RightHint(TEXT("C"), TEXT("Orbit"));
@@ -1633,6 +1812,8 @@ void AFlightHUD::DrawHUD()
             else if (Sample >= 0)
                 Prompt = Sample == 2 ? TEXT("Cut fire and slow to 3 m/s") : Sample == 1 || Sample == 3 ?
                     TEXT("Slow to 15 m/s and aim at the signal source") : TEXT("Slow to 15 m/s within 42 m");
+            else if (At >= 0 && !Map && Pilot->Combat.View.assault.jam)
+                Prompt = TEXT("Outpost relay jammed    /    Repair the three emitters");
             else if (At >= 0 && Stage == 3) Prompt = TEXT("Relay jammed    /    Hold within 42 m of the local beacon");
             else if (At >= 0 && Stage == 2)
             {
@@ -1800,6 +1981,17 @@ void AFlightHUD::DrawHUD()
             bAway ? (Fight.kit.model ? TEXT("R for Mender   /   B for services") : TEXT("B for services   /   Return to Outpost 01 for repairs")) :
             FString::Printf(TEXT("Enter to dock   /   B for services   /   R repair %u CR"),
                 DorbitFlight::repairCost(Fight.pilotHull, Fight.credits, MaximumHull)), Left, 102, White, KeyFont);
+        const auto& Assault = Fight.assault;
+        if (Assault.visible(Fight.campaign.state.step))
+        {
+            Label(DorbitFlight::Assault::headline(Assault), Left, 130, Amber, KeyFont);
+            if (!Pilot->bStation && !Drive.Ship.map && Assault.phase <= DorbitFlight::Assault::Phase::Interval)
+            {
+                Label(DorbitFlight::Assault::strengths(Assault), Left, 158, White, LabelFont);
+                Label(Assault.jam ? TEXT("N then P    /    Hold within 70 m at 15 m/s or less for 6 s") :
+                    TEXT("> Attack lane    /    N emitter    P approach    Tab lock"), Left, 186, Ice, LabelFont);
+            }
+        }
         static const TCHAR* const Tiers[] = {TEXT("I"), TEXT("II"), TEXT("III"), TEXT("IV")};
         const TCHAR* const RookName = Pilot->Rook == 4 ? TEXT("S") : TEXT("H");
         const auto Loaded = Fight.launcherType == Pilot->Rook ? Fight.loaded : 0u;
@@ -1809,7 +2001,12 @@ void AFlightHUD::DrawHUD()
         if (Pilot->bStation) StoredGear.load(Inventory);
         namespace Hunts = DorbitFlight::Hunts;
         const auto* ActiveGate = Galaxy::find(GateRun.map);
-        if (Pilot->bStation && Pilot->Panel == EServicePanel::Galaxy)
+        if (Pilot->bStation && Pilot->Panel == EServicePanel::Engineering)
+        {
+            DrawRect(Ink, (Left - 18) * Scale, 142 * Scale, 1320 * Scale, 334 * Scale);
+            DorbitFlight::Engineering::DrawEngineering(Inventory, Pilot->Workshop, Left, LabelFont, KeyFont, Label);
+        }
+        else if (Pilot->bStation && Pilot->Panel == EServicePanel::Galaxy)
         {
             const float X = Left, Y = 166.f, Detail = X + 345.f;
             const auto Index = Pilot->GateIndex;
@@ -1922,18 +2119,21 @@ void AFlightHUD::DrawHUD()
             Label(FString::Printf(TEXT("%s    /    %s"), UTF8_TO_TCHAR(Spec.name),
                 Selected == Fight.yard.active ? TEXT("Active") : bOwned ? TEXT("Parked") : TEXT("Empty hull")), Detail, Y + 38, Amber, KeyFont);
             Label(FString::Printf(TEXT("Hull %.0f    /    Hold %u of %u    /    Base speed %u m/s"),
-                Fight.skills.hull(Spec.hull), uint32(DorbitFlight::cargoUnits(Fit.cargo)), DorbitFlight::shipHold(Selected, Fight.skills),
+                Fight.skills.hull(Spec.hull), uint32(DorbitFlight::cargoUnits(Fit.cargo)), DorbitFlight::shipHold(Fight, Selected),
                 Spec.speed), Detail, Y + 65, White, LabelFont);
             const auto Used = uint32(std::count_if(Fit.generators.begin(), Fit.generators.end(),
                 [](uint32 Item) { return Item != DorbitFlight::Generators::Empty; }));
+            const auto& Extras = Fight.utilities.hulls[Selected];
             Label(FString::Printf(TEXT("Lasers %u/%u    Generators %u/%u    Extras %u/%u    Launcher %u/1"),
-                Stats.lasers, Spec.lasers, Used, Spec.generators, (Fit.robot ? 1u : 0u) + Fit.controller, Spec.extras, Fit.rack ? 1u : 0u),
+                Stats.lasers, Spec.lasers, Used, Spec.generators, DorbitFlight::Utilities::count(Extras.occupied(Fit.robot, Fit.controller)),
+                Extras.capacity(Spec.extras), Fit.rack ? 1u : 0u),
                 Detail, Y + 92, White, LabelFont);
             Label(FString::Printf(TEXT("Speed %.1f m/s    Shift %.1f m/s    Shield %.0f"),
                 bOwned ? Fitted.speed : double(Spec.speed), bOwned ? Fitted.boost : Spec.speed + 42., Fitted.shield),
                 Detail, Y + 119, White, LabelFont);
             Label(FString::Printf(TEXT("Pulse I vs Sentinel    %.1f damage    /    %s"),
-                DorbitFlight::LaserBay::damage(Fit.lasers, Fight.skills.bonus(DorbitFlight::Skill::Targeting), Fit.boosts),
+                DorbitFlight::LaserBay::damage(Fit.lasers, Fight.skills.bonus(DorbitFlight::Skill::Targeting),
+                    Fit.boosts, Fight.engineering.fitted[Selected].lasers),
                 Fit.rack ? (Fit.rack == 1 ? TEXT("Rook I") : TEXT("Rook II")) : TEXT("No launcher")),
                 Detail, Y + 146, White, LabelFont);
             Label(Fight.shipment.sequence && Fight.yard.recipient == Selected ? TEXT("Foundry shipment inbound") :
@@ -2063,15 +2263,18 @@ void AFlightHUD::DrawHUD()
             for (uint32 I = 0; I < ActiveHull.lasers; ++I)
             {
                 const auto Model = Fit.lasers[I];
-                const FString Name = Model ? UTF8_TO_TCHAR(Catalog[Model-1].name) : TEXT("Empty");
+                FString Name = Model ? UTF8_TO_TCHAR(Catalog[Model-1].name) : TEXT("Empty");
+                if (auto Grade = Fight.engineering.fitted[Fight.yard.active].lasers[I])
+                    Name += FString::Printf(TEXT(" +%u"), DorbitFlight::Engineering::level(Grade));
                 Label(FString::Printf(TEXT("%s Slot %u    %s"), I == Pilot->LaserSlot ? TEXT(">") : TEXT(" "), I + 1, *Name),
                     X + 600.f + (I / 5) * 186.f, Y + 40 + (I % 5) * 26.f, I == Pilot->LaserSlot ? Amber : White, LabelFont);
             }
             Label(TEXT("Tern IV deals 15% extra damage against aliens. Each equipped laser spends one round."), X, Y + 174, Muted, LabelFont);
             Label(FString::Printf(TEXT("Selected ammunition    Pulse %s    /    %.2f damage per volley against aliens"),
-                Tiers[Pilot->Pulse], DorbitFlight::LaserBay::damage(Fit.lasers, Fight.skills.bonus(DorbitFlight::Skill::Targeting), Fight.boosts) * (1 + Pilot->Pulse)),
+                Tiers[Pilot->Pulse], DorbitFlight::LaserBay::damage(Fit.lasers, Fight.skills.bonus(DorbitFlight::Skill::Targeting),
+                    Fight.boosts, Fight.engineering.fitted[Fight.yard.active].lasers) * (1 + Pilot->Pulse)),
                 X, Y + 201, White, LabelFont);
-            Label(TEXT("1  Buy one    /    2  Fit stored laser in empty slot    /    3  Move to storage"), X, Y + 240, Ice, KeyFont);
+            Label(TEXT("1  Buy    /    2  Fit highest level    /    3  Store    /    0  Engineering and individual copies"), X, Y + 240, Ice, KeyFont);
         }
         else if (Pilot->bStation && Pilot->Panel == EServicePanel::Generators)
         {
@@ -2094,7 +2297,9 @@ void AFlightHUD::DrawHUD()
             for (uint32 I = 0; I < ActiveHull.generators; ++I)
             {
                 const auto Model = Fit.generators[I];
-                const FString Name = Model == DorbitFlight::Generators::Empty ? TEXT("Empty") : UTF8_TO_TCHAR(Catalog[Model].name);
+                FString Name = Model == DorbitFlight::Generators::Empty ? TEXT("Empty") : UTF8_TO_TCHAR(Catalog[Model].name);
+                if (auto Grade = Fight.engineering.fitted[Fight.yard.active].generators[I])
+                    Name += FString::Printf(TEXT(" +%u"), DorbitFlight::Engineering::level(Grade));
                 Label(FString::Printf(TEXT("%s Slot %u    %s"), I == Pilot->SlotIndex ? TEXT(">") : TEXT(" "), I + 1, *Name),
                     X + 800.f + (I / 5) * 212.f, Y + 40 + (I % 5) * 24.f, I == Pilot->SlotIndex ? Amber : White, LabelFont);
             }
@@ -2103,15 +2308,49 @@ void AFlightHUD::DrawHUD()
                 Item.speed, Item.shield, 100. * Item.absorption, 100. * Item.regenBonus), X, Y + 220, Ice, LabelFont);
             Label(FString::Printf(TEXT("Fitted    %.1f m/s    %.1f boosted    %.0f shield    %.1f%% absorption    %.1f shield/s"),
                 Stats.speed, Stats.boost, Stats.shield, 100. * Stats.absorption, Stats.regenPerSecond()), X, Y + 246, White, LabelFont);
-            Label(TEXT("1  Buy one    /    2  Fit stored unit in empty slot    /    3  Move to storage"), X, Y + 280, Ice, KeyFont);
+            Label(TEXT("1  Buy    /    2  Fit highest level    /    3  Store    /    0  Engineering and individual copies"), X, Y + 280, Ice, KeyFont);
+        }
+        else if (Pilot->bStation && Pilot->Panel == EServicePanel::Extras && Pilot->bUtilities)
+        {
+            namespace U = DorbitFlight::Utilities;
+            const auto& Fit = Fight.utilities.hulls[Fight.yard.active];
+            const float X = Left, Y = 166.f;
+            DrawRect(Ink, (X - 18) * Scale, (Y - 24) * Scale, 1160 * Scale, 360 * Scale);
+            Label(FString::Printf(TEXT("UTILITIES    /    %u of %u slots    /    Up and Down select    /    Left or Right for repairs"),
+                U::count(Fit.occupied(Fight.kit.model, Fight.kit.controller)), Fit.capacity(ActiveHull.extras)), X, Y, Ice, KeyFont);
+            for (uint32 I = 0; I < U::Catalog.size(); ++I)
+            {
+                const auto& Spec = U::Catalog[I];
+                const uint32 Bit = 1u << I;
+                const bool bSelected = I == Pilot->UtilityIndex;
+                const float Row = Y + 40 + I * 30;
+                const auto Color = bSelected ? Amber : White;
+                Label(FString::Printf(TEXT("%s %s"), bSelected ? TEXT(">") : TEXT(" "), UTF8_TO_TCHAR(Spec.name)),
+                    X, Row, Color, LabelFont);
+                Label(FString::Printf(TEXT("%u CR    /    %u owned    %u stored"), Spec.price, Fight.utilities.owned[I],
+                    StoredGear.extras[3 + I]), X + 220, Row, Color, LabelFont);
+                Label(!(Fit.fitted & Bit) ? TEXT("UNFITTED") : I < 2 ? TEXT("FITTED") :
+                    (Fit.enabled & Bit) ? TEXT("ON") : TEXT("OFF"), X + 650, Row, Color, LabelFont);
+                if (Fit.expanded & Bit) Label(TEXT("Junction slot"), X + 795, Row, Ice, LabelFont);
+            }
+            Label(TEXT("1  Buy (Shift for duplicates)    /    2  Fit    /    3  Store    /    4  Toggle selected controller"),
+                X, Y + 174, Ice, LabelFont);
+            Label(TEXT("Stowaway doubles cargo space. Junction adds two slots and occupies one."),
+                X, Y + 207, White, LabelFont);
+            Label(FString::Printf(TEXT("Storing Junction also stores %u items in its slots. Controllers start off."),
+                U::count(Fit.expanded)), X, Y + 234, White, LabelFont);
+            Label(FString::Printf(TEXT("Quartermaster    /    5  Cycle Pulse %s    /    Below 1,000 buy 10,000 for %u CR"),
+                Tiers[Fit.pulse], U::refillPrice(Fit.pulse)), X, Y + 261, White, LabelFont);
+            Label(TEXT("Regulator spends one strongest ore per empty boost, shields before engines."),
+                X, Y + 288, White, LabelFont);
         }
         else if (Pilot->bStation && Pilot->Panel == EServicePanel::Extras)
         {
             const auto& Kit = Fight.kit;
             const float X = Left, Y = 166.f;
             DrawRect(Ink, (X - 18) * Scale, (Y - 24) * Scale, 1160 * Scale, 276 * Scale);
-            Label(FString::Printf(TEXT("EXTRAS    /    %u slots    /    Hold Shift to buy duplicates    /    Tab for generators"),
-                ActiveHull.extras), X, Y, Ice, KeyFont);
+            Label(FString::Printf(TEXT("REPAIRS    /    %u slots    /    Shift buys duplicates    /    Left or Right for utilities"),
+                Fight.utilities.hulls[Fight.yard.active].capacity(ActiveHull.extras)), X, Y, Ice, KeyFont);
             const TCHAR* Names[] = {TEXT("Mender I"), TEXT("Mender II"), TEXT("Watchdog")};
             for (uint32 I = 0; I < 3; ++I)
             {
@@ -2349,7 +2588,7 @@ void AFlightHUD::DrawHUD()
             Label(DorbitFlight::Hunts::find(Fight, DorbitFlight::Species::Sentinel) ? TEXT("6    Abandon Sentinel hunt") :
                 TEXT("5    Hunt 2 Sentinels    +4,500 CR and 2 RP"), X, Y + 156, White, LabelFont);
             Label(FString::Printf(TEXT("7    Shipyard    /    Research points    %u"), Fight.points), X, Y + 186, Ice, LabelFont);
-            Label(TEXT("8    Hunt board    /    9    Galaxy Gates"), X, Y + 216, Ice, LabelFont);
+            Label(TEXT("8  Hunts    /    9  Gates    /    0  Engineering"), X, Y + 216, Ice, LabelFont);
             Label(TEXT("Dock or fit within 120 m, at 8 m/s or less, 5 s after a hit."), X, Y + 246, Muted, LabelFont);
             if (Pilot->bCampaign) Label(TEXT("L    Campaign     /     PgUp    Roll Call"), X, Y + 270, Ice, KeyFont);
             if (Pilot->Link) Label(TEXT("F8    Trade with a pilot"), X, Y + 296, Ice, KeyFont);
@@ -2714,7 +2953,8 @@ void AFlightHUD::DrawHUD()
             case StationResult::OutOfRange: Message = TEXT("Approach within 50 m of the gate"); break;
             case StationResult::Stabilizing: Message = TEXT("Wait two seconds between jumps"); break;
             case StationResult::RelayOffline: Message = TEXT("Commission the local facility in the campaign"); break;
-            case StationResult::RelayJammed: Message = TEXT("Relay jammed. Hold within 42 m of the local beacon"); break;
+            case StationResult::RelayJammed: Message = !Drive.Ship.map && Assault.jam ?
+                TEXT("Relay jammed. Repair the three emitters") : TEXT("Relay jammed. Hold within 42 m of the local beacon"); break;
             case StationResult::RelayRange: Message = TEXT("Approach within 65 m of the facility or local beacon"); break;
             case StationResult::OutOfService: Message = TEXT("Move closer, stop and wait 5 s after a hit"); break;
             case StationResult::NoStoredLaser: Message = TEXT("No laser in storage"); break;
@@ -2725,6 +2965,10 @@ void AFlightHUD::DrawHUD()
             case StationResult::SkillLocked: Message = TEXT("Complete the preceding skill first"); break;
             case StationResult::ResearchCap: Message = TEXT("30 levels spent. Reset to specialize differently."); break;
             case StationResult::NeedPoint: Message = TEXT("Complete a hunt to earn research points"); break;
+            case StationResult::CopyChanged: Message = TEXT("Item or level changed. Review the copy."); break;
+            case StationResult::PathLocked: Message = TEXT("This copy already has a specialization"); break;
+            case StationResult::GradeMax: Message = TEXT("Maximum equipment level reached"); break;
+            case StationResult::NeedSurveys: Message = TEXT("Survey three hidden sites to unlock +6 and above"); break;
             case StationResult::NeedStock: Message = TEXT("Insufficient Foundry materials"); break;
             case StationResult::NoSkills: Message = TEXT("Nothing researched yet"); break;
             case StationResult::InTransit: Message = TEXT("Wait for the shipment to arrive"); break;
@@ -2750,7 +2994,7 @@ void AFlightHUD::DrawHUD()
             case StationResult::RobotStopped: Message = TEXT("Manual repair stopped"); break;
             case StationResult::Repaired: Message = TEXT("Hull is already repaired"); break;
             case StationResult::CombatLock: Message = TEXT("Wait five seconds outside combat"); break;
-            case StationResult::HoldFull: Message = TEXT("Check all ships for excess cargo before resetting"); break;
+            case StationResult::HoldFull: Message = TEXT("Sell excess cargo before reducing hold capacity"); break;
             case StationResult::FixedModule: Message = TEXT("Fixed module"); break;
             case StationResult::Building: Message = TEXT("Upgrade in progress"); break;
             case StationResult::MaxLevel: Message = TEXT("Maximum module level"); break;
@@ -2771,7 +3015,8 @@ void AFlightHUD::DrawHUD()
             case StationResult::RewardFull: Message = TEXT("Make room for both credits and research points before deciding."); break;
             case StationResult::SignalActive: Message = TEXT("Operation already active"); break;
             case StationResult::SignalDone: Message = TEXT("Operation complete. Assemble the gate to repeat it."); break;
-            case StationResult::GateBusy: Message = TEXT("Another gate run is still active"); break;
+            case StationResult::GateBusy: Message = Assault.phase != DorbitFlight::Assault::Phase::Idle ?
+                TEXT("Wait for the Outpost assault to end") : TEXT("Another gate run is still active"); break;
             case StationResult::NeedParts: Message = TEXT("Collect more gate parts"); break;
             case StationResult::GateClosed: Message = TEXT("This gate is closed"); break;
             case StationResult::NoLives: Message = TEXT("No lives left in this run"); break;
@@ -2814,7 +3059,7 @@ void AFlightHUD::DrawHUD()
     for (const auto& Unit : Fight.contacts)
     {
         if (!Unit.id) continue;
-        const auto& Stats = DorbitFlight::rosterSlot(Drive.Ship.map, Unit.id - 1).stats();
+        const auto& Stats = DorbitFlight::ContactCatalog[uint32(Unit.species)];
         using AttackKind = DorbitFlight::AttackKind;
         const TCHAR* Attack = Stats.attack == AttackKind::Charge ? TEXT("CHARGE") :
             Stats.attack == AttackKind::Fan ? TEXT("FAN") : Stats.attack == AttackKind::Burst ? TEXT("BURST") :
@@ -2877,7 +3122,7 @@ void AFlightHUD::DrawHUD()
         }
     }
 
-    const auto& Stats = DorbitFlight::rosterSlot(Drive.Ship.map, Combat.Focus - 1).stats();
+    const auto& Stats = DorbitFlight::ContactCatalog[uint32(Focus.species)];
     const FString ContactName = FString::Printf(TEXT("%s %02u"), UTF8_TO_TCHAR(Stats.model), Combat.Focus).ToUpper();
     if (Focus.respawn && Arena)
     {
@@ -2886,6 +3131,14 @@ void AFlightHUD::DrawHUD()
     }
     if (Focus.respawn)
     {
+        if (Combat.Focus > DorbitFlight::ContactCount)
+        {
+            if (FPlatformTime::Seconds() < Combat.InterceptReceiptUntil)
+                Label(FString::Printf(TEXT("%s DESTROYED    +%u CR"), *ContactName, Focus.share),
+                    Right, Base - 29, Amber, KeyFont, 1.f);
+            Label(TEXT("Target down    /    Tab for next"), Right, Base, White, LabelFont, 1.f);
+            return;
+        }
         Label(ContactName + TEXT(" DESTROYED") + (Focus.share ? FString::Printf(TEXT("   +%u CR"), Focus.share) : FString()),
             Right, Base - 29, Amber, KeyFont, 1.f);
         Label(FString::Printf(TEXT("Respawn %u s    Kills %u    /    Tab for next"), (Focus.respawn + 59) / 60,
@@ -2912,8 +3165,10 @@ void AFlightHUD::DrawHUD()
         Meter(ContactX + 68, Y, 160, Value / Max, Color);
         Label(FString::Printf(TEXT("%.0f"), Value), Right, Y, Color, KeyFont, 1.f);
     };
-    Health(TEXT("Shield"), Base - 54, Focus.shield, float(Stats.shield), Ice);
-    Health(TEXT("Hull"), Base - 30, Focus.hull, float(Stats.hull), White);
+    const double Factor = Focus.species == DorbitFlight::Species::Harbinger ?
+        DorbitFlight::Assault::durability(Fight.assault.pilots) : 1.;
+    Health(TEXT("Shield"), Base - 54, Focus.shield, float(Stats.shield * Factor), Ice);
+    Health(TEXT("Hull"), Base - 30, Focus.hull, float(Stats.hull * Factor), White);
     Label(TEXT("Space"), ContactX, Base, White, KeyFont);
     Label(LaserStatus(Fight.volley), ContactX + 68, Base, Combat.bAuto ? Amber : Muted, LabelFont);
 }

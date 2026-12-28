@@ -15,16 +15,7 @@ namespace
 {
 constexpr float RowX = 52.f, RowY = 129.f, RowWidth = 390.f, RowPitch = 43.f;
 constexpr float ValueX = 362.f;
-
-// The same letterboxed coordinates drive drawing and mouse hit testing.
-struct FMenuLayout
-{
-    float Scale;
-    FVector2D Offset;
-    FMenuLayout(int32 Width, int32 Height)
-        : Scale(FMath::Min(Width / 960.f, Height / 540.f)),
-          Offset((Width - Scale * 960.f) * .5f, (Height - Scale * 540.f) * .5f) {}
-};
+constexpr float MainX = 316.f, MainY = 32.f, MainWidth = 168.f, MainHeight = 36.f;
 
 constexpr const TCHAR* Section = TEXT("Flight");
 }
@@ -35,7 +26,7 @@ FString FFlightMenu::SettingsPath()
     // or write changes back from a scripted run, even without -unattended.
     if (FApp::IsUnattended() || !FApp::CanEverRender() || FParse::Param(FCommandLine::Get(), TEXT("nowrite"))) return {};
     for (const TCHAR* Flag : {TEXT("DorbitSmoke"), TEXT("DorbitJourney"), TEXT("DorbitReturn"),
-        TEXT("DorbitCrew"), TEXT("DorbitCrewReturn"), TEXT("DorbitPairTest"), TEXT("DorbitWingman")})
+        TEXT("DorbitCrew"), TEXT("DorbitCrewReturn"), TEXT("DorbitPairTest"), TEXT("DorbitWingman"), TEXT("DorbitMenu")})
         if (FParse::Param(FCommandLine::Get(), Flag)) return {};
     return FFlightLink::ProfileRoot(false) / TEXT("Flight.ini");
 }
@@ -113,6 +104,28 @@ void FFlightMenu::SampleFrames(double Now)
     }
 }
 
+bool FFlightMenu::RequestsMainMenu(APlayerController& PC) const
+{
+    if (PC.WasInputKeyJustPressed(EKeys::F7)) return true;
+    if (!bOpen || bReleasing || !PC.WasInputKeyJustPressed(EKeys::LeftMouseButton)) return false;
+    int32 W = 0, H = 0;
+    PC.GetViewportSize(W, H);
+    const FFlightMenuLayout Layout(W, H);
+    FVector2D Mouse;
+    if (Layout.Scale <= 0 || !PC.GetMousePosition(Mouse.X, Mouse.Y)) return false;
+    const auto P = (Mouse - Layout.Offset) / Layout.Scale;
+    return P.X >= MainX && P.X <= MainX + MainWidth && P.Y >= MainY && P.Y <= MainY + MainHeight;
+}
+
+bool FFlightMenu::ControlsHeld(APlayerController& PC)
+{
+    for (const FKey& Key : {EKeys::W, EKeys::A, EKeys::S, EKeys::D, EKeys::Q, EKeys::E,
+        EKeys::V, EKeys::X, EKeys::LeftShift, EKeys::RightShift, EKeys::RightMouseButton,
+        EKeys::LeftMouseButton, EKeys::Enter, EKeys::SpaceBar})
+        if (PC.IsInputKeyDown(Key)) return true;
+    return false;
+}
+
 bool FFlightMenu::Poll(APlayerController& PC, bool bEscapeOpens)
 {
     const auto Pressed = [&](FKey Key) { return PC.WasInputKeyJustPressed(Key); };
@@ -144,7 +157,7 @@ bool FFlightMenu::Poll(APlayerController& PC, bool bEscapeOpens)
         {
             int32 W = 0, H = 0;
             PC.GetViewportSize(W, H);
-            const FMenuLayout Layout(W, H);
+            const FFlightMenuLayout Layout(W, H);
             FVector2D Mouse;
             if (Layout.Scale > 0 && PC.GetMousePosition(Mouse.X, Mouse.Y))
             {
@@ -165,11 +178,7 @@ bool FFlightMenu::Poll(APlayerController& PC, bool bEscapeOpens)
     {
         // Edge-triggered actions are consumed even on the last menu frame.
         // Level-triggered controls must be released before we hand them back.
-        bReleasing = false;
-        for (const FKey& Key : {EKeys::W, EKeys::A, EKeys::S, EKeys::D, EKeys::Q, EKeys::E,
-            EKeys::V, EKeys::X, EKeys::LeftShift, EKeys::RightShift, EKeys::RightMouseButton,
-            EKeys::LeftMouseButton, EKeys::Enter, EKeys::SpaceBar})
-            bReleasing |= PC.IsInputKeyDown(Key);
+        bReleasing = ControlsHeld(PC);
         bOpen = bReleasing;
     }
     else if (Direction && Row != Resume)
@@ -183,7 +192,7 @@ bool FFlightMenu::Poll(APlayerController& PC, bool bEscapeOpens)
 void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
 {
     const auto& Menu = Pilot.Menu;
-    const FMenuLayout Layout(Canvas->SizeX, Canvas->SizeY);
+    const FFlightMenuLayout Layout(Canvas->SizeX, Canvas->SizeY);
     const float S = Layout.Scale;
     const FLinearColor White(.89f, .96f, 1.f), Soft(.54f, .72f, .82f), Ice(.18f, .85f, 1.f);
     const FLinearColor Amber(1.f, .61f, .19f), Navy(.006f, .019f, .038f), Tile(.015f, .045f, .076f);
@@ -207,16 +216,23 @@ void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
     Box(28, 17, 904, 506, Navy);
     Box(28, 17, 904, 3, Ice);
     Text(TEXT("Flight menu"), 52, 50, 250, White, 0, .96f);
-    Text(Pilot.Link ? TEXT("Online   /   Flight continues") : TEXT("Solo   /   Flight continues"),
+    Text(Pilot.Link ? TEXT("Online   /   Flight continues") :
+        Pilot.MainMenu.Visible() ? TEXT("Main menu   /   Settings and controls") : TEXT("Solo   /   Flight continues"),
         906, 42, 380, Amber, 1);
-    Text(FString::Printf(TEXT("Hull %.0f     Shield %.0f"), Pilot.Combat.View.pilotHull, Pilot.Combat.View.pilotShield),
-        906, 65, 380, White, 1);
+    if (Pilot.MainMenu.bEnabled && !Pilot.MainMenu.Visible())
+    {
+        Box(MainX, MainY, MainWidth, MainHeight, Tile);
+        Text(TEXT("F7    Main menu"), MainX + MainWidth * .5f, MainY + MainHeight * .5f, MainWidth - 16.f, Ice, .5f);
+    }
+    if (Pilot.Link || Pilot.Solo)
+        Text(FString::Printf(TEXT("Hull %.0f     Shield %.0f"), Pilot.Combat.View.pilotHull, Pilot.Combat.View.pilotShield),
+            906, 65, 380, White, 1);
     Box(52, 81, 854, 1, Tile);
     Text(TEXT("SETTINGS"), 52, 96, 180, Ice);
     Text(TEXT("CONTROLS"), 472, 96, 250, Ice);
     const TCHAR* Names[] = {TEXT("Mouse sensitivity"), TEXT("Invert vertical look"), TEXT("Effects volume"),
         TEXT("Mute effects"), TEXT("Reduce motion"), TEXT("Show FPS"),
-        Pilot.bStation ? TEXT("Return to services") : TEXT("Return to flight")};
+        Pilot.MainMenu.Visible() ? TEXT("Return to menu") : Pilot.bStation ? TEXT("Return to services") : TEXT("Return to flight")};
     const auto OnOff = [](bool bOn) { return bOn ? TEXT("On") : TEXT("Off"); };
     const FString Values[] = {FString::Printf(TEXT("%d%%"), Menu.LookPercent), OnOff(Menu.bInvert),
         FString::Printf(TEXT("%d%%"), Menu.EffectsPercent), OnOff(Menu.bMuted), OnOff(Menu.bReducedMotion),
@@ -238,7 +254,7 @@ void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
         TEXT("Reverses up and down while steering."), TEXT("Menu clicks, laser fire and damage."),
         TEXT("Silence all effects without changing volume."), TEXT("No banking, speed zoom or automatic orbit."),
         TEXT("Show frames per second on the flight HUD."), TEXT("Flight input resumes after release.")};
-    Text(Hints[Menu.Row], 52, 432, 392, Soft);
+    Text(Menu.Row == FFlightMenu::Resume && Pilot.MainMenu.Visible() ? TEXT("Back to the main menu.") : Hints[Menu.Row], 52, 432, 392, Soft);
     Text(Menu.bSaveFailed ? TEXT("Save failed. Changes apply for this session.") :
         Menu.Path.IsEmpty() ? TEXT("Temporary settings for this session") : TEXT("Changes save automatically on this device"),
         52, 456, 392, Menu.bSaveFailed ? Amber : Soft);

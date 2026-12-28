@@ -25,6 +25,8 @@ struct Inventory
     Shipment shipment{};
     ResourceBoosts boosts{};
     Shipyard yard{};
+    Engineering::State engineering{};
+    Utilities::State utilities{};
 };
 
 void accept(Inventory& p, R result)

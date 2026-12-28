@@ -82,7 +82,7 @@ inline Marker marker(const EncounterView& view, const Ship& ship)
             std::string_view(m->kind) != ContactCatalog[std::uint32_t(unit.species)].model) continue;
         const auto& point = loot ? unit.drop : unit.position;
         const Vector here{point.x, point.y, point.z};
-        if (!loot && unit.id > ContactCount && unit.target == ship.id)
+        if (!loot && unit.id > ContactCount && unit.id <= WorldContacts && unit.target == ship.id)
             return {m->kind, here};
         if (!nearest.name || (here - ship.position()).squared() < (nearest.position - ship.position()).squared())
             nearest = {loot ? "Cargo" : m->kind, here};

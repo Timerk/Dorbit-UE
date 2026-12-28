@@ -14,6 +14,7 @@ class AFlightPilot;
 enum class EFlightImpact;
 class USphereComponent;
 class UInstancedStaticMeshComponent;
+namespace DorbitFlight { struct EncounterView; }
 namespace DorbitFlight::Expedition { struct View; }
 
 UCLASS()
@@ -44,6 +45,7 @@ public:
     static FVector MapPoint(const FVector& GodotMetres);
     void ShowSector(uint32 MapId);
     void ShowRift(uint32 MapId);
+    void ShowAssault(const DorbitFlight::EncounterView& View, bool bRefresh);
     void ShowMemory(const FVector& Centre, bool bVisible);
     void UpdateConstruction(const DorbitFlight::Expedition::View& Log, bool bLit);
     void Visit(AFlightPilot* Pilot, int32 Stop);
@@ -70,6 +72,7 @@ private:
     void ScatterShield(float Age);
     void ClearCombatFX();
     void RunSmokeTest();
+    void CheckLaunchMenu();
     void CheckUpgrade();
     void CheckRoutes();
     void CheckArena(class AFlightPilot* Pilot, APlayerController* PC);
@@ -129,6 +132,8 @@ private:
     TArray<TObjectPtr<UStaticMeshComponent>> Contacts;
     UPROPERTY()
     TArray<TObjectPtr<UStaticMeshComponent>> MemoryFragments;
+    UPROPERTY()
+    TArray<TObjectPtr<UStaticMeshComponent>> Emitters;
     uint32 ImpactTarget = 1;
     double ImpactScale = 1.;
     UPROPERTY()
@@ -186,5 +191,7 @@ private:
     int32 SmokeStep = 0;
     int32 MenuStep = 0;
     bool bTest = false;
+    bool bMenuCheck = false;
+    double PausedX = 0.;
     bool bAssetsReady = true;
 };

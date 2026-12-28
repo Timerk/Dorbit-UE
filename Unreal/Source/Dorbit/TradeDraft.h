@@ -46,12 +46,12 @@ struct TradeDraft
 
     void adjust(bool add, std::uint32_t available)
     {
-        if (!model || model > TradeModels) return;
+        if (!model || !tradeItem(model)) return;
         auto& items = offer.items;
         const auto end = items.begin() + offer.size();
         if (add && end != items.end() && offer.count(model) < available)
         {
-            *end = std::uint8_t(model);
+            *end = std::uint16_t(model);
             std::sort(items.begin(), end + 1);
         }
         if (!add)

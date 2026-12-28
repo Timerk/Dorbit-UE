@@ -5,7 +5,37 @@ Fly the Waymark or one of eleven other hulls through M1 / Outpost 01 in Unreal E
 The [migration plan](MIGRATION.md) tracks the full port. The Windows build
 can fly solo or join a dedicated Linux flight server. Both modes support
 [five connected sectors](#travel-between-sectors) with five patrols and up to two story contacts each,
-shared cargo drops and a [twelve-hull shipyard](#shipyard).
+shared cargo drops, a [twelve-hull shipyard](#shipyard), [equipment engineering](#engineering)
+and the [defense of Outpost 01](#defend-outpost-01).
+
+## Main menu
+
+The Windows game and `trial.py play` open the main menu. Use the mouse or
+Up, Down and Enter. **Fly offline** opens the guest on this device. Press
+**F7** in flight to pause the guest or view a private session. **F6**
+opens settings and controls, where you can also click **Main menu**.
+Choose **Quit to desktop** and confirm to exit.
+Editor PIE, direct `-FlightServer` launches, pairs, tours and scripted
+flights keep their direct startup.
+
+For **Private multiplayer**, set [DORBIT_PILOT_FILE](#operator-issued-pilots)
+before launching. Use a matching Linux server on a trusted LAN or VPN.
+Choose IPv4 or TCP port and type to replace, Backspace to edit or Delete
+to clear. Select **Connect**. Esc cancels an attempt. The game remembers
+only the address and port of the last successful login in `DorbitUE/Server.txt`.
+It waits for you to connect on the next launch.
+
+Select **Enter flight** after login. Online flight continues while the
+menu is open. F7 and **Disconnect** return to the connection form.
+After a lost connection, retry with Enter or go back to fly offline.
+The guest stays paused in memory during multiplayer. Choose **Resume
+guest flight** to return to the same ship. Closing the game ends the
+flight and retains saved progression.
+
+Run `py -3.12 Unreal/trial.py check --menu` to exercise the main menu,
+invalid port correction, guest launch, F7, settings and resume on a private
+desktop with a disposable guest. Inspect `MainMenu.png` and `Connection.png`
+under `Unreal/Saved/`. This probe uses no network or issued credential.
 
 ## Standalone Windows build
 
@@ -55,7 +85,9 @@ Use disposable pilots and a private network. Keep the previous client,
 matching server binary, collider file and release identifier together.
 Record the wire and profile versions for both releases. A staged update
 needs compatible versions or a separately tested conversion. The
-[Godot import rehearsal](SAVE_REHEARSAL.md) only writes test profiles.
+[Godot import rehearsal](SAVE_REHEARSAL.md) writes anonymous v20 test
+profiles with per-copy upgrades and per-hull utilities. Keep these
+separate from issued pilots.
 
 1. Copy the full Windows directory to an empty staging directory. Keep
    the installed version intact. Run `check-package` on the build host
@@ -72,8 +104,9 @@ needs compatible versions or a separately tested conversion. The
    copy with the matching previous build and verify both participants.
    Stop on a recovery error. Never remove a pending journal.
 3. Start the candidate on a separate writable copy. Check new and
-   returning pilots, balances and ship loadouts, perform a transaction
-   and check it again after restart. Run the two- and ten-pilot
+   returning pilots, balances and ship loadouts. Trade an engineered
+   spare and verify its path and level on the receiving pilot after
+   restart. Check that the sender no longer owns that copy. Run the two- and ten-pilot
    `check-pair` trials against a separate disposable test authority.
    Those trials use development profiles. They do not test issued logins.
 4. Stop the candidate and keep its changed store separate. Restore
@@ -209,6 +242,42 @@ DORBIT_TEST_PILOT_SERVER=build/ue59/standalone/Linux/DorbitServer \
   python3 -m unittest discover -s tests -p test_pilot_access.py -v
 ```
 
+### Check issued access in the Windows editor
+
+Use only a fresh disposable registry, one synthetic pilot and a dedicated
+native OpenSSL server. Forward it to `127.0.0.1` on Windows if needed. Keep
+other clients off this server. After [first setup](#first-setup), set
+`$first` and `$replacement` to absolute paths outside the checkout for
+the two test files. Run each step separately and check its exit status.
+
+```powershell
+$env:DORBIT_PILOT_FILE = $first
+py -3.12 Unreal/trial.py check --issued accepted --endpoint 127.0.0.1:7777
+
+# Stop the authority, rotate this ID, then restart with the same registry.
+# Keep the original file selected for this step.
+py -3.12 Unreal/trial.py check --issued rejected --endpoint 127.0.0.1:7777
+
+$env:DORBIT_PILOT_FILE = $replacement
+py -3.12 Unreal/trial.py check --issued accepted --endpoint 127.0.0.1:7777
+Remove-Item Env:DORBIT_PILOT_FILE
+```
+
+Each call builds the editor and runs one game on a private desktop with
+a temporary user directory. The game has 45 seconds from pilot startup,
+with a five-minute limit on the editor process. The accepted check joins,
+docks, drops the connection and verifies another dock receipt under a new
+pilot number and challenge. It then plays the menu click, laser and damage
+cues directly through UE's offline mixer. Look for peak levels and active
+durations in `Unreal/Saved/Issued-*.log`. This checks mixed output without
+speaker playback, live combat or manual input.
+
+The rejected check requires a readable file and two different challenges.
+Both connections must close after sending a full proof and before receiving
+any snapshot bytes. A missing file, timeout or successful join fails the
+check. The protocol gives no reason for closure, so use the accepted runs
+on both sides of the rotation to check the setup.
+
 ### Connect two pilots
 
 Start the server and wait for `DORBIT_SERVER_READY`. For a **single PC** use
@@ -315,8 +384,11 @@ through each other. On the first run, graphics pipeline compilation can
 slow startup or delay shutdown. The client predicts its own movement, replays up to two seconds of
 unacknowledged input after correction and smooths the model and camera over
 120 ms. Corrections above 10 m snap. Remote ships ease toward positions projected up to 50 ms ahead. The
-v25 protocol requires matching builds. Back up profiles before upgrading.
-Profile v18 reads v1 through v17. Existing pilots keep their equipment,
+v28 protocol uses 128-byte inputs and 9,360-byte snapshots. Rebuild both
+ends together, including clients using issued pilot files. Back up profiles before upgrading.
+Profile v20 writes 5,500-byte records and reads v1 through v19. Older
+pilots start without the four new utilities. Gear from before v19 starts
+at factory level. Existing pilots keep their equipment,
 campaign, Roll Call jobs, gate stocks and active hunts with their original terms.
 Pre-v17 profiles start with empty survey records. Pre-v18 profiles have no recovered memories. If a trade is pending,
 [recover it](#recover-a-trade) with the original build before upgrading.
@@ -347,7 +419,7 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Cruise drive | Hold V with thrust. Release to brake. Shift takes priority. |
 | Evasive burst | X with strafe or climb, default right. Costs 25 energy with a 2.5 s cooldown. |
 | Cycle visible contacts or select a specific ship | Tab or left click |
-| Release the lock and browse patrols and active interceptors | Y |
+| Release the lock and browse patrols, interceptors and fleet attackers | Y |
 | Toggle tracking lasers | Space |
 | Cycle Pulse I through IV | T |
 | Fire a Kite at the selected contact or change its type | F to fire, K to cycle |
@@ -356,7 +428,7 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Hide or restore the HUD | H |
 | Orbit the active ship for a closer look | C, then C or right mouse to return |
 | Toggle the offline AI wingman | Backspace, in flight or docked |
-| Cycle local markers, then clear the selection | N. Includes gates, facilities, commissioned beacons and discovered survey sites. |
+| Cycle local markers, then clear the selection | N. Includes active defense emitters, gates, facilities, commissioned beacons and discovered survey sites. |
 | Cycle other sectors, then clear the destination | M |
 | Follow the marker or cancel autopilot | P. With no marker, P heads toward home. |
 | Jump through the nearest gate | J within 50 m, with services closed |
@@ -374,6 +446,7 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Open the shipyard | 7 in services |
 | Open the [hunt board](#hunt-board) | 8 in services. Up and Down select a target. Right cycles active hunts. |
 | Open Galaxy Gates | 9 in services |
+| Open [Engineering](#engineering) | 0 while services are open |
 | Close the standalone window | Alt+F4 |
 
 ## Flight menu
@@ -494,8 +567,7 @@ and watch the range. Inside 135 m the HUD marks the cache. Fly within
 20 m at any speed to recover it, even before you find the clue. Each
 pilot can recover each memory once, for 2 RP and 2,000 CR times the
 sector number, up to the normal caps. Revisit **L** in that sector to
-read its log. The five memories also record 5% each toward engineering
-fees. Engineering services are still pending.
+read its log. Each memory cuts [engineering](#engineering) credit fees by 5%, up to 25%.
 
 Survey all four sites to fly repeat circuits at an online facility.
 Follow the next stop in **L** through two samples and a return to the hub.
@@ -508,6 +580,41 @@ On M1, each new archive pays 1,000 CR, a completed circuit pays 12,000 CR
 and a repair pays 5,000 CR. Multiply those amounts by the sector number
 on M2 through M5. Each event also pays one research point, or two for
 the fourth archive in a sector. Wallet and research caps still apply.
+
+## Defend Outpost 01
+
+Finish or skip the prologue and Chapter 1 to join the defense. Completing
+Chapter 2 commissions the M1 hub for everyone on that authority. With a
+defender connected and no Galaxy Gate run open, the first warning arrives
+after 20 minutes and subsequent warnings after an hour. Guest play follows
+the same rules. Closing the authority drops any unfinished assault.
+Use **B**, then **0** to [engineer fitted gear](#engineering) during the
+warning or between waves. Laser upgrades stack with resource boosts against
+the fleet. Only damage that removes shield or hull earns wave credit.
+
+1. Resupply during the three-minute warning. Return to M1, close services
+   and press **Enter** to launch. If nobody launches within another minute,
+   the fleet passes by. Docking, repair and the protected berth stay open.
+2. **N** cycles Alpha, Bravo and Charlie. **P** flies to the selected
+   emitter. The HUD marks threatened lanes with **>**. Use **Y** to browse
+   bearings, **Tab** or a click to lock, **Space** to toggle lasers and
+   **F** or **G** for rockets. Stop the bombardment before all three fail.
+   Each surviving emitter regains 25% of full integrity between waves.
+3. Clear the Scouts, the Sentinel push and the Heavy wave. On wave four,
+   break the Harbinger shield, switch to its orbiting drones, then destroy
+   the exposed hull and any remaining escorts. The barrier absorbs all hits.
+4. If the fleet wins, the M1 local relay jams for ten minutes after the
+   result clears. To restore it sooner, hold within 70 m of each emitter
+   at 15 m/s or less for six seconds. Any pilot can help. Sector gates
+   and permanent construction are unaffected.
+
+Each wave counts up to five nearby defenders at launch. Deal at least
+one quarter of an equal damage share to earn that wave. The four waves
+pay 15%, 20%, 25% and 40% of 60,000 CR, 4 RP and 5,000 Pulse IV on victory.
+Defeat or withdrawal pays a quarter of earned credits only. Ordinary combat
+bounties are separate. The wingman cannot enlarge waves or earn event credit.
+If all defenders disconnect, the fleet freezes for two minutes before
+withdrawing. Rejoining the same authority restores earned wave credit.
 
 ## Fly with the offline wingman
 
@@ -570,6 +677,36 @@ without losing your current tracking.
 Both rewards must fit. Make room and retry if needed. Reopen the board to
 read recovered transmissions and each outcome. Resolve all three cases for
 the last entry, then revisit the bells to see your memorial.
+
+## Engineering
+
+Press **B**, then **0** while docked or in flight. **Up** and **Down**
+browse fitted gear on the active hull, parked hulls and stored copies.
+**Left** selects the first path and **Right** the second. Buying +1 makes
+the choice permanent for that copy. **1** buys only the next level.
+**3** cycles the preview through +10 without spending anything. The table
+shows current holdings, next price, total to the preview and any shortfall.
+
+| Item | Left, per level | Right, per level |
+| --- | --- | --- |
+| Laser | Power adds 0.4% base damage | Hunter adds 0.6 percentage points against aliens |
+| Shield | Capacity adds 0.4% shield | Recovery adds 0.4 percentage points to regeneration |
+| Engine | Cruise adds 1% of its speed to normal and boost speed | Sprint adds 2% of its speed to boost only |
+
+A Tern I or Ward I costs 250 CR, 2 Emberglass and 1 Jadesteel at +1
+before discounts. The starter Ion costs 1,000 CR with the same materials.
+The fee and these quantities scale with the new level. Sunsteel starts at
+one unit for +4 and Violetite at one for +6, each rising by one per level.
+Use [Foundry](#foundry) stock. Cargo in the ship does not count.
+Archive **three hidden sites** to buy +6 or higher. Each recovered memory
+cuts credit fees by 5%. A new owner can use a traded item at any level
+and needs their own surveys to continue past +5.
+
+Only fitted gear affects a ship. **2** on a stored copy fits it in the first
+free slot at Outpost 01. The ordinary Lasers and Generators panels fit the
+highest level available, preferring the left path on ties. Use **3** there
+to store a fitted item. In F8, upgraded copies appear after factory models.
+Review the path and level in both offer columns before confirming.
 
 ## Trade with a pilot
 
@@ -662,7 +799,7 @@ installed gear, cargo and the selected hull's boosts.
    store an existing laser on its original hull before switching, then
    fit that laser on the new hull. Enter launches the selected ship.
 
-Cargo, fitted gear, Watchdog settings and boosts stay with each ship.
+Cargo, fitted gear, controller settings and boosts stay with each ship.
 In Godot, the Watchdog switch follows the controller. In this build,
 check the switch after moving a controller to a different hull.
 Parked boost timers pause. Credits, research, ammunition and unfitted
@@ -906,7 +1043,7 @@ for any shipment too large for its destination's base hold. Field Repairs speeds
 Open B and press Tab four times for Extras. Buy Mender I (10,000 CR),
 Mender II (64,000 CR) or Watchdog (1,000,000 CR) with **1-3**. Hold Shift
 to buy a duplicate. At Outpost 01, **4-6** fit one robot and a controller.
-Pinhole and Farreach have just one slot, so choose a robot for manual repair.
+Pinhole and Farreach have one base slot. Fit Junction first to use both.
 Store the existing robot before fitting another. **7** stores the robot
 and **8** stores the controller. **9** toggles a fitted Watchdog even in flight.
 
@@ -915,6 +1052,36 @@ Keep moving if necessary. Firing or taking damage interrupts repair.
 Wait five seconds after an attack or hit. Watchdog restarts a fitted
 Mender automatically. A full hull takes 165 or 120 seconds before bonuses.
 Station repair still applies near the outpost.
+
+## Utility equipment
+
+Open **B**, press **Tab** four times for Extras and use **Left or Right**
+to switch between repairs and utilities. **Up and Down** select a utility.
+Press **1** to buy, holding Shift for another copy. At Outpost 01, **2**
+fits a stored copy and **3** stores it. The two controllers start off.
+Press **4** to toggle the selected fitted controller even during combat.
+With Quartermaster selected and fitted, **5** cycles its purchase between
+Pulse I, II and III independently of the rounds you fire.
+
+| Utility | Price | Effect |
+| --- | ---: | --- |
+| Stowaway | 1,000,000 CR | Doubles hold space before Cargo Compression |
+| Junction | 600,000 CR | Uses one base slot and adds two extra slots |
+| Quartermaster | 1,500,000 CR | Buys 10,000 rounds below 1,000 at 1,000, 5,000 or 10,000 CR |
+| Regulator | 1,500,000 CR | Spends one cargo unit for each empty fitted generator group |
+
+Each ship can fit one of each utility. Fitting fills base slots first.
+Storing Junction returns items in its two extra slots to shared storage.
+Sell excess cargo and wait for oversized shipments before removing
+Stowaway, even indirectly. Parked gear stays reserved. You can trade
+stored copies. Storing either spending controller clears its settings.
+
+The authority checks the active hull once per second while alive and
+undocked. Quartermaster skips a purchase if you cannot afford the whole
+batch. Regulator checks shields first, using Violetite, Sunsteel or
+Jadesteel in that order. Engines take Sunsteel or Jadesteel. Each unit
+lasts ten minutes of simulation time. Existing boosts run to expiry.
+Disabling Regulator leaves purchased time intact.
 
 ## Generators
 

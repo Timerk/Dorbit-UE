@@ -267,8 +267,7 @@ and the required Foundry stock together and applies the bonuses to combat,
 cargo capacity, collection and kill payouts. Learning new capacity leaves
 current hull and shield charge unchanged. Protocol v11 adds Mender I and II and
 Watchdog with Field Repairs bonuses. Profiles write v6 and read v1 through
-v5. The HUD reports active repair. Robot models, other extras and expanded
-slots remain open. Keep the two endpoints on the same build.
+v5. The HUD reports active repair. Robot models remain open. See [utility equipment](#utility-equipment) for the other extras. Keep the two endpoints on the same build.
 
 The same Godot build and the portable C++ rules agreed on point spending,
 material costs and cumulative bonuses across all 55 skill levels. All 65
@@ -278,7 +277,7 @@ reset counters matched for price, refunded points and the next counter.
 
 Protocol v12 adds fitted speed to movement prediction and reconciliation.
 Only the owner receives the inventory and six generator slots. Profiles
-write v7 and read v1 through v6. Engineering remains open.
+write v7 and read v1 through v6.
 
 A headless comparison of the original thrust code at 8f50b76e and the C++
 simulation covered 720 ticks each at 33, 41, 43, 51, 78 and 93 m/s. All
@@ -298,7 +297,7 @@ Mixed Tern I through IV volleys, partial ammunition rejection and the
 reward-only Tern V have portable tests. A headless comparison against
 `equipment.gd` and `resource_boosts.gd` at 8f50b76e covered all 1,296
 four-slot arrangements at each of six Xeno Targeting levels. All 7,776
-unboosted alien damage totals matched. Engineering is still pending.
+unboosted alien damage totals matched. See the later gate and engineering sections for rewards and bonuses.
 
 ### Foundry shipments
 
@@ -415,7 +414,7 @@ The [catalog tests](../tests/shipyard.cpp) cover every hull and the
 ship. The wire test checks private loadouts and public models across
 reconnect. The packaged journey moves a laser to Pinhole and checks both
 ships after restart. All models still use the Waymark mesh, collision
-radius and camera. Engineering and additional extras remain open.
+radius and camera.
 
 ### Campaign
 
@@ -502,15 +501,17 @@ The five memory caches use the sector coordinates, search offsets, clues
 and logs in expedition_sites.gd. The client uses pooled beacon meshes for
 the fragments. Recovery uses the authoritative position and pays in the
 same checkpoint as the five-bit mask. Each recovered memory earns a 5%
-engineering discount. Applying that discount awaits engineering services.
-Assault setbacks and the original effects remain open.
+engineering discount.
+The separate station assault can also jam the M1 relay. Original effects remain open.
 
 Profile v18 appends the four-byte memory mask at offset 3,548 before the
 checksum. The loader accepts v1 through v17 with no recovered memories.
 Protocol v25 keeps the 128-byte input and 20 contact records. The owner
 campaign byte at offset 7,051 carries a one-based intercept warning
 (zero when idle). The private field log grows to 64 bytes with a memory
-mask at offset 7,356 before the shared stages. Snapshots are 7,372 bytes.
+mask at offset 7,356 before the shared stages. Snapshots were 7,372 bytes
+in v25. In [v27](#equipment-engineering) the intercept stays at 7,051
+and the wider trade entries move the memory mask to 7,380.
 Rebuild both ends together and resolve any pending trade with its original
 server before upgrading.
 
@@ -527,6 +528,36 @@ python3 -m unittest discover -s tests -p test_rules.py -k expedition
 DORBIT_TEST_RELAY_SERVER=build/ue59/standalone/Linux/DorbitServer \
   python3 -m unittest discover -s tests -p test_relay_server.py
 ```
+
+### Outpost 01 assault
+
+[StationAssault.h](Source/Dorbit/StationAssault.h) follows the session
+director and [portable tests](../tests/station_assault.cpp) based on
+`station_assault.gd` and `station_assault_test.gd` at 8f50b76e. Both hosts
+use the same 60 Hz simulation. No preview command can start a paid run.
+The crew HUD, cooked Scout and Heavy meshes and three beacon lights stand
+in for the original console, drone and flagship art and emitter effects.
+
+Protocol v27 added 20 bytes at offset 9,276 for the assault summary.
+[Protocol v28](#utility-equipment) keeps it there and appends utilities.
+Commands remain 128 bytes. The event adds no profile fields.
+M1 uses one-based
+slots 8 through 19 for the largest concurrent wave. Each deployment changes
+the life and assigns its species. The first seven slots, other maps and
+all arena layouts are unchanged. Dormant slots retain their generations
+and loot sources for the rest of the session. A private wave mask follows
+the authenticated identity. Connected awards settle with combat. Absent
+contributors use their existing server files. Each profile is durable
+before publication, but a crash between files can split a group payout.
+The timer, jam, repair progress and unfinished wave credit do not survive
+an authority restart.
+
+Run `python3 -m unittest discover -s tests -p test_rules.py -k station_assault`
+on Linux. The test fires an engineered laser at a Scout with and without a
+resource boost, then reads the C++ snapshot in Python to verify damage,
+fitting grades, speed, shield and fleet state.
+See [the defense controls](README.md#defend-outpost-01) for a
+manual guest and multiplayer run.
 
 ### Offline escort
 
@@ -635,6 +666,94 @@ draft edits and interrupted writes. The [wire tests](../tests/test_player_tradin
 use three real connections to check privacy, revisions, disconnects, slot
 reuse, refitting and reloading.
 
+### Equipment engineering
+
+[Rules](Source/Dorbit/Engineering.h) and the [preview](Source/Dorbit/EngineeringBoard.h)
+follow engineering.gd and engineering_plan.gd. Fees round half up per step.
+The live pilot, partial laser reserves and owner prediction use the same
+fitting grades. Upgrades keep current shield charge and combat timers.
+
+Profile v19 introduced grades in a 5,436-byte record. Profiles through
+v18 load with factory grades. [Profile v20](#utility-equipment) preserves
+the grade offsets below.
+The [synthetic import rehearsal](SAVE_REHEARSAL.md) maps each legacy
+item's model, level and specialization and keeps installed gear in the
+existing ownership totals. Starting at
+file offset 3,552, write 12 blocks in ShipCatalog order, including the
+active hull. Each block contains 15 laser bytes then 15 generator bytes
+in zero-based slot order. Factory and empty slots use zero. Power,
+Capacity and Cruise use the level (1 through 10). Hunter, Recovery and
+Sprint use 10 plus the level. Only lasers and generators may have grades.
+
+At offset 3,912 write 19 rows of 20 little-endian uint32 storage counts,
+lasers first then generators in catalogue order. An upgraded spare adds
+one to its model row at grade minus one. Factory spares are implicit.
+Include the sum of all installed and stored levels in the revision budget
+on top of the original acquisition and fitting minimum. A trade credits the
+recipient with those incoming levels as well as the usual exchange steps.
+The v19 checksum at 5,432 moves to 5,496 in v20. Recover any pending
+trade with its original server before upgrading.
+
+Protocol v27 keeps the 128-byte input and existing action IDs. Actions 570
+and 571 upgrade and fit a specific copy. The manifest contains the 1-based
+model, hull (12 for storage), slot (zero for storage), current grade,
+matching copy count (one if fitted), requested grade or destination slot,
+and two zeros. A purchase must match the next grade and station revision.
+Trade codes 1 through 24 remain factory items. An upgraded copy uses
+32 + 20 times the zero-based model index + grade minus one. The offer
+stores low bytes as before and sends one plus the mask of ninth bits in
+batches. Snapshot trade entries widen to uint16. The 64-byte field log
+starts at 7,332 and the private engineering block at 7,396. The assault
+summary follows at 9,276. Python callers can use `snapshot(peer, engineering=True)`
+to append the private grades after the usual results, including the assault summary.
+
+[Portable tests](../tests/engineering.cpp) cover all paths, cost projections,
+stale orders, transfers and actual shots and movement. The [loopback test](../tests/test_relay_server.py)
+checks a v18 upgrade, owner privacy, replay and restart.
+
+### Utility equipment
+
+The four remaining extras follow equipment.gd and extras.gd at 8f50b76e.
+The [flight guide](README.md#utility-equipment) lists prices and controls.
+[Portable tests](../tests/utilities.cpp) cover shared slots, capacity,
+spending and save failures. [Loopback tests](../tests/test_relay_server.py)
+cover purchases, privacy and restart. The guest and Linux authority both
+check supplies before movement and fire. A pilot's ammo, wallet, cargo
+and reserves commit together before live effects. Each pilot has a separate
+file. Supply checks leave the station revision unchanged.
+
+Profile v20 is 5,500 bytes. V1 through v19 load with zeroed utilities.
+The v19 payload ends immediately before offset 5,432. Append four
+little-endian uint32 ownership counts including installed units, in order
+cargo-expander, slot-cpu-1, ammo-cpu, generator-cpu. Budget one revision
+per acquisition and one per installed utility. At 5,448 write twelve
+four-byte records in ShipCatalog order, including the active ship.
+
+| Byte | Value |
+| --- | --- |
+| 0 | Installed bits 1 Stowaway, 2 Junction, 4 Quartermaster and 8 Regulator |
+| 1 | Members of Junction's two added slots using the same bits, plus 16 for a Mender and 32 for Watchdog. Junction itself must use a base slot |
+| 2 | Enabled bits 4 for Quartermaster and 8 for Regulator |
+| 3 | Quartermaster tier 0 for x1, 1 for x2 or 2 for x3 |
+
+Use zero for absent settings and unowned hulls. Preserve existing repair
+fields. Stored spending controllers have no settings. Recompute the
+checksum at 5,496 over the preceding bytes. Recover any pending trade with
+the original build before upgrading.
+
+The [synthetic rehearsal](SAVE_REHEARSAL.md) maps Godot extra slots before
+checking delivery capacity. It preserves added-slot membership even if a
+base slot is vacant. Stored controllers with non-default settings cannot
+be represented by ownership counts and stop the import.
+
+Protocol v28 appends the same 64 bytes after the assault summary at
+offset 9,296 for 9,360 bytes total. Python can request them with
+`snapshot(peer, utilities=True)`. With both options enabled the final
+three results are assault, engineering and utilities. Inputs remain 128 bytes. Commands
+580-583 buy, 584-587 fit and 588-591 store in the order above. Commands
+592/593 disable/enable Quartermaster, 594/595 disable/enable Regulator,
+and 596-598 choose Pulse I-III. Trade codes 25-28 use the same model order.
+
 ### First comparison cases
 
 The trial at `91b00f0` runs through the editor. Its four automation tests pass
@@ -673,7 +792,8 @@ possible so balance values have one source during the transition.
 ### Before calling gameplay complete
 
 - Run the [offline import rehearsal](SAVE_REHEARSAL.md) with synthetic
-  server and guest copies in separate v18 stores. Check inventory, mission
+  server and guest copies in separate v20 stores. Check per-copy grades, utility
+  settings, expanded slots, shipment capacity, mission
   choices, timed jobs, combat replay and relay reconstruction across pilots.
   Repeat the import to detect duplicate grants. The rehearsal uses anonymous
   profiles. Live account migration and a full server restore still need

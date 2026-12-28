@@ -144,7 +144,7 @@ class FlightServerTest(unittest.TestCase):
 
     def read(self, peer):
         (owner, self.ack, ships, view, self.contacts, self.targets, yard,
-         self.story, self.jobs, self.gate, self.hunts, _, self.field) = flight_wire.snapshot(peer)
+         self.story, self.jobs, self.gate, self.hunts, _, self.field, self.assault) = flight_wire.snapshot(peer)
         # Per collector: two queues, twelve activation times, count and kind mask.
         self.collectors = [view[i:i + 16] for i in (125, 141, 157)]
         self.terns, self.active, self.owned, self.recipient = yard[:4]
@@ -158,7 +158,13 @@ class FlightServerTest(unittest.TestCase):
         self.assertEqual(ships[owner][22], self.active)
         sector = ships[owner][20]
         self.assertEqual({ship[20] for ship in ships.values()}, {sector})
-        self.assertEqual([unit[8:10] for unit in self.contacts], list(enumerate(rosters[sector], 1)))
+        roster = rosters[sector]
+        self.assertEqual([unit[8:10] for unit in self.contacts[:len(roster)]], list(enumerate(roster, 1)))
+        if len(self.contacts) != len(roster):
+            self.assertEqual((sector, len(self.contacts)), (0, 19))
+            for index, unit in enumerate(self.contacts[7:], 8):
+                self.assertEqual(unit[8], index)
+                self.assertIn(unit[9], (0, 1, 2, 21, 22))
         return owner, ships
 
     def test_private_gate_operations_survive_reconnect(self):
@@ -265,7 +271,7 @@ class FlightServerTest(unittest.TestCase):
         good = self.connect()
         good.sendall(self.command(good, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
         owner, _ = self.read(good)
-        for bad in ((0, 0, 0, 0, 0, 0, 0), (0x18425244, 0, 0, 0, 0, 0, 0),
+        for bad in ((0, 0, 0, 0, 0, 0, 0), (0x1B425244, 0, 0, 0, 0, 0, 0),
                     (VERSION, 2, 0, 0, 0, 0, 0),
                     (VERSION, 0, 0, 0, 1, float("nan"), 0)):
             with self.connect() as peer:
@@ -303,8 +309,11 @@ class FlightServerTest(unittest.TestCase):
                          dict(action=540, request=1, transaction=1, batches=2),
                          dict(action=563, request=1, transaction=1, batches=0),
                          dict(action=564, request=1, transaction=1),
+                         dict(action=570, request=1, transaction=1, manifest=(1, 1, 0, 0, 1, 21, 0, 0)),
+                         dict(action=571, request=1, transaction=1, manifest=(1, 12, 0, 0, 1, 15, 0, 0)),
+                         dict(action=572, request=1, transaction=1),
                          dict(action=599, request=1, transaction=1),
-                         dict(action=603, request=1, transaction=1, batches=2),
+                         dict(action=603, request=1, transaction=1, batches=4097),
                          dict(action=606, request=1, transaction=1),
                          dict(weapon=1, press=1, action=10, request=1, transaction=1)):
                 with self.connect() as peer:

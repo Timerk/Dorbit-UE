@@ -30,6 +30,8 @@ SKILLS = ("reinforced_plating shield_capacitors field_repairs shield_harmonics c
 BOOSTS = {"lasers": ("prometid", "promerium", "seprom"), "rockets": ("prometid", "promerium", "seprom"),
           "shields": ("duranium", "promerium", "seprom"), "engines": ("duranium", "promerium")}
 ID = re.compile(r"[a-z0-9_-]{1,32}")
+SPECIALIZATIONS = ("Power", "Hunter", "Capacity", "Recovery", "Cruise", "Sprint")
+SUPPLY_CONTROLLERS = ("ammo-cpu", "generator-cpu")
 
 
 class Refused(ValueError):
@@ -361,7 +363,7 @@ def rows(pilot, version, kind):
     gear = pilot["equipment"]
     ships = gear["ships"]
     revision = whole(gear["revision"])
-    yield "rehearsal-v18", kind, pilot["credits"], revision
+    yield "rehearsal-v20", kind, pilot["credits"], revision
     yield "ammo", *ammo(pilot["ammo"])
     yield from progress(gear)
     yield "industry", int("skylab" in pilot)
@@ -377,21 +379,33 @@ def rows(pilot, version, kind):
     yield "items", len(items)
     for key, item in items.items():
         identifier(key)
-        require(isinstance(item, dict) and "level" not in item and "specialization" not in item,
-                "unsupported engineered item")
-        fields(item, ("model", "ship", "slot"), "item", ("enabled",))
+        fields(item, ("model", "ship", "slot"), "item", ("enabled", "ammo_type", "level", "specialization"))
         model = identifier(item["model"])
-        require(model not in ("cargo-expander", "slot-cpu-1", "ammo-cpu", "generator-cpu"),
-                "unsupported cargo, slot, ammo or generator extra")
+        level, path = 0, "-"
+        if "level" in item or "specialization" in item:
+            # Only pass known tokens. The native catalogue checks the model/path pair.
+            path = item.get("specialization")
+            require(path in SPECIALIZATIONS, "invalid specialization")
+            level = whole(item.get("level"), 10, 1)
+        # Extras.enabled defaults Watchdog on and the spending controllers off.
+        default_enabled = model not in SUPPLY_CONTROLLERS
+        enabled = item.get("enabled", default_enabled)
         if "enabled" in item:
-            require(model == "repair-auto" and type(item["enabled"]) is bool, "invalid controller setting")
+            require((model in SUPPLY_CONTROLLERS or model == "repair-auto") and type(enabled) is bool,
+                    "invalid controller setting")
+        pulse = 0
+        if "ammo_type" in item:
+            require(model == "ammo-cpu" and item["ammo_type"] in AMMO[:3], "invalid controller ammunition")
+            pulse = AMMO.index(item["ammo_type"])
         ship = item["ship"]
         if ship == "":
-            require(item["slot"] == "" and item.get("enabled", True), "invalid storage or disabled stored Watchdog")
-            yield "item", model, "-", "-", 1
+            require(item["slot"] == "", "invalid storage slot")
+            require(enabled == default_enabled and not pulse, "unsupported stored controller settings")
+            location, slot = "-", "-"
         else:
             require(identifier(ship) in ships, "item fitted to missing ship")
-            yield "item", model, ships[ship], identifier(item["slot"]), int(item.get("enabled", True))
+            location, slot = ships[ship], identifier(item["slot"])
+        yield "item", model, location, slot, int(enabled), level, path, pulse
     yield "hunts", len(pilot["contracts"])
     for key, research in HUNTS.items():
         if key in pilot["contracts"]:

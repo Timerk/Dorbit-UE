@@ -18,6 +18,8 @@ inline StationProfile ownerProfile(const EncounterView& view)
     p.jobs = view.jobs.state;
     p.gates = view.gate.progress;
     p.expedition = view.expedition.state;
+    p.engineering = view.engineering;
+    p.utilities = view.utilities;
     p.credits = view.credits;
     p.ammo = std::uint32_t(view.rounds);
     p.owned = view.owned;
@@ -68,7 +70,7 @@ struct PilotAccount
     RollCall::Attempt attempt{};
     Expedition::Scan survey{};
     Expedition::Network* shared = nullptr;
-    std::uint32_t flightTick = 0;
+    std::uint32_t flightTick = 0, supplyTicks = 0;
 
     Expedition::Stages stages() const
     {
@@ -115,8 +117,10 @@ struct PilotAccount
         pilot.rounds = int(profile.ammo);
         const auto stats = shipStats(profile);
         pilot.model = profile.yard.active;
+        pilot.expandedHold = profile.utilities.hulls[pilot.model].fitted & Utilities::Hold;
         pilot.lasers = int(stats.lasers);
         pilot.laserSlots = shipLoadout(profile, pilot.model).lasers;
+        pilot.laserGrades = profile.engineering.fitted[pilot.model].lasers;
         pilot.boosts = profile.boosts;
         pilot.fittedDamage = stats.damage;
         pilot.multiplier = 1;
@@ -249,6 +253,38 @@ struct PilotAccount
     bool request(const Input& input, Ship& ship, SentinelPilot& pilot, int slot, std::uint32_t utc = now(),
         GalaxyGates::Session* gates = nullptr)
     {
+        if (!station(input, ship, pilot, slot, utc, gates)) return false;
+        // Run after commands (including shutdown of either controller) and
+        // before movement and fire. A docked pilot can be due on launch.
+        if (supplyTicks < 60) ++supplyTicks;
+        if (supplyTicks < 60 || ship.docked || ship.rescue || pilot.respawn || pilot.hull <= 0.) return true;
+        supplyTicks = 0;
+        if (!profile.utilities.hulls[profile.yard.active].enabled) return true;
+        auto next = checkpoint();
+        next.boosts = pilot.boosts;
+        next.ammo = std::uint32_t(pilot.rounds);
+        next.arms.pulse = pilot.pulse;
+        if (!Utilities::supply(next)) return true;
+
+        // Flush buffered guest shots and partial timer seconds only when
+        // actually spending. Rebuild from the committed balance afterwards.
+        if (!settle(pilot, true)) return false;
+        next = checkpoint();
+        if (!Utilities::supply(next)) return true;
+        if (!save(next)) return false;
+        pilot.credits = profile.credits;
+        pilot.rounds = int(profile.ammo);
+        pilot.pulse = profile.arms.pulse;
+        pilot.cargo = profile.cargo;
+        pilot.boosts = profile.boosts;
+        pilot.generators = pilot.boosts.stats(pilot.baseStats);
+        ship.speed = pilot.generators.speedCm();
+        return true;
+    }
+
+    bool station(const Input& input, Ship& ship, SentinelPilot& pilot, int slot, std::uint32_t utc,
+        GalaxyGates::Session* gates)
+    {
         // Only the authority supplies time. Never rewind across a clock adjustment.
         // Bound catch-up independently for each pilot and avoid per-tick disk writes.
         if (utc > production.lastUtc)
@@ -283,6 +319,11 @@ struct PilotAccount
         if (input.action == std::uint32_t(StationAction::Jump))
         {
             const auto destination = input.batches - 1;
+            if (gates && gates->relayJammed && !ship.map && !destination)
+            {
+                result = StationResult::RelayJammed;
+                return true;
+            }
             result = gates && (GalaxyGates::find(ship.map) || GalaxyGates::find(destination)) ?
                 gates->jump(ship, pilot, slot, destination) : transfer(ship, pilot, slot, destination, stages());
             if (result == StationResult::Ok)
@@ -298,6 +339,8 @@ struct PilotAccount
             if (!gates || !input.valid() || slot < 0 || slot >= Capacity || !ship.id || ship.id != pilot.id ||
                 gates->keys[slot] == GalaxyGates::Key{}) result = StationResult::Invalid;
             else if (input.transaction && input.transaction <= profile.revision) result = StationResult::Duplicate;
+            else if (gates->defending && input.action >= std::uint32_t(StationAction::GateAssemble))
+                result = StationResult::GateBusy;
             else
             {
                 auto next = checkpoint();
@@ -380,7 +423,8 @@ struct PilotAccount
             result = StationResult::Ok;
             return true;
         }
-        const bool usesFoundry = input.action == std::uint32_t(StationAction::SkipGroundwork) ||
+        const bool usesFoundry = input.action == std::uint32_t(StationAction::Engineer) ||
+            input.action == std::uint32_t(StationAction::SkipGroundwork) ||
             (input.action >= std::uint32_t(StationAction::Build) &&
              input.action <= std::uint32_t(StationAction::ResetSkills)) ||
             (input.action >= std::uint32_t(StationAction::Dispatch) &&
@@ -404,13 +448,13 @@ struct PilotAccount
         if (!save(next)) return false;
         if (changedFitting) pilot.requested = pilot.repairing = false;
         equip(pilot);
+        ship.speed = pilot.generators.speedCm();
         if (switched)
         {
             // Invalidate queued commands for the previous ship. Preserve
             // absolute charge, damage clocks, energy and weapon cooldowns.
             ship.life = ++pilot.life;
             ship.model = pilot.model;
-            ship.speed = pilot.generators.speedCm();
             ship.vx = ship.vy = ship.vz = 0;
             ship.boost = ship.cruising = ship.braking = ship.burst = 0;
             pilot.rockets.unload();
@@ -422,6 +466,8 @@ struct PilotAccount
     {
         view.gate.progress = profile.gates;
         view.owned = profile.owned;
+        view.engineering = profile.engineering;
+        view.utilities = profile.utilities;
         view.yard = profile.yard;
         view.stored = storedLaser(profile, 1);
         view.campaign = {profile.campaign, flightTick, scan.ticks, scan.channel, view.campaign.intercept};
