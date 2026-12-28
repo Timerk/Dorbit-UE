@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SentinelRules.h"
+#include "LaserBay.h"
 #include "FoundryRules.h"
 
 namespace DorbitFlight
@@ -69,6 +70,7 @@ struct EncounterView
     RepairKit kit{};
     std::uint32_t repairing = 0;
     Generators generators{};
+    LaserBay bay{};
 };
 
 inline EncounterView observe(const SentinelRules& fight, int slot)
@@ -132,7 +134,7 @@ struct Snapshot
     Ship ships[Capacity]{};
     EncounterView encounter{};
 };
-static_assert(sizeof(Input) == 84 && sizeof(Ship) == 84 && sizeof(EncounterView) == 548 && sizeof(Snapshot) == 1400);
+static_assert(sizeof(Input) == 84 && sizeof(Ship) == 84 && sizeof(EncounterView) == 580 && sizeof(Snapshot) == 1432);
 
 struct Encounter
 {

@@ -65,7 +65,7 @@ struct FWaymarkDrive
 
 enum class EFlightImpact { Shield, ShieldBreak, Hull, Destruction };
 
-enum class EServicePanel : uint8 { Services, Armory, Foundry, Research, Extras, Generators };
+enum class EServicePanel : uint8 { Services, Armory, Foundry, Research, Extras, Generators, Lasers };
 
 struct FSentinelCombat
 {
@@ -115,6 +115,7 @@ private:
     bool bStation = false;
     EServicePanel Panel = EServicePanel::Services;
     uint32 ModuleIndex = 0, SkillIndex = 0, GeneratorIndex = 0, SlotIndex = 2;
+    uint32 LaserIndex = 0, LaserSlot = 1;
     uint32 Pulse = 0, Kite = 0, Rook = 4;
     uint32 Batches = 1, OrderedBatches = 1;
     uint32 Weapon = 0, Press = 0, AimLife = 0;

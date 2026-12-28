@@ -99,7 +99,9 @@ void economy()
     profile.credits = 2000000;
     REQUIRE(apply(Action::BuyRackI) == Result::Ok && apply(Action::FitRackI) == Result::Ok);
     REQUIRE(apply(Action::FitRackI) == Result::RackFitted && profile.arms.capacity() == 3);
-    REQUIRE(apply(Action::BuyRackII) == Result::Ok && apply(Action::FitRackII) == Result::Ok);
+    REQUIRE(apply(Action::BuyRackII) == Result::Ok && apply(Action::FitRackII) == Result::SlotOccupied);
+    REQUIRE(apply(Action::StoreRack) == Result::Ok && !profile.arms.capacity());
+    REQUIRE(apply(Action::StoreRack) == Result::EmptySlot && apply(Action::FitRackII) == Result::Ok);
     REQUIRE(profile.arms.capacity() == 5 && !profile.credits && profile.valid());
     profile.credits = ProfileLimit;
     profile.cargo = SentinelMin;
@@ -209,7 +211,7 @@ void migrate(const ProfileFile& file)
     REQUIRE(!profile.points && !profile.hunt.run && profile.fitted == 2 && cargoUnits(profile.cargo) == 26);
     REQUIRE(fs::file_size(file.path) == 56);
     REQUIRE(file.transact(profile, {}, {}, Action::AcceptHunt, 3) == Result::Ok);
-    REQUIRE(fs::file_size(file.path) == 404);
+    REQUIRE(fs::file_size(file.path) == 436);
     REQUIRE(profile.arms.rockets == StarterRockets);
     REQUIRE(file.load(profile) == Result::Ok && profile.hunt.run == 3 && profile.hunt.required == 2);
     ++fields[5];
@@ -285,6 +287,18 @@ void migrate(const ProfileFile& file)
     out.close();
     REQUIRE(out.good() && file.load(profile) == Result::Ok);
     REQUIRE(profile.kit.model == 1 && profile.generators.valid(0) && profile.skills.hull() == 121000.);
+    earlier.version = 7;
+    earlier.profile = profile;
+    earlier.profile.generators.owned[Generators::VectorI] = 1;
+    earlier.profile.generators.slots[2] = Generators::VectorI;
+    const auto v7Sum = StationStorage::digestBytes(bytes, 400);
+    out.open(fs::u8path(file.path), std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bytes), 400);
+    out.write(reinterpret_cast<const char*>(&v7Sum), sizeof(v7Sum));
+    out.close();
+    REQUIRE(out.good() && file.load(profile) == Result::Ok);
+    REQUIRE(profile.generators.stats().speed == 43 && profile.bay.count(1) == 2);
+    REQUIRE(profile.bay.slots[0] == 1 && profile.bay.slots[1] == 1 && !profile.bay.slots[2]);
 }
 
 void productionOrders()
