@@ -96,7 +96,7 @@ class RelayServerTest(unittest.TestCase):
                 with socket.create_connection(endpoint, timeout=3) as observer:
                     observer.sendall(wire.command(os.urandom(16), wire.VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
                     self.assertFalse(any(wire.snapshot(observer, engineering=True)[-1]))
-            self.assertEqual(path.stat().st_size, 5500)
+            self.assertEqual(path.stat().st_size, 5504)
             with authority(work) as (peer, _):
                 owner, _, ships, view, *_ = send(peer, key, action=570, request=1, transaction=2, manifest=order)
                 self.assertNotEqual(view[34], 0)
@@ -157,7 +157,7 @@ class RelayServerTest(unittest.TestCase):
             # test action, position override or profile upload on the socket.
             path, = (Path(work) / "profiles").glob("*.profile")
             data = bytearray(path.read_bytes())
-            self.assertEqual((len(data), struct.unpack_from("<I", data, 4)[0]), (5500, 20))
+            self.assertEqual((len(data), struct.unpack_from("<I", data, 4)[0]), (5504, 21))
             data[3400] = 22
             struct.pack_into("<I", data, 3548, 17)  # Only the builder has M1 and M5 memories.
             struct.pack_into("<3I", data, 3500, 15, 15, 6)

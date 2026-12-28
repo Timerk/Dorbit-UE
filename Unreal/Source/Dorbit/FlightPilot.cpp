@@ -1356,6 +1356,7 @@ void AFlightPilot::Fly(DorbitFlight::Input Command, float Seconds)
     if (Escort) UpdateEscort(Seconds);
     auto View = Solo->view(0);
     if (Guest) Guest->describe(View);
+    else if (bTrial) View.yard.active = Drive.Ship.model; // The gallery has no saved shipyard.
     PresentCombat(View);
 }
 
@@ -1734,8 +1735,7 @@ void AFlightPilot::Tick(float DeltaSeconds)
             FVector Eye;
             FRotator Facing;
             PC->GetPlayerViewPoint(Eye, Facing);
-            EquipmentFX->Update(*Sector, *HullMesh, View, !Link && Solo ? &Solo->pilot(0).rockets : nullptr,
-                Eye, DeltaSeconds, Menu.bReducedMotion);
+            EquipmentFX->Update(*Sector, *HullMesh, View, Eye, DeltaSeconds, Menu.bReducedMotion);
         }
         else if (EquipmentFX) EquipmentFX->Clear();
 #if WITH_EDITOR
@@ -2289,7 +2289,13 @@ void AFlightHUD::DrawHUD()
     {
         const bool bAway = Drive.Ship.map || (Drive.Ship.position() - DorbitFlight::Outpost01).squared() >
             DorbitFlight::OutpostRadius * DorbitFlight::OutpostRadius;
-        if (Introduction >= DorbitFlight::Campaign::index("beacon_parts") || Fight.repairing)
+        // B closes the journal. Keep the active repair status, but leave
+        // routine docking and service hints to the flight and service HUD.
+        const bool bReading = Pilot->bStation && Pilot->Panel == EServicePanel::Journal;
+        if (bReading && Fight.repairing)
+            Label(Fight.kit.automatic() ? TEXT("Watchdog repairing hull") :
+                TEXT("Mender repairing hull   /   R to stop outside Outpost 01"), Left, 102, White, KeyFont);
+        else if (!bReading && (Introduction >= DorbitFlight::Campaign::index("beacon_parts") || Fight.repairing))
             Label(Drive.Ship.docked ? TEXT("Docked   /   Enter to launch   /   B for services") :
             bAway && Fight.repairing ? (Fight.kit.automatic() ? TEXT("Watchdog repairing hull   /   B for services") :
                 TEXT("Mender repairing hull   /   R to stop outside Outpost 01")) :
@@ -2553,8 +2559,9 @@ void AFlightHUD::DrawHUD()
                     Lab.stock[I], Pilot->Manifest[I], Order.manifest[I], Fight.hold[I]),
                     X + (I / 4) * 584.f, Y + 38 + (I % 4) * 28.f, bSelected ? Amber : White, LabelFont);
             }
-            Label(FString::Printf(TEXT("Transport %s    /    %u units selected    /    %u s trip    /    To %s in %u s"),
-                bPower ? TEXT("online") : TEXT("offline"), Units, Units ? DorbitFlight::Shipment::duration(Units) : 0u,
+            Label(FString::Printf(TEXT("Transport %s%s    /    %u units    /    %u s trip    /    To %s in %u s"),
+                bPower ? TEXT("online") : TEXT("offline"), Fight.premium ? TEXT(" (Premium)") : TEXT(""),
+                Units, Units ? DorbitFlight::Shipment::duration(Units, Fight.premium != 0) : 0u,
                 UTF8_TO_TCHAR(DorbitFlight::ShipCatalog[Order.sequence ? Fight.yard.recipient : Fight.yard.active].name),
                 Order.sequence ? Order.arrival - Lab.lastUtc : 0u), X, Y + 158, Ice, LabelFont);
             Label(TEXT("Home clears all    /    End fills with selected ore    /    Express and finish each cost 125,000 CR"),
@@ -3103,7 +3110,7 @@ void AFlightHUD::DrawHUD()
                     Label(TEXT("Return to a sector to resume surveying."), Board, Y + 250, Muted, LabelFont);
                 else
                 {
-                    Label(TEXT("Your local survey    /    N select    P plot"), Board, Y + 250, Ice, KeyFont);
+                    Label(TEXT("Local survey    /    N select    /    P plot in flight"), Board, Y + 250, Ice, KeyFont);
                     for (int32 I = 0; I < Field::Hub; ++I)
                     {
                         const bool bKnown = (Log.state.archive & Field::State::bit(SectorSlot, I)) != 0;
@@ -3124,14 +3131,14 @@ void AFlightHUD::DrawHUD()
                     }
                     else if (Log.state.search(SectorSlot))
                     {
-                        Label(TEXT("Lost memory    /    N select search area    P plot"), Board, Y + 474, Gold, KeyFont);
+                        Label(TEXT("Lost memory    /    N select search area    /    P plot in flight"), Board, Y + 474, Gold, KeyFont);
                         Lines(UTF8_TO_TCHAR(Memory.hint), Board, Y + 508, 540, White);
                         Label(TEXT("Pass within 20 m of the gold fragments."), Board, Y + 590, Muted, LabelFont);
                     }
                     else
                     {
                         Lines(TEXT("Hold within 42 m for 3 seconds to scan. Two archives reveal a memory search area. Survey four signals for repeat circuits at an online facility."), Board, Y + 482, 540, Muted);
-                        Label(TEXT("J    Jump within 65 m of either online endpoint"), Board, Y + 596, Ice, LabelFont);
+                        Label(TEXT("In flight    /    J to jump within 65 m of either online endpoint"), Board, Y + 596, Ice, LabelFont);
                     }
                 }
             }
@@ -3743,6 +3750,17 @@ bool FContactOverlayTest::RunTest(const FString& Parameters)
     FVector2D Caption;
     TestFalse(TEXT("Leave the objective card clear of a distant Heavy"),
         Place({1885,238}, 17., {133,16}, {1920,1080}, Mission, Caption));
+    // M3 gate arrival and Harbinger barrier at 1080p.
+    FBounds Speed;
+    Speed.Emplace(FVector2D(54,914), FVector2D(462,1006));
+    TestTrue(TEXT("Keep the Marauder centred above the speed gauge"),
+        Place({160,953}, 20., {96,16}, {1920,1080}, Speed, Caption) && Caption.X == 160. && Caption.Y + 16. < 914.);
+    FBounds Barrier;
+    Barrier.Emplace(FVector2D(35,401), FVector2D(643,613));
+    Barrier.Emplace(FVector2D(832,311), FVector2D(1114,595));
+    TestTrue(TEXT("Fit a short drone tag between the radio and the Harbinger"),
+        Place({766,503}, 24., {80,16}, {1920,1080}, Barrier, Caption) &&
+        Caption.X - 80. > 643. && Caption.X + 80. < 832.);
     TestTrue(TEXT("Loot clears the blast core"),
         Place({1007,504}, 57., {133,16}, {1920,1080}, Mission, Caption) && Caption.Y + 16. < 447.);
     TestFalse(TEXT("Keep the M2 gate caption out of the mission text"), Clear({1660,158}, {95,12}, Mission));

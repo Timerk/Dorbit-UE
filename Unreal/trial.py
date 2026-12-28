@@ -186,6 +186,34 @@ def check_motion(engine):
     print("Ten seconds at 30 frames per second in", frames)
 
 
+# Catalog order doubles as the playback order. Validate against the names
+# reported by the running editor as well as the actual files on disk.
+FLEET = ("Pinhole", "Waymark", "Longwake", "Crosswind", "Ballast", "Farreach",
+         "Breakline", "Parallax", "Longspan", "Havenframe", "Watchpost", "Driftward")
+
+
+def check_fleet_motion(engine):
+    require_assets()
+    build(engine)
+    run_id = time.time_ns()
+    frames = SAVED / f"Fleet-{run_id}"
+    frames.mkdir(parents=True)
+    started = time.time()
+    log = editor_job(engine, "FleetMotion", "-game", "-DorbitSmoke", f"-DorbitFleetMotion={run_id}",
+                     "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60", timeout=600)
+    receipts = [f"DORBIT_FLEET_CLIP {name} frames=30" for name in FLEET]
+    receipts.append(f"DORBIT_FLEET_OK hulls={len(FLEET)}")
+    if re.findall(r"DORBIT_FLEET_(?:CLIP|OK)\b[^\r\n]*", log) != receipts:
+        sys.exit("Fleet motion did not complete all twelve clips in catalog order")
+    expected = [f"{i:02d}-{name}-{frame:03d}.png"
+                for i, name in enumerate(FLEET) for frame in range(30)]
+    actual = {path.name for path in frames.iterdir()}
+    if actual != set(expected):
+        sys.exit(f"Unexpected or missing fleet frames: {sorted(actual ^ set(expected))[:5]}")
+    check_images(frames, expected, started)
+    print("Twelve one-second flight clips at 30 frames per second in", frames)
+
+
 def check_flight(log, saved, started, output=None):
     if "DORBIT_TRIAL_SMOKE_OK" not in log:
         sys.exit("Flight did not complete")
@@ -699,6 +727,7 @@ def main():
     parser.add_argument("--small", action="store_true", help="Play at 1152 x 648")
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--motion", action="store_true", help="Capture ten seconds of the 1080p hunt at 30 Hz")
+    checks.add_argument("--fleet-motion", action="store_true", help="Capture a 1080p flight clip of each player hull")
     checks.add_argument("--journey", action="store_true", help="Check guest restart and gate travel in the editor")
     checks.add_argument("--route-motion", action="store_true", help="Run the journey with five 30 Hz arrival clips")
     checks.add_argument("--outpost", action="store_true", help="Check engineering, utility controls and a live assault")
@@ -714,8 +743,10 @@ def main():
         parser.error("--installed is only available for check-package")
     if args.issued and task not in ("check", "check-package"):
         parser.error("--issued is only available for check or check-package")
-    if (args.journey or args.route_motion or args.outpost or args.crew or args.menu or args.session or args.motion) and task != "check":
-        parser.error("--journey, --route-motion, --outpost, --crew, --menu, --motion and --session are only available for check")
+    if task != "check" and (args.journey or args.route_motion or args.outpost or args.crew or args.menu or
+                            args.session or args.motion or args.fleet_motion):
+        parser.error("--journey, --route-motion, --outpost, --crew, --menu, --motion, --fleet-motion and --session "
+                     "are only available for check")
     if args.pilots is not None and task != "check-pair":
         parser.error("--pilots is only available for check-pair")
     if task == "server":
@@ -740,6 +771,9 @@ def main():
         export()
         return
     engine = engine_dir()
+    if args.fleet_motion:
+        check_fleet_motion(engine)
+        return
     if args.motion:
         check_motion(engine)
         return

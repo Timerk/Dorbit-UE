@@ -117,7 +117,7 @@ inline bool Place(FVector2D C, double Radius, FVector2D Half, FVector2D Screen, 
             Box.Max.Y <= Screen.Y - 10. && Clear(Candidate, Half, Reserved);
     };
     // Offset toward a clear column when two ships share a similar screen bearing.
-    for (double Shift : {0., -.65, .65})
+    for (double Shift : {0., -.33, .33, -.65, .65})
         for (double Sign : {-1., 1.})
         {
             At = C + FVector2D(Shift * Half.X, Sign * Step.Y);
@@ -125,6 +125,13 @@ inline bool Place(FVector2D C, double Radius, FVector2D Half, FVector2D Screen, 
             At = C + FVector2D(Sign * Step.X, Shift * Half.Y);
             if (Fits(At)) return true;
         }
+    // A ship crossing the speed strip can lose its entire bracket. Try one
+    // extra row on the same centreline, keeping the caption near the ship.
+    for (double Sign : {-1., 1.})
+    {
+        At = C + FVector2D(0., Sign * (Step.Y + 24.));
+        if (Fits(At)) return true;
+    }
     return false;
 }
 

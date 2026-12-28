@@ -20,6 +20,7 @@ inline StationProfile ownerProfile(const EncounterView& view)
     p.expedition = view.expedition.state;
     p.engineering = view.engineering;
     p.utilities = view.utilities;
+    p.premium = view.premium;
     p.credits = view.credits;
     p.ammo = std::uint32_t(view.rounds);
     p.owned = view.owned;
@@ -472,6 +473,7 @@ struct PilotAccount
         view.owned = profile.owned;
         view.engineering = profile.engineering;
         view.utilities = profile.utilities;
+        view.premium = profile.premium;
         view.yard = profile.yard;
         view.stored = storedLaser(profile, 1);
         view.campaign = {profile.campaign, flightTick, scan.ticks, scan.channel, view.campaign.intercept};

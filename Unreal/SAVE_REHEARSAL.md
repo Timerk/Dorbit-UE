@@ -1,7 +1,7 @@
 # Offline pilot import rehearsal
 
 This tool converts **synthetic copies** of Godot `pilots.json` into separate
-disposable UE v20 test stores. It reads no account files and makes no service
+disposable UE v21 test stores. It reads no account files and makes no service
 calls. It cannot authorize a login, merge stores or switch live players.
 
 Run the complete rehearsal on Linux x86-64 with Python 3.10+ and a C++17
@@ -13,7 +13,7 @@ python3 -m unittest discover -s tests -p test_save_rehearsal.py -v
 
 The [tests](../tests/test_save_rehearsal.py) generate all copies in temporary
 directories. Linux also compiles both C++ programs, imports both kinds and
-checks the 5,500-byte records through the [native reader](../tests/save_rehearsal.cpp).
+checks the 5,504-byte records through the [native reader](../tests/save_rehearsal.cpp).
 This includes all twelve hunt targets, a two-pilot trade already reflected
 in a checkpoint, both campaign endings, an unfinished mission, Roll Call,
 gate operations, surveys, relay reconstruction, all six engineering paths,
@@ -60,7 +60,7 @@ done
 ```
 
 Rebuild the helper and use the Python reader from the same checkout.
-Both use the private `rehearsal-v20` format.
+Both use the private `rehearsal-v21` format.
 Only run it through the front end, which supplies a private staging directory.
 
 Each run validates the entire copy. A refusal reports the first error and,
@@ -175,8 +175,12 @@ It cannot establish ownership, detect a missing whole journal suffix after
 the checkpoint or prove that two different inputs with identical projected
 values were the same backup. Keep an independent baseline manifest.
 
-Unsupported progress stops the run, including joining state, premium
-transport and invalid engineering data. UE stores spares by count. The
+The converter preserves the operator's Premium flag. An in-flight order
+keeps its original timestamps after a flag change. The trip must match
+either the normal or the half-duration rate for its manifest.
+
+Unsupported progress stops the run, including joining state and invalid
+engineering data. UE stores spares by count. The
 converter refuses a stored Watchdog switched off, a stored spending
 controller switched on or a stored Quartermaster set to `x2` or `x3`.
 Duplicate hull models, missing Waymark, impossible slots, excess cargo, inconsistent

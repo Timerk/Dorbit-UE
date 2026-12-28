@@ -105,7 +105,7 @@ class PilotAccessTest(unittest.TestCase):
         self.assertEqual(CHALLENGE.unpack(challenge)[:2], (b"PLC1", wire.VERSION))
         return peer, bytes(challenge)
 
-    def login(self, file):
+    def login(self, file, *, premium=False):
         peer, challenge = self.connect()
         run = subprocess.run([self.client], input=challenge + file.read_bytes(), capture_output=True, timeout=5)
         self.assertEqual(run.returncode, 0)
@@ -113,7 +113,7 @@ class PilotAccessTest(unittest.TestCase):
         peer.sendall(run.stdout[:13])
         time.sleep(.04)
         peer.sendall(run.stdout[13:])
-        return peer, wire.snapshot(peer)
+        return peer, wire.snapshot(peer, premium=premium)
 
     def closed(self, peer):
         try:
@@ -139,6 +139,68 @@ class PilotAccessTest(unittest.TestCase):
             self.assertEqual((ack, view[17], view[21], view[32]), (1, 0, 10000, 0))
         with self.authority():
             self.assertEqual(self.login(self.first)[1][3][17], 0)
+
+    def test_offline_premium_preserves_active_shipment(self):
+        def toggle(mode, *, pilot="alex", succeeds=False):
+            run = subprocess.run([self.args[0], "--pilots", self.directory, "--premium", pilot, mode],
+                                 cwd=self.work, timeout=5, capture_output=True)
+            self.assertEqual(run.returncode == 0, succeeds, run.stderr)
+            self.assertNotIn(b"DORBIT_SERVER_READY", run.stdout)
+
+        def contents():
+            return {p: p.read_bytes() for p in self.directory.iterdir()}
+
+        before = contents()
+        toggle("on")  # Issued but no profile yet.
+        self.assertEqual(contents(), before)
+        with self.authority():
+            _, snapshot = self.login(self.first, premium=True)
+            self.assertEqual(snapshot[-1], 0)
+            profile, = self.directory.glob("*.profile")
+            self.login(self.other)
+            toggle("on")  # The live authority holds the same directory lock.
+        before = contents()
+        toggle("on", pilot="unknown")
+        toggle("yes")
+        profile.write_bytes(before[profile][:-1])
+        toggle("on")
+        self.assertEqual(profile.read_bytes(), before[profile][:-1])
+        profile.write_bytes(before[profile])
+        pending = self.directory / "trade.pending"
+        pending.write_bytes(b"interrupted")
+        toggle("on")
+        self.assertEqual(pending.read_bytes(), b"interrupted")
+        pending.unlink()
+        self.assertEqual(contents(), before)
+        toggle("on", succeeds=True)
+        changed = contents()
+        self.assertEqual(changed[profile][:5496], before[profile][:5496])
+        self.assertEqual(struct.unpack_from("<I", changed[profile], 5496), (1,))
+        self.assertEqual(changed, {**before, profile: changed[profile]})
+        toggle("on", succeeds=True)
+        self.assertEqual(contents(), changed)
+
+        ore = (200, 200, 0, 0, 0, 0, 0, 0)
+        with self.authority():
+            peer, snapshot = self.login(self.first, premium=True)
+            self.assertEqual(snapshot[-1], 1)
+            self.assertEqual(self.login(self.other, premium=True)[1][-1], 0)
+            peer.sendall(wire.command(bytes(16), wire.VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+                                      action=250, request=1, transaction=1, manifest=ore))
+            for _ in range(20):
+                _, ack, _, view, *_ = wire.snapshot(peer)
+                if ack:
+                    break
+            self.assertEqual((ack, view[32:35]), (1, (1, 1, 0)))
+            order = view[172:183]
+            self.assertEqual(order[:9], ore + (1,))
+            self.assertEqual(order[10] - order[9], 400)
+        before = contents()
+        toggle("off", succeeds=True)
+        self.assertEqual(profile.read_bytes()[:5496], before[profile][:5496])
+        with self.authority():
+            _, snapshot = self.login(self.first, premium=True)
+            self.assertEqual((snapshot[-1], snapshot[3][172:183]), (0, order))
 
     def test_interop_duplicate_and_rotation(self):
         (self.directory / "automation-only").mkdir()

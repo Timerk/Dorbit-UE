@@ -402,7 +402,7 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
     Text(UTF8_TO_TCHAR(DorbitFlight::GalaxyGates::locationName(Ship.map)), {85., 67.}, Ice, 650., 0., true);
     Text(Chart.bNetwork ? TEXT("SECTOR NETWORK    /    Select a destination to mark the next gate") :
         TEXT("LOCAL SPACE    /    Drag to rotate    /    Wheel to zoom    /    Home to reset"),
-        {85., 103.}, White, 1130.);
+        {85., 103.}, White, 1030.);
     Fill(Switch.Min, Switch.GetSize(), Grid);
     Text(Chart.bNetwork ? TEXT("TAB     /     Return to local space") : TEXT("TAB     /     Sector network"),
         Switch.GetCenter(), White, 435., .5, true);
@@ -439,6 +439,17 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
         const double Edge = DorbitFlight::GalaxyGates::find(Ship.map) ?
             DorbitFlight::GalaxyGates::ArenaRadius : DorbitFlight::MapOneRadius;
         const double Pixels = 446. * Chart.Zoom / Edge;
+        // The horizontal axis is unforeshortened at every tilt. Keep the
+        // scale in the header so it never masks a marker or a hit region.
+        double ScaleCm = 10000.;
+        for (double Cm : {20000., 50000., 100000., 200000.})
+            if (Cm * Pixels <= 160.) ScaleCm = Cm;
+        const double Span = ScaleCm * Pixels * .5;
+        const double Mid = MapPanel.Max.X - 104.;
+        Text(Distance(ScaleCm), {Mid, 67.}, Silver, 160., .5);
+        Line({Mid - Span, 101.}, {Mid + Span, 101.}, Silver, 2.f);
+        for (double X : {Mid - Span, Mid + Span})
+            Line({X, 94.}, {X, 108.}, Silver, 2.f);
         const auto Base = World(DorbitFlight::MapOneOrigin);
         const auto Project = [&](FVector Point)
         {

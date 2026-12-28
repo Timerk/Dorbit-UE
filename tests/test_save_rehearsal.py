@@ -155,11 +155,21 @@ class Copies(unittest.TestCase):
 
 
 class ReaderTest(Copies):
+    def test_premium_projection(self):
+        pilot = returning()
+        pilot["premium"] = True
+        self.guest(pilot)
+        self.assertEqual(self.payload()[0][-1], 1)
+        del pilot["premium"]
+        self.guest(pilot)
+        with self.assertRaisesRegex(save.Refused, "premium"):
+            self.payload()
+
     def test_guest_projection(self):
         self.guest(returning())
         before = self.contents()
         rows = self.payload()
-        self.assertEqual(rows[0], ("rehearsal-v20", "guest", 7654321, 82))
+        self.assertEqual(rows[0], ("rehearsal-v21", "guest", 7654321, 82, 0))
         self.assertIn(("expedition", 0xf002f, 0xf000f, 6, 0, 0, 0, 7, 0, 0, 0, 0, 1, 17), rows)
         self.assertIn(("story", 64, 0, 2), rows)
         self.assertIn(("jobs", 1, 2, 3, 4, 2, 0, 1), rows)
@@ -395,7 +405,7 @@ class ReaderTest(Copies):
 
     def test_unsupported_or_corrupt_state(self):
         for change in (
-                lambda p: p.update(joining=True), lambda p: p.update(premium=True),
+                lambda p: p.update(joining=True), lambda p: p.update(premium=1),
                 lambda p: p.update(credits=True), lambda p: p.update(credits=1.5),
                 lambda p: p.update(credits=2_000_000_001), lambda p: p.update(contracts={"heavy": {}}),
                 lambda p: p["equipment"].update(expedition={"intel": 3}),
@@ -503,8 +513,8 @@ class ProfileTest(Copies):
             subprocess.run(command, check=True, timeout=30)
             profile = output / kind / name
             original = profile.read_bytes()
-            self.assertEqual(len(original), 5500)
-            self.assertEqual(original[:8], b"DBRP\x14\0\0\0")
+            self.assertEqual(len(original), 5504)
+            self.assertEqual(original[:8], b"DBRP\x15\0\0\0")
             self.assertEqual(original[5448:5456], bytes((7, 5, 0, 1, 3, 33, 0, 0)))
             self.assertEqual(original[5480:5484], bytes((14, 12, 12, 2)))
             subprocess.run([*command, "--verify"], check=True, timeout=30)
@@ -519,6 +529,23 @@ class ProfileTest(Copies):
                 shutil.copyfile(second, working)
                 subprocess.run([self.check, "pending", working], check=True, cwd=self.root, timeout=30)
             subprocess.run([*command, "--verify"], check=True, timeout=30)
+
+    def test_premium_preserves_orders_across_flag_changes(self):
+        # 140 units take 280 seconds or 140 seconds. A change after dispatch
+        # only affects later orders, even if the current one is still in flight.
+        for premium, duration in ((True, 280), (False, 140), (True, 140)):
+            pilot = returning()
+            pilot["premium"] = premium
+            order = pilot["skylab"]["shipment"]
+            order.update(dispatchedAt=200070 - duration)
+            self.guest(pilot)
+            output = self.root / f"trip-{premium}-{duration}"
+            save.rehearse(self.source, "guest", output, self.helper)
+            data = (output / "guest/guest.profile").read_bytes()
+            self.assertEqual(int.from_bytes(data[5496:5500], "little"), premium)
+            self.assertEqual(int.from_bytes(data[660:664], "little"), 200070 - duration)
+            self.assertEqual(int.from_bytes(data[664:668], "little"), 200070)
+            save.rehearse(self.source, "guest", output, self.helper, verify=True)
 
     def test_expanded_slot_with_empty_base_slot(self):
         pilot = returning()

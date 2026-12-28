@@ -84,6 +84,10 @@ private:
     void ScatterShield(float Age);
     void ClearCombatFX();
     void RunSmokeTest();
+#if WITH_EDITOR
+    void CheckFleetMotion();
+    bool bFleetMotion = false;
+#endif
     void CheckLaunchMenu();
     void CheckUpgrade();
     void CheckRoutes();

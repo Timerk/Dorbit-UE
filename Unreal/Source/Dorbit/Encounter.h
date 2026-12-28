@@ -7,6 +7,7 @@
 #include "LaserBay.h"
 #include "Shipment.h"
 #include "FoundryRules.h"
+#include <tuple>
 
 namespace DorbitFlight
 {
@@ -90,6 +91,36 @@ struct CampaignView
     }
 };
 
+inline bool finitePoint(Point p)
+{
+    return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
+}
+
+// Owner-only visual data, in launch order. Hit rolls and damage stay on
+// the authority. A partial salvo retains the original fan slots.
+struct RocketView
+{
+    Point position;
+    std::uint32_t target = 0, encounter = 0;
+    std::uint16_t age = 0;
+    std::uint8_t index = 0, count = 0;
+
+    bool valid(std::size_t roster) const
+    {
+        return target && target <= roster && encounter && age <= 480 &&
+            index < count && count <= 5 && finitePoint(position);
+    }
+
+    // Another pilot or a later laser can retire the target after this
+    // rack's tick. Keep the pending count, but never retarget the effect.
+    bool tracks(const std::array<ContactView, MaxContacts>& contacts) const
+    {
+        if (!valid(contacts.size())) return false;
+        const auto& unit = contacts[target - 1];
+        return unit.id == target && unit.available() && unit.life == encounter;
+    }
+};
+
 struct EncounterView
 {
     Point target{Vector{7150, -1150, 300}}, drop, bolt;
@@ -134,14 +165,11 @@ struct EncounterView
     Engineering::State engineering{};
     Assault::View assault{};
     Utilities::State utilities{};
+    std::array<RocketView, std::tuple_size_v<decltype(RocketWeapons::pending)>> projectiles{};
+    std::uint32_t premium = 0;
 
     unsigned contactCount(std::uint32_t map) const { return rosterSize(map, contacts[WorldContacts].id != 0); }
 };
-
-inline bool finitePoint(Point p)
-{
-    return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
-}
 
 // Active projectiles belong to this map. Historical shot and hit counters
 // can still name the last target on the far side of a jump.
@@ -151,9 +179,23 @@ inline bool validRoster(const EncounterView& view, std::uint32_t map)
     if (!count || !view.assault.valid()) return false;
     unsigned raiders = 0, drones = 0;
     if (view.shotTarget > MaxContacts || view.hitTarget > MaxContacts ||
-        view.projectileTarget > count || (view.shots && !view.shotTarget) ||
-        (view.hits && !view.hitTarget) || (view.inFlight && (!view.projectileTarget || !view.projectileLife)))
-        return false;
+        (view.shots && !view.shotTarget) || (view.hits && !view.hitTarget) ||
+        view.inFlight > view.projectiles.size()) return false;
+    for (std::size_t i = 0; i < view.projectiles.size(); ++i)
+    {
+        const auto& shot = view.projectiles[i];
+        if (i < view.inFlight)
+        {
+            if (!shot.valid(count)) return false;
+        }
+        else if (shot.target || shot.encounter || shot.age || shot.index || shot.count ||
+            shot.position.x != 0.f || shot.position.y != 0.f || shot.position.z != 0.f) return false;
+    }
+    const RocketView empty{};
+    const auto& newest = view.inFlight ? view.projectiles[view.inFlight - 1] : empty;
+    if (view.projectileTarget != newest.target || view.projectileLife != newest.encounter ||
+        view.projectile.x != newest.position.x || view.projectile.y != newest.position.y ||
+        view.projectile.z != newest.position.z) return false;
     const auto* arena = GalaxyGates::find(map);
     for (std::uint32_t i = 0; i < MaxContacts; ++i)
     {
@@ -299,9 +341,16 @@ inline EncounterView observe(const SentinelRules& fight, int slot)
     view.missed = self.missed;
     view.rocketResult = self.rocketResult;
     view.inFlight = rack.pendingCount;
-    if (rack.pendingCount)
+    if (view.inFlight > view.projectiles.size()) return view;
+    for (std::uint32_t i = 0; i < view.inFlight; ++i)
     {
-        const auto& newest = rack.pending[rack.pendingCount - 1];
+        const auto& shot = rack.pending[i];
+        view.projectiles[i] = {shot.position, shot.target, shot.encounter, std::uint16_t(shot.age),
+            std::uint8_t(shot.index), std::uint8_t(shot.count)};
+    }
+    if (view.inFlight)
+    {
+        const auto& newest = view.projectiles[view.inFlight - 1];
         view.projectile = newest.position;
         view.projectileTarget = newest.target;
         view.projectileLife = newest.encounter;
@@ -326,7 +375,9 @@ static_assert(offsetof(EncounterView, expedition) == 6920);
 static_assert(offsetof(Expedition::State, memories) == 48 && sizeof(Expedition::View) == 64);
 static_assert(offsetof(EncounterView, engineering) == 6984 && offsetof(EncounterView, assault) == 8864);
 static_assert(offsetof(EncounterView, utilities) == 8884);
-static_assert(sizeof(EncounterView) == 8948 && sizeof(Snapshot) == 9920);
+static_assert(sizeof(RocketView) == 24 && offsetof(EncounterView, projectiles) == 8948);
+static_assert(offsetof(EncounterView, premium) == 9428);
+static_assert(sizeof(EncounterView) == 9432 && sizeof(Snapshot) == 10404);
 
 struct Encounter
 {

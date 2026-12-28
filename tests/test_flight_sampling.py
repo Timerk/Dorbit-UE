@@ -33,13 +33,28 @@ class TrafficTest(unittest.TestCase):
         with patch.object(wire.socket, "create_connection", side_effect=peers):
             return wire.fly_traffic("127.0.0.1:7777", player, deadline or time.monotonic() + 10)
 
-    def test_v29_record_boundaries_and_separate_locks(self):
+    def test_owner_trajectories_and_transport_flag(self):
+        data = packet(1, 1, 0)
+        struct.pack_into("<I", data, wire.VIEW_OFFSET + 62 * 4, 2)
+        shots = [(120., 54., -11., 2, 8, 320, 0, 1), (80., 5., 30., 3, 5, 7, 2, 5)]
+        for i, shot in enumerate(shots):
+            struct.pack_into("<3fIIHBB", data, 9920 + i * 24, *shot)
+        struct.pack_into("<I", data, 10400, 1)
+        self.assertEqual(wire.snapshot(peer_with(data), projectiles=True, premium=True)[-2:], (shots, 1))
+        for pos, fmt, value in ((10400, "I", 2), (9920, "f", float("inf")), (9932, "I", 8),
+                                (9940, "H", 481), (9942, "B", 1), (wire.VIEW_OFFSET + 248, "I", 21)):
+            bad = bytearray(data)
+            struct.pack_into("<" + fmt, bad, pos, value)
+            with self.subTest(offset=pos), self.assertRaises(ValueError):
+                wire.snapshot(peer_with(bad))
+
+    def test_v30_record_boundaries_and_separate_locks(self):
         command = wire.command(bytes(16), wire.VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
                                encounter=7, target=2, rocket_target=3, rocket_life=9)
-        self.assertEqual((wire.VERSION, len(command)), (0x1D425244, 128))
+        self.assertEqual((wire.VERSION, len(command)), (0x1E425244, 128))
         self.assertEqual(struct.unpack_from("<3I", command, 116), (2, 3, 9))
         data = packet(1, 1, 0)
-        self.assertEqual(len(data), 9920)
+        self.assertEqual(len(data), 10404)
         struct.pack_into("<3I", data, 1844, 4, 599, 59)  # Final engine reserve.
         struct.pack_into("<I", data, 1856 + 4 * 152 + 32, 5)
         struct.pack_into("<3I", data, 1856 + 6 * 152 + 32, 7, 10, 3)
@@ -87,7 +102,7 @@ class TrafficTest(unittest.TestCase):
         self.assertEqual((decoded[11][13], decoded[-1][30], decoded[-1][-1]), (411, 11, 2))
         self.assertEqual(len(wire.snapshot(peer_with(data))), 14)
         struct.pack_into("<4I", data, 9856, 1, 0, 1, 0)
-        data[-4:] = bytes((5, 0, 4, 2))
+        data[9916:9920] = bytes((5, 0, 4, 2))
         grades, utilities = wire.snapshot(peer_with(data), engineering=True, utilities=True)[-2:]
         self.assertEqual((grades[-1], utilities[:4], utilities[-4:]), (2, (1, 0, 1, 0), (5, 0, 4, 2)))
         self.assertEqual(wire.snapshot(peer_with(data), utilities=True)[-1], utilities)
