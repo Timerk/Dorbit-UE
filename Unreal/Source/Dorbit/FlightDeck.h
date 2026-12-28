@@ -20,6 +20,7 @@ struct FFlightDeck
     int32 Slots[10]{};
     FVector2D Offset[InstrumentCount]{};
     bool Hidden[InstrumentCount]{};
+    bool bCentreFPS = false;
     bool bVertical = false, bCustom = false, bReadFailed = false;
     bool bOpen = false, bListening = false, bReleasing = false, bSaveFailed = false;
     int32 Page = Bindings, Row = 0;

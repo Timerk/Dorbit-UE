@@ -3205,7 +3205,7 @@ void AFlightHUD::DrawHUD()
                     Label(TEXT("Return to a sector to resume surveying."), Board, Y + 250, Muted, LabelFont);
                 else
                 {
-                    Label(TEXT("Local survey    /    N select    /    P plot in flight"), Board, Y + 250, Ice, KeyFont);
+                    Label(TEXT("Local survey    /    Alt+N select    /    P plot in flight"), Board, Y + 250, Ice, KeyFont);
                     for (int32 I = 0; I < Field::Hub; ++I)
                     {
                         const bool bKnown = (Log.state.archive & Field::State::bit(SectorSlot, I)) != 0;

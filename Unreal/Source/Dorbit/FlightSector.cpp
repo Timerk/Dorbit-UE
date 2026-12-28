@@ -2630,6 +2630,7 @@ void AFlightSector::CheckArena(AFlightPilot* Pilot, APlayerController* PC)
         }
         return;
     case 5:
+    {
         if (Ship.map != Gates::Vashar || VisibleSector != Ship.map || Run.phase != Gates::Phase::Fighting ||
             Run.wave != 1 || Run.pilots != 1 || Run.lives != Gates::Lives ||
             !DorbitFlight::validRoster(View, Ship.map)) return;
@@ -2654,6 +2655,21 @@ void AFlightSector::CheckArena(AFlightPilot* Pilot, APlayerController* PC)
         if (MotionRun > 0) MotionTick = 60;
         return;
     }
+    case 6: Press(EKeys::M); return;
+    case 7: case 9:
+    {
+        const bool bNetwork = ArenaStep == 9;
+        if (!Pilot->Chart.bOpen || Pilot->Chart.bNetwork != bNetwork ||
+            (bNetwork && Pilot->Chart.Pins.Num() != 6)) return;
+        const TCHAR* File = bNetwork ? TEXT("ArenaNetwork.png") : TEXT("ArenaLocal.png");
+        FScreenshotRequest::RequestScreenshot(
+            FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / File), false, false);
+        ++ArenaStep;
+        return;
+    }
+    case 8: Press(EKeys::Tab); return;
+    case 10: Press(EKeys::Escape); return;
+    }
 }
 
 // The standalone test puts the returning automation guest beside each
@@ -2663,7 +2679,7 @@ void AFlightSector::CheckRoutes()
 {
     using namespace DorbitFlight::SectorRoutes;
     // Select M3, then M5, then home. Intermediate jumps must retain the
-    // final destination and point at the next gate without another M press.
+    // final destination and point at the next gate without another Alt+M.
     struct FLeg { uint32 From, To, Goal; };
     static constexpr FLeg Route[] = {
         {0, 1, 2}, {1, 2, 2}, {2, 3, LastLight}, {3, LastLight, LastLight},
@@ -2690,12 +2706,12 @@ void AFlightSector::CheckRoutes()
     }
     if (SmokeStep == int32(UE_ARRAY_COUNT(Route)))
     {
-        if (ArenaStep < 6 || (ArenaStep == 6 && Waiting))
+        if (ArenaStep < 11 || (ArenaStep == 11 && Waiting))
         {
             CheckArena(Pilot, PC);
             return;
         }
-        ArenaStep = 7;
+        ArenaStep = 12;
         // After the real guest journey, preview the widest fitting panels.
         // Freeze the pawn and change only its local HUD snapshot. The saved
         // account and simulation still hold the Pinhole flown through the gates.

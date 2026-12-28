@@ -162,11 +162,11 @@ func export_textures() -> bool:
 		if DirAccess.copy_absolute("res://assets/ui/%s.png" % icons[icon], OUTPUT + icon + ".png") != OK:
 			push_error("Cannot export " + icon)
 			return false
-	for sector in range(1, 6):
+	for sector: String in ["m1", "m2", "m3", "m4", "m5", "vg", "kg", "sg"]:
 		var plate := Image.new()
-		var bytes := FileAccess.get_file_as_bytes("res://assets/ui/maps/plates/m%d.webp" % sector)
-		if plate.load_webp_from_buffer(bytes) != OK or plate.save_png(OUTPUT + "ChartM%d.png" % sector) != OK:
-			push_error("Cannot export network plate M%d" % sector)
+		var bytes := FileAccess.get_file_as_bytes("res://assets/ui/maps/plates/%s.webp" % sector)
+		if plate.load_webp_from_buffer(bytes) != OK or plate.save_png(OUTPUT + "Chart%s.png" % sector.to_upper()) != OK:
+			push_error("Cannot export network plate " + sector)
 			return false
 	for file: String in ["freighter-panel-albedo.png", "gantry-panel-albedo.png", "station-panels.png", "surfaces/markings.png"]:
 		if DirAccess.copy_absolute("res://assets/sector/" + file, OUTPUT + file.get_file()) != OK:

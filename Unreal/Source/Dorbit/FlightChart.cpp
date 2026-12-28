@@ -40,9 +40,46 @@ FString Number(int32 Value)
     return Result;
 }
 FString Distance(double Cm) { return Number(FMath::RoundToInt(Cm / 100.)) + TEXT(" m"); }
-FString Code(int32 I) { return I < 0 ? TEXT("RIFT") : FString::Printf(TEXT("M%d"), I+1); }
+// The open arena occupies the sixth card. Keep its map ID separate from
+// the five permanent destination indices consumed by ChooseGate().
+constexpr int32 ArenaCard = Field::Count;
+int32 CardIndex(uint32 Map) { return Rifts::find(Map) ? ArenaCard : Field::index(Map); }
+const Rifts::Definition* ActiveArena(uint32 Map, const Rifts::View& Run)
+{
+    return Rifts::find(Rifts::find(Map) ? Map : Run.openMap());
+}
+
+using FPath = TArray<int32,TInlineAllocator<6>>;
+FPath Path(int32 From, int32 To)
+{
+    FPath Result{From};
+    if (From == To) return Result;
+    if (From == ArenaCard) Result.Add(0);
+    const int32 Target = To == ArenaCard ? 0 : To;
+    while (Result.Last() != Target)
+    {
+        const auto* Hop = Routes::firstHop(Routes::Sectors[Result.Last()].id,Routes::Sectors[Target].id);
+        if (!Hop) return Result;
+        Result.Add(Field::index(Hop->destination));
+    }
+    if (To == ArenaCard) Result.Add(To);
+    return Result;
+}
+
+int32 Objective(const DorbitFlight::EncounterView& View)
+{
+    const auto& Jobs = View.jobs.state;
+    const auto* Story = View.campaign.state.current();
+    const int32 Goal = Jobs.tracked >= 0 ? Jobs.destination() :
+        Story ? DorbitFlight::Campaign::destination(*Story) : INDEX_NONE;
+    return Goal >= 0 ? Field::index(Goal) : INDEX_NONE;
+}
 FString SectorName(int32 I) { return FString(UTF8_TO_TCHAR(Routes::Sectors[I].name)).Mid(5); }
-FString Tier(int32 I) { return I ? FString::Printf(TEXT("Tier %d"), I) : FString(TEXT("Home")); }
+FString Tier(int32 I)
+{
+    if (I == ArenaCard) return TEXT("Gate boss");
+    return I ? FString::Printf(TEXT("Tier %d"), I) : FString(TEXT("Home"));
+}
 double Limit(uint32 Map) { return Rifts::find(Map) ? Rifts::ArenaRadius : DorbitFlight::MapOneRadius; }
 
 // FlightNavigation's perspective, expressed in UE axes (forward, right, up).
@@ -150,6 +187,8 @@ void AFlightPilot::RefreshChart()
             const auto& Node = Routes::Sectors[I];
             Pins.Add(FChartPin{{Kind::Sector, Map, I}, FVector::ZeroVector, UTF8_TO_TCHAR(Node.name)});
         }
+        if (const auto* Arena = ActiveArena(Map, View.gate))
+            Pins.Add(FChartPin{{Kind::Sector, Map, ArenaCard, Arena->map}, World(Arena->portal), UTF8_TO_TCHAR(Arena->arena)});
         return;
     }
     if (bCampaign)
@@ -222,13 +261,24 @@ void AFlightPilot::SelectPin(const FChartPin& Pin)
     if (Pin.Key.kind == Kind::Hostile && (Pin.Key.map != Drive.Ship.map ||
         !Combat.CanLock(Drive.Ship.map, Pin.Key.id) ||
         Combat.View.contacts[Pin.Key.id - 1].life != Pin.Key.life)) return;
+    const bool bPortal = Pin.Key.kind == Kind::Sector && Pin.Key.id == ArenaCard;
+    if (bPortal && Pin.Key.life != Combat.View.gate.openMap()) return;
     Drive.CancelRoute();
     DestinationIndex = INDEX_NONE;
     Combat.bAuto = false;
     Combat.Selected = 0;
-    if (Pin.Key.kind == Kind::Sector)
+    if (bPortal && !Drive.Ship.map)
     {
-        DestinationIndex = int32(Pin.Key.id);
+        for (const int32 Id : LocalStops())
+            if (WaypointPosition(Id).Equals(Pin.Point))
+            {
+                Waypoint = Id;
+                break;
+            }
+    }
+    else if (Pin.Key.kind == Kind::Sector)
+    {
+        DestinationIndex = bPortal ? 0 : int32(Pin.Key.id);
         ChooseGate();
     }
     else if (Pin.Key.kind == Kind::Place) Waypoint = int32(Pin.Key.id);
@@ -386,7 +436,7 @@ bool AFlightPilot::PollChart(APlayerController& PC)
     if (Delta && !Chart.Pins.IsEmpty())
     {
         const int32 N = Chart.Pins.Num();
-        const int32 Start = Chart.Index(Chart.Focus) >= 0 ? Chart.Index(Chart.Focus) : FMath::Max(0, Field::index(Drive.Ship.map));
+        const int32 Start = Chart.Index(Chart.Focus) >= 0 ? Chart.Index(Chart.Focus) : CardIndex(Drive.Ship.map);
         Chart.Focus = Chart.Pins[(Start + 2*N + Delta) % N].Key;
     }
     Key Pick = (Tap(EKeys::Enter) || (Chart.bNetwork && Tap(EKeys::SpaceBar))) ? Chart.Focus : Key{};
@@ -414,7 +464,7 @@ bool AFlightPilot::PollChart(APlayerController& PC)
         }
     }
     const int32 At = Chart.Index(Pick);
-    if (At >= 0 && (!Chart.bNetwork || Routes::Sectors[At].id != Drive.Ship.map))
+    if (At >= 0 && (!Chart.bNetwork || At != CardIndex(Drive.Ship.map)))
     {
         SelectPin(Chart.Pins[At]);
         Close();
@@ -431,12 +481,15 @@ FLinearColor Shade(uint32 Rgb)
 const auto Ink = Shade(0x080c10), Panel = Shade(0x0d1216), Grid = Shade(0x34454f);
 const auto White = Shade(0xe4eef7), Silver = Shade(0x9caebd), Amber = Shade(0xff8a00);
 const auto Coral = Shade(0xff8074), Mint = Shade(0x68e6c1), Ice = Shade(0x62e3ee);
-const FLinearColor Tints[] = {Shade(0x73bcf2), Mint, Shade(0xf6b453), Shade(0xd98aea), Shade(0xb9f588)};
+const FLinearColor Gold = Shade(0xffcd63);
+const FLinearColor GateTints[] = {Shade(0xc86bff),Shade(0xff8a3d),Shade(0x4fe3d2)};
+const TCHAR* GateCodes[] = {TEXT("VG"),TEXT("KG"),TEXT("SG")};
 FVector2D DirectionAt(double T) { return {FMath::Cos(T),FMath::Sin(T)}; }
 bool Heavy(DorbitFlight::Species Type)
 {
     using S = DorbitFlight::Species;
-    return Type == S::Heavy || Type == S::Raider || Type == S::Warden || Type == S::Overlord || Type == S::Custodian;
+    return Type == S::Heavy || Type == S::Raider || Type == S::Warden || Type == S::Overlord || Type == S::Custodian ||
+        Type == S::Mothership || Type == S::Siegebreaker || Type == S::Ascendant;
 }
 }
 
@@ -446,7 +499,16 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
     auto& Chart = Pilot.Chart;
     const auto& Ship = Pilot.Drive.Ship;
     const auto Origin = Pilot.Drive.Position();
-    const int32 Current = Field::index(Ship.map);
+    const int32 Current = CardIndex(Ship.map);
+    const auto& Run = Pilot.Combat.View.gate;
+    const auto* Arena = ActiveArena(Ship.map,Run);
+    const int32 GateIndex = Arena ? int32(Arena->map - Rifts::Vashar) : 0;
+    const auto Code = [&](int32 I) -> FString
+    {
+        if (I == ArenaCard) return GateCodes[GateIndex];
+        return FString::Printf(TEXT("M%d"),I+1);
+    };
+    const FLinearColor Tints[] = {Shade(0x73bcf2), Mint, Shade(0xf6b453), Shade(0xd98aea), Shade(0xb9f588), GateTints[GateIndex]};
     const FVector2D Screen(Canvas->SizeX / Scale, Canvas->SizeY / Scale);
     const auto Offset = Chart.bOpen ? (Screen - Sheet) * .5 : FVector2D::ZeroVector;
     const auto Pixel = [&](FVector2D At) { return (At+Offset)*Scale; };
@@ -493,7 +555,7 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
     const auto Text = [&](const FString& Label, FVector2D At, FLinearColor Tint, double Width, double Size = 18.,
         double Align = 0., bool bBold = false)
     {
-        UFont* Face = bBold ? (Size >= 23. ? SpeedFont.Get() : KeyFont.Get()) :
+        UFont* Face = bBold ? (Size >= 23. ? SpeedFont.Get() : Size >= 19. ? GaugeFont.Get() : KeyFont.Get()) :
             (Size >= 19. ? MenuFont.Get() : LabelFont.Get());
         float W, H;
         Canvas->TextSize(Face, Label, W, H);
@@ -653,9 +715,12 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
     const auto Plate = [&](int32 I, FBox2D Rect)
     {
         if (I < 0) return;
-        auto& Held = Chart.Plates[I];
+        auto& Held = Chart.Plates[I == ArenaCard ? ArenaCard + GateIndex : I];
         if (!Held.IsValid())
-            Held.Reset(LoadObject<UTexture2D>(nullptr,*FString::Printf(TEXT("/Game/Trial/ChartM%d.ChartM%d"),I+1,I+1)));
+        {
+            const auto Asset = Code(I);
+            Held.Reset(LoadObject<UTexture2D>(nullptr,*FString::Printf(TEXT("/Game/Trial/Chart%s.Chart%s"),*Asset,*Asset)));
+        }
         if (!Held.IsValid()) return;
         // The importer resizes plates to powers of two for mip generation.
         // Crop in the original 1600 x 900 artwork's coordinate system.
@@ -684,7 +749,12 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
         Button({{Left,998.},{Left+Width,1025.}},KeyName,14.);
         Text(ActionName,{Left+Width+10.,1012.},Silver,230.,16.);
     };
-    const FString Location = Current >= 0 ? SectorName(Current) : FString(UTF8_TO_TCHAR(Rifts::locationName(Ship.map)));
+    const auto CardName = [&](int32 I)
+    {
+        return I == ArenaCard ? FString(UTF8_TO_TCHAR(Arena->arena)) : SectorName(I);
+    };
+    const FString Location = CardName(Current);
+    const int32 Goal = Chart.bNetwork && Pilot.bCampaign ? Objective(Pilot.Combat.View) : INDEX_NONE;
     const int32 Page = Chart.bJournal ? 2 : Chart.bNetwork ? 1 : 0;
     const TCHAR* Titles[] = {TEXT("LOCAL SECTOR"),TEXT("CONNECTED MAPS"),TEXT("DISCOVERY JOURNAL")};
     Fill(-Offset,Screen,FLinearColor(0,0,0,.8f));
@@ -697,10 +767,20 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
     const auto& Log = Pilot.Combat.View.expedition;
     const auto& State = Log.state;
     const double Remaining = Limit(Ship.map)-FVector::Distance(Origin,World(DorbitFlight::MapOneOrigin));
-    Text(Chart.bJournal ? TEXT("RECORDS") : Chart.bNetwork ? TEXT("YOU ARE IN") :
-        Remaining >= 0 ? TEXT("TO THE FLIGHT LIMIT") : TEXT("OUTSIDE THE FLIGHT LIMIT"),{GaugeX,73.},Silver,350.,15.,1.,true);
-    Text(Chart.bJournal ? FString::Printf(TEXT("%d / 20"),int32(FMath::CountBits(State.archive))) :
-        Chart.bNetwork ? Code(Current) : Distance(FMath::Abs(Remaining)),{GaugeX,98.},Remaining < 0 && !Page ? Coral : White,320.,26.,1.);
+    if (Goal >= 0)
+    {
+        const int32 Jumps = Path(Current,Goal).Num()-1;
+        Text(TEXT("OBJECTIVE IN ")+Code(Goal),{GaugeX,73.},Silver,350.,15.,1.,true);
+        Text(Jumps ? FString::Printf(TEXT("%d JUMP%s"),Jumps,Jumps == 1 ? TEXT("") : TEXT("S")) : FString(TEXT("HERE")),
+            {GaugeX,98.},Gold,320.,26.,1.);
+    }
+    else
+    {
+        Text(Chart.bJournal ? TEXT("RECORDS") : Chart.bNetwork ? TEXT("YOU ARE IN") :
+            Remaining >= 0 ? TEXT("TO THE FLIGHT LIMIT") : TEXT("OUTSIDE THE FLIGHT LIMIT"),{GaugeX,73.},Silver,350.,15.,1.,true);
+        Text(Chart.bJournal ? FString::Printf(TEXT("%d / 20"),int32(FMath::CountBits(State.archive))) :
+            Chart.bNetwork ? Code(Current) : Distance(FMath::Abs(Remaining)),{GaugeX,98.},Remaining < 0 && !Page ? Coral : White,320.,26.,1.);
+    }
     if (!Page) Button(ResetButton,TEXT("RESET VIEW"));
     Button(Back,TEXT("BACK TO FLIGHT      M    ESC"));
     Line({54.,133.},{1866.,133.},Grid);
@@ -774,7 +854,7 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
             First = End+1;
         }
         Text(FString::Printf(TEXT("Engineering discount    %d%%"),State.discount()),{81.,944.},Mint,560.,20.);
-        Button(Navigate,Current < 0 ? FString(TEXT("Return from the gate arena first")) :
+        Button(Navigate,Current == ArenaCard ? FString(TEXT("Return from the gate arena first")) :
             bMemory && bRecovered ? FString(TEXT("Memory recovered")) :
             Current != Index ? TEXT("Plot course to ")+Code(Index) : FString(TEXT("Set waypoint")));
         Hint(54.,88.,TEXT("ARROWS"),TEXT("Choose a sector or record"));
@@ -785,25 +865,20 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
     {
         for (double X=78.; X<1865.; X+=48.) Line({X,206.},{X,886.},Shade(0x11181d));
         for (double Y=229.; Y<886.; Y+=48.) Line({55.,Y},{1865.,Y},Shade(0x11181d));
-        const FBox2D Cards[] = {{{76.,343.},{447.,749.}},{{541.,343.},{913.,749.}},{{1007.,219.},{1379.,510.}},
-            {{1007.,582.},{1379.,873.}},{{1472.,343.},{1844.,749.}}};
-        static_assert(UE_ARRAY_COUNT(Cards) == Routes::Sectors.size());
+        FBox2D Cards[] = {{{76.,343.},{447.,749.}},{{541.,343.},{913.,749.}},{{1007.,219.},{1379.,510.}},
+            {{1007.,582.},{1379.,873.}},{{1472.,343.},{1844.,749.}},{{76.,582.},{447.,873.}}};
+        static_assert(UE_ARRAY_COUNT(Cards) == Routes::Sectors.size()+1);
+        const int32 CardCount = Chart.Pins.Num();
+        if (Arena) Cards[0] = FBox2D({76.,219.},{447.,510.});
         const int32 Focus = Chart.Index(Chart.Focus);
-        const int32 Preview = Focus >= 0 ? Focus : Pilot.DestinationIndex >= 0 ? Pilot.DestinationIndex : FMath::Max(0,Current);
-        TArray<int32,TInlineAllocator<6>> Route{Current};
-        if (Current < 0) Route.Add(0);
-        while (Route.Last() != Preview && Route.Num() <= Field::Count)
-        {
-            const auto* Hop = Routes::firstHop(Routes::Sectors[Route.Last()].id,Routes::Sectors[Preview].id);
-            if (!Hop) break;
-            Route.Add(Field::index(Hop->destination));
-        }
+        const int32 Preview = Focus >= 0 ? Focus : Goal >= 0 ? Goal : Current;
+        const auto Route = Path(Current,Preview);
         struct FPort { FVector2D At; int32 To; };
-        TArray<FPort,TInlineAllocator<10>> Ports;
+        TArray<FPort,TInlineAllocator<12>> Ports;
         for (int32 I=0; I<Field::Count; ++I)
-            for (int32 J=I+1; J<Field::Count; ++J)
+            for (int32 J=I+1; J<CardCount; ++J)
             {
-                if (!Routes::link(Routes::Sectors[I].id,Routes::Sectors[J].id)) continue;
+                if (J == ArenaCard ? I != 0 : !Routes::link(Routes::Sectors[I].id,Routes::Sectors[J].id)) continue;
                 const int32 A = Route.Find(I), B = Route.Find(J);
                 const bool bActive = A >= 0 && B >= 0 && FMath::Abs(A-B) == 1;
                 const auto Tint = bActive ? Amber : Shade(0x5d7d8e);
@@ -837,7 +912,7 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
                 if (bActive) Arrow((P+Q)*.5,(Q-P).GetSafeNormal()*(B>A ? 13. : -13.),Amber);
             }
         FString Enemies;
-        for (int32 I=0; I<Field::Count; ++I)
+        for (int32 I=0; I<CardCount; ++I)
         {
             const auto Card = Cards[I];
             const auto Corner = Card.Min;
@@ -854,33 +929,41 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
             Border(Card,Tint,bHere || I == Focus ? 2.f : 1.f);
             Fill({Corner.X,Y-5.},{bHere ? Card.GetSize().X : 87.,5.},Tints[I]);
             Text(Code(I),{X,Corner.Y+32.},Tints[I],110.,34.,0.,true);
-            if (bHere || (Route.Num()>1 && Route[1]==I))
+            double BadgeTop = Corner.Y+12.;
+            const auto Badge = [&](const TCHAR* Caption, FLinearColor Color, double Width)
             {
-                const auto At = Corner+FVector2D(bHere ? 203. : 230.,12.);
-                const FVector2D Size(bHere ? 157. : 129.,31.);
+                const FVector2D At(Card.Max.X-Width-11.,BadgeTop);
+                const FVector2D Size(Width,31.);
                 Fill(At,Size,Ink.CopyWithNewOpacity(.91f));
-                Border({At,At+Size},bHere ? White : Amber);
-                if (bHere) Arrow(At+FVector2D(16.,15.),{0.,-8.},White);
+                Border({At,At+Size},Color);
+                if (Color == White) Arrow(At+FVector2D(16.,15.),{0.,-8.},White);
+                else if (Color == Gold) Fill(At+FVector2D(11.,10.),{10.,10.},Gold);
                 else Circle(At+FVector2D(16.,15.),6.,Amber,2.);
-                Text(bHere ? TEXT("YOU ARE HERE") : TEXT("NEXT GATE"),At+FVector2D(33.,15.),bHere ? White : Amber,Size.X-39.,14.,0.,true);
-            }
+                Text(Caption,At+FVector2D(33.,15.),Color,Size.X-39.,14.,0.,true);
+                BadgeTop += 38.;
+            };
+            if (bHere) Badge(TEXT("YOU ARE HERE"),White,157.);
+            if (I == Goal) Badge(TEXT("OBJECTIVE"),Gold,129.);
+            if (Route.Num()>1 && Route[1] == I) Badge(TEXT("NEXT GATE"),Amber,129.);
             Text(Tier(I).ToUpper(),{X,Y-88.},I ? Coral : Silver,300.,16.,0.,true);
-            Text(SectorName(I),{X,Y-60.},White,320.,28.,0.,true);
-            const auto& Roster = *DorbitFlight::sectorContacts(Routes::Sectors[I].id);
+            Text(CardName(I),{X,Y-60.},White,320.,28.,0.,true);
+            const uint32 Map = I == ArenaCard ? Arena->map : Routes::Sectors[I].id;
+            const int32 Slots = I == ArenaCard ? Arena->size() : DorbitFlight::ContactCount;
             double Next = X+8.;
-            for (int32 J=0; J<int32(Roster.size()); ++J)
+            for (int32 J=0; J<Slots; ++J)
             {
+                const auto Entry = DorbitFlight::rosterSlot(Map,J);
                 int32 Count = 0;
-                for (int32 K=0; K<int32(Roster.size()); ++K)
-                    if (Roster[J].species == Roster[K].species)
+                for (int32 K=0; K<Slots; ++K)
+                    if (Entry.species == DorbitFlight::rosterSlot(Map,K).species)
                     {
                         if (K<J) { Count = 0; break; }
                         ++Count;
                     }
                 if (!Count) continue;
-                const FString Model = UTF8_TO_TCHAR(Roster[J].stats().model);
-                Diamond({Next,Y-28.},7.,Heavy(Roster[J].species));
-                Next += 36.+Text(Model,{Next+16.,Y-28.},White,93.,17.);
+                const FString Model = UTF8_TO_TCHAR(Entry.stats().model);
+                Diamond({Next,Y-28.},7.,Heavy(Entry.species));
+                Next += 34.+Text(Model,{Next+16.,Y-28.},White,82.,17.);
                 if (I == Preview)
                 {
                     if (!Enemies.IsEmpty()) Enemies += TEXT(", ");
@@ -896,10 +979,13 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
             Circle(Port.At,10.,Tints[Port.To],3.);
         }
         Circle({109.,944.},11.,Tints[Preview],3.);
-        Description(78.,(Preview == Current ? TEXT("YOU ARE HERE   /   ") : TEXT("SECTOR   /   "))+Code(Preview),
-            SectorName(Preview),Enemies+(Preview ? TEXT(". No station.") : TEXT(". Repairs, fitting and quest deliveries.")),Tints[Preview],1370.);
-        Figure(TEXT("HOSTILES"),Number(DorbitFlight::ContactCount),1570.,108.);
-        if (Preview) Figure(TEXT("THREAT"),Tier(Preview),1658.,80.,Coral);
+        const TCHAR* Status = Preview == Current ? TEXT("YOU ARE HERE") : Preview == Goal ? TEXT("OBJECTIVE") :
+            Preview == ArenaCard ? TEXT("GALAXY GATE") : TEXT("SECTOR");
+        const TCHAR* Services = Preview == ArenaCard ? TEXT(". The only way out leads back to Outpost 01.") :
+            Preview ? TEXT(". No station.") : TEXT(". Repairs, fitting and quest deliveries.");
+        Description(78.,FString(Status)+TEXT("   /   ")+Code(Preview),CardName(Preview),Enemies+Services,Tints[Preview],1360.);
+        Figure(TEXT("HOSTILES"),Number(Preview == ArenaCard ? Arena->size() : DorbitFlight::ContactCount),1528.,108.);
+        if (Preview) Figure(TEXT("THREAT"),Tier(Preview),1650.,112.,Coral);
         if (Route.Num()>1)
         {
             Figure(TEXT("NEXT GATE"),Code(Route[1]),1765.,96.,Amber);
@@ -908,7 +994,9 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
         Hint(54.,56.,TEXT("CLICK"),TEXT("Plot the next gate"));
         Hint(282.,78.,TEXT("ARROWS"),TEXT("Choose a sector"));
         Hint(516.,58.,TEXT("ENTER"),TEXT("Plot"));
-        Text(TEXT("Fly within 50 m of a gate to jump"),{1865.,1012.},Silver,470.,16.,1.);
+        const bool bSealed = Current == ArenaCard && Run.phase == Rifts::Phase::Fighting;
+        Text(bSealed ? TEXT("Exit sealed until the wave ends") : TEXT("Fly within 50 m of a gate to jump"),
+            {1865.,1012.},bSealed ? Amber : Silver,470.,16.,1.);
         return;
     }
 
@@ -918,14 +1006,16 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
     Border({{54.,205.},{452.,989.}},Grid);
     const int32 Count = Chart.Pins.Num();
     const int32 Focus = Chart.Index(Chart.Focus);
-    const int32 Start = FMath::Max(0,Focus)/Chart.Rows*Chart.Rows;
-    const int32 End = FMath::Min(Count,Start+Chart.Rows);
+    const bool bInArena = Current == ArenaCard;
+    const int32 Rows = bInArena ? 6 : Chart.Rows;
+    const int32 Start = FMath::Max(0,Focus)/Rows*Rows;
+    const int32 End = FMath::Min(Count,Start+Rows);
     const TCHAR* Groups[] = {TEXT("PLACES"),TEXT("OBJECTIVE"),TEXT("HOSTILES"),TEXT("PILOTS"),TEXT("SALVAGE")};
     int32 Totals[UE_ARRAY_COUNT(Groups)]{};
     for (int32 I=Start; I<End; ++I) ++Totals[Group(Chart.Pins[I].Key.kind)];
     int32 Headings = 0;
     for (int32 N : Totals) Headings += N > 0;
-    const double RowHeight = FMath::Min(54.,(743.-Headings*36.)/FMath::Max(End-Start,1));
+    const double RowHeight = FMath::Min(54.,((bInArena ? 317. : 743.)-Headings*36.)/FMath::Max(End-Start,1));
     double Top = 213.;
     for (int32 I=Start; I<End; ++I)
     {
@@ -951,8 +1041,57 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
         Top += RowHeight;
         Line({68.,Top},{438.,Top},Grid);
     }
-    if (Count > Chart.Rows)
-        Text(FString::Printf(TEXT("Scroll    /    %d - %d of %d"),Start+1,End,Count),{70.,969.},Silver,350.,15.);
+    if (Count > Rows)
+        Text(FString::Printf(TEXT("Scroll    /    %d - %d of %d"),Start+1,End,Count),{70.,bInArena ? 545. : 969.},Silver,350.,15.);
+    if (bInArena)
+    {
+        const auto& Models = Rifts::Enemies[GateIndex];
+        const auto Stat = [&](double Y, const TCHAR* Label, const FString& Value, FLinearColor Color)
+        {
+            Text(Label,{69.,Y},Silver,101.,16.);
+            Text(Value,{436.,Y},Color,251.,17.,1.,true);
+        };
+        Text(TEXT("GATE RUN"),{69.,573.},Silver,115.,15.,0.,true);
+        Line({176.,573.},{438.,573.},Grid);
+        Stat(599.,TEXT("Boss"),UTF8_TO_TCHAR(Models[2].model),Coral);
+        Stat(624.,TEXT("Lives"),Number(Run.lives),White);
+        Stat(649.,TEXT("Reward"),Number(Arena->reward.credits)+TEXT(" CR"),Amber);
+        Text(TEXT("WAVES"),{69.,679.},Silver,98.,15.,0.,true);
+        Line({150.,679.},{371.,679.},Grid);
+        Text(FString::Printf(TEXT("%u / %u"),Run.wave,Arena->waves),{438.,679.},White,62.,16.,1.,true);
+        const double Pitch = 251./Arena->waves;
+        const uint32 Cleared = Run.phase == Rifts::Phase::Fighting ? Run.wave-1 : Run.wave;
+        for (uint32 Wave=1; Wave<=Arena->waves; ++Wave)
+        {
+            const auto Composition = Arena->counts(Wave,1);
+            const uint32 Units[] = {Composition.runners,Composition.guards,Composition.boss};
+            const bool bActive = Run.phase == Rifts::Phase::Fighting && Wave == Run.wave;
+            const double Y = 696.+(Wave-.5)*Pitch;
+            if (bActive)
+            {
+                Fill({68.,Y-Pitch*.5},{370.,Pitch},Shade(0x302316));
+                Fill({68.,Y-Pitch*.5},{4.,Pitch},Amber);
+            }
+            Text(Number(Wave),{80.,Y},bActive ? Amber : Silver,21.,16.,0.,true);
+            if (Wave <= Cleared)
+            {
+                Line({102.,Y},{106.,Y+4.},Mint,2.);
+                Line({106.,Y+4.},{114.,Y-5.},Mint,2.);
+            }
+            else Diamond({108.,Y},6.,Composition.boss != 0);
+            FString Roster;
+            for (int32 J=0; J<3; ++J)
+            {
+                if (!Units[J]) continue;
+                if (!Roster.IsEmpty()) Roster += TEXT(", ");
+                Roster += UTF8_TO_TCHAR(Models[J].model);
+                if (Units[J]>1) Roster += FString::Printf(TEXT(" ×%u"),Units[J]);
+            }
+            Text(Roster,{126.,Y},Wave <= Cleared ? Silver : White,310.,16.);
+            Line({68.,Y+Pitch*.5},{438.,Y+Pitch*.5},Grid);
+        }
+        Text(TEXT("Counts for one pilot. More pilots draw larger waves."),{69.,967.},Silver,369.,15.);
+    }
     const FProjection Project(Chart,Ship.map);
     const auto Base = World(DorbitFlight::MapOneOrigin);
     const auto Here = Project(Origin);
@@ -1139,8 +1278,9 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
         }
         else if (IsGate(Pin))
         {
-            Category = TEXT("GATE");
-            Info = TEXT("Fly within 50 m and press J to jump.");
+            Category = bInArena ? TEXT("ARENA EXIT") : TEXT("GATE");
+            Info = bInArena && Run.phase == Rifts::Phase::Fighting ? TEXT("Exit sealed until the wave ends.") :
+                TEXT("Fly within 50 m and press J to jump.");
         }
         else if (Pin.Key.kind == Kind::Place && !Pin.Key.id)
         {

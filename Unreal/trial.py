@@ -143,7 +143,8 @@ def require_assets():
     # and opaque belt material referenced by the flight scene.
     required = {"M_Vent.uasset", "M_Solid_BasaltWedge.uasset", "M_ShieldCell.uasset", "M_AlienDrive.uasset",
                 "M_Strike.uasset", "M_Tracer.uasset", "M_Spall.uasset", "M_RocketWake.uasset",
-                "ChartM1.uasset", "ChartM5.uasset", "HudWaymark.uasset", "HudPulse4.uasset", "HudRocket6.uasset",
+                "ChartM1.uasset", "ChartM2.uasset", "ChartM3.uasset", "ChartM4.uasset", "ChartM5.uasset",
+                "ChartVG.uasset", "ChartKG.uasset", "ChartSG.uasset", "HudWaymark.uasset", "HudPulse4.uasset", "HudRocket6.uasset",
                 "HullFin.uasset", "HullWedge.uasset", "HullKeel.uasset",
                 "Pinhole.uasset", "Custodian.uasset", "Wisp.uasset"}
     if not radio_bank.ready() or not required.issubset(files) or not all(
@@ -391,7 +392,7 @@ def check_journey(launch, captures, output=None):
             if not re.search(r"DORBIT_ARENA_OK map=4 wave=1 active=3\b", content):
                 sys.exit("Gate arena did not complete. See the DorbitReturn log.")
             names = [f"Sector{sector}.png" for sector in range(2, 6)]
-            names.extend(["Arena.png", "LongspanLasers.png", "LongspanGenerators.png"])
+            names.extend(["Arena.png", "ArenaLocal.png", "ArenaNetwork.png", "LongspanLasers.png", "LongspanGenerators.png"])
         else:
             saved = receipt.groups()
             names = ("Forecast.png", "Collectors.png", "Cargo.png", "Boosts.png", "Shipyard.png")

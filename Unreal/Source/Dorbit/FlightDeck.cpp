@@ -59,6 +59,36 @@ int32 Count(int32 Page)
 constexpr float Pitch = 72.f, Tile = 68.f;
 constexpr float FlightWidth = 80.f, FlightHeight = 94.f, Gap = 6.f;
 float FlightPitch(bool bVertical) { return (bVertical ? FlightHeight : FlightWidth) + Gap; }
+constexpr int32 LayoutVersion = 2;
+
+// Unversioned files store displacements from the old flight instruments.
+// Translate only instruments the pilot moved. Position() clamps their new
+// footprints to the actual viewport, including on ultrawide displays.
+void MigrateLayout(D& Deck)
+{
+    const auto Shift = [&](D::EInstrument Id, double X, double Y)
+    {
+        auto& P = Deck.Offset[Id];
+        if (P.IsZero()) return;
+        P.X = FMath::Clamp(P.X + X, -1920., 1920.);
+        P.Y = FMath::Clamp(P.Y + Y, -1080., 1080.);
+    };
+    const double Inset = Deck.bVertical && !Deck.Hidden[D::Bar] ? 92. : 0.;
+    Shift(D::Speed, 54. - (32. + Inset), 304. - 166.);
+    Shift(D::Radar, 382. - 350., 488. - 34.);
+    // Both hint strips are centred. Keep the primary line at its old height.
+    Shift(D::Tips, -Inset, -6.);
+    // FPS changed from centre to right anchoring. Its delta depends on
+    // the viewport width, which isn't known when reading the settings.
+    Deck.bCentreFPS = !Deck.Offset[D::Performance].IsZero();
+
+    // A moved bar already showed every occupied slot, even in the tutorial.
+    int32 Occupied = 0;
+    for (int32 Action : Deck.Slots) if (Action != D::Empty) ++Occupied;
+    const double Extra = Occupied * (FlightPitch(Deck.bVertical) - Pitch) * .5;
+    if (Deck.bVertical) Shift(D::Bar, 32. - 12., Extra);
+    else Shift(D::Bar, Extra, 188. - 224.);
+}
 constexpr double PreviewGap = 24.;
 FBox2D Panel(double W, double H, bool bVertical)
 {
@@ -215,6 +245,16 @@ void FFlightDeck::Load(const FString& SettingsPath)
         Offset[I].Y = Read(*FString::Printf(TEXT("Y%d"),I), 0, -1080, 1080);
         Hidden[I] = Flag(*FString::Printf(TEXT("Hide%d"),I));
     }
+    FString Version;
+    if (!File.GetString(TEXT("Cockpit"), TEXT("LayoutVersion"), Version) || Version == TEXT("1"))
+        DeckUI::MigrateLayout(*this);
+    else if (Version == LexToString(DeckUI::LayoutVersion))
+        bCentreFPS = Flag(TEXT("CentreFPS"));
+    else
+    {
+        bReadFailed = true;
+        for (auto& P : Offset) P = FVector2D::ZeroVector;
+    }
     Quality = Read(TEXT("Quality"), -1, -1, 3);
     FrameLimit = Read(TEXT("FrameLimit"), -1, -1, UE_ARRAY_COUNT(DeckUI::Limits) - 1);
     ApplyVideo();
@@ -230,6 +270,8 @@ void FFlightDeck::Save()
         File.SetInt64(TEXT("Cockpit"), *FString::Printf(TEXT("Slot%d"),I), Slots[I]);
     File.SetBool(TEXT("Cockpit"), TEXT("Vertical"), bVertical);
     File.SetBool(TEXT("Cockpit"), TEXT("Custom"), bCustom);
+    File.SetInt64(TEXT("Cockpit"), TEXT("LayoutVersion"), DeckUI::LayoutVersion);
+    File.SetBool(TEXT("Cockpit"), TEXT("CentreFPS"), bCentreFPS);
     for (int32 I = 0; I < InstrumentCount; ++I)
     {
         File.SetInt64(TEXT("Cockpit"), *FString::Printf(TEXT("X%d"),I), int32(Offset[I].X));
@@ -252,6 +294,7 @@ void FFlightDeck::Save()
 
 FVector2D FFlightDeck::Position(EInstrument Id, FVector2D Anchor, FVector2D Size, double W, double H) const
 {
+    if (Id == Performance && bCentreFPS) Anchor.X = .5 * (W - Size.X);
     const FVector2D P = Anchor + Offset[Id];
     return {FMath::Clamp(P.X, 12., W - Size.X - 12.), FMath::Clamp(P.Y, 12., H - Size.Y - 12.)};
 }
@@ -355,11 +398,14 @@ void FFlightDeck::ResetPage()
         bVertical = bCustom = false;
     }
     if (Page == Instruments)
+    {
+        bCentreFPS = false;
         for (int32 I = 0; I < InstrumentCount; ++I)
         {
             Offset[I] = FVector2D::ZeroVector;
             Hidden[I] = false;
         }
+    }
     if (Page == Video)
     {
         Quality = 2;
@@ -909,6 +955,51 @@ bool FDeckTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Restore swapped controls, shortcuts and layout"), !Restored.bReadFailed &&
         Restored.Keys == Deck.Keys && Restored.Slots[9] == D::Repair && Restored.Hidden[D::Bar] &&
         Restored.bVertical && Restored.Offset[D::Bar].Equals(Deck.Offset[D::Bar]));
+    TestTrue(TEXT("Write unversioned cockpit"), FFileHelper::SaveStringToFile(
+        TEXT("[Cockpit]\nX0=64\nY0=-256\nX2=-112\nY2=-304\nX3=64\nY3=-96\nHide2=True\n"), *Deck.Path));
+    Restored.Load(MenuFile);
+    const auto CheckMigration = [&]()
+    {
+        TestTrue(TEXT("Keep the old gauge position"), !Restored.bReadFailed &&
+            Restored.Position(D::Speed, {32,776}, {454,288}, 1920,1080).Equals({118,658}));
+        TestTrue(TEXT("Keep hidden radar position relative to the right edge"), Restored.Hidden[D::Radar] &&
+            FFlightChart().Radar(Restored, 2560,1080).Min.Equals({2098,184}));
+        TestTrue(TEXT("Keep nine occupied slots at the old top left"),
+            Restored.BarBounds(1920,1080,9).Min.Equals({700,760}));
+        TestTrue(TEXT("Unmoved instruments take the new defaults"),
+            Restored.Offset[D::Performance].IsZero() && Restored.Offset[D::Tips].IsZero());
+    };
+    CheckMigration();
+    Restored.Save();
+    TestFalse(TEXT("Save migrated cockpit"), Restored.bSaveFailed);
+    Restored.Load(MenuFile);
+    CheckMigration();
+    TestTrue(TEXT("Write vertical legacy cockpit"), FFileHelper::SaveStringToFile(
+        TEXT("[Cockpit]\nVertical=True\nX3=48\nY3=-96\nX2=1920\nY2=1080\nY4=-80\nY5=-96\n"), *Deck.Path));
+    Restored.Load(MenuFile);
+    TestTrue(TEXT("Vertical bar migration uses occupied slots and vertical pitch"),
+        Restored.bVertical && Restored.BarBounds(1920,1080,9).Min.Equals({80,120}));
+    TestTrue(TEXT("Large legacy displacements stay in bounds"),
+        FFlightChart().Radar(Restored,1920,1080).Max.Equals({1908,1068}));
+    TestTrue(TEXT("Keep the old frame rate and primary hint line"),
+        Restored.Position(D::Performance,{1758,1026},{108,28},1920,1080).Equals({906,946}) &&
+        Restored.Position(D::Tips,{598,998},{908,68},1920,1080).Equals({506,896}));
+    Restored.Save();
+    Restored.Load(MenuFile);
+    TestTrue(TEXT("Keep a moved frame rate centred at ultrawide resolution"),
+        Restored.Position(D::Performance,{2398,1026},{108,28},2560,1080).Equals({1226,946}));
+    Restored.Page = D::Instruments;
+    Restored.ResetPage();
+    Restored.Save();
+    Restored.Load(MenuFile);
+    TestTrue(TEXT("Reset restores current anchors after another load"),
+        !Restored.bReadFailed && !Restored.bCentreFPS && FFlightChart().Radar(Restored,1920,1080).Min.Equals({1538,34}) &&
+        Restored.BarBounds(1920,1080,9).Min.Equals({12,90}) && Restored.Offset[D::Speed].IsZero());
+    TestTrue(TEXT("Write unsupported layout version"), FFileHelper::SaveStringToFile(
+        TEXT("[Cockpit]\nLayoutVersion=999\nX2=16\nSlot9=1\n"), *Deck.Path));
+    Restored.Load(MenuFile);
+    TestTrue(TEXT("An unknown layout skips offsets and keeps unrelated settings"),
+        Restored.bReadFailed && Restored.Offset[D::Radar].IsZero() && Restored.Slots[9] == D::Pulse1);
     TestTrue(TEXT("Write malformed settings fixture"), FFileHelper::SaveStringToFile(
         TEXT("[Controls]\nW=S\nS=S\n[Cockpit]\nSlot0=999\nX0=20000\nHide0=maybe\nFrameLimit=9\n"), *Deck.Path));
     Restored.Load(MenuFile);

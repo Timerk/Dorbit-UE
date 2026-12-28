@@ -43,6 +43,7 @@ class UnrealExportTest(unittest.TestCase):
 
     def test_flight_art(self):
         names = {f"Hud{name}" for name in SHIPS}
+        names.update({"ChartVG", "ChartKG", "ChartSG"})
         for prefix, count in (("ChartM", 5), ("HudPulse", 4), ("HudRocket", 6)):
             names.update(f"{prefix}{i + 1}" for i in range(count))
         for name in names:

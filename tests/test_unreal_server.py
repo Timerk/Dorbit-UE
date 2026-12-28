@@ -92,7 +92,8 @@ class FlightPackageTest(unittest.TestCase):
             self.assertEqual([call.args[0].name for call in capture.call_args_list], [
                 "Forecast.png", "Collectors.png", "Cargo.png", "Boosts.png", "Shipyard.png",
                 "Sector2.png", "Sector3.png", "Sector4.png", "Sector5.png",
-                "Arena.png", "LongspanLasers.png", "LongspanGenerators.png", "HuntBoard.png", "HuntsDocked.png",
+                "Arena.png", "ArenaLocal.png", "ArenaNetwork.png", "LongspanLasers.png", "LongspanGenerators.png",
+                "HuntBoard.png", "HuntsDocked.png",
                 "HuntsFlight.png", "Journal.png", "RollCall.png",
                 "CrewJump.png", "CrewReturn.png", "LostMemory.png", "FirstLight.png",
                 "MainMenu.png", "Connection.png", "Preflight.png", "FirstFlight.png", "Cockpit.png",

@@ -22,7 +22,7 @@ struct FFlightChart
     static constexpr int32 Dynamic = 10003;
     static constexpr int32 Ranges[] = {250, 500, 1000, 2400, 8000};
     static constexpr int32 Rows = 15;
-    TStrongObjectPtr<UTexture2D> Plates[5];
+    TStrongObjectPtr<UTexture2D> Plates[8];
     bool bOpen = false, bNetwork = false, bRevealed = false, bRelease = false, bChord = false;
     bool bPressed = false, bRotating = false, bJournal = false;
     int32 Ledger = 0, Record = 4;

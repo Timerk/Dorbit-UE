@@ -728,7 +728,7 @@ steps are 250 m, 500 m, 1 km, 2.4 km and 8 km.
 
 On **M**, drag to rotate, use the wheel to zoom around the cursor and
 press **Home** to reset. The amber circle marks the radiation boundary.
-The cyan circle follows your radar range. Point at a marker to see its
+Distance rings centre on your ship. Point at a marker to see its
 name, distance and relative height. Click a marker or row to select it,
 or use **Up**, **Down** and **Enter**. Wheel over the list to browse.
 **M**, **F4** or **Esc** closes without changing your selection. Opening the
@@ -1608,7 +1608,7 @@ the standalone trial. For offline use set `$env:DORBIT_SOURCE` to a local
 Dorbit Git repository containing that commit. The exporter reads committed
 inputs and leaves that working tree alone.
 
-The import includes the five connected map plates, twelve ship portraits
+The import includes five sector plates, three arena plates, twelve ship portraits
 and ten ammunition icons. Generated textures stay in the ignored trial.
 The Harbinger and Shield Drone share their base geometry with the Overlord
 and Skirmisher. Per-instance material settings select their assault paint.

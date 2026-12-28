@@ -24,7 +24,7 @@ INPUTS = [
     "assets/sector/outpost-supply-stage.glb*",
     "assets/ui/fonts", "assets/ui/menu/*.svg*", "assets/ui/menu/hangar-background.png*",
     "assets/ui/skylab/station.png*",
-    "assets/ui/maps/plates/m*.webp", "assets/ui/ships/*.png", "assets/ui/ammo/*.png",
+    "assets/ui/maps/plates/*.webp", "assets/ui/ships/*.png", "assets/ui/ammo/*.png",
     "assets/ui/rockets/*.png",
 ]
 SECTOR_FILES = [

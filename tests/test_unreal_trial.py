@@ -282,7 +282,7 @@ class InstalledPackageTest(unittest.TestCase):
         stages = [
             ("DorbitSmoke", "DORBIT_TRIAL_SMOKE_OK", trial.CAPTURES),
             ("DorbitJourney", upgrade.format(0), ("Forecast", "Collectors", "Cargo", "Boosts", "Shipyard")),
-            ("DorbitReturn", route, ("Sector2", "Sector3", "Sector4", "Sector5", "Arena",
+            ("DorbitReturn", route, ("Sector2", "Sector3", "Sector4", "Sector5", "Arena", "ArenaLocal", "ArenaNetwork",
                                      "LongspanLasers", "LongspanGenerators")),
             ("DorbitCrew", crew.format(0), ("HuntBoard", "HuntsDocked", "HuntsFlight", "Journal", "RollCall", "CrewJump")),
             ("DorbitCrewReturn", crew.format(1) + "\nDORBIT_INTERCEPT_OK memory=1 contacts=6",
@@ -628,7 +628,7 @@ class TrialLauncherTest(unittest.TestCase):
         route = resumed + "\nDORBIT_ROUTES_OK jumps=7 map=0\nDORBIT_ARENA_OK map=4 wave=1 active=3"
         with patch.object(trial, "check_capture") as capture:
             trial.check_journey(lambda mode: first if mode == "DorbitJourney" else route, trial.SAVED)
-            self.assertEqual(capture.call_count, 12)
+            self.assertEqual(capture.call_count, 14)
             for bad in (resumed, route.replace("177", "178"), route.replace("9906", "9908"),
                         route.replace("wave=1", "wave=2"), route.replace("active=3", "active=30"),
                         route.replace("map=0", "map=01"), route.replace("returning=1", "returning=0")):
@@ -659,7 +659,8 @@ class TrialLauncherTest(unittest.TestCase):
                          "M_ShieldCell.uasset", "M_Strike.uasset", "M_Tracer.uasset", "M_Spall.uasset",
                          "HullFin.uasset", "HullWedge.uasset", "HullKeel.uasset",
                          "Pinhole.uasset", "Custodian.uasset", "Wisp.uasset", "M_AlienDrive.uasset",
-                         "M_RocketWake.uasset", "ChartM1.uasset", "ChartM5.uasset", "HudWaymark.uasset",
+                         "M_RocketWake.uasset", "ChartM1.uasset", "ChartM2.uasset", "ChartM3.uasset",
+                         "ChartM4.uasset", "ChartM5.uasset", "ChartVG.uasset", "ChartKG.uasset", "ChartSG.uasset", "HudWaymark.uasset",
                          "HudPulse4.uasset", "HudRocket6.uasset"]
                 marker.write_text(json.dumps(files))
                 for name in files[2:]:

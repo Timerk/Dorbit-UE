@@ -39,11 +39,11 @@ def texture(path):
     packed = path.stem.endswith(("-orm", "-mask", "-roughness", "-surface")) or path.stem in {
         "vapour", "markings", "plates_masks", "plates_normal", "weather"}
     mode = "TC_NORMALMAP" if normal else "TC_MASKS" if packed else "TC_DEFAULT"
-    if path.stem.startswith(("Hud", "ChartM")):
+    if path.stem.startswith(("Hud", "Chart")):
         # Preserve small lettering, alpha edges and the fine lights in the map art.
         mode = "TC_BC7"
         tex.set_editor_property("power_of_two_mode", ue.TexturePowerOfTwoSetting.STRETCH_TO_POWER_OF_TWO)
-        tex.set_editor_property("max_texture_size", 512 if path.stem.startswith("ChartM") else 128)
+        tex.set_editor_property("max_texture_size", 2048 if path.stem.startswith("Chart") else 128)
     tex.set_editor_property("compression_settings", getattr(ue.TextureCompressionSettings, mode))
     tex.set_editor_property("srgb", not (normal or packed))
     tex.set_editor_property("flip_green_channel", normal)  # glTF uses +Y, UE uses -Y
@@ -1087,7 +1087,7 @@ def build():
     # Python commandlets can run before the editor has indexed project assets.
     ue.AssetRegistryHelpers.get_asset_registry().scan_paths_synchronous([DEST])
     catalog = json.loads((SCENE / "materials.json").read_text(encoding="utf-8"))
-    for pattern in ("Hud*.png", "ChartM*.png"):
+    for pattern in ("Hud*.png", "Chart*.png"):
         for path in sorted(SCENE.glob(pattern)):
             texture(path)
     groups = json.loads((SCENE / "map1.json").read_text(encoding="utf-8"))["groups"]

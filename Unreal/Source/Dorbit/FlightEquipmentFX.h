@@ -27,7 +27,14 @@ private:
     TArray<FTransform> Clouds;
     TArray<float> Opacity;
     uint32 LastPilot = 0, LastLife = 0, LastMap = 0;
-    float EmissionTime = 0.f;
+    struct FTrail
+    {
+        uint32 Launch, Target, Life, Index;
+        FVector Origin;
+        float Age;
+    };
+    TArray<FTrail, TInlineAllocator<20>> Trails;
+    void Emit(const FTrail& Tip);
     void DrawWake(AActor& Pilot, FVector Eye);
     TArray<FTransform> Parts;
     TArray<float> Heat;
@@ -49,5 +56,5 @@ private:
 
     void Part(const FQuat& Facing, FVector Position, FVector Size, float Temperature = 0.f);
     void Repair(const UStaticMeshComponent& Hull, uint32 Tools, float Time);
-    void Rocket(FVector Position, FVector End, uint32 Index, uint32 Total, float Age, bool bReduceMotion, bool bEmit);
+    void Rocket(FVector Position, FVector End, uint32 Index, uint32 Total, float Age, bool bReduceMotion);
 };
