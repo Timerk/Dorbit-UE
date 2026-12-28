@@ -420,7 +420,11 @@ and can review briefings and debriefings after a reconnect.
 payouts and both endings. [Integration cases](../tests/campaign_play.cpp)
 reopen each profile kind after every mission, fly five opening objectives
 against Map One collision, exercise shared Scout credit and collection, and
-resolve kills against the actual sector rosters. The optional wire case
+resolve kills against the actual sector rosters. The navigator flies every
+fixed checkpoint that offers guidance from each incoming gate, including
+36 in the outer sectors. The server test
+`test_comms_check_flight_survives_reconnect` verifies the first 300 CR
+reward, reconnect and second-pilot isolation.
 `test_campaign_private_and_durable` checks owner isolation and skip retries.
 
 The five patrol slots in each connected sector cover all mission kill targets.

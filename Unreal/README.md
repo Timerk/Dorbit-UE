@@ -386,8 +386,8 @@ installed gear, cargo and the selected hull's boosts.
 2. Dock at Outpost 01, press **7** to reopen the shipyard, then **2**
    to switch. You can also switch in flight within 120 m of the outpost,
    at 8 m/s or less and five seconds after the last hit.
-3. New hulls start empty. From the shipyard, press **Tab** twice to return
-   to services. Buy a Tern I with **2** and fit it with **3**. Alternatively,
+3. New hulls start empty. From the shipyard, press **Tab** three times
+   to pass the journal and Roll Call and return to services. Buy a Tern I with **2** and fit it with **3**. Alternatively,
    store an existing laser on its original hull before switching, then
    fit that laser on the new hull. Enter launches the selected ship.
 

@@ -154,6 +154,30 @@ void charge(unsigned map, int windUp, double amount)
     REQUIRE(b.damage() == amount && !b.damage(1));
 }
 
+void disengagement()
+{
+    // Losing the last target invalidates the attack before the next
+    // movement step. A wind-up or charge cannot resume when the pilot exits.
+    for (const int ticks : {1, 49, 73})
+    {
+        Battle b(1);
+        b.join(0, 0);
+        auto& enemy = b.fight.enemies[0];
+        enemy.lanceCooldown = 0.;
+        b.tick(ticks);
+        REQUIRE(enemy.aiming() || enemy.phase == LancePhase::Charging);
+        const auto life = enemy.life;
+        b.sample[0].protectedZone = true;
+        b.tick();
+        REQUIRE(enemy.life == life + 1 && enemy.phase == LancePhase::Idle);
+        REQUIRE(!enemy.target && !enemy.travel && !enemy.shotsLeft && !enemy.phaseTicks);
+        REQUIRE(!observe(b.fight, 0).contacts[0].warning);
+        b.sample[0].protectedZone = false;
+        b.tick();
+        REQUIRE(!enemy.aiming() && !enemy.travel && !enemy.launches);
+    }
+}
+
 void lances()
 {
     Battle b(1);
@@ -312,6 +336,7 @@ int main()
     charge(1, 48, 20000.);
     charge(2, 60, 84000.);
     charge(3, 54, 144000.);
+    disengagement();
     lances();
     fan(2, 3, 90000.);
     fan(3, 5, 144000.);

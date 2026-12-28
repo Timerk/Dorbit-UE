@@ -432,7 +432,6 @@ void navigation(const char* path)
 
     for (const auto& gate : SectorRoutes::Gates)
     {
-        if (!gate.destination) continue;
         Ship arrival{1};
         SentinelPilot pilot;
         arrival.map = gate.source;

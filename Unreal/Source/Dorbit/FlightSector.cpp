@@ -1210,9 +1210,7 @@ void AFlightSector::CheckUpgrade()
     }
 }
 
-// The standalone test puts the returning automation guest beside each
-// departure. Production input, jump validation, roster changes and sector
-// switching still run. The portable and wire suites cover the approach.
+// This guest flies to Comms Check, tracks a job and jumps with the escort.
 void AFlightSector::CheckCrew()
 {
     auto* PC = GetWorld()->GetFirstPlayerController();
@@ -1311,6 +1309,9 @@ void AFlightSector::CheckCrew()
 }
 
 
+// The standalone test puts the returning automation guest beside each
+// departure. Production input, jump validation, roster changes and sector
+// switching still run. The portable and wire suites cover the approach.
 void AFlightSector::CheckRoutes()
 {
     using namespace DorbitFlight::SectorRoutes;
