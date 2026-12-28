@@ -126,7 +126,7 @@ class InstalledPackageTest(unittest.TestCase):
         with patch.dict(trial.os.environ, {"DORBIT_PILOT_FILE": str(file)}), patch.object(trial, "engine_dir") as engine:
             for installed in ([], ["--installed", self.installed]):
                 for mode, receipts in [
-                    ("accepted", ["DOCK ack=1", "REJOIN ack=4", "CLICK", "LASER", "DAMAGE", "ACCEPTED_OK"]),
+                    ("accepted", ["DOCK ack=1", "REJOIN ack=4", "CLICK", "LASER", "DAMAGE", "BELL", "VOICE", "ACCEPTED_OK"]),
                     ("rejected", ["CLOSED", "CLOSED", "REJECTED_OK"]),
                 ]:
                     self.invoke("--issued", mode, "--endpoint", "127.0.0.1:8123", *installed)
@@ -145,7 +145,7 @@ class InstalledPackageTest(unittest.TestCase):
                 self.invoke("--issued", "accepted", task="check-pair")
             self.run_game.assert_not_called()
             log = "".join(f"LogIssuedFlight: Display: DORBIT_ISSUED_{s}\n"
-                          for s in ("DOCK", "REJOIN", "CLICK", "DAMAGE", "ACCEPTED_OK"))
+                          for s in ("DOCK", "REJOIN", "CLICK", "DAMAGE", "BELL", "VOICE", "ACCEPTED_OK"))
             self.run_game.side_effect = lambda cmd, **kw: self.path_arg(cmd, "-abslog=").write_text(log)
             with self.assertRaisesRegex(SystemExit, "receipts"):
                 self.invoke("--issued", "accepted")
@@ -208,9 +208,11 @@ class InstalledPackageTest(unittest.TestCase):
             ("DorbitCrewReturn", crew.format(1) + "\nDORBIT_INTERCEPT_OK memory=1 contacts=6",
              ("CrewReturn", "LostMemory", "FirstLight")),
             ("DorbitMenu", "DORBIT_MENU_OK invalid_port=1 guest=1 resumed=1 preflight=1 cockpit=1 chart=1",
-             ("MainMenu", "Connection", "Preflight", "FirstFlight", "Cockpit", "SectorChart", "NetworkChart", "Radar")),
-            ("DorbitOutpost", "DORBIT_OUTPOST_OK hunter=1 quartermaster=1 credits=17750 revision=4 wave=1 scouts=3 lane=1",
-             ("Engineering", "Utilities", "Assault")),
+             ("MainMenu", "Connection", "Preflight", "FirstFlight", "Cockpit", "Quickslots", "SectorChart", "NetworkChart", "Radar")),
+            ("DorbitOutpost", "DORBIT_OUTPOST_OK hunter=1 quartermaster=1 credits=17750 revision=4 wave=1 scouts=3 lane=1\n"
+             "DORBIT_DEFENSE_OK waves=4 drones=3 exposed=1 victory=15 defeat=1 jam=600",
+             ("Engineering", "Utilities", "Assault", "AssaultWave2", "AssaultWave3", "Harbinger",
+              "HarbingerBarrier", "HarbingerExposed", "OutpostVictory", "OutpostDefeat")),
         ]
         profiles = set()
         image = bytes(16) + (1920).to_bytes(4, "big") + (1080).to_bytes(4, "big") + bytes(4096)
@@ -271,8 +273,9 @@ class InstalledPackageTest(unittest.TestCase):
 
 
 class TrialLauncherTest(unittest.TestCase):
-    def test_outpost_requires_new_guest_receipt_and_three_fresh_full_hd_captures(self):
-        receipt = "DORBIT_OUTPOST_OK hunter=1 quartermaster=1 credits=17750 revision=4 wave=1 scouts=3 lane=3"
+    def test_outpost_requires_both_outcomes_and_fresh_full_hd_captures(self):
+        start = "DORBIT_OUTPOST_OK hunter=1 quartermaster=1 credits=17750 revision=4 wave=1 scouts=3 lane=3"
+        receipt = start + "\nDORBIT_DEFENSE_OK waves=4 drones=3 exposed=1 victory=15 defeat=1 jam=600"
         with tempfile.TemporaryDirectory() as work, patch.object(trial, "SAVED", Path(work)), \
                 patch.object(trial, "require_assets"), patch.object(trial, "build"), \
                 patch.object(trial, "engine_dir", return_value=Path("Engine")), \
@@ -288,31 +291,35 @@ class TrialLauncherTest(unittest.TestCase):
                 log = Path(next(arg[8:] for arg in args if str(arg).startswith("-abslog=")))
                 log.write_text(result)
 
-            with patch.object(trial, "run", side_effect=launch):
-                for run_id, result in enumerate(("", receipt.replace("hunter=1", "hunter=0"),
-                                                 receipt.replace("quartermaster=1", "quartermaster=0"),
-                                                 receipt.replace("scouts=3", "scouts=2"), receipt + "0"), 1):
+            with patch.object(trial, "run", side_effect=launch), patch("builtins.print"):
+                bad = ["", start, receipt.splitlines()[1]]
+                for field in ("hunter=1", "quartermaster=1", "scouts=3", "lane=3", "waves=4",
+                              "drones=3", "exposed=1", "victory=15", "defeat=1", "jam=600"):
+                    bad.append(receipt.replace(field, field + "0"))
+                for run_id, result in enumerate(bad, 1):
                     clock.return_value = run_id
-                    with self.assertRaisesRegex(SystemExit, "Outpost flight"):
+                    with self.subTest(receipt=result), self.assertRaisesRegex(SystemExit, "Outpost flight"):
                         trial.main()
                 result = receipt
                 full_hd = bytes(16) + struct.pack(">II", 1920, 1080) + bytes(4096)
-                for run_id, name in enumerate(("Engineering", "Utilities", "Assault"), 10):
+                for run_id, name in enumerate(("Engineering", "Utilities", "Assault", "AssaultWave2",
+                                               "AssaultWave3", "Harbinger", "HarbingerBarrier", "HarbingerExposed",
+                                               "OutpostVictory", "OutpostDefeat"), 20):
                     clock.return_value = run_id
                     with self.assertRaisesRegex(SystemExit, name):
                         trial.main()
                     (Path(work) / f"{name}.png").write_bytes(full_hd)
-                assault = Path(work) / "Assault.png"
+                assault = Path(work) / "OutpostDefeat.png"
                 trial.os.utime(assault, (1, 1))
-                clock.return_value = 13
+                clock.return_value = 30
                 with self.assertRaisesRegex(SystemExit, "stale image"):
                     trial.main()
                 assault.write_bytes(bytes(4096))
-                clock.return_value = 14
+                clock.return_value = 31
                 with self.assertRaisesRegex(SystemExit, "1920 x 1080"):
                     trial.main()
                 assault.write_bytes(full_hd)
-                clock.return_value = 20
+                clock.return_value = 32
                 trial.main()
                 with self.assertRaises(FileExistsError):
                     trial.main()
@@ -331,7 +338,7 @@ class TrialLauncherTest(unittest.TestCase):
             self.assertIn("-DorbitJourneyId=123", editor.call_args.args)
             images.assert_called_once_with(trial.SAVED, (
                 "MainMenu.png", "Connection.png", "Preflight.png", "FirstFlight.png",
-                "Cockpit.png", "SectorChart.png", "NetworkChart.png", "Radar.png"), 42, None)
+                "Cockpit.png", "Quickslots.png", "SectorChart.png", "NetworkChart.png", "Radar.png"), 42, None)
             for bad in ("", receipt.replace("guest=1", "guest=0"), receipt + "0"):
                 editor.return_value = bad
                 with self.assertRaisesRegex(SystemExit, "Main menu"):
@@ -463,7 +470,7 @@ class TrialLauncherTest(unittest.TestCase):
 
             with patch.dict(trial.os.environ, {"DORBIT_PILOT_FILE": str(file)}), patch.object(trial, "run", side_effect=launch):
                 for mode, receipts in [
-                    ("accepted", ["DOCK ack=1", "REJOIN ack=4", "CLICK", "LASER", "DAMAGE", "ACCEPTED_OK"]),
+                    ("accepted", ["DOCK ack=1", "REJOIN ack=4", "CLICK", "LASER", "DAMAGE", "BELL", "VOICE", "ACCEPTED_OK"]),
                     ("rejected", ["CLOSED", "CLOSED", "REJECTED_OK"]),
                 ]:
                     with patch.object(trial.sys, "argv", ["trial.py", "check", "--issued", mode, "--endpoint", "127.0.0.1:8123"]):
@@ -516,6 +523,24 @@ class TrialLauncherTest(unittest.TestCase):
                     self.assertIn("-" + mode, call.args)
                     self.assertIn(f"-DorbitJourneyId={run_id}", call.args)
                 editor.reset_mock()
+
+    def test_motion_records_only_the_return_route_and_requires_all_five_clips(self):
+        def stages(launch, captures):
+            launch("DorbitJourney")
+            launch("DorbitReturn")
+
+        with tempfile.TemporaryDirectory() as work, patch.object(trial, "SAVED", Path(work)), \
+                patch.object(trial, "require_assets"), patch.object(trial, "build"), \
+                patch.object(trial, "editor_job") as editor, patch.object(trial, "check_capture") as capture, \
+                patch.object(trial, "check_journey", side_effect=stages), patch.object(trial.time, "time_ns", return_value=7):
+            trial.check_editor_journey(Path("Engine"), route_motion=True)
+            first, second = editor.call_args_list
+            self.assertNotIn("-DorbitRouteMotion=7", first.args)
+            self.assertIn("-DorbitRouteMotion=7", second.args)
+            self.assertEqual([call.args[0] for call in capture.call_args_list],
+                             [Path(work) / "Route-7" / f"Frame-{i:03d}.png" for i in range(150)])
+            with self.assertRaises(FileExistsError):
+                trial.check_editor_journey(Path("Engine"), route_motion=True)
 
     def test_journey_rejects_bad_restart_receipts(self):
         first = "DORBIT_UPGRADE_OK returning=0 credits=177 rounds=9906 revision=20"

@@ -71,7 +71,7 @@ private:
     void BuildField();
     void CacheScenery(uint32 MapId);
     void BuildDestination(uint32 MapId);
-    void PlaceKit(TMap<FString, TArray<FTransform>>& Batches);
+    void PlaceKit(TMap<FString, TArray<FTransform>>& Batches, TArray<UInstancedStaticMeshComponent*>* Parts = nullptr);
     void GateEffects(const FTransform& Gate);
     void SetBackdrop(uint32 MapId);
     void UpdateField();
@@ -92,6 +92,9 @@ private:
 #if !UE_BUILD_SHIPPING
     void CheckOutpost(AFlightPilot& Pilot, APlayerController* PC, TFunctionRef<void(FKey)> Press,
         TFunctionRef<void(const TCHAR*)> Capture);
+    void CheckDefense(AFlightPilot& Pilot, APlayerController* PC, TFunctionRef<void(const TCHAR*)> Capture);
+    uint32 DefenseCredits = 0;
+    int32 SiegeTicks = 0;
 #endif
     bool bCrew = false, bCrewReturn = false;
     FKey CrewKey;
@@ -152,6 +155,30 @@ private:
     TArray<TObjectPtr<UStaticMeshComponent>> MemoryFragments;
     UPROPERTY()
     TArray<TObjectPtr<UStaticMeshComponent>> Emitters;
+    // The actor owns the registered batches. A mount rebuilds only when its
+    // model changes, even when the parent rotates or flies every frame.
+    struct FMount
+    {
+        int32 ModelId = INDEX_NONE;
+        TArray<UInstancedStaticMeshComponent*> Parts;
+        bool Change(int32 Next);
+        void Pose(const FTransform& Transform);
+    };
+    FMount Pylons[3], Mission, Flagship, Drones[6];
+    UPROPERTY()
+    TObjectPtr<UStaticMeshComponent> Barrier;
+    UPROPERTY()
+    TObjectPtr<UStaticMeshComponent> Objective;
+    UPROPERTY()
+    TObjectPtr<UPointLightComponent> CommandLight;
+    UPROPERTY()
+    TObjectPtr<UInstancedStaticMeshComponent> Transit;
+    uint32 WaveKey = 0, CommandStage = 0;
+    float WaveStart = 0.f;
+    void UpdateSites(const DorbitFlight::EncounterView& View, const FVector& Position);
+    void DressFleet();
+    void ClearSites();
+    void TransitStreaks(const FVector& Eye, const FRotator& View, uint32 Cooldown);
     uint32 ImpactTarget = 1;
     double ImpactScale = 1., ShieldReach = 465., HullReach = 260.;
     FVector ShieldAxes = FVector(465.);

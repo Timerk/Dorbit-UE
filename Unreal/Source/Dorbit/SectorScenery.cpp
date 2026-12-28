@@ -331,7 +331,7 @@ void AFlightSector::BuildDestination(uint32 MapId)
     }
 }
 
-void AFlightSector::PlaceKit(TMap<FString, TArray<FTransform>>& Batches)
+void AFlightSector::PlaceKit(TMap<FString, TArray<FTransform>>& Batches, TArray<UInstancedStaticMeshComponent*>* Parts)
 {
     for (auto& Entry : Batches)
     {
@@ -345,6 +345,12 @@ void AFlightSector::PlaceKit(TMap<FString, TArray<FTransform>>& Batches)
             continue;
         }
         auto* Batch = NewObject<UInstancedStaticMeshComponent>(this);
+        if (Parts)
+        {
+            Batch->SetMobility(EComponentMobility::Movable);
+            Batch->SetCastShadow(false);
+            Parts->Add(Batch);
+        }
         Batch->SetStaticMesh(Mesh);
         Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Batch->SetGenerateOverlapEvents(false);
@@ -472,13 +478,44 @@ void AFlightSector::UpdateConstruction(const DorbitFlight::Expedition::View& Log
         {
             const FQuat Q(FVector::ForwardVector, I * UE_DOUBLE_TWO_PI / 32.);
             const FVector Radial = Q.GetAxisZ();
-            Kit.Add(Frame, At + Radial * 5700., FVector(13,11.25,8), Q);
-            Kit.Add(Strip(Stage), At + Radial * 5100., FVector(16,10.3,2), Q);
+            auto Rail = [&](const TCHAR* Mesh, FVector Offset, FVector Dimensions)
+            {
+                Kit.Add(Mesh, At + Q.RotateVector(Offset * 100.), Dimensions, Q);
+            };
+            const bool bNode = I % 4 == 0 || FMath::Abs(I) >= 9;
+            Rail(Frame, {0,0,57}, {13,11.25,8});
+            Rail(TEXT("Kit0171f30ff"), {0,0,52}, {16,10.3,3});
+            Rail(Strip(Stage), {0,0,50.4}, {9,9.4,.7});
             for (double Side : {-1.,1.})
-                Kit.Add(Steel, At + Radial * 5700. + FVector(Side*700,0,0), FVector(4,10.5,6), Q);
-            if (I % 4) continue;
-            Kit.Add(Pearl, At + Radial * 6600., FVector(15,10,16), Q);
-            Beacon(At + Radial * 7400., Hue, 20);
+            {
+                Rail(Strip(Stage), {Side*7,0,52}, {3.5,9.8,1.4});
+                Rail(Frame, {Side*7,0,57}, {4,10.5,6});
+                Rail(Steel, {Side*7,0,60}, {5,10.2,1});
+                Rail(Copper, {Side*7,0,62}, {1.8,11.2,1.8});
+                if (bNode)
+                {
+                    Rail(Pearl, {Side*7,0,60}, {9,9.8,15});
+                    Rail(Strip(Stage), {Side*11.6,0,57}, {.6,7,3});
+                    Rail(Copper, {Side*11,0,64}, {2,9.8,2});
+                }
+                else if (I % 2)
+                {
+                    Rail(Pearl, {Side*10,0,57}, {3,7,7});
+                    Rail(Frame, {Side*11.6,0,57}, {.5,5,1.4});
+                }
+                else Rail(Amber, {Side*9.5,0,60}, {1.3,5,.8});
+                if (FMath::Abs(I) == 10)
+                {
+                    Rail(Frame, {Side*10,I*.6,63}, {4,6,16});
+                    Rail(Amber, {Side*12,I*.6,60}, {1,1.5,9});
+                }
+            }
+            if (!bNode) continue;
+            Rail(Cone, {0,0,67}, {15,10,16});
+            Rail(Copper, {0,0,73}, {11,7,5});
+            Rail(Frame, {0,0,76}, {9,6,2});
+            Rail(Strip(Stage), {0,0,77}, {6,3,1});
+            Beacon(At + Radial * 7770., Hue, 20);
         }
     }
     PlaceKit(Kit.Batches);

@@ -10,6 +10,32 @@ namespace DorbitFlight::RollCall
 inline constexpr const char* Notes[] = {"Keel", "Deck", "Crown"};
 static_assert(std::size(Jobs) == Count && std::size(Notes) == std::size(Towers));
 
+// Only signal transitions seen by this pilot. A newly tracked or restored
+// job may already have progress, which should not replay earlier strikes.
+enum class Signal { Quiet, RescueLock, Crossing, TooSlow, Keel, Deck, Crown, Hollow };
+inline Signal signal(const View& before, const View& now)
+{
+    const int job = now.state.tracked;
+    if (job < 0 || before.state.tracked != job) return Signal::Quiet;
+    const int step = now.state.steps[job];
+    if (step > before.state.steps[job])
+    {
+        if (job == Rescue) return Signal::RescueLock;
+        if (job == Run) return Signal::Crossing;
+        constexpr Signal strikes[] = {Signal::Keel, Signal::Deck, Signal::Crown};
+        return strikes[Chord[step - 1]];
+    }
+    if (job == Bells && now.activity.hold == 60 && before.activity.hold != 60)
+        return Signal::Hollow;
+    if (job == Run && now.activity.slow > before.activity.slow) return Signal::TooSlow;
+    return Signal::Quiet;
+}
+
+inline double receiverInterval(double distance)
+{
+    return distance >= 8500. && distance < 42000. ? std::clamp(distance / 26000., .36, 1.5) : 0.;
+}
+
 inline const char* status(const State& state, int job)
 {
     if (state.endings[job]) return "Resolved";
@@ -109,6 +135,6 @@ inline Guide instruments(const View& view, const Ship& ship)
     return {"Pulse range   /   " + std::to_string(int(distance / 100.)) + " m",
         "Signal " + direction + ". Follow the faster pulses until you get a lock.",
         distance > 42000. ? "Search origin" : nullptr, Signals[0], distance > 42000.,
-        distance < 42000. ? std::clamp(distance / 26000., .36, 1.5) : 0.};
+        receiverInterval(distance)};
 }
 }

@@ -24,6 +24,26 @@ lighting, materials and effects where they work. Keep collision, camera,
 target visibility, attack warnings, input response and frame pacing under
 test now because they affect how the game plays.
 
+### Native verification baseline
+
+The [integrated build](https://github.com/Timerk/Dorbit-UE/pull/30) at
+`43315e0` uses wire v29 and profile v20. Its Windows Development package
+completed seven launches from a temporary copy and again from an updated
+staging directory after a rollback. Both runs retained the upgrade,
+completed seven jumps and captured the first assault wave. Issued pilots
+exercised credential rotation, menu recovery and trade cancellation on
+an isolated Linux authority. The save conversion used synthetic data.
+
+At 1920 × 1080 on a Radeon RX 590 and Ryzen 5 3600, the rendered player
+averaged 60.0 FPS for 937 intervals in each run. The two-pilot p99 was
+16.867 ms and the ten-pilot p99 was 16.862 ms. No sampled frame exceeded
+18 ms. At full count the longest server ticks were 8.42 and 14.78 ms.
+Three ticks exceeded 16.67 ms while players were joining. The longest took
+33.20 ms. One client rendered the scene. The wingman ran headless and
+eight moving connections supplied the extra traffic. A separate pair
+completed the hunt and return with 40 ms delivery delay each way and 18
+simulated stalls. These are local results with a virtualized Linux server.
+
 ## Pass 1 — A complete playable game
 
 ### First milestone — Earn and keep an upgrade on Map One
@@ -230,8 +250,10 @@ journey. The packaged guest test places the ship at the gates and checks
 multi-leg selections after a save reload. The [portable tests](../tests/sector_routes.cpp)
 fly the outer legs and check all route pairs, arrival slots, isolation and
 rescue, including a boosted Pinhole and cargo on a parked Waymark. The two-pilot wire test flies from M1 to M2 and rejoins at M1.
-Saved sector re-entry, dedicated art and gate travel for
-the multiplayer test wingman remain open.
+Godot's `flight_session.gd` at `8f50b76e` calls `spawn` with its default
+map of zero for a returning pilot. The native session follows that rule
+and retains inventory and jobs. Restoring a saved sector on login would
+change the spawn rule. The multiplayer test wingman stays on M1.
 
 ### Map One armory
 
@@ -559,8 +581,10 @@ DORBIT_TEST_RELAY_SERVER=build/ue59/standalone/Linux/DorbitServer \
 director and [portable tests](../tests/station_assault.cpp) based on
 `station_assault.gd` and `station_assault_test.gd` at 8f50b76e. Both hosts
 use the same 60 Hz simulation. No preview command can start a paid run.
-The crew HUD, cooked Scout and Heavy meshes and three beacon lights stand
-in for the original console, drone and flagship art and emitter effects.
+The crew HUD carries the console readouts. [FlightLandmarks.cpp](Source/Dorbit/FlightLandmarks.cpp)
+builds the rotating emitters, warning lanes, Harbinger armor, barrier
+and drone tethers from the existing kit. The new structures are visual
+and do not alter collision shapes or the authority's hit tests.
 
 Protocol v27 added 20 bytes at offset 9,276 for the assault summary.
 [Protocol v28](#utility-equipment) kept it there and appended utilities.
@@ -581,8 +605,11 @@ Run `python3 -m unittest discover -s tests -p test_rules.py -k station_assault`
 on Linux. The test fires an engineered laser at a Scout with and without a
 resource boost, then reads the C++ snapshot in Python to verify damage,
 fitting grades, speed, shield and fleet state.
-See [the defense controls](README.md#defend-outpost-01) for a
-manual guest and multiplayer run.
+The editor and standalone outpost checks use amplified test shots and
+shorten waits on a disposable guest. They require a four-wave victory,
+a second run through defeat and the resulting relay jam. See
+[the defense controls](README.md#defend-outpost-01) for a manual guest
+and multiplayer run at normal speed.
 
 ### Offline escort
 
@@ -634,8 +661,14 @@ on Linux. The optional wire case `test_roll_call_private_and_durable`
 checks isolation and retries across a reconnect. The jump test tracks
 the M2 job through a gate and reconnect and verifies that the dedicated
 authority has no AI wingman. [The HUD](Source/Dorbit/RollCallHUD.h) uses
-projected markers, a flashing receiver and text logs. Recorded voices,
-audio cues and detailed 3D props are outside this source-only pass.
+projected markers, a flashing receiver and text logs. The stereo
+receiver follows the same distance thresholds as the flash. Crossing
+feedback distinguishes a slow pass, and each tower strikes a different
+bell. The audio reacts to the owner's accepted step or failed attempt.
+Repeated snapshots, tracking and reconnects do not replay older notes.
+The journal preserves the text of the conversations. The transponder,
+lifeboat, rings, towers and memorial use the same positions and accepted
+steps as their HUD markers.
 
 ### Galaxy Gates
 
@@ -798,6 +831,18 @@ on Linux to check both ends without launching the game.
 
 ### First comparison cases
 
+We ran selected Godot 4.7.2 methods at `8f50b76e` and the portable
+C++ rules on matching inputs. The comparison covered 508 rows. It used
+an empty field, fixed heading and 60 Hz updates for the drive, plus
+in-memory job progress and reward calculations.
+
+| Input | Result and disposition |
+| --- | --- |
+| 420 ticks of thrust, boost, cruise, strafe, evade and idle | All discrete states agreed. Maximum forward position difference was 1.321 mm and maximum forward speed difference was 0.000502 m/s. Keep the native integration. |
+| Four waves at 1, 2, 3, 4, 5 and 10 pilots | All 24 fleet sizes, multipliers and drone counts agreed. All 30 victory and defeat payouts across nonempty masks agreed. |
+| Three jobs and five rings | Both choices per job and all 45 plane crossings agreed. Each ring rejected 49 m/s and accepted 50 m/s in reverse. |
+| Rescue and tower holds | The lifeboat took 241 accumulated Godot updates and exactly 240 native ticks. Keep the specified four seconds. Both engines reset at the 36 m boundary. An artificial one-tick teleport to a previously completed bell retained progress only in Godot. Keep the native reset for an interrupted approach. |
+
 The trial at `91b00f0` runs through the editor. Its four automation tests pass
 for map placement, flight, the Sentinel and mesh decoding. The following
 differences remain.
@@ -859,18 +904,20 @@ under the ignored trial directory. Rebuild the scene with `prepare` when
 changing the exporter, material sources or the importer.
 
 The sky material selects a sector palette and landmark at runtime.
-Vashar's disk and Korrath's crust are shader approximations. The cockpit
-offers remappable shortcuts and instruments, a sector map, directional
-combat feedback and higher contrast readouts. The keyboard shortcut
-editor differs from the Godot drag-and-drop picker.
+Outer Patrol has a tilted dust ring. Three mineral worlds have terraced
+excavations and work lights. Last Light has an inclined cyclone and two
+auroral bands. Vashar's disk and Korrath's crust are shader approximations.
+The cockpit offers remappable shortcuts and instruments, a sector map,
+directional combat feedback and higher contrast readouts. The F5 picker
+supports mouse dragging, click assignment and keyboard controls.
 
 The packaged RX 590 run previously attempted unsupported TSR compute
 permutations at startup. The D3D12 profile for that card disables
 global shader precaching while leaving material and component precaching
 on. Check the selected profile, the startup log and first-use hitches
 together. Pair runs set the frame limit through game user settings.
-Use `check --motion` for the hunt sequence and time separate pair runs
-without recording.
+Use `check --motion` for the hunt and `check --route-motion` for M2 through
+M5 and the first Vashar wave. Time separate pair runs without recording.
 
 Use the same flight paths and combat scenarios for before-and-after captures.
 Finish one representative route from the docks through the asteroid field

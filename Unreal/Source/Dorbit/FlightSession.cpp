@@ -10,6 +10,7 @@
 // Commands, selection and receipts belong to one authority only.
 void AFlightPilot::ResetSessionControls()
 {
+    Radio.Clear();
     Menu.bOpen = Menu.bReleasing = false;
     Trade = {};
     TradePayload = Manifest = {};

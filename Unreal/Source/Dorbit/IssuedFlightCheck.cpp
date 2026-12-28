@@ -156,26 +156,41 @@ void FIssuedFlightCheck::CheckAudio(AFlightPilot& Pilot)
         Pilot.Menu.Load(FPaths::ProjectSavedDir() / TEXT("IssuedFlight.ini"));
         return;
     }
+    using ECue = FFlightMenu::ECue;
+    static constexpr ECue Cues[] = {ECue::Click, ECue::Pulse, ECue::Damage, ECue::Deck};
+    static const TCHAR* Names[] = {TEXT("CLICK"), TEXT("LASER"), TEXT("DAMAGE"), TEXT("BELL")};
+    static_assert(UE_ARRAY_COUNT(Cues) == UE_ARRAY_COUNT(Names));
+    const bool bVoice = Cue == int32(UE_ARRAY_COUNT(Cues));
+    // Pauses in a spoken line can exceed the meter's silence threshold.
+    if (bVoice && Pilot.Radio.IsPlaying()) return;
     float Peak;
     double Signal;
     if (!Meter->Read(Peak, Signal)) return;
-    using ECue = FFlightMenu::ECue;
-    static constexpr ECue Cues[] = {ECue::Click, ECue::Pulse, ECue::Damage};
-    static const TCHAR* Names[] = {TEXT("CLICK"), TEXT("LASER"), TEXT("DAMAGE")};
+    if (bVoice)
+    {
+        if (Peak < .001f || Signal < 1.) return Finish(TEXT("Missing speech in the offline mix"));
+        UE_LOG(LogIssuedFlight, Display, TEXT("DORBIT_ISSUED_VOICE peak=%.5f active_ms=%.1f"), Peak, Signal * 1000.);
+        return Finish();
+    }
     if (Cue == INDEX_NONE)
     {
         if (Signal > 0.) return Finish(TEXT("Expected silence before feedback"));
     }
     else
     {
-        // The 35, 120 and 200 ms effects should be distinguishable even with
+        // The 35, 120, 200 and 920 ms effects should be distinguishable even with
         // mixer block rounding and quiet tails below the meter threshold.
         if (Peak < .001f || Signal < PreviousSignal + .01)
             return Finish(TEXT("Missing or indistinct feedback in the offline mix"));
         PreviousSignal = Signal;
         UE_LOG(LogIssuedFlight, Display, TEXT("DORBIT_ISSUED_%s peak=%.5f active_ms=%.1f"), Names[Cue], Peak, Signal * 1000.);
     }
-    if (++Cue == int32(UE_ARRAY_COUNT(Cues))) return Finish();
+    if (++Cue == int32(UE_ARRAY_COUNT(Cues)))
+    {
+        if (!Pilot.Radio.Play(&Pilot, TEXT("roll_0_brief")))
+            Finish(TEXT("Could not start the Roll Call briefing"));
+        return;
+    }
     Pilot.Menu.Play(&Pilot, Cues[Cue]);
 }
 #endif

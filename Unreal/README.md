@@ -48,7 +48,7 @@ flight and retains saved progression.
 Run `py -3.12 Unreal/trial.py check --menu` to exercise the main menu,
 invalid port correction, guest launch, F7, settings and resume on a private
 desktop with a disposable guest. Inspect `MainMenu.png`, `Connection.png`,
-`Preflight.png`, `FirstFlight.png`, `Cockpit.png`, `SectorChart.png`,
+`Preflight.png`, `FirstFlight.png`, `Cockpit.png`, `Quickslots.png`, `SectorChart.png`,
 `NetworkChart.png` and `Radar.png` under `Unreal/Saved/`. The check also
 changes and resets a quickslot and closes both charts. It uses no network,
 issued credential or personal settings.
@@ -63,6 +63,13 @@ The private editor flight writes 300 numbered Full HD PNG frames under
 at 30 FPS to inspect the lock, impacts, debris and boost with the HUD
 visible. Use the separate pair check for frame pacing because capturing
 an image every other tick stalls the renderer.
+
+Run `py -3.12 Unreal/trial.py check --route-motion` for the guest upgrade,
+restart and seven jumps with five extra one-second clips. In the new
+`Unreal/Saved/Route-*/` directory, play frames 000–029 for Outer Patrol,
+030–059 for Debris Fields, 060–089 for Frontier, 090–119 for Last Light
+and 120–149 for the first Vashar wave. Each sequence uses 30 FPS with
+the cockpit visible. The normal journey check skips these readbacks.
 
 Run the [first setup](#first-setup) once on the build PC, then use PowerShell
 from the repository root.
@@ -134,6 +141,16 @@ the ship beside the first wave. It checks the debits, controller state
 and sight lines to the marked emitter and a live Scout. Inspect the fresh
 1920 × 1080 captures `Engineering.png`, `Utilities.png` and `Assault.png`
 under `Unreal/Saved/`. Look for `DORBIT_OUTPOST_OK` in the DorbitOutpost log.
+
+The same test then follows the defense through all four waves and a
+second attack through defeat. The isolated pilot gets stronger shots
+and the test advances idle time in batches. The simulation still decides
+whether hits land, how the barrier and drones respond, who earns rewards
+and when the relay jams. `DORBIT_DEFENSE_OK` requires all four wave credits,
+victory rewards, a later defeat and a 600-second jam. Review
+`AssaultWave2.png`, `AssaultWave3.png`, `Harbinger.png`,
+`HarbingerBarrier.png`, `HarbingerExposed.png`, `OutpostVictory.png`
+and `OutpostDefeat.png`. Both package checks require these images too.
 
 ### Rehearse a release and rollback
 
@@ -349,8 +366,9 @@ Each call builds the editor and runs one game on a private desktop with
 a temporary user directory. The game has 45 seconds from pilot startup,
 with a five-minute limit on the editor process. The accepted check joins,
 docks, drops the connection and verifies another dock receipt under a new
-pilot number and challenge. It then plays the menu click, laser and damage
-cues directly through UE's offline mixer. Look for peak levels and active
+pilot number and challenge. It then plays the menu click, laser, damage,
+bell and first Roll Call briefing through UE's offline mixer. Look for
+peak levels and active
 durations in `Unreal/Saved/Issued-*.log`. This checks mixed output without
 speaker playback, live combat or manual input.
 
@@ -383,7 +401,7 @@ Each call launches just the issued flight from a clean copy on a private
 desktop with a temporary user directory. The process limit is ten minutes.
 The same 45-second flight deadline and receipt checks apply. Inspect
 `Unreal/Saved/PackagedIssued-*.log` for the two dock receipts and the click,
-laser and damage levels on each accepted run. Add `--installed DIRECTORY`
+laser, damage, bell and speech levels on each accepted run. Add `--installed DIRECTORY`
 to repeat against a [matching installed release](#standalone-windows-build).
 Its logs stay in the corresponding `Installed-*` directory. Run plain
 `check-package` separately for the gallery and guest restarts.
@@ -672,6 +690,9 @@ in `DorbitUE/Cockpit.ini`. Scripted flights ignore that file.
   middle button or number pad digit. Assigning a key already in use
   swaps the two commands. Esc cancels a binding. Menu keys stay reserved.
 - On **Quickslots**, use Left and Right to choose ammunition or an action.
+  You can also drag an action from the picker onto a slot, click a slot
+  and then an action, or drag between slots to swap their contents.
+  Dropping outside the strip cancels a drag.
   Delete clears a slot. The last row rotates the strip. A shortcut uses
   the same supplies and cooldowns as its regular command.
 - On **HUD layout**, hold Shift and use the arrows to move an instrument.
@@ -736,6 +757,19 @@ uses the player's own user directory. Settings stay on the device across
 guest and connected flights. A save failure appears in the menu.
 Unattended checks and headless wingmen skip the player's settings and
 audio. The existing offline wingman toggle still uses GameUserSettings.
+
+## Story radio
+
+The receiver follows your campaign, Roll Call jobs and discoveries.
+Open the journal with **L** or Roll Call with **Page Up**. Select a row,
+then press **Home** to replay it. Press Home again to stop the replay.
+The journal also plays local archive entries with **5–8** and the
+recovered memory with **9**. The server supplies progress and the client
+chooses the matching recording.
+
+Use **−** and **+** on either page to change the speech level in steps
+of ten percent. Zero silences the receiver. The F6 mute setting applies
+to speech too. Journal text stays available with sound off.
 
 ## Campaign
 
@@ -903,13 +937,15 @@ for flight activity at a time. Your board and recordings are private.
 
 * **One Breath Left** starts in M1. Press **Page Down** to approach the
   ferry transponder. Stay within 32 m at 10 m/s or less for one second.
-  Follow the range, direction and flashing pulse by hand. Below 85 m the
+  Follow the range, direction and flashing pulse by hand. The receiver
+  pans toward the boat and pulses faster as you close in. Below 85 m the
   lifeboat appears on the HUD. Hold within 32 m for four seconds at the
   same speed limit to seal the sleeve.
 * **The Graveyard Shift** takes place in M2. Follow the bright ring and
   use Shift with thrust to cross its plane at 50 m/s or more. The five
   rings count in order. If a pass is too slow, turn back and cross from
-  the other side. The dim rings show the rest of the course.
+  the other side. A rising sound confirms a pass and a falling sound
+  warns of a slow crossing. The dim rings show the rest of the course.
 * **The Empty Choir** takes place in M3. Visit the three named bells to
   play four notes. First and last match, Keel is second and Crown cannot
   start. Hold for one second within 36 m at 10 m/s or less. A hollow note
@@ -1536,6 +1572,15 @@ collision shapes. The exporter tests them before copying the scene into
 ignored `build/ue59/scene/`. Subsequent preparations reuse the cache until
 the exporter or file inventory changes. Run `py -3.12 Unreal/trial.py export`
 to force a fresh export or check the transfer without Unreal.
+
+Preparation also reads 201 versioned spoken lines from
+`assets/audio/radio/` at the same revision. [The bank builder](radio_bank.py)
+selects only the dialogue filenames, checks the combined digest and
+stages 9,569,688 bytes of Ogg Vorbis under the ignored
+`Unreal/Content/Trial/Data/Radio/` directory. The package uses the same
+data directory as the map. No raw recording belongs in this repository.
+For a checkout with current scene assets, run
+`py -3.12 Unreal/radio_bank.py` to prepare just the dialogue.
 
 Preparation then builds the C++ editor target and runs the Unreal Python
 importer. Allow time for shader compilation. The importer overwrites

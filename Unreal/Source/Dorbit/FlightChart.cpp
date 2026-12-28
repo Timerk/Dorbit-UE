@@ -13,9 +13,11 @@
 namespace FlightChart
 {
 using namespace DorbitFlight::Navigation;
-const FVector2D Centre(699., 522.);
 const FVector2D Sheet(1920., 1080.);
-const FBox2D Plot({60., 140.}, {1338., 904.});
+const FBox2D MapPanel({60., 140.}, {1338., 904.});
+// Keep the range and height footer out of both the orbit and zoom pivot.
+const FBox2D Plot(MapPanel.Min, MapPanel.Max - FVector2D(0., 52.));
+const FVector2D Centre = Plot.GetCenter();
 const FBox2D Switch({1380., 51.}, {1858., 116.});
 
 FVector World(DorbitFlight::Vector V) { return {V.x, V.y, V.z}; }
@@ -394,7 +396,7 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
     Chart.Hits.Reset();
     Chart.Stems.Reset();
     Fill(-Offset, Screen, Ink);
-    Fill(Plot.Min, Plot.GetSize(), Panel);
+    Fill(MapPanel.Min, MapPanel.GetSize(), Panel);
     Fill({1380., 140.}, {478., 764.}, Panel);
     Fill({60., 51.}, {5., 65.}, Ice);
     Text(UTF8_TO_TCHAR(DorbitFlight::GalaxyGates::locationName(Ship.map)), {85., 67.}, Ice, 650., 0., true);
@@ -464,7 +466,7 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
             Heading(Here, (Project(Origin + FRotator(0., Ship.yaw, 0.).Vector() * Edge) - Here).GetSafeNormal() * 14.);
             Filled.Add(Here);
         }
-        const FBox2D Inner(Plot.Min + FVector2D(18.), Plot.Max - FVector2D(18., 70.));
+        const auto Inner = Plot.ExpandBy(-18.);
         for (const auto& Pin : Chart.Pins)
         {
             const auto Spot = Project(Pin.Point);
@@ -496,7 +498,7 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
             Mark(At, Pin, 7.);
             Hit(At, {15., 15.}, Pin);
         }
-        Fill({60., 852.}, {1278., 52.}, Ink);
+        Fill({Plot.Min.X, Plot.Max.Y}, {Plot.GetSize().X, MapPanel.Max.Y - Plot.Max.Y}, Ink);
         const int32 Hovered = Chart.Index(Chart.Focus);
         if (Hovered < 0)
             Text(TEXT("Amber boundary    /    Cyan radar range    /    Stems indicate altitude"),

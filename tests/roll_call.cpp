@@ -422,9 +422,51 @@ void route(const char* path)
 }
 }
 
+static void checkSignals()
+{
+    using S = Q::Signal;
+    Q::View previous, current;
+    current.state.tracked = Q::Bells;
+    current.state.steps[Q::Bells] = 1;
+    assert(Q::signal(previous, current) == S::Quiet);
+    current.state.steps[Q::Bells] = 0;
+    for (auto expected : {S::Deck, S::Keel, S::Crown, S::Deck})
+    {
+        previous = current;
+        ++current.state.steps[Q::Bells];
+        assert(Q::signal(previous, current) == expected);
+        assert(Q::signal(current, current) == S::Quiet);
+    }
+    previous = {};
+    previous.state.tracked = Q::Bells;
+    previous.activity.bell = 0;
+    current = previous;
+    current.activity.hold = 60;
+    assert(current.valid() && Q::signal(previous, current) == S::Hollow);
+    assert(Q::signal(current, current) == S::Quiet);
+    previous = {};
+    previous.state.tracked = Q::Run;
+    current = previous;
+    current.activity.slow = 178;
+    assert(Q::signal(previous, current) == S::TooSlow);
+    previous = current;
+    --current.activity.slow;
+    assert(Q::signal(previous, current) == S::Quiet);
+    ++current.state.steps[Q::Run];
+    assert(Q::signal(previous, current) == S::Crossing);
+    previous = {};
+    previous.state.tracked = Q::Rescue;
+    current = previous;
+    ++current.state.steps[Q::Rescue];
+    assert(Q::signal(previous, current) == S::RescueLock);
+    assert(!Q::receiverInterval(42000.) && !Q::receiverInterval(8499.));
+    assert(Q::receiverInterval(8500.) == .36 && Q::receiverInterval(41999.) == 1.5);
+}
+
 int main(int argc, char** argv)
 {
     assert(argc == 2);
+    checkSignals();
     route(argv[1]);
     decisions();
     journey(ProfileKind::Offline);

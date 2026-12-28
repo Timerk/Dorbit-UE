@@ -6,6 +6,24 @@
 namespace FlightContactHUD
 {
 using FBounds = TArray<FBox2D, TInlineAllocator<64>>;
+
+inline bool Clear(FVector2D At, FVector2D Half, const FBounds& Reserved)
+{
+    const FBox2D Bounds(At - Half, At + Half);
+    return !Reserved.ContainsByPredicate([&](const FBox2D& Used) { return Used.Intersect(Bounds); });
+}
+
+// Keep the arrow on its true bearing when a panel covers the screen edge.
+inline bool FindBearing(FVector2D Centre, FVector2D Direction, double Length, const FBounds& Reserved, FVector2D& Tip)
+{
+    for (double Reach = Length; Reach > 96.; Reach -= 24.)
+    {
+        Tip = Centre + Direction * Reach;
+        if (Clear(Tip - Direction * 7., FVector2D(14.), Reserved)) return true;
+    }
+    return false;
+}
+
 enum class ESymbol { Laser, Lance, Charge, Fan, Burst, Returning, Pilot };
 
 inline ESymbol Symbol(DorbitFlight::AttackKind Attack)
@@ -80,6 +98,13 @@ struct FTag
     bool bDistant;
 };
 
+// The Harbinger's raised spine and outer rails extend beyond its aiming
+// brackets. Give captions room for that silhouette without changing locks.
+inline double CaptionRadius(DorbitFlight::Species Species, double Bracket)
+{
+    return Species == DorbitFlight::Species::Harbinger ? Bracket * 1.75 : Bracket;
+}
+
 // Compute every bracket first. A caption cannot cover another contact that
 // happens to be later in the roster. Try a short form before dropping a tag.
 inline bool Place(FVector2D C, double Radius, FVector2D Half, FVector2D Screen, const FBounds& Reserved, FVector2D& At)
@@ -89,7 +114,7 @@ inline bool Place(FVector2D C, double Radius, FVector2D Half, FVector2D Screen, 
     {
         const FBox2D Box(Candidate - Half, Candidate + Half);
         return Box.Min.X >= 10. && Box.Min.Y >= 10. && Box.Max.X <= Screen.X - 10. &&
-            Box.Max.Y <= Screen.Y - 10. && !Reserved.ContainsByPredicate([&](const auto& R) { return Box.Intersect(R); });
+            Box.Max.Y <= Screen.Y - 10. && Clear(Candidate, Half, Reserved);
     };
     // Offset toward a clear column when two ships share a similar screen bearing.
     for (double Shift : {0., -.65, .65})

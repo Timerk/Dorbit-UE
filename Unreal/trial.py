@@ -13,8 +13,9 @@ import time
 
 if __name__ == "__main__" and not __package__:
     import flight_wire
+    import radio_bank
 else:
-    from Unreal import flight_wire
+    from Unreal import flight_wire, radio_bank
 
 PROJECT = Path(__file__).resolve().parent
 REPO = PROJECT.parent
@@ -120,6 +121,7 @@ def sign_files(thumbprint, files):
 
 def prepare(engine):
     export("--reuse")
+    radio_bank.prepare()
     build(engine)
     import_assets(engine)
 
@@ -143,7 +145,7 @@ def require_assets():
                 "M_Strike.uasset", "M_Tracer.uasset", "M_Spall.uasset",
                 "HullFin.uasset", "HullWedge.uasset", "HullKeel.uasset",
                 "Pinhole.uasset", "Custodian.uasset", "Wisp.uasset"}
-    if not required.issubset(files) or not all(
+    if not radio_bank.ready() or not required.issubset(files) or not all(
             (TRIAL / name).is_file() for name in [*files, "Data/collision.json", "Data/map1.json"]):
         sys.exit("Run the prepare task first. The trial asset import is incomplete or out of date.")
 
@@ -158,7 +160,7 @@ def check(engine):
     expected = {"Dorbit.Flight.Replay", "Dorbit.Flight.Waymark", "Dorbit.Flight.Sentinel", "Dorbit.Flight.MapOne",
                 "Dorbit.Flight.Wingman", "Dorbit.Flight.Navigation", "Dorbit.Flight.Menu",
                 "Dorbit.Flight.FleetArt", "Dorbit.Flight.Cockpit", "Dorbit.Flight.ContactOverlay",
-                "Dorbit.Flight.EquipmentFX", "Dorbit.Trial.MeshDecode"}
+                "Dorbit.Flight.EquipmentFX", "Dorbit.Flight.Radio", "Dorbit.Trial.MeshDecode"}
     passed = {test["fullTestPath"] for test in results["tests"] if test["state"] == "Success"}
     if results["failed"] or expected - passed:
         sys.exit(f"Missing or failed tests: {expected - passed}. See {report}")
@@ -393,7 +395,11 @@ def check_outpost(engine):
 def check_outpost_result(log, captures, started, output=None):
     if not re.search(r"DORBIT_OUTPOST_OK hunter=1 quartermaster=1 credits=17750 revision=4 wave=1 scouts=3 lane=[123]\b", log):
         sys.exit("Outpost flight did not complete. See the DorbitOutpost log.")
-    check_images(captures, ("Engineering.png", "Utilities.png", "Assault.png"), started, output)
+    if not re.search(r"DORBIT_DEFENSE_OK waves=4 drones=3 exposed=1 victory=15 defeat=1 jam=600\b", log):
+        sys.exit("Outpost flight did not verify both defense outcomes. See the DorbitOutpost log.")
+    check_images(captures, ("Engineering.png", "Utilities.png", "Assault.png", "AssaultWave2.png",
+                            "AssaultWave3.png", "Harbinger.png", "HarbingerBarrier.png", "HarbingerExposed.png",
+                            "OutpostVictory.png", "OutpostDefeat.png"), started, output)
 
 
 def check_menu(engine):
@@ -409,22 +415,31 @@ def check_menu_result(log, captures, started, output=None):
     if not re.search(r"DORBIT_MENU_OK invalid_port=1 guest=1 resumed=1 preflight=1 cockpit=1 chart=1\b", log):
         sys.exit("Main menu did not complete. See the DorbitMenu log.")
     check_images(captures, ("MainMenu.png", "Connection.png", "Preflight.png", "FirstFlight.png",
-                            "Cockpit.png", "SectorChart.png", "NetworkChart.png", "Radar.png"), started, output)
+                            "Cockpit.png", "Quickslots.png", "SectorChart.png", "NetworkChart.png", "Radar.png"), started, output)
 
 
-def check_editor_journey(engine, crew=False):
+def check_editor_journey(engine, crew=False, route_motion=False):
     require_assets()
     build(engine)
     run_id = time.time_ns()
+    if route_motion:
+        frames = SAVED / f"Route-{run_id}"
+        frames.mkdir(parents=True)
+        started = time.time()
 
     def launch(mode):
+        extra = (f"-DorbitRouteMotion={run_id}",) if route_motion and mode == "DorbitReturn" else ()
         return editor_job(engine, mode, "-game", "-" + mode, f"-DorbitJourneyId={run_id}",
-                          "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60")
+                          *extra, "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60")
 
     if crew:
         check_crew(launch, SAVED)
     else:
         check_journey(launch, SAVED)
+        if route_motion:
+            for frame in range(150):
+                check_capture(frames / f"Frame-{frame:03d}.png", started)
+            print("Thirty frames each for M2, M3, M4, M5 and Vashar in", frames)
 
 
 def require_issued_pilot(endpoint, variable="DORBIT_PILOT_FILE"):
@@ -485,7 +500,7 @@ def check_issued(engine, endpoint, mode):
 
 
 def check_issued_log(log, mode):
-    expected = (["DOCK", "REJOIN", "CLICK", "LASER", "DAMAGE", "ACCEPTED_OK"] if mode == "accepted"
+    expected = (["DOCK", "REJOIN", "CLICK", "LASER", "DAMAGE", "BELL", "VOICE", "ACCEPTED_OK"] if mode == "accepted"
                 else ["CLOSED", "CLOSED", "REJECTED_OK"])
     receipts = re.findall(r"LogIssuedFlight: Display: DORBIT_ISSUED_(\S+)", log)
     if receipts != expected or (mode == "rejected" and "Joined as pilot" in log):
@@ -685,6 +700,7 @@ def main():
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--motion", action="store_true", help="Capture ten seconds of the 1080p hunt at 30 Hz")
     checks.add_argument("--journey", action="store_true", help="Check guest restart and gate travel in the editor")
+    checks.add_argument("--route-motion", action="store_true", help="Run the journey with five 30 Hz arrival clips")
     checks.add_argument("--outpost", action="store_true", help="Check engineering, utility controls and a live assault")
     checks.add_argument("--crew", action="store_true", help="Check hunts, campaign, Roll Call and escort in the editor")
     checks.add_argument("--menu", action="store_true", help="Check launch, connection settings and guest resume")
@@ -698,8 +714,8 @@ def main():
         parser.error("--installed is only available for check-package")
     if args.issued and task not in ("check", "check-package"):
         parser.error("--issued is only available for check or check-package")
-    if (args.journey or args.outpost or args.crew or args.menu or args.session or args.motion) and task != "check":
-        parser.error("--journey, --outpost, --crew, --menu, --motion and --session are only available for check")
+    if (args.journey or args.route_motion or args.outpost or args.crew or args.menu or args.session or args.motion) and task != "check":
+        parser.error("--journey, --route-motion, --outpost, --crew, --menu, --motion and --session are only available for check")
     if args.pilots is not None and task != "check-pair":
         parser.error("--pilots is only available for check-pair")
     if task == "server":
@@ -739,8 +755,8 @@ def main():
     if args.outpost:
         check_outpost(engine)
         return
-    if args.journey or args.crew:
-        check_editor_journey(engine, args.crew)
+    if args.journey or args.crew or args.route_motion:
+        check_editor_journey(engine, args.crew, args.route_motion)
         return
     if task == "play":
         require_assets()
