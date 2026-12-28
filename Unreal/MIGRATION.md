@@ -147,8 +147,7 @@ power, refinery priorities and catch-up at UTC boundaries. One tick processes
 up to 64 production intervals per pilot, with a shortcut for stable inventories.
 The v4 profile reads v1 through v3 and checkpoints production with purchases
 and other inventory writes. Back up profiles before upgrading. The private
-protocol introduced this in v9. Robotic collectors, shipments and
-forecasts are still pending.
+protocol introduced this in v9. Collector robots remain pending.
 
 A headless Godot 4.7.2 comparison at 8f50b76e matched all 360
 inventory, power use and tie-break snapshots. The probes started at
@@ -156,6 +155,25 @@ Unix second 6007 and covered levels 1 through 20, partial minutes,
 disabled plants and scarce ore. Four examples are pinned in
 [the standalone suite](../tests/foundry_rules.cpp). This comparison
 excludes collector robots, shipments and user-interface output.
+
+### Foundry forecast
+
+The [forecast](Source/Dorbit/FoundryForecast.h) advances a disposable copy
+of the owner snapshot across 1,440 UTC minute boundaries. It records gross
+production before downstream spending, separates virtual catalyst from
+physical stock and flags recurring shortages in the last two hours.
+Scheduled upgrades can change capacity and power partway through the day.
+Unlike Godot's estimated opening minute, the trial can use the fractional
+production and tie turn already in its snapshot. The projection changes
+neither the profile layout nor the protocol.
+
+The [portable cases](../tests/foundry_forecast.cpp) follow
+`skylab_test.gd` at 8f50b76e and compare all 25 hourly readings with the
+authority. In a headless Godot 4.7.2 comparison at 8f50b76e, 48 scenarios
+across levels 1 through 20 matched on all 13,056 values, including hourly
+stock, production, consumption, capacity events and shortages. The probes
+used matching opening progress without collector robots. Shipments are
+tracked separately in [PR #20](https://github.com/Timerk/Dorbit-UE/pull/20).
 
 ### Research
 

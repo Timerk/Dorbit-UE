@@ -26,6 +26,14 @@ struct Foundry
 {
     using Modules = std::array<std::uint32_t, FoundryModuleNames.size()>;
     using Flags = std::array<std::uint8_t, FoundryModuleNames.size()>;
+    // Optional observation of the last UTC minute settled by advance().
+    // Keep this out of both the persisted and replicated state.
+    struct Minute
+    {
+        FoundryStock made{}, limits{};
+        Modules rates{};
+        std::uint32_t virtualUsed = 0;
+    };
     std::uint32_t lastUtc = 0;
     FoundryStock stock{};
     Modules finish{}, carry{};
@@ -120,7 +128,7 @@ struct Foundry
     // At most budget minute/event intervals per call. Keep partial progress
     // and resume on a later tick if false and valid(). Never truncate elapsed
     // time or admit a command while behind. Repeated/backward reads are inert.
-    bool advance(std::uint32_t utc, std::uint32_t budget = 4096)
+    bool advance(std::uint32_t utc, std::uint32_t budget = 4096, Minute* minute = nullptr)
     {
         if (!valid()) return false;
         if (!started())
@@ -149,7 +157,7 @@ struct Foundry
                 for (std::size_t i = 0; i < carry.size(); ++i) carry[i] += gross[i] * span;
                 lastUtc += span;
                 if (lastUtc % 60) break;
-                settle(caps, gross);
+                settle(caps, gross, minute);
                 // Identical states one whole minute apart prove a fixed point.
                 // Skip only complete minutes under the same rates and caps.
                 if (span == 60 && oldStock == stock && oldCarry == carry && oldTurn == fairTurn)
@@ -236,7 +244,7 @@ private:
         second = available - first;
     }
 
-    void settle(const FoundryStock& caps, const Modules& gross)
+    void settle(const FoundryStock& caps, const Modules& gross, Minute* minute)
     {
         using namespace FoundryBalance;
         Modules wants{};
@@ -247,7 +255,11 @@ private:
         }
         const auto space = [&](std::size_t ore) { return caps[ore] - stock[ore]; };
         for (std::size_t i = 0; i < 3; ++i)
-            stock[i] += (std::min)(space(i), wants[CinderCollector + i]);
+        {
+            const auto collected = (std::min)(space(i), wants[CinderCollector + i]);
+            stock[i] += collected;
+            if (minute) minute->made[i] = collected;
+        }
 
         // Test both plants for blockage before either can drain shared ore.
         const auto emberLimit = (std::min)(space(Emberglass), stock[Cinderite] / 20);
@@ -281,6 +293,18 @@ private:
         const auto violet = (std::min)(violetLimit, wants[VioletRefinery]);
         stock[Sunsteel] -= 10 * violet;
         stock[Violetite] += violet;
+
+        if (minute)
+        {
+            minute->limits = caps;
+            minute->rates = gross;
+            minute->made[Emberglass] = ember;
+            minute->made[Jadesteel] = jade;
+            minute->made[Chalksalt] = 0;
+            minute->made[Sunsteel] = sun;
+            minute->made[Violetite] = violet;
+            minute->virtualUsed = used;
+        }
 
         // Storage freed by a downstream consumer is reusable next minute.
         for (std::size_t i = 0; i < 3; ++i)

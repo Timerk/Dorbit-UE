@@ -37,6 +37,14 @@ const FMapOneWaypoint Waypoints[] = {
     {TEXT("Sunday service"),  FVector(-1370, -690, 2310)},
     {TEXT("Winter garden"),   FVector(1510, 880, 2050)},
 };
+
+FString ForecastTime(int Seconds)
+{
+    if (Seconds < 0) return TEXT("-");
+    if (!Seconds) return TEXT("now");
+    if (Seconds < 60) return FString::Printf(TEXT("%ds"), Seconds);
+    return FString::Printf(TEXT("%dh %02dm"), Seconds / 3600, Seconds / 60 % 60);
+}
 }
 
 int32 FWaymarkDrive::Steps(float Seconds)
@@ -245,6 +253,8 @@ void AFlightPilot::StationInput(APlayerController& PC)
         Combat.bAuto = false;
     }
     if (PC.WasInputKeyJustPressed(EKeys::Escape)) bStation = false;
+    if (!bStation || Panel != EServicePanel::Foundry || PC.WasInputKeyJustPressed(EKeys::Tab))
+        bForecast = false;
     if (Action || Weapon || Combat.View.rescue) return;
     if (PC.WasInputKeyJustPressed(EKeys::T)) Pulse = (Pulse + 1) % 4;
     if (PC.WasInputKeyJustPressed(EKeys::K)) Kite = (Kite + 1) % 4;
@@ -308,6 +318,21 @@ void AFlightPilot::StationInput(APlayerController& PC)
     }
     else if (bStation && Panel == EServicePanel::Foundry)
     {
+        if (PC.WasInputKeyJustPressed(EKeys::Six))
+        {
+            bForecast = !bForecast;
+            ForecastOre = uint32(FoundryForecast::resource(ModuleIndex));
+            ForecastHour = FoundryForecast::Hours;
+            return;
+        }
+        if (bForecast)
+        {
+            if (PC.WasInputKeyJustPressed(EKeys::Up)) ForecastOre = (ForecastOre + 7) % 8;
+            if (PC.WasInputKeyJustPressed(EKeys::Down)) ForecastOre = (ForecastOre + 1) % 8;
+            if (PC.WasInputKeyJustPressed(EKeys::Left) && ForecastHour) --ForecastHour;
+            if (PC.WasInputKeyJustPressed(EKeys::Right) && ForecastHour < FoundryForecast::Hours) ++ForecastHour;
+            return;
+        }
         if (PC.WasInputKeyJustPressed(EKeys::Up)) ModuleIndex = (ModuleIndex + 11) % 12;
         if (PC.WasInputKeyJustPressed(EKeys::Down)) ModuleIndex = (ModuleIndex + 1) % 12;
         if (PC.WasInputKeyJustPressed(EKeys::One)) Action = uint32(StationAction::Build) + ModuleIndex;
@@ -1003,6 +1028,86 @@ void AFlightHUD::DrawHUD()
             Label(FString::Printf(TEXT("Shift + 2    Reset all skills for %u CR    /    Points refunded, materials spent"), Tree.price()),
                 X, Y + 210.f, Muted, LabelFont);
         }
+        else if (Pilot->bStation && Pilot->Panel == EServicePanel::Foundry && Pilot->bForecast)
+        {
+            using namespace DorbitFlight;
+            using namespace DorbitFlight::FoundryBalance;
+            const auto& Lab = Fight.foundry;
+            if (FMemory::Memcmp(&Lab, &ForecastSource, sizeof(Lab)))
+            {
+                ForecastSource = Lab;
+                bForecastReady = Forecast.calculate(Lab);
+            }
+            const float X = Left, Y = 166.f, Detail = X + 762.f;
+            DrawRect(Ink, (X - 18) * Scale, (Y - 24) * Scale, 1570 * Scale, 268 * Scale);
+            Label(TEXT("FOUNDRY    /    NEXT 24 HOURS    /    Up or Down for resource    /    Left or Right for hour    /    6 to return"),
+                X, Y, Ice, KeyFont);
+            if (!bForecastReady)
+                Label(TEXT("No production estimate available"), X, Y + 40, Muted, LabelFont);
+            else
+            {
+                const uint32 Ore = Pilot->ForecastOre, Hour = Pilot->ForecastHour;
+                const auto& Selected = Forecast.rows[Ore];
+                Label(TEXT("Resource"), X, Y + 34, Muted, KeyFont);
+                Label(TEXT("Now"), X + 222, Y + 34, Muted, KeyFont, 1.f);
+                Label(TEXT("Made"), X + 332, Y + 34, Muted, KeyFont, 1.f);
+                Label(TEXT("Used"), X + 442, Y + 34, Muted, KeyFont, 1.f);
+                Label(TEXT("After 24h"), X + 564, Y + 34, Muted, KeyFont, 1.f);
+                Label(TEXT("Capacity"), X + 695, Y + 34, Muted, KeyFont, 1.f);
+                for (uint32 I = 0; I < Forecast.rows.size(); ++I)
+                {
+                    const auto& Row = Forecast.rows[I];
+                    const float LineY = Y + 59 + 24.f * I;
+                    const auto Color = I == Ore ? Amber : White;
+                    Label(FString::Printf(TEXT("%s %s"), I == Ore ? TEXT(">") : TEXT(" "), UTF8_TO_TCHAR(FoundryResourceNames[I])),
+                        X, LineY, Color, LabelFont);
+                    const auto Number = [&](uint32 Value, float Column)
+                    {
+                        Label(FString::Printf(TEXT("%u"), Value), X + Column, LineY, Color, LabelFont, 1.f);
+                    };
+                    Number(Row.hourly[0], 222);
+                    Number(Row.made, 332);
+                    Number(Row.used, 442);
+                    Number(Row.hourly.back(), 564);
+                    Number(Forecast.finalCapacity[I], 695);
+                }
+
+                const float ChartX = Detail + 10, Step = 30.f, FloorY = Y + 123;
+                const auto Peak = *std::max_element(Selected.hourly.begin(), Selected.hourly.end());
+                const auto PointAt = [&](uint32 HIndex)
+                {
+                    return FVector2D(ChartX + HIndex * Step, FloorY - 62.f * Selected.hourly[HIndex] / FMath::Max(1u, Peak));
+                };
+                Label(FString::Printf(TEXT("%s    /    +%u h    %u in stock    /    Peak %u"), UTF8_TO_TCHAR(FoundryResourceNames[Ore]),
+                    Hour, Selected.hourly[Hour], Peak), Detail, Y + 34, Amber, KeyFont);
+                Stroke({ChartX, FloorY}, {ChartX + Forecast.Hours * Step, FloorY}, Muted, 1.f);
+                for (uint32 I = 0; I <= Forecast.Hours; ++I)
+                {
+                    if (!(I % 6)) Label(FString::Printf(TEXT("%uh"), I), ChartX + I * Step, FloorY + 13, Muted, LabelFont, .5f);
+                    if (I) Stroke(PointAt(I - 1), PointAt(I), Ice, 2.f);
+                }
+                const auto Focus = PointAt(Hour);
+                Stroke({Focus.X, FloorY - 66}, {Focus.X, FloorY}, Amber, 1.f);
+                DrawRect(Amber, (Focus.X - 3) * Scale, (Focus.Y - 3) * Scale, 6 * Scale, 6 * Scale);
+                Label(FString::Printf(TEXT("First full   %s      Below batch   %s      Empty   %s"), *ForecastTime(Selected.full),
+                    *ForecastTime(Selected.low), *ForecastTime(Selected.empty)), Detail, Y + 162, White, LabelFont);
+                TArray<FString> Inputs, Outputs;
+                for (uint32 I = 0; I < Forecast.rows.size(); ++I)
+                {
+                    if (const auto Amount = Forecast.Recipes[Ore][I])
+                        Inputs.Add(FString::Printf(TEXT("%u %s"), Amount, I == Chalksalt ? TEXT("catalyst") : UTF8_TO_TCHAR(FoundryResourceNames[I])));
+                    if (Forecast.Recipes[I][Ore]) Outputs.Add(UTF8_TO_TCHAR(FoundryResourceNames[I]));
+                }
+                FString Recipe = Inputs.IsEmpty() ? (Ore == Chalksalt ? TEXT("Stored only") : TEXT("Direct collection")) :
+                    FString::Join(Inputs, TEXT(" + "));
+                if (!Outputs.IsEmpty()) Recipe += TEXT("    /    Feeds ") + FString::Join(Outputs, TEXT(" and "));
+                if (Ore == Chalksalt || Ore == Sunsteel)
+                    Recipe += FString::Printf(TEXT("    /    Catalyst used   %u virtual, %u stored"), Forecast.virtualUsed, Forecast.rows[Chalksalt].used);
+                Label(Recipe, Detail, Y + 191, White, LabelFont);
+                const auto Advice = Forecast.advice(Lab, Ore);
+                Label(UTF8_TO_TCHAR(Advice.c_str()), Detail, Y + 221, Ice, KeyFont);
+            }
+        }
         else if (Pilot->bStation && Pilot->Panel == EServicePanel::Foundry)
         {
             const auto& Lab = Fight.foundry;
@@ -1035,7 +1140,7 @@ void AFlightHUD::DrawHUD()
                 Label(FString::Printf(TEXT("1    Upgrade    %u CR + %u of each raw ore, %u s      2    Instant    %u CR + ore"),
                     Cost.credits, Cost.ore, Cost.seconds, Cost.credits * 2), X, Y + 180.f, Ice, LabelFont);
             else Label(TEXT("No further upgrades"), X, Y + 180.f, Muted, LabelFont);
-            Label(TEXT("4    Toggle power     /     B    Close"), X, Y + 212.f, Muted, LabelFont);
+            Label(TEXT("4    Toggle power     /     6    24h forecast     /     B    Close"), X, Y + 212.f, Ice, LabelFont);
         }
         else if (Pilot->bStation && Pilot->Panel == EServicePanel::Armory)
         {

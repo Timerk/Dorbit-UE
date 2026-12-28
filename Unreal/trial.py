@@ -260,6 +260,10 @@ def check_package():
                                 checked_log(log))
             if not receipt or receipt[3] != "9" or int(receipt[2]) not in range(9906, 9923, 2):
                 sys.exit(f"Upgrade did not complete. See {log}")
+            if not returning:
+                forecast = root / "Dorbit/Saved/Forecast.png"
+                check_capture(forecast, started)
+                shutil.copyfile(forecast, SAVED / forecast.name)
             if saved is not None and saved != receipt.groups():
                 sys.exit(f"Guest balance, ammo or loadout changed across restart. See {log}")
             saved = receipt.groups()
