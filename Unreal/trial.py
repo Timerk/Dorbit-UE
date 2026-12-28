@@ -609,7 +609,8 @@ def check_approach_motion():
                           "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60")
         match = re.search(r"DORBIT_APPROACH_OK frames=(\d+) interrupted=1 steering=1\b", log)
         if (not match or not 1 <= int(match[1]) <= 2250 or
-                re.findall(r"DORBIT_STOP lane=(\w+)", log) != ["Alpha", "Bravo"] or
+                re.findall(r"DORBIT_STOP lane=(\w+)[^\r\n]*?\ballLanes=(\d+)", log) !=
+                [("Alpha", "1"), ("Bravo", "1")] or
                 "DORBIT_DEFENSE_OK" not in log):
             sys.exit("Incomplete two-lane approach. See the Approach log.")
         check_images(frames, (f"Frame-{i:04d}.png" for i in range(int(match[1]))), started, folder)
