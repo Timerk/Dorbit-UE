@@ -44,6 +44,21 @@ struct Point
     Point(Vector v) : x(float(v.x)), y(float(v.y)), z(float(v.z)) {}
 };
 
+// In roster order. Health, posture and incoming fire are shared. Each owner
+// gets their warning, their credit share and the nearest box for each source.
+struct ContactView
+{
+    Point position, facing;
+    float shield = 0, hull = 0;
+    std::uint32_t id = 0;
+    Species species = Species::Sentinel;
+    std::uint32_t life = 0, respawn = 0, target = 0;
+    LancePhase phase = LancePhase::Idle;
+    std::uint32_t warning = 0, share = 0, shots = 0, incoming = 0;
+    Point bolts[3]{}, drop;
+    std::uint32_t loot = 0;
+};
+
 // Owner-only inventory. Event counters let clients skip intermediate snapshots
 // without reapplying a volley or paying a reward on the client.
 struct EncounterView
@@ -74,12 +89,17 @@ struct EncounterView
     LaserBay bay{};
     Shipment shipment{};
     Cargo hold{};
+    ResourceBoosts boosts{};
+
+    // Keep the original opening-guard fields above for the tour and pair.
+    std::array<ContactView, ContactCount> contacts{};
+    std::uint32_t shotTarget = 0, hitTarget = 0, projectileTarget = 0, projectileLife = 0;
 };
 
 inline EncounterView observe(const SentinelRules& fight, int slot)
 {
     EncounterView view{};
-    const auto& enemy = fight.enemy;
+    const auto& enemy = fight.enemies[0];
     const auto& self = fight.pilots[slot];
     view.target = enemy.position;
     view.shield = float(enemy.shield);
@@ -98,9 +118,43 @@ inline EncounterView observe(const SentinelRules& fight, int slot)
     view.rounds = self.rounds;
     view.share = self.share;
     view.cargo = int(cargoUnits(self.cargo));
+    view.shotTarget = self.shotTarget;
+    view.hitTarget = self.hitTarget;
+    for (const auto& unit : fight.enemies)
+    {
+        auto& current = view.contacts[unit.id - 1];
+        current.id = unit.id;
+        current.species = unit.home().species;
+        current.life = unit.life;
+        current.position = unit.position;
+        current.facing = unit.facing;
+        current.shield = float(unit.shield);
+        current.hull = float(unit.hull);
+        current.respawn = unit.respawn;
+        current.target = unit.target;
+        current.phase = unit.phase;
+        current.warning = unit.target == self.id && unit.aiming() ? unit.phaseTicks : 0;
+        current.share = self.shares[unit.id - 1];
+        current.shots = unit.shots;
+        for (std::size_t i = 0; i < unit.bolts.size(); ++i)
+        {
+            if (!unit.bolts[i].remaining) continue;
+            current.incoming |= 1u << i;
+            current.bolts[i] = unit.bolts[i].position;
+        }
+    }
+    std::array<double, ContactCount> nearest{};
     for (const auto& box : fight.boxes)
     {
         if (!box.ticks) continue;
+        auto& source = view.contacts[box.source - 1];
+        const double distance = (self.position - box.position).squared();
+        if (!source.loot || distance < nearest[box.source - 1])
+        {
+            nearest[box.source - 1] = distance;
+            source.drop = box.position;
+            source.loot = std::uint32_t(cargoUnits(box.cargo));
+        }
         view.drop = box.position;
         view.loot += int(cargoUnits(box.cargo));
     }
@@ -108,11 +162,12 @@ inline EncounterView observe(const SentinelRules& fight, int slot)
     view.phase = enemy.phase;
     view.warning = enemy.target == self.id ? enemy.phaseTicks : 0;
     view.incoming = enemy.travel > 0 && enemy.phase != LancePhase::WindUp && enemy.phase != LancePhase::Locked;
-    view.bolt = enemy.bolt;
+    view.bolt = enemy.bolts[0].position;
     view.lasers = self.lasers;
     view.exposure = self.exposure;
     view.hunt = self.hunt;
     view.points = self.points;
+    view.boosts = self.boosts;
     view.pulse = self.pulse;
     const auto& rack = self.rockets;
     view.rockets = rack.ammo;
@@ -127,7 +182,13 @@ inline EncounterView observe(const SentinelRules& fight, int slot)
     view.missed = self.missed;
     view.rocketResult = self.rocketResult;
     view.inFlight = rack.pendingCount;
-    if (rack.pendingCount) view.projectile = rack.pending[rack.pendingCount - 1].position;
+    if (rack.pendingCount)
+    {
+        const auto& newest = rack.pending[rack.pendingCount - 1];
+        view.projectile = newest.position;
+        view.projectileTarget = newest.target;
+        view.projectileLife = newest.encounter;
+    }
     return view;
 }
 
@@ -137,7 +198,8 @@ struct Snapshot
     Ship ships[Capacity]{};
     EncounterView encounter{};
 };
-static_assert(sizeof(Input) == 116 && sizeof(Ship) == 84 && sizeof(EncounterView) == 836 && sizeof(Snapshot) == 1688);
+static_assert(sizeof(Input) == 128 && sizeof(Ship) == 84 && sizeof(ContactView) == 124);
+static_assert(offsetof(EncounterView, contacts) == 884 && sizeof(EncounterView) == 1520 && sizeof(Snapshot) == 2372);
 
 struct Encounter
 {
@@ -149,10 +211,10 @@ struct Encounter
     // movement-only: ammunition, kills and cargo cannot be applied twice.
     void advance(Ship (&ships)[Capacity], const Input (&commands)[Capacity], Field field)
     {
-        if (!fight.enemy.respawn)
+        if (!fight.enemies[0].respawn)
         {
             phase += .37 * TickSeconds;
-            fight.enemy.position = {(gallery ? 7150. : 23500.) + 850. * std::sin(phase), -1150. + 1300. * std::sin(phase * .72),
+            fight.enemies[0].position = {(gallery ? 7150. : 23500.) + 850. * std::sin(phase), -1150. + 1300. * std::sin(phase * .72),
                 300. + 580. * std::sin(phase * 1.67)};
         }
         SentinelInput actions[Capacity]{};
@@ -161,14 +223,15 @@ struct Encounter
             auto& ship = ships[i];
             if (!ship.id) continue;
             const auto& input = commands[i];
-            ship.speed = std::uint32_t(fight.pilots[i].generators.speed * 100.);
-            simulate(ship, input, field);
+            const auto& pilot = fight.pilots[i];
+            ship.speed = pilot.generators.speedCm();
+            simulate(ship, input, field, boostPercent(EngineBoost, pilot.boosts.groups[EngineBoost].resource));
             actions[i] = {ship.id, ship.position(), rotate(ship, {1, 0, 0}),
                 input.fire && !ship.docked, input.encounter, input.life, ship.docked != 0, ship.cruising || ship.braking,
                 !gallery && protectedOnMapOne(ship.position()), input.pulse, input.weapon, input.press,
-                ship.velocity(), ship.boost != 0};
+                ship.velocity(), ship.boost != 0, input.target, input.rocketTarget, input.rocketLife};
         }
-        fight.step(actions, [field](Vector a, Vector b) { return clearSegment(field, a, b); });
+        fight.step(actions, [field](Vector a, Vector b) { return clearSegment(field, a, b); }, field, gallery);
         for (int i = 0; i < Capacity; ++i)
         {
             auto& ship = ships[i];
@@ -178,10 +241,11 @@ struct Encounter
             {
                 ship = Ship{ship.id};
                 ship.life = pilot.life;
-                ship.speed = std::uint32_t(pilot.generators.speed * 100.);
                 ship.y = i % 2 * 480.f;
                 ship.z = i / 2 * 800.f;
             }
+            // Expiry follows movement and precedes combat, even while docked or in rescue.
+            ship.speed = pilot.generators.speedCm();
             if (pilot.volley == Volley::Fired || pilot.launched || pilot.shieldDelay == 360) ship.locked = 300;
             // Resolve hits and launches first so a tick of damage can never heal.
             pilot.repairTick(ship.docked != 0, commands[i].fire != 0, ship.locked != 0);

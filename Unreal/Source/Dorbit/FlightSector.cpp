@@ -280,8 +280,13 @@ void AFlightSector::BeginPlay()
     BuildField();
     BuildDust();
     BuildSky();
-    Enemy = Model(TEXT("Sentinel"), FVector(7150, -1150, 300), 1.15);
-    Enemy->SetWorldRotation(FRotator(0, 180, 0));
+    for (const auto& Home : DorbitFlight::MapOneContacts)
+    {
+        const auto& Stats = Home.stats();
+        const auto& P = Home.position;
+        Contacts.Add(Model(UTF8_TO_TCHAR(Stats.model), FVector(P.x, P.y, P.z), Stats.scale));
+    }
+    Contacts[0]->SetWorldRotation(FRotator(0, 180, 0));
     const TCHAR* Sphere = TEXT("/Engine/BasicShapes/Sphere.Sphere");
     BuildCombatFX();
     ExhaustLight = Lamp(FVector::ZeroVector, FLinearColor(.05f,.52f,1.f), 430.f, 0);
@@ -297,24 +302,24 @@ void AFlightSector::BeginPlay()
     }
 }
 
-FVector AFlightSector::TargetPosition() const
+FVector AFlightSector::TargetPosition(uint32 Id) const
 {
-    return Enemy ? Enemy->GetComponentLocation() : FVector(7150, -1150, 300);
+    return Contacts[Id - 1]->GetComponentLocation();
 }
 
-void AFlightSector::MoveTarget(const FVector& Position)
+void AFlightSector::MoveTarget(uint32 Id, const FVector& Position, const FVector& Facing, bool bVisible)
 {
-    if (Enemy) Enemy->SetWorldLocation(Position);
+    auto* Unit = Contacts[Id - 1].Get();
+    Unit->SetVisibility(bVisible);
+    if (Id == 1) Unit->SetWorldLocation(Position); // Keep the gallery's authored bank.
+    else Unit->SetWorldLocationAndRotation(Position, Facing.Rotation());
 }
 
-void AFlightSector::SetTargetVisible(bool bVisible)
+void AFlightSector::ResetTargets()
 {
-    if (Enemy) Enemy->SetVisibility(bVisible);
-    if (bVisible && !Beams.IsEmpty())
-    {
-        ClearCombatFX();
-        ShotIndex = 0;
-    }
+    for (auto& Unit : Contacts) Unit->SetVisibility(true);
+    ClearCombatFX();
+    ShotIndex = 0;
 }
 
 void AFlightSector::SetDrive(const FTransform& HullTransform, float Power, bool bBoost)
@@ -393,15 +398,18 @@ void AFlightSector::ClearCombatFX()
     Fragments.Reset();
 }
 
-void AFlightSector::FireLaser(const FVector& Start, const FVector& End, EFlightImpact Impact, bool bLocalShot)
+void AFlightSector::FireLaser(uint32 Id, const FVector& Start, const FVector& End, EFlightImpact Impact, bool bLocalShot)
 {
     ClearCombatFX();
+    ImpactTarget = Id;
+    ImpactScale = DorbitFlight::MapOneContacts[Id - 1].stats().scale / 1.15;
+    Shield->SetWorldScale3D(FVector(9.3 * ImpactScale));
     bShowBeams = bLocalShot;
     ImpactNormal = (Start - End).GetSafeNormal();
     bShieldBreak = Impact == EFlightImpact::ShieldBreak;
     bShieldStrike = bShieldBreak || Impact == EFlightImpact::Shield;
     bDetonating = Impact == EFlightImpact::Destruction;
-    BurstCenter = bDetonating ? End : End + ImpactNormal * (bShieldStrike ? 465. : 260.);
+    BurstCenter = bDetonating ? End : End + ImpactNormal * (ImpactScale * (bShieldStrike ? 465. : 260.));
     Shield->SetVisibility(bShieldStrike);
     CastChecked<UMaterialInstanceDynamic>(Shield->GetMaterial(0))->SetVectorParameterValue(
         TEXT("Hit"), DirectionColor(ImpactNormal));
@@ -441,10 +449,10 @@ void AFlightSector::FireLaser(const FVector& Start, const FVector& End, EFlightI
 void AFlightSector::TrackLaser(const FVector& Start, const FVector& HullRight)
 {
     if (PulseAge >= .18f) return;
-    const FVector Target = bDetonating ? BurstCenter : TargetPosition();
+    const FVector Target = bDetonating ? BurstCenter : TargetPosition(ImpactTarget);
     const FVector Delta = Target - Start;
     const double Distance = Delta.Size();
-    const double Radius = bShieldStrike && !(bShieldBreak && PulseAge >= .09f) ? 465. : 260.;
+    const double Radius = ImpactScale * (bShieldStrike && !(bShieldBreak && PulseAge >= .09f) ? 465. : 260.);
     for (auto& Beam : Beams) Beam->SetVisibility(Distance > Radius);
     if (Distance <= Radius) return;
     const FVector Path = Delta * (1. - Radius / Distance);
@@ -483,7 +491,7 @@ void AFlightSector::ScatterShield(float Age)
             const FVector Normal = Offset + ImpactNormal * FMath::Sqrt(1. - R*R);
             const double T = FMath::Max(0., Age - .063 * R);
             const FVector Drift = (Normal + Offset) * Random.FRandRange(630.,1430.) + Random.VRand() * 335.;
-            const FVector Pos = TargetPosition() + Normal * 465. + Drift * T;
+            const FVector Pos = TargetPosition(ImpactTarget) + Normal * (465. * ImpactScale) + Drift * T;
             const FQuat Spin(Random.VRand(), T * Random.FRandRange(-15.,15.));
             const FQuat Rest = FRotationMatrix::MakeFromZX(Normal,U).ToQuat();
             const double Scale = 1.12 * (1.-.94*FMath::SmoothStep(.11,.41,T));
@@ -509,7 +517,7 @@ void AFlightSector::UpdateCombatFX(float Age)
     if (!PC || !PC->PlayerCameraManager) return;
     const FVector Eye = PC->PlayerCameraManager->GetCameraLocation();
     const bool bAtShield = bShieldStrike && !(bShieldBreak && Age >= .09f);
-    const FVector Contact = bDetonating ? BurstCenter : TargetPosition() + ImpactNormal * (bAtShield ? 465. : 260.);
+    const FVector Contact = bDetonating ? BurstCenter : TargetPosition(ImpactTarget) + ImpactNormal * (ImpactScale * (bAtShield ? 465. : 260.));
     Flash->SetWorldLocation(Contact);
     Flash->SetIntensity(FlashPower * FMath::Exp(-Age * (bDetonating ? 8.f : 17.f)));
     MuzzleLight->SetIntensity(bShowBeams ? 930.f * FMath::Exp(-Age * 26.f) : 0.f);
@@ -522,7 +530,7 @@ void AFlightSector::UpdateCombatFX(float Age)
     for (auto& Beam : Beams) SetAge(Beam, bShowBeams ? Age / .18f : 1.f);
     if (bShieldStrike)
     {
-        Shield->SetWorldLocation(TargetPosition());
+        Shield->SetWorldLocation(TargetPosition(ImpactTarget));
         SetAge(Shield, Age / (bShieldBreak ? .23f : .38f));
         if (bShieldBreak) ScatterShield(Age);
     }
@@ -603,7 +611,7 @@ void AFlightSector::Tick(float DeltaSeconds)
         Spinning[I]->AddLocalRotation(FRotator(Rate * .56, Rate, Rate * .3));
     }
     const double Phase = TimeInFlight * .37;
-    Enemy->SetWorldRotation(FRotator(3 * FMath::Sin(Phase), 180 + 18 * FMath::Sin(Phase), -9 * FMath::Cos(Phase)));
+    Contacts[0]->SetWorldRotation(FRotator(3 * FMath::Sin(Phase), 180 + 18 * FMath::Sin(Phase), -9 * FMath::Cos(Phase)));
     if (PulseAge < 3.f) UpdateCombatFX(PulseAge + DeltaSeconds);
     APlayerController* PC = GetWorld()->GetFirstPlayerController();
     if (SkySurface && PC && PC->PlayerCameraManager)
@@ -716,7 +724,7 @@ void AFlightSector::RunSmokeTest()
         Capture(TEXT("Waymark.png"));
         SmokeStep = 11;
     }
-    else if (Pilot && SmokeStep == 11 && TimeInFlight > 21.f && Pilot->KillCount() == 1 && Enemy->IsVisible())
+    else if (Pilot && SmokeStep == 11 && TimeInFlight > 21.f && Pilot->KillCount() == 1 && Contacts[0]->IsVisible())
     {
         PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::R, IE_Pressed, 1.f));
         SmokeStep = 12;
@@ -725,7 +733,7 @@ void AFlightSector::RunSmokeTest()
     {
         PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::R, IE_Released, 0.f));
         if (Pilot->KillCount() != 0 || Pilot->IsInspecting() || Pilot->IsHUDHidden() || Pilot->HasWaypoint() ||
-            !Pilot->GetActorLocation().IsNearlyZero() || !Enemy->IsVisible())
+            !Pilot->GetActorLocation().IsNearlyZero() || !Contacts[0]->IsVisible())
             SmokeStep = -1;
         else
         {
@@ -808,14 +816,17 @@ void AFlightSector::CheckUpgrade()
         Waiting = 14;
         ++SmokeStep;
     };
-    const bool bDone = View.lasers == 3 && View.revision == 13 &&
+    const bool bDone = View.lasers == 3 && View.revision == 16 &&
+        View.boosts.groups[DorbitFlight::LaserBoost].resource == DorbitFlight::FoundryBalance::Violetite &&
+        View.boosts.groups[DorbitFlight::LaserBoost].remaining == 10 &&
+        View.boosts.groups[DorbitFlight::EngineBoost].remaining >= 590 && Ship.speed == 4510 &&
         View.foundry.robots[1].count == 1 && View.foundry.robots[1].bonusPercent() == 1 &&
         View.foundry.started() && !View.foundry.enabled[1] && View.rounds >= 9906 && View.rounds <= 9922 &&
         View.pulse[0] == 200 && View.rockets[0] == 99 &&
         (bReturning || (View.rounds == 10000 - 2 * int(View.shots) && View.hits + View.missed == 1)) &&
         View.hunt.run == 3 && View.hunt.progress == 1 &&
         View.credits >= 135 && View.cargo == 1 && View.hold[6] == 1 && !Ship.docked &&
-        (bReturning || (SmokeStep == 37 && View.credits == BeforeCargoSale + 50 &&
+        (bReturning || (SmokeStep == 44 && View.credits == BeforeCargoSale + 50 &&
             View.pilotHull == 116000 && View.pilotShield == 1000));
     if (bDone || Pilot->bSaveError || JourneyTick > 3600 || (bReturning && JourneyTick > 120))
     {
@@ -841,6 +852,11 @@ void AFlightSector::CheckUpgrade()
             const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Forecast.png"));
             FScreenshotRequest::RequestScreenshot(File, false, false);
         }
+        if (Waiting == 7 && SmokeStep == 43 && Pilot->Panel == EServicePanel::Boosts)
+        {
+            const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Boosts.png"));
+            FScreenshotRequest::RequestScreenshot(File, false, false);
+        }
         if (Waiting == 7 && SmokeStep == 32 && Pilot->Panel == EServicePanel::Cargo && Pilot->CargoIndex == 6)
         {
             const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Cargo.png"));
@@ -852,7 +868,7 @@ void AFlightSector::CheckUpgrade()
             FScreenshotRequest::RequestScreenshot(File, false, false);
         }
         if (Waiting == 14)
-            for (const FKey& Name : {EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Six, EKeys::Seven, EKeys::Left,
+            for (const FKey& Name : {EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Six, EKeys::Seven, EKeys::Left, EKeys::LeftShift,
                 EKeys::Five, EKeys::Tab, EKeys::SpaceBar, EKeys::W, EKeys::R, EKeys::P, EKeys::N, EKeys::B,
                 EKeys::T, EKeys::F, EKeys::G, EKeys::O, EKeys::K, EKeys::U, EKeys::Up, EKeys::Down, EKeys::Right})
                 Key(Name, false);
@@ -1094,6 +1110,37 @@ void AFlightSector::CheckUpgrade()
         break;
     case 36:
         if (View.revision == 12 && View.hold[0] == 3 && View.credits == BeforeCargoSale + 20) Next(EKeys::Two);
+        break;
+    case 37:
+        if (View.revision == 13 && View.cargo == 1)
+        {
+            DorbitFlight::Cargo Box{0, 0, 0, 1, 1, 0, 0, 1};
+            DorbitFlight::collectCargo(Pilot->Solo->fight.pilots[0].cargo, Box);
+            Next(EKeys::Tab);
+        }
+        break;
+    case 38:
+        if (Pilot->Panel == EServicePanel::Boosts && View.cargo == 4) Next(EKeys::One);
+        break;
+    case 39:
+        if (View.revision == 14) Next(EKeys::Down);
+        break;
+    case 40:
+        if (Pilot->BoostIndex == 1) Next(EKeys::Four);
+        break;
+    case 41:
+        if (View.revision == 15 && Ship.speed == 4510) Next(EKeys::Up);
+        break;
+    case 42:
+        Key(EKeys::Up);
+        Next(EKeys::One);
+        break;
+    case 43:
+        if (View.result == uint32(DorbitFlight::StationResult::ConfirmBoost) && View.revision == 15 && View.cargo == 2)
+        {
+            Key(EKeys::LeftShift);
+            Next(EKeys::One);
+        }
         break;
     }
 }

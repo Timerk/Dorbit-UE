@@ -3,6 +3,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "FlightLink.h"
+#include "ImageCore.h"
 #include "Misc/AutomationTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFlightNavigationTest, "Dorbit.Flight.Navigation",
@@ -68,6 +69,26 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFlightWingmanTest, "Dorbit.Flight.Wingman",
 
 bool FFlightWingmanTest::RunTest(const FString& Parameters)
 {
+    FImage Frame(1920, 1080, ERawImageFormat::BGRA8);
+    const auto Pixels = Frame.AsBGRA8();
+    const FIntPoint Player(1330, 725), Wingman(960, 725);
+    for (auto& Pixel : Pixels) Pixel = FColor::Black;
+    for (int32 I = 0; I < 1920 * 120; ++I) Pixels[I] = FColor::White;
+    TestFalse(TEXT("Reject a HUD over a black scene"), FFlightLink::IsFormationFrame(Frame, Player, Wingman));
+    for (auto& Pixel : Pixels) Pixel = FColor(48, 48, 48);
+    auto PaintHull = [&](FIntPoint Point)
+    {
+        for (int32 Y = Point.Y - 16; Y < Point.Y + 16; ++Y)
+            for (int32 X = Point.X - 16; X < Point.X + 16; ++X)
+                Pixels[Y * Frame.SizeX + X] = FColor::White;
+    };
+    PaintHull(Player);
+    TestFalse(TEXT("Reject an empty wingman projection"), FFlightLink::IsFormationFrame(Frame, Player, Wingman));
+    PaintHull(Wingman);
+    TestTrue(TEXT("Accept the rendered pair"), FFlightLink::IsFormationFrame(Frame, Player, Wingman));
+    TestFalse(TEXT("Reject overlapping ships"), FFlightLink::IsFormationFrame(Frame, Player, Player));
+    TestFalse(TEXT("Reject a clipped ship"), FFlightLink::IsFormationFrame(Frame, Player, FIntPoint(0, 10)));
+
     DorbitFlight::Snapshot State;
     State.owner = State.ships[0].id = 1;
     auto& Leader = State.ships[1];
@@ -260,7 +281,7 @@ bool FSentinelCombatTest::RunTest(const FString& Parameters)
     Ships[0].x = 13500;
     Input Inputs[Capacity]{};
     auto& Fire = Inputs[0];
-    Fire.fire = Fire.encounter = 1;
+    Fire.fire = Fire.target = Fire.encounter = 1;
     Battle.fight.bind(0, 1, 4, 3);
     auto& Pilot = Battle.fight.pilots[0];
     Battle.advance(Ships, Inputs, Map);
@@ -271,7 +292,7 @@ bool FSentinelCombatTest::RunTest(const FString& Parameters)
     Pilot.rounds = 100;
     for (int I = 0; I < 300; ++I) Battle.advance(Ships, Inputs, Map);
     TestTrue(TEXT("Twelve charged volleys"), Pilot.rounds == 52 && Pilot.shots == 12);
-    TestTrue(TEXT("One reward"), Pilot.kills == 1 && Pilot.credits == 1500 && Battle.fight.enemy.respawn);
+    TestTrue(TEXT("One reward"), Pilot.kills == 1 && Pilot.credits == 1500 && Battle.fight.enemies[0].respawn);
     TestTrue(TEXT("Took return fire"), Pilot.hull < 116000 && Pilot.hull > 0);
     const auto Drop = Battle.fight.boxes[0].position;
     Ships[0].x = float(Drop.x);
@@ -279,7 +300,7 @@ bool FSentinelCombatTest::RunTest(const FString& Parameters)
     Ships[0].z = float(Drop.z);
     for (int I = 0; I < 740; ++I) Battle.advance(Ships, Inputs, Map);
     TestTrue(TEXT("Pickup and stale fire after respawn"), cargoUnits(Pilot.cargo) >= 23 &&
-        Pilot.shots == 12 && Battle.fight.enemy.hull == 4000);
+        Pilot.shots == 12 && Battle.fight.enemies[0].hull == 4000);
     TestFalse(TEXT("Station wall blocks lasers"), clearSegment(Map, {}, {40000, 0, 0}));
     return true;
 }

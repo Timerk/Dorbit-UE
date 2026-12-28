@@ -40,6 +40,8 @@ struct GeneratorStats
     double speed = 33., boost = 75.; // Empty Waymark, metres per second.
     double shield = 0., absorption = 0., regenBonus = 0.;
 
+    std::uint32_t speedCm() const { return std::uint32_t(speed * 100. + .5); }
+
     // The combat simulation owns the damage delay and current charge.
     double regenPerSecond() const { return shield / 12. * (1. + regenBonus); }
 };

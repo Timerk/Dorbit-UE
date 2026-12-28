@@ -37,11 +37,15 @@ struct Flight
     void advance(int ticks = 1)
     {
         for (int i = 0; i < ticks; ++i)
-            weapons.tick(frame, [this](const RocketResolution& event)
+            weapons.tick(frame, [this](unsigned id, unsigned life, Vector& position)
+            {
+                position = frame.targetPosition;
+                return frame.available && frame.map == frame.targetMap && frame.target == id && frame.encounter == life;
+            }, [this](const RocketResolution& event)
             {
                 REQUIRE(resolved < events.size());
                 events[resolved++] = event;
-                return !(lethal && event.hit);
+                if (lethal && event.hit) frame.available = false;
             });
     }
 };

@@ -4,6 +4,8 @@
 #include "FlightTiming.h"
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/FileManager.h"
+#include "ImageUtils.h"
 #include "IPAddress.h"
 #include "Misc/CommandLine.h"
 #include "UnrealClient.h"
@@ -150,16 +152,35 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
     {
         return FMath::IsFinite(P.x) && FMath::IsFinite(P.y) && FMath::IsFinite(P.z);
     };
+    if (Fight.shotTarget > DorbitFlight::ContactCount || Fight.hitTarget > DorbitFlight::ContactCount ||
+        Fight.projectileTarget > DorbitFlight::ContactCount || (Fight.shots && !Fight.shotTarget) ||
+        (Fight.hits && !Fight.hitTarget) || (Fight.inFlight && (!Fight.projectileTarget || !Fight.projectileLife)))
+        return false;
+    for (uint32 I = 0; I < DorbitFlight::ContactCount; ++I)
+    {
+        const auto& Unit = Fight.contacts[I];
+        const auto& Home = DorbitFlight::MapOneContacts[I];
+        if (Unit.id != I + 1 || Unit.species != Home.species || !Unit.life ||
+            !Finite(Unit.position) || !Finite(Unit.facing) || !Finite(Unit.drop) ||
+            !(Unit.hull >= 0 && Unit.hull <= Home.stats().hull) ||
+            !(Unit.shield >= 0 && Unit.shield <= Home.stats().shield) ||
+            Unit.respawn > uint32(Home.stats().respawn) || Unit.phase > DorbitFlight::LancePhase::Charging ||
+            Unit.incoming > 7 || Unit.warning > uint32(Home.stats().windUp)) return false;
+        for (const auto& Bolt : Unit.bolts) if (!Finite(Bolt)) return false;
+    }
     const auto starter = Fight.bay.count(1);
     if (Fight.stored > DorbitFlight::ProfileLimit + 1 || Fight.revision > DorbitFlight::ProfileLimit ||
         !Fight.bay.valid(Fight.stored + starter, starter, Fight.revision) ||
         Fight.lasers != int32(Fight.bay.installed())) return false;
-    if (!Fight.generators.valid(Fight.revision) || !Fight.kit.valid(Fight.revision) || Fight.repairing > 1 ||
+    if (!Fight.boosts.valid(Fight.revision) || !Fight.generators.valid(Fight.revision) || !Fight.kit.valid(Fight.revision) || Fight.repairing > 1 ||
         !Fight.skills.valid() || !Fight.foundry.valid() || !Finite(Fight.projectile) || Fight.inFlight > 20 || Fight.loaded > Fight.capacity || Fight.capacity > 5 ||
         !Finite(Fight.target) || !Finite(Fight.bolt) || !Finite(Fight.drop) ||
         !FMath::IsFinite(Fight.hull) || !FMath::IsFinite(Fight.shield) ||
         !FMath::IsFinite(Fight.pilotHull) || !FMath::IsFinite(Fight.pilotShield) ||
         Fight.respawn < 0 || Fight.respawn > 720 || Fight.rescue < 0 || Fight.rescue > 180) return false;
+    const auto Stats = Fight.boosts.stats(Fight.generators.stats(
+        Fight.skills.bonus(DorbitFlight::Skill::Capacitors), Fight.skills.bonus(DorbitFlight::Skill::Harmonics)));
+    if (Fight.pilotShield < 0.f || Fight.pilotShield > float(Stats.shield)) return false;
     const auto units = DorbitFlight::cargoUnits(Fight.hold);
     if (!Fight.shipment.valid(Fight.revision, Fight.skills.hold(), Fight.foundry.lastUtc) ||
         units > (Fight.shipment.sequence ? 1u : 2u) * Fight.skills.hold() || Fight.cargo != int32(units)) return false;
@@ -174,15 +195,16 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
         ++Pilots;
         if (!FMath::IsFinite(Ship.budget) || Ship.budget < 0 || Ship.budget > DorbitFlight::TurnLimit ||
             FMath::Abs(Ship.pitch) > DorbitFlight::PitchLimit || FMath::Abs(Ship.yaw) > 180.f ||
-            Ship.speed < 3300 || Ship.speed > 9300 || Ship.energy < 0 || Ship.energy > 100 || Ship.boost > 1 || Ship.cruising > 1 || Ship.braking > 1 ||
+            Ship.speed < 3300 || Ship.speed > 11160 || Ship.energy < 0 || Ship.energy > 100 || Ship.boost > 1 || Ship.cruising > 1 || Ship.braking > 1 ||
             Ship.burst > 18 || Ship.cooldown > 150 || Ship.velocity().squared() > 40000. * 40000.) return false;
         if (Ship.id == Incoming.owner)
         {
-            if (Self || Ship.speed != uint32(Fight.generators.stats().speed * 100.)) return false;
+            if (Self || Ship.speed != Stats.speedCm()) return false;
             Self = &Ship;
         }
     }
-    if (!Self || Self->life != Fight.life || Incoming.ack > SentThrough || !Owner.reconcile(*Self, Incoming.ack, Field)) return false;
+    if (!Self || Self->life != Fight.life || Incoming.ack > SentThrough ||
+        !Owner.reconcile(*Self, Incoming.ack, Field, Fight.boosts.groups[DorbitFlight::EngineBoost])) return false;
     if (bPairTest)
     {
         // Empty authority, wingman first. The player reconnects in slot one
@@ -230,6 +252,75 @@ bool FFlightLink::Exchange(double Now, DorbitFlight::Field Field)
     }
     // A long rendering stall can leave valid snapshots queued on the socket.
     return Now - LastPacket <= (World.owner ? 15. : 60.);
+}
+
+bool FFlightLink::IsFormationFrame(const FImage& Frame, FIntPoint Player, FIntPoint Wingman)
+{
+    if (Frame.SizeX != 1920 || Frame.SizeY != 1080 || Frame.Format != ERawImageFormat::BGRA8) return false;
+    const auto Pixels = Frame.AsBGRA8();
+    auto Brightness = [&](int32 X, int32 Y)
+    {
+        const auto& Pixel = Pixels[Y * Frame.SizeX + X];
+        return FMath::Max3(Pixel.R, Pixel.G, Pixel.B);
+    };
+    // A black viewport can already contain a fully rendered HUD. Sample broad
+    // areas of the docks away from the top and bottom instrument strips.
+    for (int32 Left : {240, 1380})
+    {
+        int32 Lit = 0;
+        for (int32 Y = 304; Y < 656; Y += 16)
+            for (int32 X = Left; X < Left + 304; X += 16)
+                Lit += Brightness(X, Y) > 20;
+        if (Lit < 140) return false; // One third of 19 x 22 samples.
+    }
+    // Require distinct, in-frame projections with detail around both hulls.
+    if (FMath::Abs(Player.X - Wingman.X) < 128) return false;
+    for (const FIntPoint Centre : {Player, Wingman})
+    {
+        if (Centre.X < 64 || Centre.Y < 64 || Centre.X >= Frame.SizeX - 64 || Centre.Y >= Frame.SizeY - 64)
+            return false;
+        int32 Dark = 0, Bright = 0;
+        for (int32 Y = Centre.Y - 64; Y < Centre.Y + 64; Y += 4)
+            for (int32 X = Centre.X - 64; X < Centre.X + 64; X += 4)
+            {
+                const auto Value = Brightness(X, Y);
+                Dark += Value < 72;
+                Bright += Value > 96;
+            }
+        if (Dark < 16 || Bright < 16) return false;
+    }
+    return true;
+}
+
+void FFlightLink::CaptureFormation(AFlightPilot& Pilot, const UStaticMeshComponent& Hull, const UStaticMeshComponent& Remote)
+{
+    if (FScreenshotRequest::IsScreenshotRequested()) return;
+    // The launcher adds its eight traffic pilots as soon as Formation.png
+    // exists. Keep it private until a completed frame passes verification.
+    const FString Probe = FPaths::ChangeExtension(Capture, TEXT("pending.png"));
+    if (FormationFrames == 20)
+    {
+        FImage Frame;
+        if (FImageUtils::LoadImage(*Probe, Frame) && IsFormationFrame(Frame, PlayerPixel, WingmanPixel) &&
+            IFileManager::Get().Move(*Capture, *Probe))
+        {
+            bCaptured = true;
+            UE_LOG(LogFlightLink, Display, TEXT("DORBIT_FORMATION_OK"));
+            return;
+        }
+        UE_LOG(LogFlightLink, Warning, TEXT("Formation not visible yet, retrying before departure"));
+        FormationFrames = 0;
+    }
+    if (!Hull.IsVisible() || !Remote.IsVisible() || !Hull.GetStaticMesh() ||
+        Hull.GetLastRenderTimeOnScreen() <= 0.f || Remote.GetLastRenderTimeOnScreen() <= 0.f) return;
+    auto* PC = CastChecked<APlayerController>(Pilot.GetController());
+    FVector2D Local, Other;
+    if (!PC->ProjectWorldLocationToScreen(Hull.GetComponentLocation(), Local, true) ||
+        !PC->ProjectWorldLocationToScreen(Remote.GetComponentLocation(), Other, true)) return;
+    if (++FormationFrames < 20) return;
+    PlayerPixel = Local.IntPoint();
+    WingmanPixel = Other.IntPoint();
+    FScreenshotRequest::RequestScreenshot(Probe, false, false);
 }
 
 void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWaymarkDrive& Drive,
@@ -280,10 +371,13 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
         if (Owner.ship.x >= 16000 && Fight.revision == 2 && !Fight.kills)
         {
             Command.fire = 1;
+            Command.target = 1;
             Command.encounter = Fight.encounter;
             if (Fight.rockets[0] == 100)
             {
                 Command.weapon = 1;
+                Command.rocketTarget = 1;
+                Command.rocketLife = Fight.encounter;
                 Command.press = Fight.handledPress + 1;
             }
         }
@@ -396,18 +490,7 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
                 const FVector Position = Remote->GetComponentLocation();
                 bOtherMoved |= Position.X - View.Start.X > 1500.;
                 if (!bCaptured && !bNew && Pilots == 2 && !Capture.IsEmpty())
-                {
-                    auto* PC = CastChecked<APlayerController>(Pilot.GetController());
-                    int32 Width, Height;
-                    PC->GetViewportSize(Width, Height);
-                    FVector2D Pixel;
-                    if (PC->ProjectWorldLocationToScreen(Position, Pixel, true) &&
-                        Pixel.X > 0 && Pixel.X < Width && Pixel.Y > 0 && Pixel.Y < Height)
-                    {
-                        FScreenshotRequest::RequestScreenshot(Capture, false, false);
-                        bCaptured = true;
-                    }
-                }
+                    CaptureFormation(Pilot, Hull, *Remote);
             }
         }
     }

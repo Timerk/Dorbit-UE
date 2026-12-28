@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FlightCore.h"
+#include "ResourceBoosts.h"
 
 namespace DorbitFlight
 {
@@ -62,6 +63,15 @@ struct Prediction
     std::uint32_t sequence = 0, acknowledged = 0;
     Ship ship{};
     Vector offset{};
+    BoostReserve engine{};
+
+    void move(const Input& input, Field field)
+    {
+        const auto percent = boostPercent(EngineBoost, engine.resource);
+        simulate(ship, input, field, percent);
+        // Fitted speeds are whole m/s, so this recovers exact cm/s on expiry.
+        if (engine.tick()) ship.speed = ship.speed * 100 / (100 + percent);
+    }
 
     Input predict(Input input, Field field)
     {
@@ -72,12 +82,12 @@ struct Prediction
             --size;
         }
         pending[(first + size++) % History] = input;
-        simulate(ship, input, field);
+        move(input, field);
         offset = offset * std::exp(-TickSeconds / .12);
         return input;
     }
 
-    bool reconcile(const Ship& authority, std::uint32_t ack, Field field)
+    bool reconcile(const Ship& authority, std::uint32_t ack, Field field, BoostReserve reserve = {})
     {
         if (ack < acknowledged || ack > sequence) return false;
         acknowledged = ack;
@@ -89,7 +99,8 @@ struct Prediction
         const Vector previous = ship.position();
         const bool joining = !ship.id || ship.life != authority.life;
         ship = authority;
-        for (int i = 0; i < size; ++i) simulate(ship, pending[(first + i) % History], field);
+        engine = reserve;
+        for (int i = 0; i < size; ++i) move(pending[(first + i) % History], field);
         offset = offset + previous - ship.position();
         if (joining || offset.squared() > 1000. * 1000.) offset = {};
         return true;

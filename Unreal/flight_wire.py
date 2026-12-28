@@ -6,28 +6,34 @@ import struct
 import time
 
 
-VERSION = 0x0F425244
+VERSION = 0x10425244
 INPUT = struct.Struct("<IIbbbBffII")
 HEADER = struct.Struct("<III")
 SHIP = struct.Struct("<I10f10I")
-ENCOUNTER = struct.Struct("<13f51I3f33I24BI" + "14I2H" * 3 + "12B54I")
+ENCOUNTER = struct.Struct("<13f51I3f33I24BI" + "14I2H" * 3 + "12B66I")
+CONTACT = struct.Struct("<8f10I12fI")
+TARGETS = struct.Struct("<4I")
 CAPACITY = 10
 VIEW_OFFSET = HEADER.size + SHIP.size * CAPACITY
+CONTACT_OFFSET = VIEW_OFFSET + ENCOUNTER.size
+SNAPSHOT_SIZE = CONTACT_OFFSET + 5 * CONTACT.size + TARGETS.size
 
 
 def command(key, *args, fire=0, encounter=0, life=0, action=0, request=0, transaction=0,
-            pulse=0, weapon=0, press=0, batches=1, manifest=(0,) * 8):
-    return INPUT.pack(*args) + struct.pack("<III16s7I8I", fire, encounter, life, key,
-                                           action, request, transaction, pulse, weapon, press, batches, *manifest)
+            pulse=0, weapon=0, press=0, batches=1, manifest=(0,) * 8, target=1, rocket_target=1,
+            rocket_life=None):
+    return INPUT.pack(*args) + struct.pack(
+        "<III16s7I8I3I", fire, encounter, life, key, action, request, transaction,
+        pulse, weapon, press, batches, *manifest, target, rocket_target,
+        encounter if rocket_life is None else rocket_life)
 
 
 def snapshot(peer, deadline=None):
     packet = bytearray()
-    length = VIEW_OFFSET + ENCOUNTER.size
-    while len(packet) < length:
+    while len(packet) < SNAPSHOT_SIZE:
         if deadline is not None and time.monotonic() >= deadline:
             raise TimeoutError("Timed out during ten-pilot flight")
-        part = peer.recv(length - len(packet))
+        part = peer.recv(SNAPSHOT_SIZE - len(packet))
         if not part:
             raise ConnectionError("Flight server closed the connection early")
         packet.extend(part)
@@ -37,7 +43,9 @@ def snapshot(peer, deadline=None):
     ships = {record[0]: record[1:] for record in SHIP.iter_unpack(packet[HEADER.size:VIEW_OFFSET]) if record[0]}
     if owner not in ships:
         raise ValueError("Missing pilot in flight snapshot")
-    return owner, ack, ships, ENCOUNTER.unpack_from(packet, VIEW_OFFSET)
+    contacts = list(CONTACT.iter_unpack(packet[CONTACT_OFFSET:-TARGETS.size]))
+    targets = TARGETS.unpack_from(packet, -TARGETS.size)
+    return owner, ack, ships, ENCOUNTER.unpack_from(packet, VIEW_OFFSET), contacts, targets
 
 
 class TrafficPilot:
@@ -57,7 +65,7 @@ class TrafficPilot:
         self.sequence += 3
 
     def update(self, deadline):
-        owner, ack, ships, view = snapshot(self.peer, deadline)
+        owner, ack, ships, view, _, _ = snapshot(self.peer, deadline)
         if (self.owner and owner != self.owner) or not self.ack <= ack <= self.sequence:
             raise RuntimeError("Unexpected traffic pilot or input acknowledgement")
         self.owner = owner

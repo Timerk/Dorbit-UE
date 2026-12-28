@@ -238,16 +238,6 @@ void AFlightSector::BuildField()
         Batch->RegisterComponent();
     }
 
-    // Only the opening Sentinel participates in the local combat exercise.
-    auto Traffic = [this](const TCHAR* Name, FVector Home, double Scale)
-    {
-        auto* Ship = Model(Name, MapPoint(Home), Scale);
-        Patrol.Emplace(Ship, Ship->GetComponentTransform());
-    };
-    Traffic(TEXT("Scout"), FVector(-26,65,-624), 1.);
-    Traffic(TEXT("Scout"), FVector(100,33,-697), 1.);
-    Traffic(TEXT("Heavy"), FVector(1660,367,-1530), 1.5);
-    Traffic(TEXT("Sentinel"), FVector(-1110,286,-1290), 1.15);
     for (const FVector& Arm : {FVector(290,0,0), FVector(0,290,0)})
     {
         for (int32 Side : {-1,1})
@@ -287,7 +277,7 @@ void AFlightSector::UpdateField()
     if (const auto* Pilot = PC ? Cast<AFlightPilot>(PC->GetPawn()) : nullptr)
     {
         const FVector Hull = Pilot->GetActorLocation();
-        const FVector End = Pilot->HasTarget() ? TargetPosition() : Hull;
+        const FVector End = Pilot->HasTarget() ? TargetPosition(Pilot->Combat.Selected) : Hull;
         for (UMaterialInstanceDynamic* Surface : Passage)
         {
             Surface->SetVectorParameterValue(TEXT("Hull"), FLinearColor(Hull.X, Hull.Y, Hull.Z));
@@ -306,13 +296,6 @@ void AFlightSector::UpdateField()
     }
     for (const auto& Ring : Rings)
         Ring.Key->SetWorldRotation(FRotator(0, -FMath::RadiansToDegrees(Ring.Value * TimeInFlight), 0));
-    for (int32 I = 0; I < Patrol.Num(); ++I)
-    {
-        const double A = TimeInFlight * (.24 + I * .03) + 1.3 * I;
-        const FVector Delta(1800 * FMath::Cos(A), 1800 * FMath::Sin(A), 480 * FMath::Sin(A * 2.));
-        Patrol[I].Key->SetWorldLocationAndRotation(Patrol[I].Value.GetLocation() + Delta,
-            FRotator(6. * FMath::Cos(2. * A), FMath::RadiansToDegrees(A) + 90., -12.));
-    }
 }
 
 void AFlightSector::CheckField()

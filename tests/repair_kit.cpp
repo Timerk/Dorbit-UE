@@ -38,7 +38,8 @@ int main()
     send(A::BuyMenderII);
     send(A::BuyWatchdog);
     assert(pilot.credits == 0 && pilot.kit.seconds(0) == 165.);
-    ship.x = 55000;
+    // Exercise field repair outside both the outpost and Scout detection.
+    ship.x = -55000;
     ship.vx = 900;
     send(A::FitMenderII, R::OutOfService);
     press(Repair, R::Repaired);
@@ -70,13 +71,13 @@ int main()
     send(A::FitMenderII, R::SlotOccupied);
     send(A::StoreMender);
     send(A::FitMenderII);
-    ship.x = 55000;
+    ship.x = -55000;
     press(Repair, R::RobotStarted);
     ship.x = 0;
     send(A::FitWatchdog);
     assert(!pilot.requested);
     assert(pilot.kit.automatic() && pilot.kit.seconds(0) == 120.);
-    ship.x = 55000;
+    ship.x = -55000;
     ship.locked = 300;
     for (int i = 0; i < 299; ++i) tick();
     assert(!pilot.repairing);

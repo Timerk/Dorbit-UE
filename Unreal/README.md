@@ -3,7 +3,7 @@
 Fly the Waymark through M1 / Outpost 01 in Unreal Engine 5.9. This local Windows prototype uses the starting state of the sector. The launch pad, Twin Tidal Docks, hunting lane, Outer Patrol gate, survey sites and Aegis Array share the Godot map's coordinates. This port starts from [the standalone flight prototype](https://github.com/Timerk/Dorbit/tree/63c4bf1a23cbf1573df11f3d0f3beb84cd9bbbc6/Unreal).
 
 The [migration plan](MIGRATION.md) tracks the full port. The Windows build
-can now fly solo or join a dedicated Linux flight server. Solo and connected pilots can fight the opening Sentinel and collect shared cargo.
+can now fly solo or join a dedicated Linux flight server. Solo and connected pilots can fight all five Map One contacts and collect shared cargo.
 
 ## Standalone Windows build
 
@@ -118,7 +118,9 @@ while pending flight commands are discarded.
 
 For automated checks, start with an empty server. The first command below
 selects the endpoint for the wire tests. They cover fragmented commands,
-sequence validation, steering limits, stopping after input loss and reconnects. The pair test
+sequence validation, steering limits, stopping after input loss and reconnects.
+The two-Scout test checks separate laser and rocket locks, stale requests
+and a shared kill. The pair test
 runs the same player and headless wingman on private desktops. It deliberately disconnects the player once, rejoins, captures
 the formation from the player's camera, checks that both clients observe
 both ships travel at least 15 metres, then checks both pilots buy and fit a second laser, defeat a Sentinel
@@ -149,6 +151,12 @@ py -3.12 Unreal/trial.py check-pair --endpoint 127.0.0.1:7777
 # Restart the disposable authority before the second run.
 py -3.12 Unreal/trial.py check-pair --endpoint 127.0.0.1:7777 --pilots 10
 ```
+
+The player waits for both hulls to render after rejoining. It checks a
+temporary image for scenery and detail around both projected ships before
+publishing `Formation.png` and logging `DORBIT_FORMATION_OK`. A blank frame
+retries within the existing flight timeout. Inspect both captures for
+ship placement and scenery after the checks.
 
 Both runs use one offscreen 1920 × 1080 player with the local pair settings
 (70% internal resolution, 60 FPS cap) and one headless wingman. After the
@@ -187,7 +195,10 @@ through each other. On the first run, graphics pipeline compilation can
 slow startup or delay shutdown. The client predicts its own movement, replays up to two seconds of
 unacknowledged input after correction and smooths the model and camera over
 120 ms. Corrections above 10 m snap. Remote ships ease toward positions projected up to 50 ms ahead. The
-protocol requires matching builds. The encounter and uncollected boxes reset on server shutdown. Saved inventory persists. The server
+v16 protocol requires matching builds. Back up profiles before upgrading.
+Profile v11 reads v1 through v10 and starts older pilots with empty boost
+reserves. The encounter and uncollected boxes reset on server shutdown.
+Saved inventory persists. The server
 does not read or write Godot accounts or saves.
 
 ## Play through the editor
@@ -208,12 +219,13 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Boost | Shift with thrust. Boost resumes above one energy. |
 | Cruise drive | Hold V with thrust. Release to brake. Shift takes priority. |
 | Evasive burst | X with strafe or climb, default right. Costs 25 energy with a 2.5 s cooldown. |
-| Select the visible Sentinel | Tab or left click |
+| Cycle visible contacts or select a specific ship | Tab or left click |
+| Release the lock and browse all five bearings | Y |
 | Toggle tracking lasers | Space |
 | Cycle Pulse I through IV | T |
 | Fire a Kite at the selected contact or change its type | F to fire, K to cycle |
 | Load a Rook launcher or fire the loaded salvo | G, then G again. O cycles Rook S and H. U unloads. |
-| Cycle services, armory, Foundry, research, extras, generators, lasers, shipping and cargo | Tab while services are open |
+| Cycle services, armory, Foundry, research, extras, generators, lasers, shipping, cargo and boosts | Tab while services are open |
 | Hide or restore the HUD | H |
 | Orbit the Waymark for a closer look | C, then C or right mouse to return |
 | Cycle a navigation marker through nine destinations, then clear it | N |
@@ -229,7 +241,7 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 
 Fresh test pilots get one Tern I, 10,000 Pulse I rounds and an **18,000 CR
 test balance**. Godot normally starts at zero. This advance lets a pilot
-equip a second laser and earn a third in one hunt while Scouts are pending.
+equip a second laser and earn a third in one hunt.
 
 1. Press Enter to dock. Press 2 to buy a laser, then 3 to fit it. Wait for
    each confirmation. Press Enter to launch.
@@ -248,10 +260,10 @@ Automated checks use isolated test profiles. A corrupt file does not create
 a fresh balance. A silent network loss can hold a key for 15 seconds before
 the old session expires.
 
-Guest ammo-only changes are grouped for up to 60 simulation ticks. A crash
-can restore that last second of rounds. Normal exit, station actions, cargo
-and credit changes flush immediately. The Linux authority commits combat
-changes before broadcasting. Each pilot's disconnect log reports mean and
+Guest ammo and boost consumption are saved together within 60 simulation
+ticks. A crash can restore that last second of rounds or time. Normal
+exit, station actions, cargo and credit changes flush immediately. The Linux
+authority commits combat changes before broadcasting. Each pilot's disconnect log reports mean and
 worst save times. Use a private test server with low-latency local storage.
 A slow drive can stall the entire simulation.
 To start a new pilot, close the game and move the old profile or key to a
@@ -377,6 +389,41 @@ The panel shows how much cargo the batch will use and which alloys it
 will make along the way. A shortage cancels the entire order. Foundry
 stock and goods in transit become available only after delivery.
 
+## Resource boosts
+
+Open services with B and press Tab nine times, or once from Cargo. Use
+Up and Down to select a resource in the hold. Left and Right change the
+amount by one, or ten with Shift. Home selects one and End selects all.
+Check the new total beside the equipment group before pressing its key.
+
+| Key | Group | Emberglass | Jadesteel | Sunsteel | Violetite |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Lasers | +15% | — | +30% | +60% |
+| 2 | Rockets | +15% | — | +30% | +60% |
+| 3 | Shield capacity | — | +10% | +20% | +40% |
+| 4 | Engine speed | — | +10% | +20% | — |
+
+Each group uses one resource. Adding the same kind extends its reserve.
+**Shift + group key discards the old reserve** when switching resources.
+You can apply boosts while docked or in flight. You can spend only cargo
+already aboard. Try using one Emberglass and one Jadesteel from a Sentinel
+drop to boost lasers and engines.
+
+One unit boosts ten shots. Each firing laser uses one shot, starting with
+the first occupied slot. A partial reserve boosts only the first lasers
+in that volley. Kites and Rooks share a reserve. Rooks spend shots in
+launch order. Loading and unloading are free. Misses still count.
+
+One unit boosts engines or shields for ten minutes of simulation time,
+including docking and rescue. Disconnecting pauses the timer once the
+authority releases the pilot. Changing boosts preserves current shield
+charge up to the new maximum. Engine boosts multiply both normal speed
+and Shift speed. Cruise and evade add their usual gains to normal speed.
+
+The server saves running timers every five seconds and at expiry, combat
+debits, station transactions, disconnect and orderly shutdown. A server
+crash can restore up to five seconds of time.
+
 ## Pilot research
 
 Open services with B, press Tab three times, then use Up and Down to
@@ -464,7 +511,38 @@ checks range, arc, charge, cover and life before firing.
 
 Two pilots can focus the same contact. Connected contributors split 1,500 CR
 and the nearest living pilot with space can take the shared cargo. The guard
-respawns after 12 seconds. The other four ships still patrol as scenery.
+respawns after 12 seconds.
+
+## Find the other patrols
+
+Press **Y** to browse the numbered contacts. Follow the amber bearing and
+turn until the brackets appear. Red brackets mark a ship targeting you. **Tab** locks the highlighted ship if it
+is visible, then cycles visible ships in roster order. Click inside a
+ship's brackets to pick it directly. Switching ships stops automatic
+fire. Press **Space** to start it on the new target. Rockets already in
+flight keep their original target. A destroyed or disengaged contact
+loses its lock, even if it returns before the next shot.
+
+| Contact | Hull | Shield | Special attack | Shared credits | Respawn |
+| --- | ---: | ---: | --- | ---: | ---: |
+| Sentinel 01 and 04 | 4,000 | 2,000 | Lance | 1,500 | 12 s |
+| Scout 02 and 03 | 1,000 | 500 | Charge | 300 | 10 s |
+| Heavy 05 | 10,000 | 5,000 | Three bolts in a fan | 10,000 | 18 s |
+
+The two Scouts patrol beyond the dock towers. Watch for both ships when
+approaching one. A Scout rushes along its locked line and stuns itself
+on solid cover. Climb or dive after the Heavy locks to clear the fan.
+The four outer patrols can attack passing pilots. The opening guard waits
+for a hit. In the unsaved tour all five wait for a hit.
+
+Each kill splits credits among its own contributors. Both Sentinels count
+toward the hunt. Scouts drop the three raw ores, Sentinels drop five
+materials and the Heavy drops all eight. The HUD marks the nearest
+remaining box from each contact. Any living, undocked pilot with room
+can collect it.
+
+## Radiation and rescue
+
 The 4 km boundary is spherical. Radiation starts at 1% of maximum hull
 per second and increases by 0.5 percentage points each second. Returning
 inside resets exposure. Rescue takes three seconds and costs up to 10 CR.
@@ -505,9 +583,11 @@ The packaged check also runs an automated guest hunt, sale, upgrade,
 relaunch and process restart in the temporary package copy. It uses a
 dedicated automation save. The journey opens the forecast, checks that
 power controls are inactive there and buys a Frostspar collector robot.
-It saves `Forecast.png`, `Collectors.png` and `Cargo.png` in `Unreal/Saved`.
-After refining and selling cargo it checks that the balance, ammunition,
-Sunsteel and robot survive a restart with Solar off.
+It also refines cargo, sells ore, applies laser and engine boosts, and
+checks replacement confirmation. It saves `Forecast.png`, `Collectors.png`,
+`Cargo.png` and `Boosts.png` under `Unreal/Saved/`, then checks that the
+balance, ammunition, Sunsteel, robot and both boosts survive a restart
+with Solar off.
 The check command runs Unreal automation tests and a bounded game on a private Windows desktop. It checks 24 rock collisions, two kills, boost, braking, camera and HUD controls, a respawn, reset and five tour arrivals. It checks the dimensions and freshness of eighteen 1920 × 1080 captures under `Unreal/Saved`. The flight test simulates the keyboard controls. Mouse handling and frame pacing need a hands-on playtest.
 
 Compare `Impact.png`, `ShieldBreak.png`, `HullHit.png`, `Destruction.png` and `Debris.png` with the [Godot combat gallery](https://github.com/Timerk/Dorbit/tree/1496c2231f27255b2346acabbf2507b4fe5345a4/docs/combat-vfx). The five additional `Close*.png` captures show the second encounter at close range with the HUD hidden. The two laser banks converge on one hit. Hexagonal cells lift off the last shield layer, then hits on the hull throw hot sparks. The explosion throws fin, wedge and keel fragments generated by Godot's `DestructionVfx.hull_fragment`. The prototype does not split the original hull into sections.

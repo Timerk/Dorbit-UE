@@ -31,9 +31,8 @@ enum class RocketResult : std::uint32_t
     Protection, Range, SingleCooldown, LauncherCooldown, NoSingleAmmo, NoLauncherAmmo, Full, Unloaded
 };
 
-// Authority poses and life numbers. Use a nonzero stable target ID for the
-// one PvE contact. Pass zero on a firing request without a valid lock. For
-// tick(), supply the live contact regardless of the pilot's current selection.
+// Authority poses and life numbers. Zero means no valid firing lock.
+// Pending shots look up their own target independently of that lock.
 struct RocketFrame
 {
     Vector position{}, forward{1, 0, 0}, targetPosition{};
@@ -147,10 +146,10 @@ struct RocketWeapons
     }
 
     // Once per 60 Hz tick before processing new requests, even during rescue
-    // and enemy respawn. Resolve newest first. Return false from the callback
-    // if the hit killed the target, so later impacts cannot award another kill.
-    template<class Resolve>
-    void tick(const RocketFrame& frame, Resolve&& resolve)
+    // and enemy respawn. Resolve newest first and look up each life again
+    // after damage so only shots aimed at a destroyed contact are cancelled.
+    template<class Locate, class Resolve>
+    void tick(const RocketFrame& frame, Locate&& locate, Resolve&& resolve)
     {
         if (singleCooldown) --singleCooldown;
         if (launcherCooldown) --launcherCooldown;
@@ -162,18 +161,18 @@ struct RocketWeapons
             loadClock = loading ? 60 : 0;
         }
 
-        bool live = frame.available && frame.target && frame.map == frame.targetMap && !frame.docked;
         for (auto i = pendingCount; i-- > 0;)
         {
             auto& shot = pending[i];
             // In rocket_weapons.gd rescue changes the attacker life. Cruise,
             // range and selection after launch do not break homing.
             ++shot.age;
-            const bool valid = live && frame.life == shot.life && frame.map == shot.map &&
-                frame.target == shot.target && frame.encounter == shot.encounter && shot.age <= 480;
+            Vector destination{};
+            const bool valid = !frame.docked && frame.life == shot.life && frame.map == shot.map &&
+                shot.age <= 480 && locate(shot.target, shot.encounter, destination);
             if (valid)
             {
-                const Vector delta = frame.targetPosition - shot.position;
+                const Vector delta = destination - shot.position;
                 const double distance = RocketCatalog[shot.kind].speed * TickSeconds;
                 if (delta.squared() > distance * distance)
                 {
@@ -182,11 +181,11 @@ struct RocketWeapons
                 }
             }
             const bool hit = valid && shot.hit && !frame.protectedZone;
-            const RocketResolution event{valid ? frame.targetPosition : shot.position,
+            const RocketResolution event{valid ? destination : shot.position,
                 shot.id, shot.kind, shot.map, shot.target, shot.encounter, hit, hit ? shot.damage : 0.};
             --pendingCount;
             for (auto j = i; j < pendingCount; ++j) pending[j] = pending[j + 1];
-            if (!resolve(event)) live = false;
+            resolve(event);
         }
     }
 

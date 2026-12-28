@@ -16,7 +16,7 @@ class GameRulesTest(unittest.TestCase):
                             "-fno-exceptions", "-fno-rtti", source, "-o", exe],
                            cwd=work, check=True, timeout=90)
             args = [exe]
-            if name == "flight_autopilot":
+            if name in ("flight_autopilot", "map_one_contacts"):
                 args.append(source.parents[1] / "Unreal/Server/map1.colliders")
             subprocess.run(args, cwd=work, check=True, timeout=30)
 
@@ -41,6 +41,9 @@ class GameRulesTest(unittest.TestCase):
     def test_shipments(self):
         self.run_rules("shipments")
 
+    def test_resource_boosts(self):
+        self.run_rules("resource_boosts")
+
     def test_ship_refining(self):
         self.run_rules("ship_refining")
 
@@ -52,6 +55,9 @@ class GameRulesTest(unittest.TestCase):
 
     def test_rockets(self):
         self.run_rules("rocket_weapons")
+
+    def test_contacts(self):
+        self.run_rules("map_one_contacts")
 
     def test_sentinel(self):
         self.run_rules("sentinel_rules")

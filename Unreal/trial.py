@@ -296,10 +296,10 @@ def check_package():
                             f"-abslog={log}"], cwd=root, check=True, timeout=600)
             receipt = re.search(rf"DORBIT_UPGRADE_OK returning={returning} credits=(\d+) rounds=(\d+) revision=(\d+)",
                                 checked_log(log))
-            if not receipt or receipt[3] != "13" or int(receipt[2]) not in range(9906, 9923, 2):
+            if not receipt or receipt[3] != "16" or int(receipt[2]) not in range(9906, 9923, 2):
                 sys.exit(f"Upgrade did not complete. See {log}")
             if not returning:
-                for name in ("Forecast.png", "Collectors.png", "Cargo.png"):
+                for name in ("Forecast.png", "Collectors.png", "Cargo.png", "Boosts.png"):
                     capture = root / "Dorbit/Saved" / name
                     check_capture(capture, started)
                     shutil.copyfile(capture, SAVED / name)

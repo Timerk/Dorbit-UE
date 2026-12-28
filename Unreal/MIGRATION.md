@@ -86,9 +86,28 @@ cover, death, rescue, cargo priority and box expiry. The opening guard uses
 a short patrol 235 m ahead of launch and engages contributors. Station
 protection extends 120 m and the M2 gate protects pilots within 75 m.
 Both prevent outgoing and incoming attacks. The original automated
-gallery uses the prototype launch-pad location without protection. Random homes, full
-pursuit and retreat AI, the other four combatants and the wider
-reward systems remain open.
+gallery uses the prototype launch-pad location without protection.
+
+### Five Map One contacts
+
+The [roster](Source/Dorbit/MapOneContacts.h) uses the species order in
+`sector_maps.gd` at 8f50b76e. Wire IDs 1 through 5 correspond to Godot
+indices 0 through 4. Zero clears the lock. The guest and server simulate
+one pilot inventory and weapon clock per pilot, with separate damage,
+contributors, attack warnings, loot and respawn for each enemy. Each laser
+request and rocket press names its own target and life. Protocol v16 uses
+128-byte commands and 2,372-byte snapshots. The five contacts follow the
+owner's inventory and boost reserves. Both endpoints need matching builds.
+The roster is transient. Only the boosts require new profile fields.
+
+The [portable cases](../tests/map_one_contacts.cpp) exercise simultaneous
+kills, independent locks, damage, evasion, shared rewards, stale fire and
+the two-Scout flight path. Species use the Godot combat values and drop
+ranges. The four outer patrols use the trial's fixed homes, approach to
+weapons range and return to patrol when disengaged. Full Godot steering,
+random relocation and retreat behavior remain open. The gallery keeps
+its launch-pad guard and suppresses unprovoked attacks. One local impact
+effect is shown at a time, with priority for the pilot's laser.
 
 ### Step 4, first saved upgrade
 
@@ -101,7 +120,7 @@ writes to different pilots can leave a partial group payout. A transactional
 multi-pilot ledger and account recovery are still required before live use.
 
 The private trial advances 18,000 CR on a fresh profile to make the two-laser
-hunt and third laser purchase possible before the Scout roster is playable.
+hunt and third laser purchase possible on the automated route.
 The original four-laser captures use a disposable gallery. This is a new UE
 format. Godot schema 8 import, extra equipment and preflight menus
 remain open. Temporary server keys are for isolated test networks only.
@@ -120,8 +139,8 @@ shared kills, saved terms, abandonment and delayed payout. Hunts were
 introduced in v2 of the trial profile. Back up profiles before upgrading.
 To downgrade, restore a matching backup after closing the newer build.
 
-Only one enemy type is active. Other offers and three simultaneous hunts
-still need the wider roster.
+Both Sentinels advance the same offer. Scout and Heavy kills pay their own
+bounties. Other offers and three simultaneous hunts remain open.
 
 ### Map One navigation
 
@@ -139,8 +158,8 @@ Protocol v8 supports batches and explicit launcher unloading.
 The authority resolves salvos and tracks kills, supplies and cooldowns.
 The HUD shows the newest projectile. The v3 trial profile reads v1 and
 v2 records and initializes the original 100 starter Kite I rounds. Reverting
-to an older build requires restoring a matching profile backup. Resource
-modifiers, launcher visuals and alternate targets are pending.
+to an older build requires restoring a matching profile backup. Launcher
+visuals are pending.
 
 ### Foundry production
 
@@ -196,7 +215,7 @@ reset counters matched for price, refunded points and the next counter.
 
 Protocol v12 adds fitted speed to movement prediction and reconciliation.
 Only the owner receives the inventory and six generator slots. Profiles
-write v7 and read v1 through v6. Engineering and resource boosts remain open.
+write v7 and read v1 through v6. Engineering remains open.
 
 A headless comparison of the original thrust code at 8f50b76e and the C++
 simulation covered 720 ticks each at 33, 41, 43, 51, 78 and 93 m/s. All
@@ -216,8 +235,8 @@ Mixed Tern I through IV volleys, partial ammunition rejection and the
 reward-only Tern V have portable tests. A headless comparison against
 `equipment.gd` and `resource_boosts.gd` at 8f50b76e covered all 1,296
 four-slot arrangements at each of six Xeno Targeting levels. All 7,776
-unboosted alien damage totals matched. Gate payouts, engineering and
-resource modifiers are still pending.
+unboosted alien damage totals matched. Gate payouts and engineering
+are still pending.
 
 ### Foundry shipments
 
@@ -262,7 +281,6 @@ or refine a quantity. A whole-resource order marks the resource with one
 and the authority determines the amount. Cargo actions use the existing
 profile fields and preserve the main services shortcuts. The authority spends only
 delivered cargo and commits the new hold, credits and revision together.
-Resource boosts remain pending.
 
 A headless Godot 4.7.2 comparison used the refining, maximum batch and
 sale functions from `resource_boosts.gd` and `station_actions.gd` at
@@ -277,6 +295,34 @@ refines one Sunsteel, sells two Cinderite and then the remaining three,
 and verifies the saved Sunsteel and balance after restart. The optional
 long wire test waits for a one-minute shipment and retries the same
 refining transaction after reconnecting.
+
+### Waymark resource boosts
+
+[Boosts](README.md#resource-boosts) follow Godot 8f50b76e. Protocol v16
+includes four private reserves in the owner snapshot. The existing cargo
+manifest selects one resource and quantity. Actions 262 through 265 apply it to
+lasers, rockets, shields or engines. Actions 266 through 269 confirm replacement
+in the same order. Profile v11 reads v1 through v10 with all reserves
+empty. Back up profiles first and update both endpoints together.
+
+The guest and server count exact 60 Hz simulation ticks for timed boosts.
+Movement uses the current engine bonus. Expiry then updates the speed
+and clamps shield charge before combat. Prediction replays engine expiry
+from the owner's reserve. A replay cannot spend ammo or cargo. Only
+accepted fire spends weapon reserves, including partial volleys.
+
+A headless Godot 4.7.2 comparison at 8f50b76e matched 1,200 station
+orders on acceptance, cargo, remaining reserve, percentage and fitted
+stats. Another 19,440 cases matched alien laser damage and rocket reserve
+consumption across all four-slot arrangements, three weapon resources and
+one to five shots remaining at 12% Xeno Targeting. The [portable tests](../tests/resource_boosts.cpp)
+also exercise actual Kite and Rook launches, expiry during delayed movement
+replay and rescue, and migration and reload for both profile kinds.
+
+The two-pilot wire test spends cargo from the shared drop, checks the
+docked timer and private reserves, then retries after reconnecting.
+The packaged guest check replaces an Emberglass laser boost with Violetite
+and verifies the Jadesteel engine speed and remaining shots after restart.
 
 ### First comparison cases
 

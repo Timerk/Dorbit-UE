@@ -26,7 +26,9 @@ struct Fight : SentinelRules
 
     explicit Fight(double distance = 18000)
     {
-        input[0] = {1, enemy.position - Vector{distance, 0, 0}, {1, 0, 0}, true, enemy.life, 0};
+        enemies[0].position = {7150, -1150, 300};
+        input[0] = {1, enemies[0].position - Vector{distance, 0, 0}, {1, 0, 0}, true, enemies[0].life, 0};
+        input[0].target = input[0].rocketTarget = input[0].rocketLife = 1;
     }
 
     void advance(int ticks = 1)
@@ -83,7 +85,7 @@ void encounterGates()
     ships[0].id = 1;
     auto& pilot = scene.fight.pilots[0];
     auto& input = commands[0];
-    input.fire = input.encounter = 1;
+    input.fire = input.target = input.encounter = 1;
     scene.advance(ships, commands, {});
     REQUIRE(pilot.volley == Volley::Protection && pilot.rounds == 100);
     ships[0].x = 13500;
@@ -108,10 +110,10 @@ void encounterGates()
     recovery.advance();
     REQUIRE(recovery.pilots[0].life == 1 && recovery.pilots[0].contributed);
     REQUIRE(recovery.pilots[0].shield == 1000 && recovery.pilots[0].hull == 116000);
-    REQUIRE(recovery.enemy.target == 2);
+    REQUIRE(recovery.enemies[0].target == 2);
     Fight far(30000);
     far.advance(45 + 60 + 24 + 36);
-    REQUIRE(far.enemy.phase == LancePhase::Idle && observe(far, 0).incoming);
+    REQUIRE(far.enemies[0].phase == LancePhase::Idle && observe(far, 0).incoming);
     far.input[0].protectedZone = true;
     const auto hull = far.pilots[0].hull;
     far.advance(30);
@@ -129,8 +131,8 @@ void volleyGates()
         const int rounds = p.rounds;
         fight.advance();
         REQUIRE(p.volley == reason && p.rounds == rounds && !p.reload && !p.shots);
-        REQUIRE(!p.contributed && !fight.enemy.target);
-        REQUIRE(fight.enemy.hull == 4000 && fight.enemy.shield == 2000);
+        REQUIRE(!p.contributed && !fight.enemies[0].target);
+        REQUIRE(fight.enemies[0].hull == 4000 && fight.enemies[0].shield == 2000);
     };
     reject(Volley::Ammo);
     p.rounds = 4;
@@ -144,7 +146,7 @@ void volleyGates()
     p.multiplier = 2;
     input.encounter = 0;
     reject(Volley::Stale);
-    input.encounter = fight.enemy.life;
+    input.encounter = fight.enemies[0].life;
     input.life = 1;
     reject(Volley::Stale);
     input.life = 0;
@@ -153,7 +155,7 @@ void volleyGates()
     input.forward = {1, 4, 0};
     reject(Volley::Arc);
     input.forward = {1, 0, 0};
-    input.position = fight.enemy.position;
+    input.position = fight.enemies[0].position;
     reject(Volley::TooClose);
     input.position.x -= 31001;
     reject(Volley::Range);
@@ -163,19 +165,19 @@ void volleyGates()
     fight.clear = true;
     fight.advance();
     REQUIRE(p.volley == Volley::Fired && !p.rounds && p.reload == 26 && p.contributed);
-    REQUIRE(fight.enemy.shield == 1584 && fight.enemy.hull == 3896);
+    REQUIRE(fight.enemies[0].shield == 1584 && fight.enemies[0].hull == 3896);
     fight.advance(25);
     REQUIRE(p.volley == Volley::Reload && p.reload == 1 && p.shots == 1);
     fight.advance();
     REQUIRE(p.volley == Volley::Ammo && !p.reload && p.shots == 1);
     p.lasers = p.rounds = 1;
     fight.advance();
-    REQUIRE(p.shots == 2 && !p.rounds && fight.enemy.shield == 1480 && fight.enemy.hull == 3870);
+    REQUIRE(p.shots == 2 && !p.rounds && fight.enemies[0].shield == 1480 && fight.enemies[0].hull == 3870);
 
     Fight starter;
     starter.bind(0, 1, 1, 10000, 1);
     starter.advance();
-    REQUIRE(starter.enemy.shield == 1948 && starter.enemy.hull == 3987);
+    REQUIRE(starter.enemies[0].shield == 1948 && starter.enemies[0].hull == 3987);
     REQUIRE(starter.pilots[0].rounds == 9999);
 }
 
@@ -184,7 +186,7 @@ void openingFight()
     Fight fight;
     auto& p = fight.pilots[0];
     auto& input = fight.input[0];
-    auto& enemy = fight.enemy;
+    auto& enemy = fight.enemies[0];
     input.position = {}; // Launch pad, looking down +X.
     input.fire = false;
     fight.advance(600);
@@ -235,15 +237,15 @@ void lance()
     fight.input[0].fire = false;
     REQUIRE(fight.pilots[0].shield == 0 && fight.pilots[0].hull == 112000);
     fight.advance(44);
-    REQUIRE(fight.enemy.shots == 1);
+    REQUIRE(fight.enemies[0].shots == 1);
     fight.advance(44);
-    REQUIRE(fight.enemy.shots == 2 && fight.enemy.phase == LancePhase::Idle);
+    REQUIRE(fight.enemies[0].shots == 2 && fight.enemies[0].phase == LancePhase::Idle);
     Fight cover = fight;
     cover.clear = false;
     cover.advance(120);
-    REQUIRE(cover.enemy.phase == LancePhase::Idle && cover.enemy.shots == 2);
+    REQUIRE(cover.enemies[0].phase == LancePhase::Idle && cover.enemies[0].shots == 2);
     fight.advance();
-    REQUIRE(fight.enemy.phase == LancePhase::WindUp && fight.enemy.phaseTicks == 60);
+    REQUIRE(fight.enemies[0].phase == LancePhase::WindUp && fight.enemies[0].phaseTicks == 60);
     Fight crossing = fight;
     crossing.input[0].velocity.y = 4100.;
     for (int i = 0; i < 120; ++i)
@@ -253,7 +255,7 @@ void lance()
     }
     REQUIRE(crossing.pilots[0].hull == 82000); // Steady flight is led.
     fight.advance(60);
-    REQUIRE(fight.enemy.phase == LancePhase::Locked && fight.enemy.phaseTicks == 24);
+    REQUIRE(fight.enemies[0].phase == LancePhase::Locked && fight.enemies[0].phaseTicks == 24);
     Fight dodge = fight;
     dodge.input[0].velocity.y = 4100.;
     for (int i = 0; i < 60; ++i)
@@ -261,20 +263,20 @@ void lance()
         dodge.input[0].position.y += 4100. / 60.;
         dodge.advance();
     }
-    REQUIRE(dodge.enemy.direction.y == 0 && dodge.pilots[0].hull == 107000);
+    REQUIRE(dodge.enemies[0].direction.y == 0 && dodge.pilots[0].hull == 107000);
     fight.advance(24);
-    REQUIRE(fight.enemy.phase == LancePhase::Recovery && fight.enemy.launches == 1);
-    REQUIRE(fight.enemy.travel == 34500 && fight.enemy.lanceCooldown == 330);
+    REQUIRE(fight.enemies[0].phase == LancePhase::Recovery && fight.enemies[0].launches == 1);
+    REQUIRE(fight.enemies[0].travel == 34500 && fight.enemies[0].lanceCooldown == 330);
     Fight blocked = fight;
     blocked.step(blocked.input, [](Vector a, Vector b) { return !(a.x >= 7000 && b.x < 7000); });
     blocked.advance(35);
-    REQUIRE(!blocked.enemy.travel && blocked.pilots[0].hull == 107000);
+    REQUIRE(!blocked.enemies[0].travel && blocked.pilots[0].hull == 107000);
     fight.advance(36);
-    REQUIRE(fight.enemy.phase == LancePhase::Idle && !fight.enemy.travel);
-    REQUIRE(fight.pilots[0].hull == 82000 && fight.enemy.shots == 2);
+    REQUIRE(fight.enemies[0].phase == LancePhase::Idle && !fight.enemies[0].travel);
+    REQUIRE(fight.pilots[0].hull == 82000 && fight.enemies[0].shots == 2);
     Fight far(24700);
     far.advance(45);
-    REQUIRE(far.enemy.phase == LancePhase::WindUp && !far.enemy.shots);
+    REQUIRE(far.enemies[0].phase == LancePhase::WindUp && !far.enemies[0].shots);
 }
 
 void fittedLead()
@@ -293,18 +295,18 @@ void fittedLead()
         sample.boosting = boost;
         sample.velocity.y = boost ? 13500. : 9300.;
         sample.position.y -= sample.velocity.y;
-        crossing.enemy.lanceCooldown = 1;
+        crossing.enemies[0].lanceCooldown = 1;
         crossing.advance();
-        REQUIRE(crossing.enemy.phase == LancePhase::WindUp);
+        REQUIRE(crossing.enemies[0].phase == LancePhase::WindUp);
         sample.fire = false;
         for (int i = 0; i < 60; ++i)
         {
             sample.position.y += sample.velocity.y / 60.;
             crossing.advance();
         }
-        REQUIRE(crossing.enemy.phase == LancePhase::Locked);
+        REQUIRE(crossing.enemies[0].phase == LancePhase::Locked);
         Fight dodge = crossing;
-        const auto locked = crossing.enemy.direction;
+        const auto locked = crossing.enemies[0].direction;
         dodge.input[0].velocity.y *= -1.;
         for (int i = 0; i < 80; ++i)
         {
@@ -313,9 +315,9 @@ void fittedLead()
             crossing.advance();
             dodge.advance();
         }
-        REQUIRE(crossing.enemy.launches == 1 && crossing.enemy.direction.y == locked.y);
-        REQUIRE(pilot.hull + pilot.shield == 116000. - 25000. - 5000. * crossing.enemy.shots);
-        REQUIRE(dodge.pilots[0].hull + dodge.pilots[0].shield == 116000. - 5000. * dodge.enemy.shots);
+        REQUIRE(crossing.enemies[0].launches == 1 && crossing.enemies[0].direction.y == locked.y);
+        REQUIRE(pilot.hull + pilot.shield == 116000. - 25000. - 5000. * crossing.enemies[0].shots);
+        REQUIRE(dodge.pilots[0].hull + dodge.pilots[0].shield == 116000. - 5000. * dodge.enemies[0].shots);
     }
 }
 
@@ -341,14 +343,14 @@ void simulatedCrossing()
     input[0].pitch = -75;
     input[0].right = 1;
     input[0].boost = 1;
-    input[0].fire = input[0].encounter = 1;
-    battle.fight.enemy.lanceCooldown = 1;
+    input[0].fire = input[0].target = input[0].encounter = 1;
+    battle.fight.enemies[0].lanceCooldown = 1;
     battle.advance(ships, input, {});
-    REQUIRE(battle.fight.enemy.phase == LancePhase::WindUp && ship.boost && ship.speed == 9300);
+    REQUIRE(battle.fight.enemies[0].phase == LancePhase::WindUp && ship.boost && ship.speed == 9300);
     input[0].fire = 0;
     for (int i = 0; i < 140; ++i) battle.advance(ships, input, {});
-    REQUIRE(battle.fight.enemy.launches == 1 && ship.vy == 13500 && ship.boost);
-    REQUIRE(pilot.hull == 116000. - 25000. - 5000. * battle.fight.enemy.shots);
+    REQUIRE(battle.fight.enemies[0].launches == 1 && ship.vy == 13500 && ship.boost);
+    REQUIRE(pilot.hull == 116000. - 25000. - 5000. * battle.fight.enemies[0].shots);
 }
 
 void turningLead()
@@ -359,7 +361,7 @@ void turningLead()
     {
         Fight crossing(22000);
         auto& sample = crossing.input[0];
-        crossing.enemy.lanceCooldown = 1;
+        crossing.enemies[0].lanceCooldown = 1;
         crossing.advance();
         sample.fire = false;
         for (int i = 1; i <= 60; ++i)
@@ -369,8 +371,8 @@ void turningLead()
                  Vector{0., 3000. * std::cos(i * .02), 3000. * std::sin(i * .02)});
             crossing.advance();
         }
-        REQUIRE(crossing.enemy.phase == LancePhase::Locked);
-        const auto direction = crossing.enemy.direction;
+        REQUIRE(crossing.enemies[0].phase == LancePhase::Locked);
+        const auto direction = crossing.enemies[0].direction;
         const Vector expected[] = {
             {-.999086976, .042723112, 0.},
             {-.981056571, .193721533, 0.},
@@ -389,7 +391,7 @@ void weapons()
     volley.input[0].pulse = 1;
     volley.advance();
     REQUIRE(p.rounds == 100 && p.pulse[0] == 98 && p.shots == 1);
-    REQUIRE(volley.enemy.shield == 1792 && volley.enemy.hull == 3948);
+    REQUIRE(volley.enemies[0].shield == 1792 && volley.enemies[0].hull == 3948);
     volley.input[0].pulse = 3;
     volley.advance(26);
     REQUIRE(p.volley == Volley::Ammo && p.shots == 1 && p.pulse[0] == 98);
@@ -451,8 +453,8 @@ void impactLifecycle()
     race.input[1] = race.input[0];
     launch(race, 0);
     launch(race, 1);
-    race.enemy.hull = 100;
-    race.enemy.shield = 0;
+    race.enemies[0].hull = 100;
+    race.enemies[0].shield = 0;
     race.advance(100);
     const auto& winner = race.pilots[0];
     const auto& late = race.pilots[1];
@@ -470,15 +472,15 @@ void impactLifecycle()
         if (reason == 1) pilot.respawn = 1;
         if (reason == 2)
         {
-            aborted.enemy.target = pilot.id;
+            aborted.enemies[0].target = pilot.id;
             pilot.contributed = true;
             aborted.input[0].protectedZone = true;
         }
         aborted.advance();
         REQUIRE(pilot.missed == 1 && !pilot.rockets.pendingCount && !pilot.hits && !pilot.kills);
-        REQUIRE(aborted.enemy.hull == 4000 && aborted.enemy.shield == 2000);
+        REQUIRE(aborted.enemies[0].hull == 4000 && aborted.enemies[0].shield == 2000);
         if (reason == 1) REQUIRE(pilot.life == 1);
-        if (reason == 2) REQUIRE(aborted.enemy.life == 2);
+        if (reason == 2) REQUIRE(aborted.enemies[0].life == 2);
     }
 }
 
@@ -519,7 +521,7 @@ void sharesAndPickup()
     fight.input[7].id = 2; // Replace a contributor in the same slot.
     fight.input[7].fire = false;
     fight.advance(26);
-    REQUIRE(fight.enemy.respawn == 720);
+    REQUIRE(fight.enemies[0].respawn == 720);
     unsigned total = 0;
     for (int i = 0; i < 7; ++i)
     {
@@ -530,7 +532,7 @@ void sharesAndPickup()
     REQUIRE(total == 1500 && !fight.pilots[7].kills && !fight.pilots[8].kills);
     REQUIRE(fight.boxes[0].ticks == 10800 && !fight.boxes[1].ticks);
     const Cargo loot = fight.boxes[0].cargo;
-    for (int i : {0, 2, 7, 8}) fight.input[i].position = fight.enemy.position;
+    for (int i : {0, 2, 7, 8}) fight.input[i].position = fight.enemies[0].position;
     // Both non-contributors are closer than the living contributor. Peer 1 wins the tie.
     fight.input[2].position.x += 400;
     fight.input[7].position.x -= 100;
@@ -550,19 +552,19 @@ void sharesAndPickup()
 void sharedBoxes()
 {
     Fight fight;
-    fight.enemy.hull = 1;
+    fight.enemies[0].hull = 1;
     fight.advance();
     const auto loot = fight.boxes[0].cargo;
     fight.input[0] = {}; // No pilot owns the box. It continues aging after disconnect.
     fight.advance(720);
-    REQUIRE(fight.enemy.life == 2 && fight.boxes[0].ticks == 10080);
-    fight.input[1] = {2, fight.enemy.position};
+    REQUIRE(fight.enemies[0].life == 2 && fight.boxes[0].ticks == 10080);
+    fight.input[1] = {2, fight.enemies[0].position};
     fight.bind(1, 2);
     fight.pilots[1].cargo = {400};
-    fight.input[2] = {3, fight.enemy.position};
+    fight.input[2] = {3, fight.enemies[0].position};
     fight.input[2].docked = true;
-    fight.input[3] = {4, fight.enemy.position + Vector{1, 0, 0}};
-    fight.input[4] = {5, fight.enemy.position + Vector{0, 0, 1200}};
+    fight.input[3] = {4, fight.enemies[0].position + Vector{1, 0, 0}};
+    fight.input[4] = {5, fight.enemies[0].position + Vector{0, 0, 1200}};
     fight.bind(3, 4);
     fight.pilots[3].cargo = {397};
     fight.advance(11); // Tick 732, exactly on the next pickup pass.
@@ -572,8 +574,8 @@ void sharedBoxes()
     REQUIRE(cargoUnits(fight.pilots[4].cargo) == cargoUnits(loot) - 3);
 
     // A lower peer ID and earlier slot cannot beat a nearer pilot.
-    fight.boxes[0] = {fight.enemy.position, SentinelMin, 12};
-    fight.boxes[1] = {fight.enemy.position, SentinelMax, 13};
+    fight.boxes[0] = {fight.enemies[0].position, SentinelMin, 12};
+    fight.boxes[1] = {fight.enemies[0].position, SentinelMax, 13};
     fight.input[2].docked = false;
     fight.input[2].position.y += 1000;
     fight.input[4].position.z -= 300;
@@ -591,7 +593,7 @@ void rollsAndCapacity()
         Fight a, b;
         a.seed(seed);
         b.seed(seed);
-        a.enemy.hull = b.enemy.hull = 1;
+        a.enemies[0].hull = b.enemies[0].hull = 1;
         a.advance();
         b.advance();
         const auto loot = a.boxes.front().cargo;
@@ -609,15 +611,15 @@ void rollsAndCapacity()
     REQUIRE(fight.boxes.size() == 64);
     for (int i = 0; i < 64; ++i)
         fight.boxes[i] = {{double(i), 0, 0}, SentinelMin, 1000 + i};
-    fight.enemy.hull = 1;
+    fight.enemies[0].hull = 1;
     fight.advance();
     REQUIRE(fight.boxes.front().position.x == 1 && fight.boxes.front().ticks == 1000);
     REQUIRE(fight.boxes[62].position.x == 63 && fight.boxes[62].ticks == 1062);
     REQUIRE(fight.boxes.back().ticks == 10800);
     const Cargo first = fight.boxes.back().cargo;
     fight.advance(720);
-    fight.input[0].encounter = fight.enemy.life;
-    fight.enemy.hull = 1;
+    fight.input[0].encounter = fight.enemies[0].life;
+    fight.enemies[0].hull = 1;
     fight.advance();
     REQUIRE(fight.boxes[62].ticks == 10079 && fight.boxes[62].cargo == first);
     REQUIRE(fight.boxes.back().ticks == 10800 && fight.boxes.back().cargo != first);
@@ -632,9 +634,9 @@ void wingmates()
     fight.input[1].id = 7;
     fight.input[1].position.y += 1500;
     fight.advance(74);
-    REQUIRE(fight.enemy.launches == 1 && fight.enemy.travel > 0);
+    REQUIRE(fight.enemies[0].launches == 1 && fight.enemies[0].travel > 0);
     fight.advance(9); // Pilot 1 lands the twelfth volley before impact.
-    REQUIRE(!fight.enemy.travel && fight.enemy.respawn == 720);
+    REQUIRE(!fight.enemies[0].travel && fight.enemies[0].respawn == 720);
     REQUIRE(fight.pilots[0].shots == 8 && fight.pilots[1].shots == 4);
     REQUIRE(fight.pilots[0].credits == 750 && fight.pilots[1].credits == 750);
     const double hull = fight.pilots[0].hull;
@@ -651,23 +653,23 @@ void retreatAndRescue()
 {
     Fight fight;
     fight.advance(174);
-    REQUIRE(fight.enemy.travel > 0);
-    const double hull = fight.enemy.hull;
+    REQUIRE(fight.enemies[0].travel > 0);
+    const double hull = fight.enemies[0].hull;
     fight.input[0].id = 0;
     fight.advance();
-    REQUIRE(!fight.enemy.target && !fight.enemy.travel && fight.enemy.phase == LancePhase::Idle);
-    REQUIRE(!fight.pilots[0].contributed && fight.enemy.hull == hull);
+    REQUIRE(!fight.enemies[0].target && !fight.enemies[0].travel && fight.enemies[0].phase == LancePhase::Idle);
+    REQUIRE(!fight.pilots[0].contributed && fight.enemies[0].hull == hull);
     fight.input[0].id = 2;
     fight.advance();
     REQUIRE(fight.pilots[0].volley == Volley::Stale && fight.pilots[0].rounds == 100);
     fight.advance(360 - (174 - 157) - 2); // Last hit at tick 157.
-    REQUIRE(fight.enemy.shield == 0);
+    REQUIRE(fight.enemies[0].shield == 0);
     fight.advance(60);
-    REQUIRE(std::abs(fight.enemy.shield - 2000. / 12.) < .001);
+    REQUIRE(std::abs(fight.enemies[0].shield - 2000. / 12.) < .001);
     fight.advance(1799 - (360 - 17 + 60));
-    REQUIRE(fight.enemy.hull == hull);
+    REQUIRE(fight.enemies[0].hull == hull);
     fight.advance();
-    REQUIRE(fight.enemy.hull == 4000);
+    REQUIRE(fight.enemies[0].hull == 4000);
 
     Fight pending;
     pending.bind(0, 1);
@@ -689,7 +691,7 @@ void retreatAndRescue()
     REQUIRE(pilot.respawn == 180 && pilot.credits == 2);
     rescue.advance(179);
     REQUIRE(pilot.respawn == 1 && pilot.shots == 1);
-    rescue.input[0].encounter = rescue.enemy.life;
+    rescue.input[0].encounter = rescue.enemies[0].life;
     rescue.advance();
     REQUIRE(pilot.life == 1 && !pilot.respawn && pilot.credits == 2);
     REQUIRE(pilot.volley == Volley::Stale && pilot.shots == 1);

@@ -43,10 +43,10 @@ int main()
     Input actions[Capacity]{};
     auto& attacker = actions[0];
     attacker.life = ship.life;
-    attacker.encounter = attacker.fire = 1;
+    attacker.target = attacker.encounter = attacker.fire = 1;
     for (int tick = 0; tick < 1400 && !pilot.kills; ++tick)
     {
-        attacker.evade = scene.fight.enemy.phase == LancePhase::Locked;
+        attacker.evade = scene.fight.enemies[0].phase == LancePhase::Locked;
         attacker.right = ships[0].y > 0 ? -1 : 1;
         if (!attacker.evade) attacker.right = 0;
         scene.advance(ships, actions, {});

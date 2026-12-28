@@ -66,12 +66,13 @@ struct FWaymarkDrive
 
 enum class EFlightImpact { Shield, ShieldBreak, Hull, Destruction };
 
-enum class EServicePanel : uint8 { Services, Armory, Foundry, Research, Extras, Generators, Lasers, Shipping, Cargo, Count };
+enum class EServicePanel : uint8 { Services, Armory, Foundry, Research, Extras, Generators, Lasers, Shipping, Cargo, Boosts, Count };
 
 struct FSentinelCombat
 {
     DorbitFlight::EncounterView View;
-    bool bSelected = false, bAuto = false, bAnchored = false;
+    uint32 Selected = 0, Focus = 1;
+    bool bAuto = false, bAnchored = false;
 };
 
 UCLASS()
@@ -89,13 +90,13 @@ public:
 
     void ResetFlight();
     void TourPose(const FVector& Location, const FRotator& Facing);
-    void SelectTarget();
+    void SelectTarget(uint32 Id = 1);
     void ToggleFire();
     float SpeedMetres() const { return Drive.Velocity().Size() / 100.0; }
     int32 KillCount() const { return int32(Combat.View.kills); }
     bool IsInspecting() const { return bInspect; }
     bool IsHUDHidden() const { return bHideHUD; }
-    bool HasTarget() const { return Combat.bSelected && !Combat.View.respawn; }
+    bool HasTarget() const { return Combat.Selected != 0; }
     bool HasWaypoint() const { return Waypoint != INDEX_NONE; }
 
 private:
@@ -122,10 +123,11 @@ private:
     DorbitFlight::Cargo Manifest{};
     uint32 ResourceIndex = 0;
     uint32 CargoIndex = 0, CargoAmount = 1;
+    uint32 BoostIndex = 0, BoostAmount = 1;
     uint32 LaserIndex = 0, LaserSlot = 1;
     uint32 Pulse = 0, Kite = 0, Rook = 4;
     uint32 Batches = 1, OrderedBatches = 1;
-    uint32 Weapon = 0, Press = 0, AimLife = 0;
+    uint32 Weapon = 0, Press = 0, AimTarget = 0, AimLife = 0;
     double WeaponUntil = 0.;
     double MessageUntil = 0., PayoutUntil = 0.;
     double DeliveryUntil = 0.;
@@ -149,7 +151,7 @@ private:
     void Fly(DorbitFlight::Input Command, float Seconds);
     void PresentCombat(const DorbitFlight::EncounterView& View);
     bool ClearSight(const FVector& Start, const FVector& End) const;
-    bool ProjectContact(APlayerController& PC, FVector2D& Screen, float& Radius) const;
+    bool ProjectContact(APlayerController& PC, uint32 Id, FVector2D& Screen, float& Radius) const;
 };
 
 UCLASS()
