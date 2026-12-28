@@ -23,6 +23,32 @@ Godot or a source checkout. `check-package` copies the game outside the
 checkout, launches the top-level executable on a private desktop and verifies
 both combat encounters, the flight tour and 18 fresh Full HD captures.
 
+### If the packaged game never starts
+
+The top-level `Dorbit.exe` starts `Dorbit/Binaries/Win64/Dorbit.exe`.
+The multiplayer check starts the inner game directly. If a launch fails
+before Unreal writes a log, compare the reported path, time and game
+SHA-256 with Windows events and the security product's history. A missing
+log alone does not identify the cause. A wingman that never starts cannot
+test a server connection. Keep protection enabled and have any security
+verdict reviewed before retrying.
+
+If you use an approved code-signing certificate, run the following after
+packaging on the build PC. Set `DORBIT_CERT_THUMBPRINT` to its public
+40-digit hexadecimal thumbprint in the current user's Personal store.
+
+```powershell
+py -3.12 Unreal/trial.py sign-package --certificate $env:DORBIT_CERT_THUMBPRINT
+py -3.12 Unreal/trial.py check-package
+```
+
+This optional step uses the Windows SDK's [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)
+to sign both packaged executables in place with SHA-256 and verify each
+signature. Use it only on a fresh package you built and reviewed. Rebuilding
+can replace the signatures. The separate `sign` task covers editor DLLs.
+Signature verification does not guarantee antivirus approval. Repeat the
+two- and ten-pilot checks with fresh servers from the same commit.
+
 ## Dedicated Linux flight server
 
 The server is a small Linux x86-64 C++ program. It compiles the same
