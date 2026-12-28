@@ -26,6 +26,8 @@ class FlightPackageTest(unittest.TestCase):
                 self.assertNotIn("-nullrhi", player)
                 self.assertIn(trial.PAIR_GRAPHICS, player)
                 self.assertNotIn(trial.PAIR_GRAPHICS, wingman)
+                self.assertIn(trial.PAIR_LIMIT + "60", player)
+                self.assertIn(trial.PAIR_LIMIT + "30", wingman)
                 self.assertIn("-ResX=1920", player)
                 self.assertIn("-ResY=1080", player)
                 self.assertEqual("-RenderOffscreen" in player, testing)
@@ -68,24 +70,35 @@ class FlightPackageTest(unittest.TestCase):
             trial.require_package()
 
     def test_package_requires_fleet_restart_and_all_seven_jumps(self):
+        def launch(args, **kwargs):
+            output = next(arg for arg in args if str(arg).startswith("-abslog="))
+            Path(output.removeprefix("-abslog=")).write_text("Started\n")
+
         first = "DORBIT_UPGRADE_OK returning=0 credits=135 rounds=9910 revision=20"
         resumed = first.replace("returning=0", "returning=1")
         route = resumed + "\nDORBIT_ROUTES_OK jumps=7 map=0\nDORBIT_ARENA_OK map=4 wave=1 active=3"
         with tempfile.TemporaryDirectory() as root, patch.object(trial, "WINDOWS", Path(root)), \
                 patch.object(trial, "SAVED", Path(root) / "Saved"), patch.object(trial, "require_package"), \
-                patch.object(trial.subprocess, "run"), patch.object(trial, "check_flight"), \
+                patch.object(trial.subprocess, "run", side_effect=launch), patch.object(trial, "check_flight"), \
                 patch.object(trial.shutil, "copyfile"), patch.object(trial, "check_capture") as capture, \
                 patch.object(trial, "checked_log") as log, patch("builtins.print"):
             crew = "DORBIT_CREW_OK returning=0 step=1 tracked=0 hunts=3 credits=18300 revision=4"
             returning = crew.replace("returning=0", "returning=1") + "\nDORBIT_INTERCEPT_OK memory=1 contacts=6"
-            log.side_effect = ["", first, route, crew, returning]
+            menu = "DORBIT_MENU_OK invalid_port=1 guest=1 resumed=1 preflight=1 cockpit=1 chart=1"
+            outpost = "DORBIT_OUTPOST_OK hunter=1 quartermaster=1 credits=17750 revision=4 wave=1 scouts=3 lane=2"
+            log.side_effect = ["", first, route, crew, returning, menu, outpost]
             trial.check_package()
             self.assertEqual([call.args[0].name for call in capture.call_args_list], [
                 "Forecast.png", "Collectors.png", "Cargo.png", "Boosts.png", "Shipyard.png",
                 "Sector2.png", "Sector3.png", "Sector4.png", "Sector5.png",
                 "Arena.png", "LongspanLasers.png", "LongspanGenerators.png", "HuntBoard.png", "HuntsDocked.png",
                 "HuntsFlight.png", "Journal.png", "RollCall.png",
-                "CrewJump.png", "CrewReturn.png", "LostMemory.png", "FirstLight.png"])
+                "CrewJump.png", "CrewReturn.png", "LostMemory.png", "FirstLight.png",
+                "MainMenu.png", "Connection.png", "Preflight.png", "FirstFlight.png", "Cockpit.png",
+                "SectorChart.png", "NetworkChart.png", "Radar.png", "Engineering.png", "Utilities.png", "Assault.png"])
+            log.side_effect = ["", first, route, crew, returning, menu, outpost.replace("scouts=3", "scouts=2")]
+            with self.assertRaisesRegex(SystemExit, "Outpost"):
+                trial.check_package()
             for bad in (returning.replace("memory=1", "memory=0"), returning.replace("step=1", "step=0"), returning.replace("tracked=0", "tracked=-1"),
                         returning.replace("credits=18300", "credits=18600"), returning.replace("hunts=3", "hunts=2"),
                         returning.replace("revision=4", "revision=5")):
@@ -271,7 +284,7 @@ class FlightServerTest(unittest.TestCase):
         good = self.connect()
         good.sendall(self.command(good, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
         owner, _ = self.read(good)
-        for bad in ((0, 0, 0, 0, 0, 0, 0), (0x1B425244, 0, 0, 0, 0, 0, 0),
+        for bad in ((0, 0, 0, 0, 0, 0, 0), (0x1C425244, 0, 0, 0, 0, 0, 0),
                     (VERSION, 2, 0, 0, 0, 0, 0),
                     (VERSION, 0, 0, 0, 1, float("nan"), 0)):
             with self.connect() as peer:
@@ -824,7 +837,8 @@ class FlightServerTest(unittest.TestCase):
             scout, other = self.contacts[1:3]
             self.assertGreater(scout[11], 0)
             self.assertEqual((scout[7], scout[15], other[11], other[15]), (0, 150, 0, 0))
-            self.assertIn(scout[30], range(9, 17))
+            self.assertIn(scout[36], range(9, 17))
+            self.assertEqual((scout[37], other[37]), (0, 0))
             self.assertGreater(other[7], 0)
         self.assertEqual(total, 9)  # Eight hits on Scout 02 and one on Scout 03.
 

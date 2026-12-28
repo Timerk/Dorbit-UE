@@ -23,7 +23,7 @@ struct Session
         account = {};
         pilot = {};
         ship = Ship{1};
-        assert(account.open(path, kind));
+        assert(account.open(path, kind, PilotStart::Automation));
         account.shared = shared;
         pilot.id = ship.id;
         account.equip(pilot, true);

@@ -21,7 +21,7 @@ struct Session
     void open(const char* file, ProfileKind kind)
     {
         account = {};
-        REQUIRE(account.open(file, kind));
+        REQUIRE(account.open(file, kind, PilotStart::Automation));
         pilot = {};
         pilot.id = 1;
         account.equip(pilot, true);
@@ -145,6 +145,9 @@ void journey(ProfileKind kind, Story::Channel ending)
         REQUIRE(before.current() == &m);
         const auto guide = Story::instructions(m, Story::destination(m));
         REQUIRE(!guide.empty() && guide.find_first_of("{}?") == std::string::npos);
+        const auto rebound = Story::instructions(m, Story::destination(m), {"Up", "Left", "Right", "Ctrl"});
+        if (!step) REQUIRE(rebound.find("Up thrusts") != std::string::npos);
+        if (m.type == Story::Type::Kill) REQUIRE(rebound.find("Ctrl to fire") != std::string::npos);
         REQUIRE(Story::radio({}, before, true, false) == Story::transmission(m));
         switch (m.type)
         {
@@ -213,7 +216,7 @@ void combat()
     for (int i = 0; i < 3; ++i)
     {
         auto& a = accounts[i];
-        REQUIRE(a.open("", ProfileKind::Server));
+        REQUIRE(a.open("", ProfileKind::Server, PilotStart::Automation));
         a.profile.campaign = {3, 1};
         ships[i].id = i + 1;
         scene.fight.bind(i, ships[i].id);

@@ -58,8 +58,9 @@ struct ContactView
     std::uint32_t life = 0, respawn = 0, target = 0;
     LancePhase phase = LancePhase::Idle;
     std::uint32_t warning = 0, share = 0, shots = 0, incoming = 0;
-    Point bolts[3]{}, drop;
-    std::uint32_t loot = 0;
+    Point bolts[MaxBolts]{}, drop;
+    std::uint32_t loot = 0, returning = 0;
+    bool available() const { return id && !respawn && !returning; }
 };
 
 // Owner-only inventory. Event counters let clients skip intermediate snapshots
@@ -159,7 +160,7 @@ inline bool validRoster(const EncounterView& view, std::uint32_t map)
         const auto& unit = view.contacts[i];
         if (i >= count)
         {
-            if (unit.id || unit.loot) return false;
+            if (unit.id || unit.loot || unit.returning || unit.incoming) return false;
             continue;
         }
         const bool fleet = !map && i >= WorldContacts;
@@ -198,7 +199,10 @@ inline bool validRoster(const EncounterView& view, std::uint32_t map)
             !(unit.hull >= 0 && unit.hull <= home.stats().hull * factor) ||
             !(unit.shield >= 0 && unit.shield <= home.stats().shield * factor) ||
             unit.respawn > std::uint32_t(home.stats().respawn) || unit.phase > LancePhase::Charging ||
-            unit.incoming > 7 || unit.warning > std::uint32_t(home.stats().windUp)) return false;
+            unit.incoming >= (1u << MaxBolts) || unit.returning > 1 ||
+            (unit.returning && (arena || i >= ContactCount || unit.respawn || !unit.hull ||
+                unit.target || unit.warning || unit.incoming || unit.phase != LancePhase::Idle)) ||
+            unit.warning > std::uint32_t(home.stats().windUp)) return false;
         for (const auto& bolt : unit.bolts) if (!finitePoint(bolt)) return false;
     }
     return map || (raiders == view.assault.left && drones == view.assault.escorts);
@@ -240,16 +244,15 @@ inline EncounterView observe(const SentinelRules& fight, int slot)
         current.shield = float(unit.shield);
         current.hull = float(unit.hull);
         current.respawn = unit.respawn;
+        current.returning = unit.returnTicks != 0;
         current.target = unit.target;
         current.phase = unit.phase;
         current.warning = unit.target == self.id && unit.aiming() ? unit.phaseTicks : 0;
         current.share = self.shares[unit.id - 1];
         current.shots = unit.shots;
-        // The wire has three markers. For an Overlord show the centre
-        // and both edges, falling back to surviving inner bolts.
-        for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t i = 0; i < MaxBolts; ++i)
         {
-            const auto& bolt = i && unit.bolts[i + 2].remaining ? unit.bolts[i + 2] : unit.bolts[i];
+            const auto& bolt = unit.bolts[i];
             if (!bolt.remaining) continue;
             current.incoming |= 1u << i;
             current.bolts[i] = bolt.position;
@@ -312,18 +315,18 @@ struct Snapshot
     Ship ships[Capacity]{};
     EncounterView encounter{};
 };
-static_assert(sizeof(Input) == 128 && sizeof(Ship) == 96 && sizeof(ContactView) == 124);
-static_assert(offsetof(EncounterView, contacts) == 884 && offsetof(EncounterView, owned) == 3380);
-static_assert(offsetof(EncounterView, campaign) == 6068 && offsetof(CampaignView, intercept) == 11);
-static_assert(offsetof(EncounterView, jobs) == 6080);
-static_assert(offsetof(EncounterView, gate) == 6092);
-static_assert(offsetof(EncounterView, hunts) == 6164);
-static_assert(offsetof(EncounterView, trade) == 6216);
-static_assert(offsetof(EncounterView, expedition) == 6360);
+static_assert(sizeof(Input) == 128 && sizeof(Ship) == 96 && sizeof(ContactView) == 152);
+static_assert(offsetof(EncounterView, contacts) == 884 && offsetof(EncounterView, owned) == 3940);
+static_assert(offsetof(EncounterView, campaign) == 6628 && offsetof(CampaignView, intercept) == 11);
+static_assert(offsetof(EncounterView, jobs) == 6640);
+static_assert(offsetof(EncounterView, gate) == 6652);
+static_assert(offsetof(EncounterView, hunts) == 6724);
+static_assert(offsetof(EncounterView, trade) == 6776);
+static_assert(offsetof(EncounterView, expedition) == 6920);
 static_assert(offsetof(Expedition::State, memories) == 48 && sizeof(Expedition::View) == 64);
-static_assert(offsetof(EncounterView, engineering) == 6424 && offsetof(EncounterView, assault) == 8304);
-static_assert(offsetof(EncounterView, utilities) == 8324);
-static_assert(sizeof(EncounterView) == 8388 && sizeof(Snapshot) == 9360);
+static_assert(offsetof(EncounterView, engineering) == 6984 && offsetof(EncounterView, assault) == 8864);
+static_assert(offsetof(EncounterView, utilities) == 8884);
+static_assert(sizeof(EncounterView) == 8948 && sizeof(Snapshot) == 9920);
 
 struct Encounter
 {
@@ -358,7 +361,7 @@ struct Encounter
         const GalaxyGates::Run* run = nullptr, SentinelPilot* home = nullptr)
     {
         sectorSet = true;
-        if (!map && !fight.enemies[0].respawn)
+        if (!map && !fight.livePatrols && !fight.enemies[0].respawn)
         {
             phase += .37 * TickSeconds;
             fight.enemies[0].position = {(gallery ? 7150. : 23500.) + 850. * std::sin(phase), -1150. + 1300. * std::sin(phase * .72),

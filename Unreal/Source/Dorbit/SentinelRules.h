@@ -43,6 +43,8 @@ enum class Volley : std::uint32_t
 
 enum class LancePhase : std::uint32_t { Idle, WindUp, Locked, Recovery, Charging };
 
+inline constexpr unsigned MaxBolts = 5;
+
 struct Bolt
 {
     Vector position{}, direction{};
@@ -65,13 +67,15 @@ struct SentinelState
     Vector position, velocity{}, facing{-1, 0, 0};
     double shield, hull;
     int respawn = 0, reload = 0, shieldDelay = 0, memory = 0, rest = 0;
+    int returnTicks = 0;
+    bool available() const { return !respawn && !returnTicks; }
     std::uint32_t lastAttacker = 0, escortAttacker = 0;
     LancePhase phase = LancePhase::Idle;
     int phaseTicks = 0;
     double lanceCooldown = 90.;
     Vector course{}, bend{}, origin{}, direction{};
     double span = 0., travel = 0.; // Next lock and furthest in-flight bolt can overlap.
-    std::array<Bolt, 5> bolts{};
+    std::array<Bolt, MaxBolts> bolts{};
     std::array<std::uint32_t, Capacity> victims{};
     bool chargeHit = false;
     bool raider = false, hunter = false, barrier = false;
@@ -193,6 +197,14 @@ class SentinelRules
 public:
     std::uint32_t sector = 0;
     bool fleetPaused = false;
+    bool livePatrols = false;
+
+    // Fixed flight checks, story interceptors and assault formations keep
+    // their authored paths. Ordinary M1 patrols use the species tactics.
+    bool scripted(const SentinelState& unit) const
+    {
+        return unit.mapOne() && (!livePatrols || unit.id > ContactCount);
+    }
     std::vector<SentinelState> enemies{
         SentinelState(1), SentinelState(2), SentinelState(3), SentinelState(4), SentinelState(5)};
     SentinelPilot pilots[Capacity]{};
@@ -289,6 +301,11 @@ public:
             if (enemy.reload) --enemy.reload;
             if (!enemy.commandHull) recover(enemy.shield, enemy.stats().shield, enemy.shieldDelay);
             if (enemy.memory) --enemy.memory;
+            if (livePatrols && enemy.id <= ContactCount)
+            {
+                checkRetreat(enemy, inputs);
+                continue;
+            }
             if (enemy.target && nearest(enemy, inputs, gallery) < 0)
             {
                 if (!enemy.raider) reset(enemy, false, home);
@@ -327,7 +344,7 @@ public:
         for (auto& enemy : enemies)
         {
             if (enemy.respawn || (enemy.raider && fleetPaused)) continue;
-            const int chosen = nearest(enemy, inputs, gallery);
+            const int chosen = enemy.returnTicks ? -1 : nearest(enemy, inputs, gallery);
             Vector course{};
             if (chosen < 0)
             {
@@ -336,10 +353,10 @@ public:
             else
             {
                 enemy.rest = 1800;
-                if (!enemy.mapOne()) course = steer(enemy, inputs[chosen]);
+                if (!scripted(enemy)) course = steer(enemy, inputs[chosen]);
                 retaliate(enemy, inputs, chosen, clear);
             }
-            if (!enemy.openingGuard()) fly(enemy, chosen >= 0 ? &inputs[chosen] : nullptr, field, course);
+            if (livePatrols || !enemy.openingGuard()) fly(enemy, chosen >= 0 ? &inputs[chosen] : nullptr, field, course);
         }
         for (auto& enemy : enemies)
             if (!arena && enemy.id <= ContactCount && (waiting & enemy.mask()) && !--enemy.respawn) reset(enemy, true);
@@ -480,7 +497,7 @@ private:
     template<class Clear>
     Volley gate(const SentinelState& enemy, const SentinelInput& input, const SentinelPilot& pilot, Clear& clear) const
     {
-        if (enemy.respawn || pilot.respawn || (enemy.raider && fleetPaused)) return Volley::Unavailable;
+        if (!enemy.available() || pilot.respawn || (enemy.raider && fleetPaused)) return Volley::Unavailable;
         if (input.life != pilot.life || input.encounter != enemy.life) return Volley::Stale;
         if (pilot.reload) return Volley::Reload;
         if (input.safe()) return Volley::Protection;
@@ -516,7 +533,7 @@ private:
                 if ((!provoked && (!enemy.hunter || !pilot.defender())) ||
                     (inputs[i].position - enemy.emitter).squared() > 69000. * 69000.) continue;
             }
-            if ((enemy.openingGuard() || gallery) && !(pilot.contributed & enemy.mask()) &&
+            if (((!livePatrols && enemy.openingGuard()) || gallery) && !(pilot.contributed & enemy.mask()) &&
                 enemy.escortAttacker != pilot.id) continue;
             const double d2 = (inputs[i].position - enemy.position).squared();
             if (d2 < best)
@@ -528,6 +545,48 @@ private:
                 fallback = i;
         }
         return chosen >= 0 ? chosen : fallback;
+    }
+
+    // alien.gd checks the leash before any pilot weapon is resolved. A
+    // withdrawal retires the fight without awarding a kill or resetting HP.
+    void checkRetreat(SentinelState& enemy, const SentinelInput* inputs)
+    {
+        const auto& spec = enemy.stats();
+        const auto distance = (enemy.position - enemy.home().position).squared();
+        if (enemy.returnTicks)
+        {
+            const double inside = spec.leash - spec.speed * spec.speed / 4400. - 200.;
+            if (distance <= inside * inside) enemy.returnTicks = 0;
+            else if (!--enemy.returnTicks)
+            {
+                // A blocked route must never leave an invulnerable patrol.
+                enemy.position = enemy.home().position;
+                enemy.velocity = {};
+            }
+            return;
+        }
+
+        // A live attacker inside detection range sustains the extended
+        // tether, even when the five-second hit timer has elapsed.
+        if (enemy.lastAttacker)
+        {
+            bool hunting = false;
+            for (int i = 0; i < Capacity; ++i)
+                if (pilots[i].id == enemy.lastAttacker && !pilots[i].respawn && !inputs[i].safe())
+                {
+                    hunting = enemy.memory || (enemy.position - inputs[i].position).squared() <
+                        spec.detection * spec.detection;
+                    break;
+                }
+            if (!hunting) enemy.lastAttacker = enemy.memory = 0;
+            else if (!enemy.memory) enemy.memory = 1;
+        }
+        const double tether = spec.leash * (enemy.memory ? 2. : 1.);
+        if (distance < tether * tether && (!enemy.target || nearest(enemy, inputs, false) >= 0)) return;
+        const auto velocity = enemy.velocity;
+        reset(enemy, false);
+        enemy.velocity = velocity;
+        enemy.returnTicks = 30 * 60;
     }
 
     void reset(SentinelState& enemy, bool respawn, SentinelPilot* home = nullptr)
@@ -543,7 +602,7 @@ private:
             enemy.respawn = 1;
             enemy.hull = enemy.shield = 0.;
         }
-        else if (!respawn || old.openingGuard()) enemy.position = old.position;
+        else if (!respawn || (!livePatrols && old.openingGuard())) enemy.position = old.position;
         if (!respawn && !enemy.respawn)
         {
             enemy.shield = old.shield;
@@ -557,7 +616,7 @@ private:
 
     void strike(SentinelState& enemy, SentinelPilot& pilot, double amount, SentinelPilot* home)
     {
-        if (enemy.barrier || (enemy.raider && fleetPaused)) return;
+        if (!enemy.available() || enemy.barrier || (enemy.raider && fleetPaused)) return;
         const auto before = enemy.hull + enemy.shield;
         if (pilot.escort) enemy.escortAttacker = pilot.id;
         else pilot.contributed |= enemy.mask();
@@ -588,7 +647,7 @@ private:
         rack.tick(frame, [this](std::uint32_t id, std::uint32_t life, Vector& position)
         {
             auto* enemy = contact(id);
-            if (!enemy || enemy->respawn || (enemy->raider && fleetPaused) || enemy->life != life) return false;
+            if (!enemy || !enemy->available() || (enemy->raider && fleetPaused) || enemy->life != life) return false;
             position = enemy->position;
             return true;
         }, [&](const RocketResolution& event)
@@ -621,6 +680,7 @@ private:
         const auto* enemy = contact(input.rocketTarget);
         if (enemy && !enemy->respawn && !(enemy->raider && fleetPaused) && input.rocketLife == enemy->life)
         {
+            frame.available = enemy->available();
             frame.target = enemy->id;
             frame.encounter = enemy->life;
             frame.targetPosition = enemy->position;
@@ -769,7 +829,7 @@ private:
         if (line.squared() > 0.) enemy.direction = line * (1. / std::sqrt(line.squared()));
     }
 
-    static void launch(SentinelState& enemy, const SentinelInput* marked)
+    void launch(SentinelState& enemy, const SentinelInput* marked) const
     {
         const auto& spec = enemy.stats();
         enemy.phase = spec.attack == AttackKind::Charge ? LancePhase::Charging : LancePhase::Recovery;
@@ -783,7 +843,7 @@ private:
         {
             const auto aim = enemy.direction;
             // Preserve the trial Heavy's vertical spread at the poles.
-            const auto side = enemy.mapOne() && std::abs(aim.z) >= .97 ?
+            const auto side = scripted(enemy) && std::abs(aim.z) >= .97 ?
                 Vector{0., -aim.z, aim.y} * (1. / std::hypot(aim.z, aim.y)) : attackRight(aim);
             for (int pair = 1; pair <= spec.bolts / 2; ++pair)
             {
@@ -946,7 +1006,7 @@ private:
         {
             if (!clear(enemy.position, position))
             {
-                if (!enemy.mapOne() && !enemy.flagship() && !enemy.tactics.sidestep)
+                if (!scripted(enemy) && !enemy.flagship() && !enemy.tactics.sidestep)
                     enemy.tactics.sidestep = 90;
                 return;
             }
@@ -1022,14 +1082,19 @@ private:
         const auto home = enemy.home().position;
         Vector destination = home + Vector{0., 1800. * std::sin(time * .22), 800. * std::sin(time * .35)};
         double speed = spec.speed;
-        if (chosen)
+        if (enemy.returnTicks)
+        {
+            destination = home;
+            speed = spec.pursuit;
+        }
+        else if (chosen)
         {
             const auto offset = chosen->position - enemy.position;
             const double distance = std::sqrt(offset.squared());
             if (enemy.memory && distance > spec.range * .9) speed = spec.pursuit;
             if (enemy.limping()) speed *= .5;
             const double leash = spec.leash * (enemy.memory ? 2. : 1.) - speed * speed / 4400. - 200.;
-            const auto goal = enemy.mapOne() ? chosen->position - offset.limited(spec.range * .55) : enemy.position + course;
+            const auto goal = scripted(enemy) ? chosen->position - offset.limited(spec.range * .55) : enemy.position + course;
             destination = home + (goal - home).limited(leash);
         }
         if (enemy.raider)

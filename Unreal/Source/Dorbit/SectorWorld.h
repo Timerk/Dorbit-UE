@@ -17,7 +17,7 @@ class SectorWorld
     std::array<Encounter, ArenaIndex + 1> sectors{};
     std::array<StoryIntercepts, ArenaIndex> intercepts{};
     std::uint32_t storyTick = 0;
-    std::mt19937 director;
+    std::mt19937 director, patrolRandom;
     std::array<std::size_t, Capacity> membership{};
 
     void move(int slot, std::size_t next)
@@ -128,7 +128,28 @@ public:
     void seed(std::uint32_t value)
     {
         director.seed(value ^ 0x7d910ccau);
+        patrolRandom.seed(value ^ 0x1247a165u);
         for (auto& encounter : sectors) encounter.fight.seed(value++);
+    }
+
+    // Called after seeding, before binding any pilots. Keep the placement
+    // stream independent of cargo rolls, gate waves and siege timing.
+    void startPatrols(Field mapOne)
+    {
+        for (std::size_t s = 0; s < ArenaIndex; ++s)
+        {
+            auto& encounter = sectors[s];
+            auto& battle = encounter.fight;
+            if (encounter.gallery || battle.livePatrols) continue;
+            battle.livePatrols = true;
+            const auto field = sectorField(encounter.map, mapOne);
+            for (unsigned i = 0; i < ContactCount; ++i)
+            {
+                auto& unit = battle.enemies[i];
+                relocatePatrol(battle, unit, field, nullptr, patrolRandom);
+                unit.position = unit.home().position;
+            }
+        }
     }
 
     std::uint32_t campaignTick() const { return storyTick; }
@@ -199,6 +220,11 @@ public:
             for (int i = 0; i < Capacity; ++i)
                 if (membership[i] == s) local[i] = ships[i];
             const auto field = sectorField(sectors[s].map, mapOne);
+            auto& battle = sectors[s].fight;
+            if (battle.livePatrols)
+                for (unsigned i = 0; i < ContactCount; ++i)
+                    if (battle.enemies[i].respawn == 1)
+                        relocatePatrol(battle, battle.enemies[i], field, local, patrolRandom);
             sectors[s].advance(local, commands, field, &gates.run,
                 s == ArenaIndex ? sectors.front().fight.pilots : nullptr);
             if (s < ArenaIndex && !sectors[s].gallery)

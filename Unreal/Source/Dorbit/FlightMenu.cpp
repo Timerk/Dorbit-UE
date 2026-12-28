@@ -13,7 +13,7 @@
 
 namespace
 {
-constexpr float RowX = 52.f, RowY = 129.f, RowWidth = 390.f, RowPitch = 43.f;
+constexpr float RowX = 52.f, RowY = 126.f, RowWidth = 390.f, RowPitch = 31.f;
 constexpr float ValueX = 362.f;
 constexpr float MainX = 316.f, MainY = 32.f, MainWidth = 168.f, MainHeight = 36.f;
 
@@ -49,6 +49,9 @@ void FFlightMenu::Load(const FString& SettingsPath)
     };
     ReadPercent(TEXT("Sensitivity"), LookPercent, 10, 300);
     ReadPercent(TEXT("Effects"), EffectsPercent, 0, 100);
+    ReadPercent(TEXT("Ambience"), AmbiencePercent, 0, 100);
+    File.GetBool(Section, TEXT("Night"), bNight);
+    File.GetBool(Section, TEXT("SolidText"), bSolidText);
     File.GetBool(Section, TEXT("InvertY"), bInvert);
     File.GetBool(Section, TEXT("Mute"), bMuted);
     File.GetBool(Section, TEXT("ReduceMotion"), bReducedMotion);
@@ -67,6 +70,9 @@ void FFlightMenu::Adjust(int32 Direction)
     case Sensitivity: LookPercent = FMath::Clamp(LookPercent + 10 * Direction, 10, 300); break;
     case Invert: bInvert = !bInvert; break;
     case Volume: EffectsPercent = FMath::Clamp(EffectsPercent + 10 * Direction, 0, 100); break;
+    case Ambience: AmbiencePercent = FMath::Clamp(AmbiencePercent + 10 * Direction, 0, 100); break;
+    case Night: bNight = !bNight; break;
+    case SolidText: bSolidText = !bSolidText; break;
     case Mute: bMuted = !bMuted; break;
     case ReduceMotion: bReducedMotion = !bReducedMotion; break;
     case Performance: bPerformance = !bPerformance; break;
@@ -76,6 +82,9 @@ void FFlightMenu::Adjust(int32 Direction)
     FConfigFile File;
     File.SetInt64(Section, TEXT("Sensitivity"), LookPercent);
     File.SetInt64(Section, TEXT("Effects"), EffectsPercent);
+    File.SetInt64(Section, TEXT("Ambience"), AmbiencePercent);
+    File.SetBool(Section, TEXT("Night"), bNight);
+    File.SetBool(Section, TEXT("SolidText"), bSolidText);
     File.SetBool(Section, TEXT("InvertY"), bInvert);
     File.SetBool(Section, TEXT("Mute"), bMuted);
     File.SetBool(Section, TEXT("ReduceMotion"), bReducedMotion);
@@ -164,11 +173,11 @@ bool FFlightMenu::Poll(APlayerController& PC, bool bEscapeOpens)
                 const auto P = (Mouse - Layout.Offset) / Layout.Scale;
                 const int32 Index = FMath::RoundToInt((P.Y - RowY) / RowPitch);
                 if (P.X >= RowX && P.X <= RowX + RowWidth && Index >= 0 && Index < Count &&
-                    FMath::Abs(P.Y - RowY - Index * RowPitch) <= 19.f)
+                    FMath::Abs(P.Y - RowY - Index * RowPitch) <= 14.f)
                 {
                     Row = Index;
                     if (Row == Resume) bClose = true;
-                    else if (Row != Sensitivity && Row != Volume) Direction = 1;
+                    else if (Row != Sensitivity && Row != Volume && Row != Ambience) Direction = 1;
                     else if (P.X >= ValueX - 72) Direction = P.X < ValueX ? -1 : 1;
                 }
             }
@@ -231,17 +240,20 @@ void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
     Text(TEXT("SETTINGS"), 52, 96, 180, Ice);
     Text(TEXT("CONTROLS"), 472, 96, 250, Ice);
     const TCHAR* Names[] = {TEXT("Mouse sensitivity"), TEXT("Invert vertical look"), TEXT("Effects volume"),
-        TEXT("Mute effects"), TEXT("Reduce motion"), TEXT("Show FPS"),
+        TEXT("Engine ambience"), TEXT("Mute all"), TEXT("Night mode"), TEXT("Reduce motion"),
+        TEXT("HUD contrast"), TEXT("Show FPS"),
         Pilot.MainMenu.Visible() ? TEXT("Return to menu") : Pilot.bStation ? TEXT("Return to services") : TEXT("Return to flight")};
     const auto OnOff = [](bool bOn) { return bOn ? TEXT("On") : TEXT("Off"); };
     const FString Values[] = {FString::Printf(TEXT("%d%%"), Menu.LookPercent), OnOff(Menu.bInvert),
-        FString::Printf(TEXT("%d%%"), Menu.EffectsPercent), OnOff(Menu.bMuted), OnOff(Menu.bReducedMotion),
-        OnOff(Menu.bPerformance), TEXT("Enter")};
+        FString::Printf(TEXT("%d%%"), Menu.EffectsPercent), FString::Printf(TEXT("%d%%"), Menu.AmbiencePercent),
+        OnOff(Menu.bMuted), OnOff(Menu.bNight), OnOff(Menu.bReducedMotion),
+        OnOff(Menu.bSolidText), OnOff(Menu.bPerformance), TEXT("Enter")};
+    static_assert(UE_ARRAY_COUNT(Names) == FFlightMenu::Count && UE_ARRAY_COUNT(Values) == FFlightMenu::Count);
     for (int32 I = 0; I < FFlightMenu::Count; ++I)
     {
         const float Y = RowY + I * RowPitch;
         const bool bFocus = I == Menu.Row;
-        Box(RowX, Y - 19, RowWidth, 38, bFocus ? Ice : Tile);
+        Box(RowX, Y - 14, RowWidth, 28, bFocus ? Ice : Tile);
         Text(Names[I], RowX + 16, Y, 211, bFocus ? Navy : White, 0, .62f);
         Text(Values[I], ValueX, Y, 72, bFocus ? Navy : Ice, .5f, .62f);
         if (I != FFlightMenu::Resume)
@@ -252,35 +264,43 @@ void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
     }
     const TCHAR* Hints[] = {TEXT("Hold right mouse to steer. Default is 100%."),
         TEXT("Reverses up and down while steering."), TEXT("Menu clicks, laser fire and damage."),
-        TEXT("Silence all effects without changing volume."), TEXT("No banking, speed zoom or automatic orbit."),
+        TEXT("Background thrust while flying."), TEXT("Silence the mix without changing volume."),
+        TEXT("Soften blasts and damage peaks."), TEXT("No banking, speed zoom or automatic orbit."),
+        TEXT("Add dark backgrounds to flight readouts."),
         TEXT("Show frames per second on the flight HUD."), TEXT("Flight input resumes after release.")};
+    static_assert(UE_ARRAY_COUNT(Hints) == FFlightMenu::Count);
     Text(Menu.Row == FFlightMenu::Resume && Pilot.MainMenu.Visible() ? TEXT("Back to the main menu.") : Hints[Menu.Row], 52, 432, 392, Soft);
     Text(Menu.bSaveFailed ? TEXT("Save failed. Changes apply for this session.") :
         Menu.Path.IsEmpty() ? TEXT("Temporary settings for this session") : TEXT("Changes save automatically on this device"),
         52, 456, 392, Menu.bSaveFailed ? Amber : Soft);
 
     float Y = 125;
-    const auto Help = [&](const TCHAR* Keys, const TCHAR* Action)
+    const auto Key = [&](FKey Default) { return Pilot.Deck.Caption(Default); };
+    const auto Help = [&](const FString& Keys, const TCHAR* Action)
     {
         Text(Keys, 472, Y, 153, Ice);
         Text(Action, 636, Y, 270, White);
-        Y += 22.f;
+        Y += 20.f;
     };
-    Help(TEXT("W A S D   /   Q E"), TEXT("Move   /   Descend, climb"));
+    Help(Key(EKeys::W) + TEXT(" ") + Key(EKeys::A) + TEXT(" ") + Key(EKeys::S) + TEXT(" ") + Key(EKeys::D) +
+        TEXT(" / ") + Key(EKeys::Q) + TEXT(" ") + Key(EKeys::E), TEXT("Move   /   Descend, climb"));
     Help(TEXT("Hold right mouse"), TEXT("Steer"));
-    Help(TEXT("Shift   /   V   /   X"), TEXT("Boost   /   Cruise   /   Evade"));
-    Help(TEXT("Click   /   Tab   /   Y"), TEXT("Lock   /   Cycle   /   Release"));
-    Help(TEXT("Space   /   T"), TEXT("Auto fire   /   Cycle Pulse"));
+    Help(TEXT("Shift / ") + Key(EKeys::V) + TEXT(" / ") + Key(EKeys::X), TEXT("Boost   /   Cruise   /   Evade"));
+    Help(TEXT("Click / Tab / ") + Key(EKeys::Y), TEXT("Lock   /   Cycle   /   Browse"));
+    Help(Key(EKeys::SpaceBar) + TEXT(" / ") + Key(EKeys::T), TEXT("Auto fire   /   Cycle Pulse"));
     Help(TEXT("N   /   P"), TEXT("Marker   /   Autopilot on or off"));
-    Help(TEXT("H   /   C"), TEXT("HUD   /   Inspect ship"));
+    Help(Key(EKeys::H) + TEXT(" / ") + Key(EKeys::C), TEXT("HUD   /   Inspect ship"));
     if (Pilot.bTrial && !Pilot.Link)
     {
         Help(TEXT("1 to 5   /   R"), TEXT("Tour stops   /   Reset"));
     }
     else
     {
-        Help(TEXT("F   /   K"), TEXT("Fire Kite   /   Cycle Kite"));
-        Help(TEXT("G   /   O   /   U"), TEXT("Load or fire Rook   /   Type   /   Unload"));
+        Help(Key(EKeys::F) + TEXT(" / ") + Key(EKeys::K), TEXT("Fire Kite   /   Cycle Kite"));
+        Help(Key(EKeys::G) + TEXT(" / ") + Key(EKeys::O) + TEXT(" / ") + Key(EKeys::U),
+            TEXT("Load or fire Rook   /   Type   /   Unload"));
+        Help(TEXT("F4   /   F5"), TEXT("Sector map   /   Configure cockpit"));
+        Help(TEXT("Shift + P"), TEXT("Follow locked target"));
         Help(TEXT("M   /   J"), TEXT("Sector   /   Use gate or relay"));
         Help(TEXT("Enter   /   R"), TEXT("Dock or launch   /   Repair"));
         Help(TEXT("B or I   /   Tab"), TEXT("Services   /   Next panel"));

@@ -109,7 +109,7 @@ void contracts(ProfileKind kind)
         assert(offer.map == expected.map && SectorRoutes::find(offer.map));
         assert(std::string_view(offer.target().model) == expected.name);
         PilotAccount account;
-        assert(account.open({}, kind));
+        assert(account.open({}, kind, PilotStart::Automation));
         Ship ship{1};
         SentinelPilot initial;
         account.equip(initial, true);
@@ -248,7 +248,7 @@ void transferAndSave(ProfileKind kind)
 {
     constexpr auto path = "jump-hunts.profile";
     PilotAccount account;
-    assert(account.open(path, kind));
+    assert(account.open(path, kind, PilotStart::Automation));
     SectorWorld world;
     Ship ship{1};
     world.bind(0, ship.id);

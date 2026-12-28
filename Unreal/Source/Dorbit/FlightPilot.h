@@ -6,7 +6,10 @@
 #include "OfflineWingman.h"
 #include "FlightAutopilot.h"
 #include "FlightMenu.h"
+#include "FlightDeck.h"
+#include "FlightChart.h"
 #include "FlightLaunch.h"
+#include "FirstFlight.h"
 #include "FoundryForecast.h"
 #include "RollCallGuide.h"
 #include "TradeDraft.h"
@@ -17,6 +20,7 @@ namespace DorbitFlight { struct PilotAccount; }
 class AFlightSector;
 class FFlightLink;
 class UFont;
+class UStaticMesh;
 class UStaticMeshComponent;
 
 struct FWaymarkDrive
@@ -79,6 +83,13 @@ struct FSentinelCombat
     uint32 Selected = 0, Focus = 1;
     double InterceptReceiptUntil = 0.;
     bool bAuto = false, bAnchored = false;
+    bool CanLock(uint32 Map, uint32 Id) const
+    {
+        if (View.rescue || !Id || Id > View.contactCount(Map)) return false;
+        const auto& Unit = View.contacts[Id - 1];
+        return Unit.id == Id && Unit.available() && Unit.life && Unit.hull > 0.f;
+    }
+    bool SelectAmmo(FFlightDeck::EShortcut Quick, uint32 Map, uint32& Pulse, uint32& Kite);
 };
 
 UCLASS()
@@ -88,12 +99,14 @@ class DORBIT_API AFlightPilot : public APawn
 
 public:
     AFlightPilot();
+    virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void Tick(float DeltaSeconds) override;
     virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
     virtual FVector GetVelocity() const override { return Drive.Velocity(); }
 
+    static UStaticMesh* LoadHull(uint32 Model);
     void ResetFlight();
     void TourPose(const FVector& Location, const FRotator& Facing);
     void SelectTarget(uint32 Id = 1);
@@ -102,26 +115,41 @@ public:
     int32 KillCount() const { return int32(Combat.View.kills); }
     bool IsInspecting() const { return bInspect; }
     bool IsHUDHidden() const { return bHideHUD; }
-    bool HasTarget() const { return Combat.Selected != 0; }
+    bool HasTarget() const { return Combat.CanLock(Drive.Ship.map, Combat.Selected); }
     bool HasWaypoint() const { return Waypoint != INDEX_NONE; }
+    const TWeakObjectPtr<AFlightSector>& GetFlightSector() const { return Sector; }
 
 private:
     friend class AFlightHUD;
     friend class AFlightSector;
-#if WITH_EDITOR
+#if !UE_BUILD_SHIPPING
     friend class FIssuedFlightCheck;
     TSharedPtr<class FIssuedFlightCheck> IssuedCheck;
+#endif
+#if WITH_EDITOR
     friend class FMenuSessionCheck;
     TSharedPtr<class FMenuSessionCheck> SessionCheck;
 #endif
     TSharedPtr<FFlightLink> Link;
+    TSharedPtr<class FFlightEquipmentFX> EquipmentFX;
 
     UPROPERTY()
     TObjectPtr<UStaticMeshComponent> HullMesh;
+    uint32 VisibleHull = DorbitFlight::Waymark;
     TWeakObjectPtr<AFlightSector> Sector;
     TWeakObjectPtr<APlayerController> MouseOwner;
     FFlightMenu Menu;
+    FFlightDeck Deck;
+    FFlightDeck::FSlots FlightSlots() const { return Deck.VisibleSlots(Combat.View, Pulse, Kite, bCampaign); }
+    bool bBarClick = false;
     FFlightLaunch MainMenu;
+    FFirstFlight FirstFlight, ParkedFirstFlight;
+    void PreflightOrder(uint32 Order);
+    void PollPreflight(APlayerController& PC);
+    void ToggleEscort();
+    void CoachFlight(APlayerController& PC, float Seconds);
+    FKey LessonKey(FKey Key) const { return Deck.Key(Key); }
+    bool FlightControlsHeld(APlayerController& PC) const;
     TSharedPtr<FFlightLink> Joining;
     FWaymarkDrive ParkedDrive;
     FRotator ParkedFacing = FRotator::ZeroRotator;
@@ -190,8 +218,16 @@ private:
     int32 DestinationIndex = INDEX_NONE;
     uint32 DisplayedMap = 0;
     void ChooseGate();
-    FVector WaypointPosition() const;
-    FString WaypointName() const;
+    FVector WaypointPosition(int32 Id) const;
+    FVector WaypointPosition() const { return WaypointPosition(Waypoint); }
+    FString WaypointName(int32 Id) const;
+    TArray<int32, TInlineAllocator<16>> LocalStops() const;
+    FFlightChart Chart;
+    bool ShowRadar() const;
+    void RefreshChart();
+    void ClearTracking();
+    void SelectPin(const FChartPin& Pin);
+    bool PollChart(APlayerController& PC);
     bool bSteering = false;
     bool bHideHUD = false;
     bool bInspect = false;
@@ -226,8 +262,12 @@ private:
     TObjectPtr<UFont> SpeedFont;
     UPROPERTY(Transient)
     TObjectPtr<UFont> MenuFont;
+    void DrawDeck(const AFlightPilot& Pilot, float Scale);
     void DrawFlightMenu(const AFlightPilot& Pilot);
     void DrawLaunch(const AFlightPilot& Pilot);
+    void DrawChart(AFlightPilot& Pilot, float Scale);
+    void DrawPreflight(const AFlightPilot& Pilot);
+    void DrawLesson(const AFlightPilot& Pilot, float Scale, float W, float H);
     static const TCHAR* TradeMessage(DorbitFlight::TradeResult Result);
     void DrawTrade(AFlightPilot& Pilot, float Scale);
 

@@ -114,7 +114,7 @@ void mixed()
 void fittedFlight()
 {
     PilotAccount account;
-    assert(account.open("", ProfileKind::Server));
+    assert(account.open("", ProfileKind::Server, PilotStart::Automation));
     Encounter scene;
     scene.fight.bind(0, 1);
     auto& pilot = scene.fight.pilots[0];

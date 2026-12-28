@@ -16,11 +16,13 @@ struct FFlightMenuLayout
 
 struct FFlightMenu
 {
-    enum ERow { Sensitivity, Invert, Volume, Mute, ReduceMotion, Performance, Resume, Count };
-    enum class ECue { Click, Pulse, Damage };
+    enum ERow { Sensitivity, Invert, Volume, Ambience, Mute, Night, ReduceMotion, SolidText, Performance, Resume, Count };
+    enum class ECue { Click, Pulse, Damage, Rocket, Shield, Break, Blast, Engine };
 
     int32 LookPercent = 100;
     int32 EffectsPercent = 70;
+    int32 AmbiencePercent = 40;
+    bool bNight = false, bSolidText = false;
     bool bInvert = false, bMuted = false, bReducedMotion = false, bPerformance = false;
     int32 Row = Sensitivity;
     bool bOpen = false, bReleasing = false, bSaveFailed = false;
@@ -33,7 +35,8 @@ struct FFlightMenu
     bool Poll(APlayerController& PC, bool bEscapeOpens);
     bool RequestsMainMenu(APlayerController& PC) const;
     static bool ControlsHeld(APlayerController& PC);
-    void Play(const UObject* Context, ECue Cue) const;
+    void Play(const UObject* Context, ECue Cue, float Pan = 0.f, float Gain = 1.f) const;
+    void EngineNoise(const UObject* Context, bool bBoost);
     void SampleFrames(double Now);
     int32 FPS = 0;
     FVector2D Look(double X, double Y) const
@@ -42,6 +45,7 @@ struct FFlightMenu
     }
 
 private:
+    double NextEngine = 0.;
     double SampleStart = 0.;
     int32 Frames = 0;
 };

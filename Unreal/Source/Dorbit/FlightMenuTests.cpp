@@ -28,7 +28,7 @@ bool FFlightMenuTest::RunTest(const FString& Parameters)
     Menu.Adjust(1);
     Menu.Move(1);
     Menu.Adjust(-1);
-    for (int32 I = FFlightMenu::Mute; I <= FFlightMenu::Performance; ++I)
+    for (int32 I = FFlightMenu::Ambience; I <= FFlightMenu::Performance; ++I)
     {
         Menu.Move(1);
         Menu.Adjust(1);
@@ -39,7 +39,8 @@ bool FFlightMenuTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Sensitivity scales both axes, invert changes only pitch"),
         Reloaded.Look(2, 1).Equals(FVector2D(1.1 * Baseline.X, -1.1 * Baseline.Y)));
     TestTrue(TEXT("Mute preserves volume"), Reloaded.bMuted && Reloaded.EffectsPercent == 60);
-    TestTrue(TEXT("HUD and motion survive reload"), Reloaded.bReducedMotion && Reloaded.bPerformance);
+    TestTrue(TEXT("Engine mix survives reload"), Reloaded.AmbiencePercent == 50 && Reloaded.bNight);
+    TestTrue(TEXT("HUD and motion survive reload"), Reloaded.bReducedMotion && Reloaded.bPerformance && Reloaded.bSolidText);
 
     TestTrue(TEXT("Write malformed settings fixture"), FFileHelper::SaveStringToFile(
         TEXT("[Flight]\nSensitivity=0\nEffects=5x\nInvertY=True\n"), *File));

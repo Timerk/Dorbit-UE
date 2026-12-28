@@ -1,6 +1,6 @@
 #include "IssuedFlightCheck.h"
 
-#if WITH_EDITOR
+#if !UE_BUILD_SHIPPING
 #include "FlightLink.h"
 #include "FlightPilot.h"
 #include "StationRules.h"

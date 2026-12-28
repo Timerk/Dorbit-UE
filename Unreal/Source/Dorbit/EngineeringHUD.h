@@ -70,7 +70,7 @@ void DrawEngineering(const StationProfile& Inventory, const Board& Menu, float X
     const float Table = X + 665;
     const auto Surveys = sites(Inventory.expedition.archive);
     const auto Discount = Inventory.expedition.discount();
-    Label(FString::Printf(TEXT("FOUNDRY    /    Memories   -%d%% CR    /    Hidden sites   %u of 20"), Discount, Surveys),
+    Label(FString::Printf(TEXT("FOUNDRY    /    Memories   %d%% discount    /    Hidden sites   %u of 20"), Discount, Surveys),
         Table, 166, Ice, Bold);
     Bill Step;
     const auto Status = review(Inventory, Item, Next, Step);

@@ -75,6 +75,8 @@ class PilotAccessTest(unittest.TestCase):
             reservation.bind(("127.0.0.1", 0))
             self.endpoint = reservation.getsockname()
         args = [*self.args, "--port", str(self.endpoint[1]), "--pilots", directory or self.directory]
+        if (Path(args[-1]) / "automation-only").is_dir():
+            args[-2] = "--test-pilots"
         with subprocess.Popen(args, cwd=self.work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as server:
             try:
                 self.assertTrue(select.select([server.stdout], [], [], 5)[0])
@@ -119,7 +121,27 @@ class PilotAccessTest(unittest.TestCase):
         except ConnectionResetError:
             pass
 
+    def test_issued_start_needs_no_advance(self):
+        with self.authority():
+            peer, (_, _, _, view, contacts, *_) = self.login(self.first)
+            self.assertEqual((view[17], view[21], view[32]), (0, 10000, 0))
+            # The third patrol occupies a deep survey site on ordinary
+            # authorities, well beyond its fixed flight-check position.
+            scout = contacts[2]
+            self.assertEqual((scout[8:10], scout[37]), ((3, 1), 0))
+            self.assertGreater(sum(axis * axis for axis in scout[:3]), 200000 ** 2)
+            peer.sendall(wire.command(bytes(16), wire.VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+                                      action=4, request=1, transaction=1))
+            for _ in range(20):
+                _, ack, _, view, *_ = wire.snapshot(peer)
+                if ack:
+                    break
+            self.assertEqual((ack, view[17], view[21], view[32]), (1, 0, 10000, 0))
+        with self.authority():
+            self.assertEqual(self.login(self.first)[1][3][17], 0)
+
     def test_interop_duplicate_and_rotation(self):
+        (self.directory / "automation-only").mkdir()
         with self.authority():
             peer, (owner, ack, ships, *_) = self.login(self.first)
             self.assertEqual((ack, list(ships)), (0, [owner]))
@@ -161,6 +183,7 @@ class PilotAccessTest(unittest.TestCase):
                 self.fail("Server accepted a private key on an issued connection")
 
     def test_stopped_store_upgrade_and_rollback(self):
+        (self.directory / "automation-only").mkdir()
         # Use only synthetic pilots in disposable directories. Exercise a
         # candidate and a rollback without ever running against the checkpoint.
         def claim(peer):
@@ -181,7 +204,8 @@ class PilotAccessTest(unittest.TestCase):
         self.assertEqual(len(list(checkpoint.glob("*.profile"))), 2)
 
         def contents(root):
-            return {file.name: file.read_bytes() for file in root.iterdir()}
+            return {file.relative_to(root): None if file.is_dir() else file.read_bytes()
+                    for file in root.rglob("*")}
 
         original = contents(checkpoint)
         candidate = shutil.copytree(checkpoint, self.work / "candidate")
@@ -233,6 +257,7 @@ class PilotAccessTest(unittest.TestCase):
         self.assertTrue(self.registry.read_bytes() == original)
         for flags, data in [
                 (["--profiles", self.directory], original),
+                (["--test-pilots", self.directory], original),
                 (["--pilots", self.directory, "--profiles", self.work / "other"], original),
                 (["--pilots", self.directory], original[:-1]),
                 (["--pilots", self.directory], original.replace(b"end\n", original.splitlines()[1] + b"\nend\n")),
@@ -250,7 +275,7 @@ class PilotAccessTest(unittest.TestCase):
     def test_client_rejects_bad_files_and_wrong_protocol(self):
         challenge = CHALLENGE.pack(b"PLC1", wire.VERSION, os.urandom(32))
         valid = self.first.read_bytes()
-        previous = CHALLENGE.pack(b"PLC1", 0x1B425244, os.urandom(32))
+        previous = CHALLENGE.pack(b"PLC1", 0x1C425244, os.urandom(32))
         for payload in [previous + valid, challenge + b"{}", challenge + valid + b"trailing",
                         challenge + valid.replace(b"alex", b"ALEX"), challenge + valid.replace(b"token", b"id"),
                         challenge + valid.replace(b'"token": "', b'"token": "0'),

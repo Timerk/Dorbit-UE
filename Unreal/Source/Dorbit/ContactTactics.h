@@ -71,7 +71,7 @@ struct ContactTactics
 
         const auto lead = velocity.limited(5500.);
         const auto crossing = lead - forward * lead.dot(forward);
-        if (kind == Species::Shardling || kind == Species::Husk || kind == Species::Wisp)
+        if (kind == Species::Scout || kind == Species::Shardling || kind == Species::Husk || kind == Species::Wisp)
         {
             const double beat = std::fmod(clock + (lane % 4) * 2., 8.);
             auto flank = right * wing;
@@ -94,6 +94,8 @@ struct ContactTactics
         }
         switch (kind)
         {
+        case Species::Sentinel:
+            return advance + crossing * 1.6;
         case Species::Spireguard:
             brace(forward, reload);
             return advance + up * (wing * 6000.) + crossing;
@@ -112,14 +114,17 @@ struct ContactTactics
         case Species::Ravager:
             if (std::fmod(clock + lane * 2., 6.) < 4.) return offset + crossing * .9;
             return up * (wing * 9000.) + right * 4000. + screen.limited(4500.);
+        case Species::Heavy:
         case Species::Warden:
         case Species::Overlord:
         {
             brace(forward, reload);
             const auto anchor = home.position - position;
             const bool high = kind == Species::Overlord;
-            const auto point = offset - anchor + (high ? up * (wing * 9500.) : crossing * 2.);
-            const double radius = std::fmin(high ? 15500. : 13000., std::fmax(0., std::sqrt(point.squared()) - 5500.));
+            const bool warden = kind == Species::Warden;
+            const auto point = offset - anchor + (high ? up * (wing * 9500.) : warden ? crossing * 2. : Vector{});
+            const double radius = std::fmin(high ? 15500. : warden ? 13000. : 8500.,
+                std::fmax(0., std::sqrt(point.squared()) - 5500.));
             const auto post = anchor + point.limited(radius);
             return offset + (post - offset).limited(reach - 1200.);
         }

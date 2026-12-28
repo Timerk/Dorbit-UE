@@ -23,6 +23,8 @@ def authority(work):
         reservation.bind(("127.0.0.1", 0))
         endpoint = reservation.getsockname()
     args = [Path(SERVER).resolve(), "--map", COLLIDERS, "--port", str(endpoint[1])]
+    if (Path(work) / "profiles" / "automation-only").is_dir():
+        args.extend(["--test-profiles", "profiles"])
     with subprocess.Popen(args, cwd=work, stdout=subprocess.PIPE, text=True) as server:
         try:
             deadline = time.monotonic() + 5
@@ -52,16 +54,31 @@ def send(peer, key, sequence=1, **options):
 
 @unittest.skipUnless(SERVER, "Set DORBIT_TEST_RELAY_SERVER to a local Linux DorbitServer executable")
 class RelayServerTest(unittest.TestCase):
+    def test_private_store_cannot_switch_starting_balances(self):
+        with tempfile.TemporaryDirectory() as work:
+            args = [Path(SERVER).resolve(), "--map", COLLIDERS, "--port", "37777"]
+            directory = Path(work) / "profiles"
+            directory.mkdir()
+            def refuse(flag):
+                result = subprocess.run([*args, flag, directory], cwd=work, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 2)
+                self.assertNotIn(b"DORBIT_SERVER_READY", result.stdout)
+            refuse("--test-profiles")
+            (directory / "automation-only").mkdir()
+            refuse("--profiles")
+
     def test_engineering_purchase_replay_and_restart(self):
         with tempfile.TemporaryDirectory() as work:
             key = os.urandom(16)
             with authority(work) as (peer, _):
-                send(peer, key)
+                _, _, _, fresh, *_ = send(peer, key)
+                self.assertEqual((fresh[17], fresh[21], fresh[32]), (0, 10000, 0))
             path, = (Path(work) / "profiles").glob("*.profile")
             data = bytearray(path.read_bytes())
             # Reopen as v18 with two ranks of materials and a recovered memory.
             data = data[:3556]
             struct.pack_into("<I", data, 4, 18)
+            struct.pack_into("<I", data, 12, 18000)
             struct.pack_into("<2I", data, 152, 6, 3)
             struct.pack_into("<I", data, 3548, 1)
             digest = 2166136261
@@ -131,6 +148,8 @@ class RelayServerTest(unittest.TestCase):
 
     def test_jam_repair_transit_and_restart(self):
         with tempfile.TemporaryDirectory() as work:
+            # This route flies a fixed bearing past the old patrols.
+            (Path(work) / "profiles" / "automation-only").mkdir(parents=True)
             builder, helper = os.urandom(16), os.urandom(16)
             with authority(work) as (peer, _):
                 send(peer, builder)

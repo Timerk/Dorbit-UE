@@ -29,7 +29,7 @@ struct Session
         inputs[slot] = {};
         auto& account = accounts[slot];
         account = {};
-        assert(account.open("", ProfileKind::Server));
+        assert(account.open("", ProfileKind::Server, PilotStart::Automation));
         account.profile.campaign = state;
         account.equip(world.pilot(slot), true);
     }

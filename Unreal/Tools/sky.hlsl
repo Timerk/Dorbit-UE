@@ -29,6 +29,25 @@ float3 sky = float3(.0015,.0029,.007) + gas*float3(.065,.067,.054);
 sky += tint * (milky*.57 + hot*2.7) + float3(.068,.123,.15)*hot*dust;
 sky = sky*veil + float3(.004,.006,.012)*rift;
 
+// Separate the diffuse nebula from the stars. Warm mining dust, the
+// ashen belt and the three rifts follow SectorBackdrop's colour families.
+int region = (int)round(SectorId);
+bool riftHole = region == 4;
+bool pulsar = region == 6;
+bool forge = region == 5;
+bool giant = region == 7;
+float3 scatter = region == 1 ? float3(1.,.60,.22) :
+                 region == 2 ? float3(1.,.32,.14) :
+                 region == 3 ? float3(.51,.56,.63) :
+                 riftHole ? float3(.61,.19,1.) :
+                 forge ? float3(1.,.23,.07) :
+                 pulsar ? float3(.12,.95,.82) : float3(.16,.88,.61);
+if (region != 0)
+{
+    float haze = dot(sky,float3(.24,.58,.18));
+    sky = lerp(sky,haze*(scatter*1.35+.08),region == 3 ? .78 : .67);
+}
+
 // Subpixel stars fade with the pixel footprint. Vary luminosity and temperature independently.
 float footprint = max(length(ddx(ray)), length(ddy(ray)));
 [unroll] for(int i=0; i<2; ++i)
@@ -53,8 +72,64 @@ float3 horizontal = normalize(cross(float3(0,0,1),sun));
 float2 star = float2(dot(ray,horizontal), dot(ray,cross(sun,horizontal)));
 float spoke = atan2(star.y,star.x);
 float corona = .84 + .07*cos(17.*spoke) + .09*cos(43.*spoke+sin(23.*spoke));
-sky += float3(1.,.74,.47) * (.16*pow(mu,8.) + corona*2.7*pow(mu,420.) +
+if (!riftHole && !pulsar) sky += float3(1.,.74,.47) * (.16*pow(mu,8.) + corona*2.7*pow(mu,420.) +
         48.*smoothstep(.99989,.99993,mu) + .6*exp(-abs(star.y)*170.)*pow(mu,53.));
+
+// The two open arenas have no colony or moon. Project onto the tangent
+// plane of the distant primary so the landmark stays fixed when turning.
+// These paths share the existing sky draw and only sample inside the disc.
+[branch] if (riftHole || pulsar)
+{
+    float3 axis = normalize(PlanetOffset.rgb);
+    float depth = dot(ray,axis);
+    if (depth < .87) return sky;
+    float3 right = normalize(cross(float3(0,0,1),axis));
+    float3 up = cross(axis,right);
+    float2 pos = float2(dot(ray,right),dot(ray,up)) / (depth*.046);
+    float roll = riftHole ? .36 : -.42;
+    float2 disc = float2(dot(pos,float2(cos(roll),sin(roll))),dot(pos,float2(-sin(roll),cos(roll))));
+    float r = length(disc);
+    float aa = max(.008,footprint/.046);
+    if (riftHole)
+    {
+        // Vashar. Split the rear edge above and below the shadow to suggest
+        // a lensed disc. Keep the centre opaque even against bright stars.
+        float2 band = float2(disc.x,disc.y/.17);
+        float orbit = length(band);
+        float phase = atan2(band.y,band.x)*.15915494;
+        float mip = max(0.,log2(aa*57.));
+        float flow = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,
+            float2(phase*3.+orbit*.16,orbit*.57),mip).r;
+        float threads = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,
+            float2(phase*5.+flow*.17,orbit*1.4),mip+.6).r;
+        float arc = exp2(-9.*abs(r-1.66+.23*sign(disc.y))) * smoothstep(.1,.98,abs(disc.y));
+        float annulus = smoothstep(1.05,1.52,orbit)*(1.-smoothstep(2.4,5.6,orbit));
+        float doppler = clamp(1.-.18*disc.x,.31,1.7);
+        float heat = (annulus*(.10+1.6*flow*flow+.39*threads)+arc*1.2)*doppler;
+        float ring = exp2(-abs(r-1.185)/max(.019,aa*.9));
+        float3 gasLight = lerp(float3(.29,.047,.79),float3(1.7,.64,.65),saturate(heat*.62));
+        sky += gasLight*heat + float3(.18,.044,.41)*exp2(-1.6*abs(r-1.32));
+        sky *= smoothstep(1.12-aa,1.12+aa,r);
+        sky += float3(2.4,.74,2.1)*ring;
+    }
+    else
+    {
+        // Sylith. Two narrow polar outflows rise through an inclined ice
+        // belt. Radial noise keeps the fine gaps attached to the rings.
+        float orbit = length(float2(disc.x,disc.y*3.1));
+        float gap = smoothstep(.86,1.3,orbit)*(1.-smoothstep(3.65,4.4,orbit));
+        float ice = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,
+            float2(.51*orbit,disc.x*.043),max(0.,log2(aa*46.))).r;
+        float stripe = .5+.5*cos(24.*orbit+ice*4.);
+        gap *= (.085+ice*ice+.4*stripe)*(1.-.86*exp2(-17.*abs(orbit-2.67)));
+        float jet = abs(disc.x)/(.063+abs(disc.y)*.048);
+        float stream = exp2(-jet*jet)*exp2(-abs(disc.y)*.7);
+        float core = exp2(-9.*r*r);
+        sky += float3(.11,.78,.85)*(gap+exp2(-r*1.8)) +
+               float3(.6,2.,2.4)*stream + float3(6.,9.,10.)*core;
+    }
+    return sky;
+}
 
 // Dusty lunar rock, with relief inferred from the mineral map.
 float3 m = MoonOffset.rgb;
@@ -77,7 +152,7 @@ float along = dot(center,ray);
 float3 radial = along*ray - center;
 float altitude = length(radial) - radius;
 float dusk = smoothstep(-.21,.48,dot(radial/radius,sun));
-float3 air = float3(.065,.42,.89) * (.042+dusk);
+float3 air = (region == 0 ? float3(.065,.42,.89) : scatter*.74) * (.042+dusk);
 if (along>0 && altitude<240.)
 {
     if (altitude<0.)
@@ -86,37 +161,75 @@ if (along>0 && altitude<240.)
         float2 uv = float2(.66 + atan2(n.y,n.x)*.15915494, acos(clamp(n.z,-1,1))*.31830989);
         float grazing = saturate(dot(n,-ray));
         float mip = max(0.,log2(max(.001,footprint * along * .18/max(.04,grazing))));
-        float3 paint = Texture2DSampleLevel(Surface,SurfaceSampler,uv,mip).rgb;
-        float diffuse = dot(n,sun);
-        float ocean = smoothstep(.01,.12,paint.b-paint.r);
-        float spec = ocean * pow(saturate(dot(reflect(ray,n),sun)),74.);
-        // A broad weather front with finer broken clouds. Shift the shadow
-        // toward the sun so the clouds sit above the coastline.
-        float2 uvCloud = uv*float2(12.,7.);
-        float warp = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,uvCloud*.5,mip).r;
-        float bend = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,uvCloud.yx*.25+.38,mip).r;
-        uvCloud += .24 * float2(warp-.5,bend-.5) + float2(.074*sin(uv.y*53.),0.);
-        float cl = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,uvCloud,mip).r;
-        float2 weather = uvCloud*3.+.16*cl;
-        float shadow = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,uvCloud+float2(.009,-.007),mip).r;
-        float fine = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,weather,mip+.36).r;
-        float curl = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,weather*3.+fine*.12,mip+1.2).r;
-        float cirrus = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,weather*8.+curl*.14,mip+2.).r;
-        float cover = smoothstep(.42,.677,.43*cl+.21*warp+.19*fine+.11*curl+.06*cirrus);
-        float3 cloudLight = float3(.69,.78,.85)*(.52+.33*fine+.24*curl+.17*cirrus)
-                           +float3(.95,.74,.56)*saturate(cl-shadow)*.9;
-        float3 water = lerp(paint*float3(.53,.69,.78),float3(.008,.054,.107),ocean*.54);
-        float3 base = lerp(water * (1.-.7*smoothstep(.42,.69,shadow)),cloudLight,cover);
-        float3 day = base * (1.38*saturate(diffuse)+.008) + spec*float3(1.,.85,.57)*(1.-cover);
-        float night = smoothstep(.04,.18,paint.r) * (1.-ocean) * (1.-cover) * (1.-smoothstep(-.22,.05,diffuse));
-        float2 block = floor(uv*float2(4200,2100));
-        float city = frac(52.982*frac(dot(block,float2(.06711,.005837))));
-        float power = night * smoothstep(.51,.76,warp)*smoothstep(.34,.62,fine)
-                    * (.034+pow(city,9.)) * saturate(1.-mip*.39);
-        float3 dawn = float3(.11,.037,.012)*exp(-18.*abs(diffuse-.044))
-                    *pow(1.-grazing,1.7)*(.32+.68*cover);
-        sky = day + power*float3(.97,.47,.16) + dawn + air*pow(1.-grazing,3.2) +
-              float3(.012,.062,.16)*saturate(diffuse+.12) + float3(.001,.004,.011);
+        [branch] if (region != 0)
+        {
+            float3 mineral = Texture2DSampleLevel(Moon,MoonSampler,uv,mip).rgb;
+            float relief = dot(mineral,float3(.3,.57,.13));
+            float3 land = region == 1 ? float3(.61,.35,.15) :
+                          region == 2 ? float3(.49,.19,.12) :
+                          forge ? float3(.24,.086,.047) : float3(.43,.44,.47);
+            float3 rock = land*(.18+relief*3.1);
+            float field = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,uv*float2(12.,6.),mip+.8).r;
+            if (giant)
+            {
+                // Last Light. Warp the latitude bands through a shear zone.
+                float latitude = n.z+.06*n.y+.055*(field-.5);
+                float lane = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,
+                    float2(uv.x*2.,latitude*4.6),mip).r;
+                float belts = .5+.5*cos(67.*latitude+lane*3.+1.9*sin(19.*latitude));
+                rock = lerp(float3(.022,.067,.12),float3(.29,.65,.53),lane*.72+belts*.28);
+                rock += float3(.36,.29,.17)*smoothstep(.72,.86,lane);
+            }
+            else if (forge)
+            {
+                // Korrath. A scorched breach, with glowing fissures running
+                // through the crust. Convert Godot's breach to UE axes.
+                float crater = length(n-normalize(float3(-.725,-.62,.30)));
+                float basin = 1.-smoothstep(.24,.51,crater+.18*(field-.5));
+                float cracks = exp2(-95.*abs(field-.54+.096*(relief-.16)));
+                float lava = (basin*(.27+field*field*2.7)+cracks*.7)*(.48+relief*3.);
+                rock *= 1.-basin;
+                sky = float3(2.1,.37,.025)*lava;
+            }
+            float lambert = saturate(dot(n,sun)+.21*(relief-.16));
+            float3 bounce = float3(.002,.004,.009)+scatter*.012;
+            float3 glow = forge ? sky : float3(0.,0.,0.);
+            sky = glow + bounce + rock*(.022+1.04*lambert) + air*pow(1.-grazing,3.);
+        }
+        else
+        {
+            float3 paint = Texture2DSampleLevel(Surface,SurfaceSampler,uv,mip).rgb;
+            float diffuse = dot(n,sun);
+            float ocean = smoothstep(.01,.12,paint.b-paint.r);
+            float spec = ocean * pow(saturate(dot(reflect(ray,n),sun)),74.);
+            // A broad weather front with finer broken clouds. Shift the shadow
+            // toward the sun so the clouds sit above the coastline.
+            float2 uvCloud = uv*float2(12.,7.);
+            float warp = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,uvCloud*.5,mip).r;
+            float bend = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,uvCloud.yx*.25+.38,mip).r;
+            uvCloud += .24 * float2(warp-.5,bend-.5) + float2(.074*sin(uv.y*53.),0.);
+            float cl = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,uvCloud,mip).r;
+            float2 weather = uvCloud*3.+.16*cl;
+            float shadow = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,uvCloud+float2(.009,-.007),mip).r;
+            float fine = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,weather,mip+.36).r;
+            float curl = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,weather*3.+fine*.12,mip+1.2).r;
+            float cirrus = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,weather*8.+curl*.14,mip+2.).r;
+            float cover = smoothstep(.42,.677,.43*cl+.21*warp+.19*fine+.11*curl+.06*cirrus);
+            float3 cloudLight = float3(.69,.78,.85)*(.52+.33*fine+.24*curl+.17*cirrus)
+                               +float3(.95,.74,.56)*saturate(cl-shadow)*.9;
+            float3 water = lerp(paint*float3(.53,.69,.78),float3(.008,.054,.107),ocean*.54);
+            float3 base = lerp(water * (1.-.7*smoothstep(.42,.69,shadow)),cloudLight,cover);
+            float3 day = base * (1.38*saturate(diffuse)+.008) + spec*float3(1.,.85,.57)*(1.-cover);
+            float night = smoothstep(.04,.18,paint.r) * (1.-ocean) * (1.-cover) * (1.-smoothstep(-.22,.05,diffuse));
+            float2 block = floor(uv*float2(4200,2100));
+            float city = frac(52.982*frac(dot(block,float2(.06711,.005837))));
+            float power = night * smoothstep(.51,.76,warp)*smoothstep(.34,.62,fine)
+                        * (.034+pow(city,9.)) * saturate(1.-mip*.39);
+            float3 dawn = float3(.11,.037,.012)*exp(-18.*abs(diffuse-.044))
+                        *pow(1.-grazing,1.7)*(.32+.68*cover);
+            sky = day + power*float3(.97,.47,.16) + dawn + air*pow(1.-grazing,3.2) +
+                  float3(.012,.062,.16)*saturate(diffuse+.12) + float3(.001,.004,.011);
+        }
     }
     sky += air * (1.28*exp(-abs(altitude)/7.) + .21*exp(-abs(altitude)/41.));
 }

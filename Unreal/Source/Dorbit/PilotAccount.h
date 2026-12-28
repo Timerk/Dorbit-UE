@@ -58,6 +58,9 @@ inline bool validOwner(const EncounterView& view, const Ship& ship)
         view.pilotHull >= 0 && view.pilotHull <= float(stats.hull);
 }
 
+// Only isolated test authorities and scripted guests use the funded start.
+enum class PilotStart { Standard, Automation };
+
 // A profile is owned by one authority slot. Tokens select a file on the
 // server. Neither balances nor fittings are ever accepted from a client.
 struct PilotAccount
@@ -91,11 +94,12 @@ struct PilotAccount
     std::uint32_t handled = 0;
     int wait = 0, pendingTicks = 0;
 
-    bool open(std::string file, ProfileKind source)
+    bool open(std::string file, ProfileKind source, PilotStart start = PilotStart::Standard)
     {
         path = std::move(file);
         kind = source;
-        profile.credits = 18000; // Map One test balance, enough for a second laser and one hunt.
+        profile = {};
+        if (start == PilotStart::Automation) profile.credits = 18000;
         if (path.empty()) return true;
         ProfileFile store{path.c_str(), kind};
         result = store.load(profile);

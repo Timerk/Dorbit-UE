@@ -15,7 +15,12 @@ inline int destination(const Mission& m)
 
 // Match the trial's bindings and available services. The generated catalogue
 // keeps the original Godot controls so it can be regenerated without edits.
-inline std::string instructions(const Mission& m, int map)
+struct FlightKeys
+{
+    std::string forward = "W", left = "A", right = "D", fire = "Space";
+};
+
+inline std::string instructions(const Mission& m, int map, const FlightKeys& keys = {})
 {
     const int goal = destination(m), hop = firstHop(map, goal);
     if (hop >= 0)
@@ -35,21 +40,21 @@ inline std::string instructions(const Mission& m, int map)
     case Type::Deliver: return "Bring 5 Cinderite within 120 m of Outpost 01. Slow to 8 m/s, wait 5 s after a hit and press L then 1.";
     case Type::Kill:
         if (std::string_view(m.kind) == "Scout")
-            return "Leave protection and release cruise. Follow the gold bearing. Tab to lock a Scout, Space to fire.";
+            return "Leave protection and release cruise. Follow the gold bearing. Tab to lock a Scout, " + keys.fire + " to fire.";
         return std::string("Follow the gold bearing to a patrol (") + m.kind +
-            "). Tab to lock a visible target, Space to fire. Contribute damage to share credit.";
+            "). Tab to lock a visible target, " + keys.fire + " to fire. Contribute damage to share credit.";
     default: break;
     }
     const std::string_view id = m.id;
     if (id == "survey_run") return "Follow the gold marker through the rocks. Press Z to plot a route.";
     if (id == "long_distance") return "Hold in the central field. Once commissioned, press J within 65 m of Aegis to return.";
     if (id == "muster") return "Fly through the gold ring to recover the manifest.";
-    return hint(m, map, [](const std::string& action)
+    return hint(m, map, [&](const std::string& action) -> std::string
     {
         if (action == "steer") return "RMB";
-        if (action == "forward") return "W";
-        if (action == "strafe_left") return "A";
-        if (action == "strafe_right") return "D";
+        if (action == "forward") return keys.forward;
+        if (action == "strafe_left") return keys.left;
+        if (action == "strafe_right") return keys.right;
         if (action == "boost") return "Shift";
         return "?";
     });
@@ -78,7 +83,7 @@ inline Marker marker(const EncounterView& view, const Ship& ship)
     {
         const bool loot = m->type == Type::Collect;
         if (!unit.id || std::uint32_t(unit.species) >= std::size(ContactCatalog)) continue;
-        if (loot ? !unit.loot : unit.respawn ||
+        if (loot ? !unit.loot : !unit.available() ||
             std::string_view(m->kind) != ContactCatalog[std::uint32_t(unit.species)].model) continue;
         const auto& point = loot ? unit.drop : unit.position;
         const Vector here{point.x, point.y, point.z};

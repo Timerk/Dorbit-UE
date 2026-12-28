@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "FlightPrediction.h"
+#include "FlightJetBatch.h"
 #include "PilotAccess.h"
 #include "Encounter.h"
 #include "SocketSubsystem.h"
@@ -18,6 +19,7 @@ public:
     explicit FFlightLink(const FString& Endpoint, bool bRequireIssued = false);
     ~FFlightLink();
     static bool IsWingman();
+    static bool IsFormationFrame(const struct FImage& Frame, FIntPoint Player, FIntPoint Wingman);
     static FString ProfileRoot(bool bAutomation);
     static DorbitFlight::Input Follow(const DorbitFlight::Snapshot& State, bool bPairOnly = false);
     void Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWaymarkDrive& Drive,
@@ -30,24 +32,39 @@ public:
     void Leave() { Disconnect(true); }
 
 private:
-#if WITH_EDITOR
+#if !UE_BUILD_SHIPPING
     friend class FIssuedFlightCheck;
-    friend class FMenuSessionCheck;
     bool bClosedAfterProof = false;
 #endif
+#if WITH_EDITOR
+    friend class FMenuSessionCheck;
+#endif
+    void CaptureFormation(AFlightPilot& Pilot, const UStaticMeshComponent& Hull, const UStaticMeshComponent& Remote);
     void Connect();
     bool Authenticate();
     bool Exchange(double Now, DorbitFlight::Field Field);
     bool AcceptSnapshot(DorbitFlight::Field Field);
     void Disconnect(bool bPlanned = false);
+    void ClearViews();
     struct FShipView
     {
         TWeakObjectPtr<UStaticMeshComponent> Mesh;
         uint32 Id = 0;
         FVector Start = FVector::ZeroVector;
         uint32 Life = 0;
+        uint32 Model = MAX_uint32;
+        uint32 Map = MAX_uint32;
+        float Throttle = 0.f;
     };
     FShipView Views[DorbitFlight::Capacity];
+    TWeakObjectPtr<UInstancedStaticMeshComponent> RemoteJets;
+    FFlightJetBatch RemoteDrives;
+#if WITH_EDITOR
+    // The trade check uses a second issued connection without changing the
+    // process-wide credential or driving the player's camera and ship.
+    FFlightLink(const FString& Endpoint, const FString& PilotFile);
+    bool bDeferTradeSnapshots = false;
+#endif
     FString Endpoint;
     FGuid Profile;
     DorbitFlight::PilotAccess::Credential Credential{};
@@ -69,6 +86,8 @@ private:
     double PairStarted = 0, BoughtAt = 0, FightPassed = 0;
     double PairPassed = 0, LastFrame = 0;
     FString Capture;
+    int32 FormationFrames = 0;
+    FIntPoint PlayerPixel{}, WingmanPixel{};
     TArray<double> FrameMs;
     int32 ExpectedPilots = 2;
     bool bCaptured = false;

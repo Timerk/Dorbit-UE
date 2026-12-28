@@ -17,11 +17,21 @@ void AFlightPilot::ResetSessionControls()
     MessageUntil = TradeNoticeUntil = WeaponUntil = PayoutUntil = SurveyUntil = DeliveryUntil = RadioUntil = 0.;
     bStation = bInspect = bTrackPulse = bEscortPulse = bHideHUD = bRadioReady = false;
     bForecast = bCollectors = bUtilities = false;
-    UtilityIndex = 0;
+    Pulse = Kite = ShipIndex = GateIndex = 0;
+    Rook = 4;
+    Batches = OrderedBatches = RobotCount = CargoAmount = BoostAmount = 1;
+    UtilityIndex = CollectorIndex = ModuleIndex = SkillIndex = GeneratorIndex = 0;
+    ResourceIndex = CargoIndex = BoostIndex = LaserIndex = ForecastOre = 0;
+    SlotIndex = 2;
+    LaserSlot = 1;
+    JournalPage = 0;
+    ForecastHour = DorbitFlight::FoundryForecast::Hours;
     Workshop = {};
     WorkshopOrder = {};
     Panel = EServicePanel::Services;
     ConfirmChapter = Waypoint = DestinationIndex = INDEX_NONE;
+    Chart.Reset();
+    Deck.bListening = Deck.bOpen = Deck.bReleasing = bBarClick = false;
     HuntBoard = {};
     JobBoard = {};
     Combat = {};
@@ -38,6 +48,7 @@ void AFlightPilot::LeaveServer(const FString& Message)
     // Guest simulation, escort and account all stay local, including during
     // an online flight. Restore the parked ship without a respawn or refill.
     Drive = ParkedDrive;
+    FirstFlight = ParkedFirstFlight;
     SetActorLocationAndRotation(Drive.Position(), ParkedFacing);
     Escort = MoveTemp(ParkedEscort);
     if (Solo)
@@ -67,12 +78,17 @@ bool AFlightPilot::PollLaunch(APlayerController& PC, float Seconds)
     using Choice = FFlightLaunch::EAction;
     if (MainMenu.bReleasing)
     {
-        MainMenu.bReleasing = FFlightMenu::ControlsHeld(PC);
+        MainMenu.bReleasing = FlightControlsHeld(PC);
         return true;
     }
     if (!MainMenu.Visible())
     {
-        if (!Menu.RequestsMainMenu(PC)) return false;
+        if (!Menu.RequestsMainMenu(PC))
+        {
+            if (!FirstFlight.InConsole() || bStation) return false;
+            PollPreflight(PC);
+            return true;
+        }
         Menu.bOpen = Menu.bReleasing = false;
         MainMenu.Open(Page::Home);
         return true;
@@ -99,6 +115,12 @@ bool AFlightPilot::PollLaunch(APlayerController& PC, float Seconds)
                 break;
             }
             ResetFlight();
+        }
+        // The loopback session check drives an already airborne pilot.
+        if ((!IsMenuCheck() || MainMenu.bProbe) && FirstFlight.Stage == FFirstFlight::EStage::Fresh)
+        {
+            bStation = false;
+            if (FirstFlight.Begin(Drive.Ship.docked != 0)) PreflightOrder(DorbitFlight::Dock);
         }
         MainMenu.Open(Page::Closed);
         break;
@@ -153,6 +175,8 @@ bool AFlightPilot::PollLaunch(APlayerController& PC, float Seconds)
         else if (Joining->Ready())
         {
             ParkedDrive = Drive;
+            ParkedFirstFlight = FirstFlight;
+            FirstFlight = {};
             ParkedFacing = GetActorRotation();
             ParkedEscort = MoveTemp(Escort);
             if (EscortMesh) EscortMesh->SetVisibility(false);

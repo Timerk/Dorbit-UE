@@ -3,11 +3,17 @@
 #include "SectorGeometry.h"
 
 #include "FlightPilot.h"
+#include "FlightRemoteDrive.h"
+#include "FlightSector.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Misc/App.h"
 #include "FlightTiming.h"
 #include "PilotAccount.h"
 #include "PilotProof.h"
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/FileManager.h"
+#include "ImageUtils.h"
 #include "IPAddress.h"
 #include "Misc/CommandLine.h"
 #include "UnrealClient.h"
@@ -76,8 +82,17 @@ FFlightLink::FFlightLink(const FString& InEndpoint, bool bRequireIssued) : Endpo
     }
 }
 
+#if WITH_EDITOR
+FFlightLink::FFlightLink(const FString& InEndpoint, const FString& PilotFile) : Endpoint(InEndpoint)
+{
+    bIssued = true;
+    bCredentialReady = !PilotFile.IsEmpty() && LoadPilotCredential(PilotFile, Credential);
+}
+#endif
+
 FFlightLink::~FFlightLink()
 {
+    if (IsInGameThread()) ClearViews();
     OPENSSL_cleanse(Credential.verifier.data(), Credential.verifier.size());
 }
 
@@ -123,7 +138,7 @@ DorbitFlight::Input FFlightLink::Follow(const DorbitFlight::Snapshot& State, boo
 
 void FFlightLink::Connect()
 {
-#if WITH_EDITOR
+#if !UE_BUILD_SHIPPING
     bClosedAfterProof = false;
 #endif
     ConnectedAt = LastPacket = FPlatformTime::Seconds();
@@ -146,6 +161,18 @@ void FFlightLink::Connect()
         Disconnect();
 }
 
+void FFlightLink::ClearViews()
+{
+    for (auto& View : Views)
+    {
+        if (View.Mesh.IsValid()) View.Mesh->DestroyComponent();
+        View = {};
+    }
+    if (RemoteJets.IsValid()) RemoteJets->DestroyComponent();
+    RemoteJets.Reset();
+    RemoteDrives.Reset();
+}
+
 void FFlightLink::Disconnect(bool bPlanned)
 {
     if (bPairTest && !bPlanned)
@@ -155,11 +182,7 @@ void FFlightLink::Disconnect(bool bPlanned)
     }
     if (!bPlanned) UE_LOG(LogFlightLink, Warning, TEXT("Flight server connection closed"));
     Socket.Reset();
-    for (auto& View : Views)
-    {
-        if (View.Mesh.IsValid()) View.Mesh->DestroyComponent();
-        View = {};
-    }
+    ClearViews();
     Pilots = Received = 0;
     SentThrough = 0;
     Outgoing.Reset();
@@ -289,13 +312,18 @@ bool FFlightLink::Exchange(double Now, DorbitFlight::Field Field)
         Outgoing.RemoveAt(0, Bytes, EAllowShrinking::No);
         SentThrough = Owner.sequence - FMath::DivideAndRoundUp(Outgoing.Num(), int32(sizeof(DorbitFlight::Input)));
     }
+#if WITH_EDITOR
+    // Leave the invitation acknowledgement on the socket until F7 has
+    // closed the panel, even when the authority is on this machine.
+    if (bDeferTradeSnapshots) return Now - LastPacket <= 15.;
+#endif
     for (int32 I = 0; I < 16 && Socket->Wait(ESocketWaitConditions::WaitForRead, FTimespan::Zero()); ++I)
     {
         int32 Bytes = 0;
         const bool bRead = Socket->Recv(reinterpret_cast<uint8*>(&Incoming) + Received, sizeof(Incoming) - Received, Bytes);
         if (!bRead || Bytes <= 0)
         {
-#if WITH_EDITOR
+#if !UE_BUILD_SHIPPING
             // The issued server closes without a rejection packet. Exclude timeouts,
             // would-block, partial snapshots and failures after a successful join.
             bClosedAfterProof = !bRead && !Bytes && bProofSent && !Received && !World.owner;
@@ -312,6 +340,78 @@ bool FFlightLink::Exchange(double Now, DorbitFlight::Field Field)
     }
     // A long rendering stall can leave valid snapshots queued on the socket.
     return Now - LastPacket <= (World.owner ? 15. : 60.);
+}
+
+bool FFlightLink::IsFormationFrame(const FImage& Frame, FIntPoint Player, FIntPoint Wingman)
+{
+    if (Frame.SizeX != 1920 || Frame.SizeY != 1080 || Frame.Format != ERawImageFormat::BGRA8) return false;
+    const auto Pixels = Frame.AsBGRA8();
+    auto Brightness = [&](int32 X, int32 Y)
+    {
+        const auto& Pixel = Pixels[Y * Frame.SizeX + X];
+        return FMath::Max3(Pixel.R, Pixel.G, Pixel.B);
+    };
+    // A black viewport can already contain a fully rendered HUD. Sample broad
+    // areas of the docks away from the top and bottom instrument strips.
+    for (int32 Left : {240, 1380})
+    {
+        int32 Lit = 0;
+        for (int32 Y = 304; Y < 656; Y += 16)
+            for (int32 X = Left; X < Left + 304; X += 16)
+                Lit += Brightness(X, Y) > 20;
+        if (Lit < 140) return false; // One third of 19 x 22 samples.
+    }
+    // Require distinct, in-frame projections with detail around both hulls.
+    if (FMath::Abs(Player.X - Wingman.X) < 128) return false;
+    for (const FIntPoint Centre : {Player, Wingman})
+    {
+        if (Centre.X < 64 || Centre.Y < 64 || Centre.X >= Frame.SizeX - 64 || Centre.Y >= Frame.SizeY - 64)
+            return false;
+        int32 Dark = 0, Bright = 0;
+        for (int32 Y = Centre.Y - 64; Y < Centre.Y + 64; Y += 4)
+            for (int32 X = Centre.X - 64; X < Centre.X + 64; X += 4)
+            {
+                const auto Value = Brightness(X, Y);
+                Dark += Value < 72;
+                Bright += Value > 96;
+            }
+        if (Dark < 16 || Bright < 16) return false;
+    }
+    return true;
+}
+
+void FFlightLink::CaptureFormation(AFlightPilot& Pilot, const UStaticMeshComponent& Hull, const UStaticMeshComponent& Remote)
+{
+    if (FScreenshotRequest::IsScreenshotRequested()) return;
+    // The launcher adds its eight traffic pilots as soon as Formation.png
+    // exists. Keep it private until a completed frame passes verification.
+    const FString Probe = FPaths::ChangeExtension(Capture, TEXT("pending.png"));
+    if (FormationFrames == 20)
+    {
+        FImage Frame;
+        TArray64<uint8> Encoded;
+        if (FFileHelper::LoadFileToArray(Encoded, *Probe) && !Encoded.IsEmpty() &&
+            FImageUtils::DecompressImage(Encoded.GetData(), Encoded.Num(), Frame) &&
+            IsFormationFrame(Frame, PlayerPixel, WingmanPixel) &&
+            IFileManager::Get().Move(*Capture, *Probe))
+        {
+            bCaptured = true;
+            UE_LOG(LogFlightLink, Display, TEXT("DORBIT_FORMATION_OK"));
+            return;
+        }
+        UE_LOG(LogFlightLink, Warning, TEXT("Formation not visible yet, retrying before departure"));
+        FormationFrames = 0;
+    }
+    if (!Hull.IsVisible() || !Remote.IsVisible() || !Hull.GetStaticMesh() ||
+        Hull.GetLastRenderTimeOnScreen() <= 0.f || Remote.GetLastRenderTimeOnScreen() <= 0.f) return;
+    auto* PC = CastChecked<APlayerController>(Pilot.GetController());
+    FVector2D Local, Other;
+    if (!PC->ProjectWorldLocationToScreen(Hull.GetComponentLocation(), Local, true) ||
+        !PC->ProjectWorldLocationToScreen(Remote.GetComponentLocation(), Other, true)) return;
+    if (++FormationFrames < 20) return;
+    PlayerPixel = Local.IntPoint();
+    WingmanPixel = Other.IntPoint();
+    FScreenshotRequest::RequestScreenshot(Probe, false, false);
 }
 
 void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWaymarkDrive& Drive,
@@ -437,6 +537,14 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
     // Advance the presentation by at most one server tick between updates.
     const double Age = FMath::Clamp(Now - LastPacket, 0., .05);
     bool bSelfMoved = false, bOtherMoved = false;
+    const auto* Sector = !IsWingman() && FApp::CanEverRender() ? Pilot.GetFlightSector().Get() : nullptr;
+    RemoteDrives.Reset();
+    if (Sector)
+    {
+        const auto* PC = Cast<APlayerController>(Pilot.GetController());
+        RemoteDrives.Camera = PC && PC->PlayerCameraManager ?
+            PC->PlayerCameraManager->GetCameraLocation() : Pilot.GetActorLocation();
+    }
     for (int32 I = 0; I < DorbitFlight::Capacity; ++I)
     {
         const auto& Ship = World.ships[I];
@@ -467,38 +575,51 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
         {
             auto* Remote = NewObject<UStaticMeshComponent>(&Pilot);
             Remote->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-            Remote->SetStaticMesh(Hull.GetStaticMesh());
             Remote->SetWorldLocation(Target);
             Remote->RegisterComponent();
             View.Mesh = Remote;
         }
         if (auto* Remote = View.Mesh.Get())
         {
+            const bool bNewPose = View.Life != Ship.life || View.Map != Ship.map;
+            if (bNewPose || View.Model != Ship.model) View.Throttle = 0.f;
+            if (View.Model != Ship.model)
+            {
+                Remote->SetStaticMesh(AFlightPilot::LoadHull(Ship.model));
+                View.Model = Ship.model;
+            }
             Remote->SetVisibility(!Ship.rescue && !Ship.docked);
-            Remote->SetWorldLocationAndRotation(View.Life != Ship.life ? Target :
+            Remote->SetWorldLocationAndRotation(bNewPose ? Target :
                 FMath::VInterpTo(Remote->GetComponentLocation(), Target, Seconds, 16.f),
                 FRotator(Ship.pitch, Ship.yaw, 0.));
             View.Life = Ship.life;
+            View.Map = Ship.map;
+            if (Sector && Remote->IsVisible() && Remote->GetStaticMesh() &&
+                FVector::DistSquared(RemoteDrives.Camera, Remote->GetComponentLocation()) < FMath::Square(150000.))
+            {
+                const auto& Pose = Remote->GetComponentTransform();
+                const FVector Nose = Pose.GetUnitAxis(EAxis::X);
+                const double Forward = FVector::DotProduct(FVector(Ship.vx, Ship.vy, Ship.vz), Nose);
+                View.Throttle = DorbitFlight::remoteThrottle(Ship, Forward, View.Throttle, Seconds);
+                const double Length = 46. + 255. * View.Throttle;
+                const float Power = .097f + .903f * float(FMath::SmoothStep(46., 230., Length));
+                const FLinearColor Light = FLinearColor(.046f, .62f, 2.4f) * Power;
+                for (const auto& Port : Sector->GetExhausts(Ship.model))
+                    RemoteDrives.Append(Pose.TransformPosition(Port.Origin), -Nose, Port.Radius, Length, Light);
+            }
+            else View.Throttle = 0.f;
             if (bPairTest && I == 0 && Remote->IsRegistered() && Remote->GetStaticMesh())
             {
                 const FVector Position = Remote->GetComponentLocation();
                 bOtherMoved |= Position.X - View.Start.X > 1500.;
                 if (!bCaptured && !bNew && Pilots == 2 && !Capture.IsEmpty())
-                {
-                    auto* PC = CastChecked<APlayerController>(Pilot.GetController());
-                    int32 Width, Height;
-                    PC->GetViewportSize(Width, Height);
-                    FVector2D Pixel;
-                    if (PC->ProjectWorldLocationToScreen(Position, Pixel, true) &&
-                        Pixel.X > 0 && Pixel.X < Width && Pixel.Y > 0 && Pixel.Y < Height)
-                    {
-                        FScreenshotRequest::RequestScreenshot(Capture, false, false);
-                        bCaptured = true;
-                    }
-                }
+                    CaptureFormation(Pilot, Hull, *Remote);
             }
         }
     }
+    if (Sector && !RemoteDrives.IsEmpty() && !RemoteJets.IsValid())
+        RemoteJets = Sector->NewRemoteJets(Pilot);
+    if (auto* Batch = RemoteJets.Get()) RemoteDrives.Flush(*Batch);
     if (bPairTest && !PairPassed && Pilots == ExpectedPilots && bSelfMoved && bOtherMoved)
     {
         UE_LOG(LogFlightLink, Display, TEXT("DORBIT_PAIR_OK pilot=%u pilots=%d ack=%u previous=%u"), World.owner, Pilots, World.ack, PreviousPilot);

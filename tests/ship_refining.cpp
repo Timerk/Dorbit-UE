@@ -93,7 +93,7 @@ void persistence(ProfileKind kind)
     Ship ship{1};
     SentinelPilot pilot;
     PilotAccount account;
-    assert(account.open(path, kind));
+    assert(account.open(path, kind, PilotStart::Automation));
     account.equip(pilot, true);
     pilot.cargo = {40, 50, 60, 8, 7, 0, 4};
     assert(account.settle(pilot));

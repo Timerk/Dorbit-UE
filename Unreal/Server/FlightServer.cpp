@@ -26,6 +26,7 @@ constexpr int TicksPerSecond = 60;
 constexpr int TickNs = 1000000000 / TicksPerSecond;
 const char* directory = "profiles";
 bool issued = false;
+PilotStart opening = PilotStart::Standard;
 PilotAccess::Registry registry;
 Collider world[1024]{};
 int count = 0;
@@ -215,7 +216,7 @@ bool join(Pilot& pilot, const TradeStore::Key& key)
     if (key == TradeStore::Key{}) return false;
     for (const auto& peer : pilots)
         if (peer.joined && peer.token == key) return false;
-    if (!pilot.account.open(TradeStore::path(directory, key), ProfileKind::Server)) return false;
+    if (!pilot.account.open(TradeStore::path(directory, key), ProfileKind::Server, opening)) return false;
     pilot.token = key;
     pilot.account.shared = &construction;
     const auto index = int(&pilot - pilots);
@@ -374,11 +375,13 @@ int main(int argc, char** argv)
     {
         if (i + 1 == argc) return 2;
         if (!std::strcmp(argv[i], "--bind")) host = argv[i+1];
-        else if (!std::strcmp(argv[i], "--profiles") || !std::strcmp(argv[i], "--pilots"))
+        else if (!std::strcmp(argv[i], "--profiles") || !std::strcmp(argv[i], "--pilots") ||
+                 !std::strcmp(argv[i], "--test-profiles") || !std::strcmp(argv[i], "--test-pilots"))
         {
             if (selected) return 2;
             selected = true;
-            issued = !std::strcmp(argv[i], "--pilots");
+            issued = !std::strcmp(argv[i], "--pilots") || !std::strcmp(argv[i], "--test-pilots");
+            if (!std::strncmp(argv[i], "--test-", 7)) opening = PilotStart::Automation;
             directory = argv[i+1];
         }
         else if (!std::strcmp(argv[i], "--map")) map = argv[i+1];
@@ -408,6 +411,15 @@ int main(int argc, char** argv)
         std::perror("Cannot open server profiles");
         return 1;
     }
+    // Require explicit opt-in both on disk and at launch. Never mix funded
+    // fixtures with ordinary profiles, including after an authority restart.
+    const auto marker = std::string(directory) + "/automation-only";
+    const bool marked = lstat(marker.c_str(), &status) == 0;
+    if ((marked ? !S_ISDIR(status.st_mode) : errno != ENOENT) || marked != (opening == PilotStart::Automation))
+    {
+        std::fprintf(stderr, "Only --test-profiles and --test-pilots use a store with an automation-only directory\n");
+        return 2;
+    }
     TradeStore::Store store(directory);
     if (!store.openAndRecover())
     {
@@ -425,6 +437,7 @@ int main(int argc, char** argv)
         return 1;
     }
     battle.seed(std::uint32_t(std::time(nullptr)));
+    if (opening == PilotStart::Standard) battle.startPatrols({world, count});
     sockaddr_in address{};
     address.sin_family = AF_INET;
     address.sin_port = htons(port);

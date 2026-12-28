@@ -7,8 +7,23 @@ using namespace DorbitFlight;
 int main()
 {
     const std::string file = "temporary-server.profile";
+    // Neither opening mode modifies a returning pilot. Standard and scripted
+    // starts must also agree on gear and supplies for both kinds of store.
+    for (auto kind : {ProfileKind::Offline, ProfileKind::Server})
+    {
+        PilotAccount fresh, returning;
+        assert(fresh.open(file, kind));
+        assert(!fresh.profile.credits && !fresh.profile.revision && fresh.profile.ammo == 10000);
+        assert(fresh.profile.owned == 1 && fresh.profile.fitted == 1);
+        assert(returning.open(file, kind, PilotStart::Automation) && !returning.profile.credits);
+        assert(std::remove(file.c_str()) == 0);
+        PilotAccount scripted, retained;
+        assert(scripted.open(file, kind, PilotStart::Automation) && scripted.profile.credits == 18000);
+        assert(retained.open(file, kind) && retained.profile.credits == 18000);
+        assert(std::remove(file.c_str()) == 0);
+    }
     PilotAccount account;
-    assert(account.open(file, ProfileKind::Server));
+    assert(account.open(file, ProfileKind::Server, PilotStart::Automation));
     Encounter scene;
     scene.fight.bind(0, 1);
     auto& pilot = scene.fight.pilots[0];
@@ -71,7 +86,7 @@ int main()
     // Ammo-only changes are coalesced offline. Purchases, rewards and
     // normal shutdown must never restore rounds spent since the last flush.
     PilotAccount offline;
-    assert(offline.open(file, ProfileKind::Offline));
+    assert(offline.open(file, ProfileKind::Offline, PilotStart::Automation));
     SentinelPilot local;
     offline.equip(local);
     local.rounds -= 2;
@@ -95,7 +110,7 @@ int main()
     assert(restart.profile.ammo == 10094 && restart.profile.credits == 18740);
     assert(std::remove(file.c_str()) == 0);
     PilotAccount service;
-    assert(service.open(file, ProfileKind::Server));
+    assert(service.open(file, ProfileKind::Server, PilotStart::Automation));
     SentinelPilot damaged;
     service.equip(damaged);
     damaged.hull = 58000;
@@ -191,7 +206,7 @@ int main()
     // Use injected authority times so an offline construction can finish
     // between server sessions without changing the machine clock.
     PilotAccount plant;
-    assert(plant.open(file, ProfileKind::Server));
+    assert(plant.open(file, ProfileKind::Server, PilotStart::Automation));
     SentinelPilot operatorPilot;
     plant.equip(operatorPilot);
     Input build;

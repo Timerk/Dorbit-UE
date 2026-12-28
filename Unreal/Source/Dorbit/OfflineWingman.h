@@ -29,7 +29,7 @@ struct WingmanBrain
         if (target)
         {
             const auto& current = fight.enemies[target - 1];
-            if (!current.respawn && !current.barrier && current.life == life && (current.position - leader).squared() <= 50000. * 50000.)
+            if (current.available() && !current.barrier && current.life == life && (current.position - leader).squared() <= 50000. * 50000.)
                 return &current;
         }
         const auto nearest = [&](Vector point, double radius)
@@ -39,7 +39,7 @@ struct WingmanBrain
             for (const auto& enemy : fight.enemies)
             {
                 const double distance = (enemy.position - point).squared();
-                if (enemy.respawn || enemy.barrier || distance > best) continue;
+                if (!enemy.available() || enemy.barrier || distance > best) continue;
                 best = distance;
                 choice = &enemy;
             }

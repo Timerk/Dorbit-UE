@@ -165,7 +165,7 @@ void training()
     PilotAccount authority;
     SentinelPilot pilot;
     Ship ship{1};
-    REQUIRE(authority.open("", ProfileKind::Server));
+    REQUIRE(authority.open("", ProfileKind::Server, PilotStart::Automation));
     authority.profile.points = 2;
     authority.equip(pilot, true);
     REQUIRE(authority.request({}, ship, pilot, 0, 600));

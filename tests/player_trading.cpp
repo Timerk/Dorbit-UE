@@ -342,7 +342,7 @@ void lifecycle()
     Ship ships[3];
     for (int i = 0; i < 3; ++i)
     {
-        assert(accounts[i].open(path(dir.name, keys[i]), ProfileKind::Server));
+        assert(accounts[i].open(path(dir.name, keys[i]), ProfileKind::Server, PilotStart::Automation));
         accounts[i].equip(pilots[i], true);
         ships[i].id = 10 + i;
         desk.bind(i, ships[i], keys[i], accounts[i], pilots[i]);

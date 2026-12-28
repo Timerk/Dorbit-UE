@@ -268,7 +268,7 @@ void AFlightHUD::DrawLaunch(const AFlightPilot& Pilot)
             Status = TEXT("Choose a flight");
             Hint = TEXT("Fly a guest saved on this device or join your private server.");
         }
-        Footer = TEXT("Up / Down    Select      Enter    Open      F7    Main menu");
+        Footer = TEXT("Up / Down    Select      Enter    Open      F6    Settings");
     }
     Text(Heading, 450, 418, 462, Ice);
     Text(Status, 450, 451, 462, White, .79f);

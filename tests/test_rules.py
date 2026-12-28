@@ -17,7 +17,7 @@ class GameRulesTest(unittest.TestCase):
                             "-fno-exceptions", "-fno-rtti", source, "-o", exe],
                            cwd=work, check=True, timeout=90)
             args = [exe]
-            if name in ("flight_autopilot", "map_one_contacts", "campaign_play", "roll_call", "expedition", "story_intercepts", "station_assault"):
+            if name in ("flight_autopilot", "map_one_contacts", "patrol_homes", "campaign_play", "roll_call", "expedition", "story_intercepts", "station_assault"):
                 args.append(source.parents[1] / "Unreal/Server/map1.colliders")
             if snapshots:
                 packets = Path(work) / "snapshots.bin"
@@ -25,6 +25,12 @@ class GameRulesTest(unittest.TestCase):
             subprocess.run(args, cwd=work, check=True, timeout=30)
             if snapshots:
                 return packets.read_bytes()
+
+    def test_drive_visuals(self):
+        self.run_rules("drive_visuals")
+
+    def test_first_flight(self):
+        self.run_rules("first_flight")
 
     def test_offline_wingman(self):
         self.run_rules("offline_wingman")
@@ -68,6 +74,22 @@ class GameRulesTest(unittest.TestCase):
 
     def test_sector_routes(self):
         self.run_rules("sector_routes")
+
+    def test_patrol_homes(self):
+        from Unreal import flight_wire as wire
+
+        data = self.run_rules("patrol_homes", snapshots=True)
+        self.assertEqual(len(data), 2 * wire.SNAPSHOT_SIZE)
+        sender, reader = socket.socketpair()
+        with sender, reader:
+            reader.settimeout(2)
+            sender.sendall(data[:wire.SNAPSHOT_SIZE])
+            guard = wire.snapshot(reader)[4][0]
+            self.assertEqual((guard[7], guard[10:15], guard[17], guard[37]), (999, (2, 0, 0, 0, 0), 0, 1))
+            sender.sendall(data[wire.SNAPSHOT_SIZE:])
+            fan = wire.snapshot(reader)[4][3]
+            self.assertEqual((fan[8:10], fan[17], fan[37]), ((4, 8), 31, 0))
+            self.assertTrue(all(any(fan[i:i + 3]) for i in range(18, 33, 3)))
 
     def test_sector_enemies(self):
         self.run_rules("sector_enemies")

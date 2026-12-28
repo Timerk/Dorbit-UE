@@ -3,7 +3,36 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "FlightLink.h"
+#include "ImageCore.h"
+#include "Engine/StaticMesh.h"
 #include "Misc/AutomationTest.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFleetArtTest, "Dorbit.Flight.FleetArt",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
+    EAutomationTestFlags::CommandletContext | EAutomationTestFlags::ProductFilter)
+
+bool FFleetArtTest::RunTest(const FString& Parameters)
+{
+    using namespace DorbitFlight;
+    TSet<UStaticMesh*> Models;
+    auto CheckModel = [&](UStaticMesh* Mesh, const FString& Name)
+    {
+        if (!TestNotNull(*Name, Mesh)) return;
+        TestEqual(*Name, Mesh->GetName(), Name);
+        TestTrue(*Name, Mesh->GetBounds().SphereRadius > 0.f && !Mesh->GetStaticMaterials().IsEmpty());
+        TestFalse(*Name, Models.Contains(Mesh));
+        Models.Add(Mesh);
+    };
+    for (uint32 I = 0; I < ShipCatalog.size(); ++I)
+        CheckModel(AFlightPilot::LoadHull(I), UTF8_TO_TCHAR(ShipCatalog[I].name));
+    for (uint32 I = 0; I < uint32(Species::Harbinger); ++I)
+    {
+        const FString Name = UTF8_TO_TCHAR(ContactCatalog[I].model);
+        const FString Path = FString::Printf(TEXT("/Game/Trial/%s.%s"), *Name, *Name);
+        CheckModel(LoadObject<UStaticMesh>(nullptr, *Path), Name);
+    }
+    return TestEqual(TEXT("Unique fleet and alien hulls"), Models.Num(), 33);
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFlightNavigationTest, "Dorbit.Flight.Navigation",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
@@ -68,6 +97,26 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFlightWingmanTest, "Dorbit.Flight.Wingman",
 
 bool FFlightWingmanTest::RunTest(const FString& Parameters)
 {
+    FImage Frame(1920, 1080, ERawImageFormat::BGRA8);
+    const auto Pixels = Frame.AsBGRA8();
+    const FIntPoint Player(1330, 725), Wingman(960, 725);
+    for (auto& Pixel : Pixels) Pixel = FColor::Black;
+    for (int32 I = 0; I < 1920 * 120; ++I) Pixels[I] = FColor::White;
+    TestFalse(TEXT("Reject a HUD over a black scene"), FFlightLink::IsFormationFrame(Frame, Player, Wingman));
+    for (auto& Pixel : Pixels) Pixel = FColor(48, 48, 48);
+    auto PaintHull = [&](FIntPoint Point)
+    {
+        for (int32 Y = Point.Y - 16; Y < Point.Y + 16; ++Y)
+            for (int32 X = Point.X - 16; X < Point.X + 16; ++X)
+                Pixels[Y * Frame.SizeX + X] = FColor::White;
+    };
+    PaintHull(Player);
+    TestFalse(TEXT("Reject an empty wingman projection"), FFlightLink::IsFormationFrame(Frame, Player, Wingman));
+    PaintHull(Wingman);
+    TestTrue(TEXT("Accept the rendered pair"), FFlightLink::IsFormationFrame(Frame, Player, Wingman));
+    TestFalse(TEXT("Reject overlapping ships"), FFlightLink::IsFormationFrame(Frame, Player, Player));
+    TestFalse(TEXT("Reject a clipped ship"), FFlightLink::IsFormationFrame(Frame, Player, FIntPoint(0, 10)));
+
     DorbitFlight::Snapshot State;
     State.owner = State.ships[0].id = 1;
     auto& Leader = State.ships[1];

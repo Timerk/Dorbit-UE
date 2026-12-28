@@ -1,6 +1,6 @@
 #pragma once
 
-#if WITH_EDITOR
+#if !UE_BUILD_SHIPPING
 #include "CoreMinimal.h"
 #include "AudioDeviceHandle.h"
 #include "PilotAccess.h"
