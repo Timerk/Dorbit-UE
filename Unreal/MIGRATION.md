@@ -147,7 +147,7 @@ power, refinery priorities and catch-up at UTC boundaries. One tick processes
 up to 64 production intervals per pilot, with a shortcut for stable inventories.
 The v4 profile reads v1 through v3 and checkpoints production with purchases
 and other inventory writes. Back up profiles before upgrading. The private
-protocol introduced this in v9. Collector robots remain pending.
+protocol introduced this in v9.
 
 A headless Godot 4.7.2 comparison at 8f50b76e matched all 360
 inventory, power use and tie-break snapshots. The probes started at
@@ -219,8 +219,6 @@ resource modifiers are still pending.
 
 ### Foundry shipments
 
-The read-only production forecast is a separate migration step.
-
 Protocol v14 sends the requested quantities and returns the owner's hold,
 pending manifest and authority timestamps. Profile v9 reads v1 through v8.
 The three additional cargo counters start empty for earlier pilots. Back up
@@ -240,6 +238,43 @@ bonus. For orders of 1 through 401 units, all 1,203 cases matched on
 arrival time, credits and hold size for dispatch, express and early finish.
 The timed case filled the hold after sending and checked one second before
 arrival as well as on arrival.
+
+### Collector robots
+
+Protocol v15 sends the three collectors' queues and activation times only
+to the owner. Profile v10 reads v1 through v9 with empty slots, preserving
+shipments and any cargo delivered above capacity. Back up profiles first
+and upgrade both endpoints together.
+
+Both the guest and the server settle production at each expiry and refill
+vacant slots before continuing. The 24-hour forecast uses those same events.
+The [portable tests](../tests/foundry_rules.cpp) cover orders, disabled
+collectors and expired robots. A headless comparison against Godot 4.7.2
+at 8f50b76e matched all 25,600 values across levels 1 through 20.
+
+### Shipboard refining and cargo sales
+
+Protocol v15 reuses the eight manifest quantities for a single selected
+resource. Actions 259, 260 and 261 sell a quantity, sell a whole resource
+or refine a quantity. A whole-resource order marks the resource with one
+and the authority determines the amount. Cargo actions use the existing
+profile fields and preserve the main services shortcuts. The authority spends only
+delivered cargo and commits the new hold, credits and revision together.
+Resource boosts remain pending.
+
+A headless Godot 4.7.2 comparison used the refining, maximum batch and
+sale functions from `resource_boosts.gd` and `station_actions.gd` at
+8f50b76e. Across 500 mixed holds, all 1,500 refining orders and 8,000 sales
+matched the C++ rules on acceptance, maximum batch, credits and all eight
+cargo counters. The [portable tests](../tests/ship_refining.cpp) also cover
+shared Frostspar shortages, overfilled holds, invalid orders and replay
+after reopening both profile kinds.
+
+The isolated packaged guest check adds a fixed cargo box after the hunt,
+refines one Sunsteel, sells two Cinderite and then the remaining three,
+and verifies the saved Sunsteel and balance after restart. The optional
+long wire test waits for a one-minute shipment and retries the same
+refining transaction after reconnecting.
 
 ### First comparison cases
 

@@ -789,7 +789,8 @@ void AFlightSector::RunSmokeTest()
 }
 
 // Private-desktop packaged check using a separate automation profile. Drive
-// the same keys as a player. Only the view direction is scripted directly.
+// the same keys as a player. Script the view direction and supply a fixed
+// cargo box after the hunt to test refining independently of random loot.
 void AFlightSector::CheckUpgrade()
 {
     auto* PC = GetWorld()->GetFirstPlayerController();
@@ -807,13 +808,15 @@ void AFlightSector::CheckUpgrade()
         Waiting = 14;
         ++SmokeStep;
     };
-    const bool bDone = View.lasers == 3 && View.revision == 9 &&
+    const bool bDone = View.lasers == 3 && View.revision == 13 &&
+        View.foundry.robots[1].count == 1 && View.foundry.robots[1].bonusPercent() == 1 &&
         View.foundry.started() && !View.foundry.enabled[1] && View.rounds >= 9906 && View.rounds <= 9922 &&
         View.pulse[0] == 200 && View.rockets[0] == 99 &&
         (bReturning || (View.rounds == 10000 - 2 * int(View.shots) && View.hits + View.missed == 1)) &&
         View.hunt.run == 3 && View.hunt.progress == 1 &&
-        View.credits >= 85 && View.cargo == 0 && !Ship.docked &&
-        (bReturning || (SmokeStep == 30 && View.result == uint32(DorbitFlight::StationResult::NoTransport) && View.pilotHull == 116000 && View.pilotShield == 1000));
+        View.credits >= 135 && View.cargo == 1 && View.hold[6] == 1 && !Ship.docked &&
+        (bReturning || (SmokeStep == 37 && View.credits == BeforeCargoSale + 50 &&
+            View.pilotHull == 116000 && View.pilotShield == 1000));
     if (bDone || Pilot->bSaveError || JourneyTick > 3600 || (bReturning && JourneyTick > 120))
     {
         if (bDone && !Pilot->bSaveError)
@@ -838,8 +841,18 @@ void AFlightSector::CheckUpgrade()
             const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Forecast.png"));
             FScreenshotRequest::RequestScreenshot(File, false, false);
         }
+        if (Waiting == 7 && SmokeStep == 32 && Pilot->Panel == EServicePanel::Cargo && Pilot->CargoIndex == 6)
+        {
+            const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Cargo.png"));
+            FScreenshotRequest::RequestScreenshot(File, false, false);
+        }
+        if (Waiting == 7 && SmokeStep == 20 && Pilot->bCollectors && View.revision == 9)
+        {
+            const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Collectors.png"));
+            FScreenshotRequest::RequestScreenshot(File, false, false);
+        }
         if (Waiting == 14)
-            for (const FKey& Name : {EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Six, EKeys::Left,
+            for (const FKey& Name : {EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Six, EKeys::Seven, EKeys::Left,
                 EKeys::Five, EKeys::Tab, EKeys::SpaceBar, EKeys::W, EKeys::R, EKeys::P, EKeys::N, EKeys::B,
                 EKeys::T, EKeys::F, EKeys::G, EKeys::O, EKeys::K, EKeys::U, EKeys::Up, EKeys::Down, EKeys::Right})
                 Key(Name, false);
@@ -996,12 +1009,33 @@ void AFlightSector::CheckUpgrade()
             Key(EKeys::Six);
             Waiting = 14;
         }
-        else if (!Pilot->bForecast && View.revision == 8)
+        else if (!Pilot->bForecast && !Pilot->bCollectors && View.revision == 8)
+        {
+            Key(EKeys::Seven);
+            Waiting = 14;
+        }
+        else if (Pilot->bCollectors && View.revision == 8 && Pilot->CollectorIndex == 0)
+        {
+            Key(EKeys::Down);
+            Key(EKeys::Four); // A robot order must never change module power.
+            Waiting = 14;
+        }
+        else if (Pilot->bCollectors && Pilot->CollectorIndex == 1 && View.revision == 8 && View.foundry.enabled[1])
+        {
+            Key(EKeys::One);
+            Waiting = 14;
+        }
+        else if (Pilot->bCollectors && View.revision == 9 && View.foundry.robots[1].count == 1)
+        {
+            Key(EKeys::Seven);
+            Waiting = 14;
+        }
+        else if (!Pilot->bForecast && !Pilot->bCollectors && View.revision == 9)
         {
             Key(EKeys::Four);
             Waiting = 14;
         }
-        else if (!Pilot->bForecast && View.revision == 9) Next(EKeys::Tab);
+        else if (!Pilot->bForecast && !Pilot->bCollectors && View.revision == 10) Next(EKeys::Tab);
         break;
     case 21:
         if (Pilot->Panel == EServicePanel::Research) Next(EKeys::One);
@@ -1029,6 +1063,37 @@ void AFlightSector::CheckUpgrade()
         break;
     case 29:
         if (Pilot->Panel == EServicePanel::Shipping && Pilot->Manifest[0] == 1) Next(EKeys::One);
+        break;
+    case 30:
+        if (View.result == uint32(DorbitFlight::StationResult::NoTransport) && !View.cargo && View.credits >= 85)
+        {
+            // This isolated guest needs one of each alloy made from the same
+            // 20 Frostspar. Leave five Cinderite for two different sales.
+            DorbitFlight::Cargo Box{25, 20, 20, 9, 9};
+            DorbitFlight::collectCargo(Pilot->Solo->fight.pilots[0].cargo, Box);
+            BeforeCargoSale = View.credits;
+            Key(EKeys::Up);
+            Next(EKeys::Tab);
+        }
+        break;
+    case 31:
+        if (Pilot->Panel == EServicePanel::Cargo && View.cargo == 83) Next(EKeys::Up);
+        break;
+    case 32:
+        if (Pilot->CargoIndex == 6) Next(EKeys::Three);
+        break;
+    case 33:
+        if (View.revision == 11 && View.hold[6] == 1 && View.hold[0] == 5 && View.cargo == 6) Next(EKeys::Down);
+        break;
+    case 34:
+        Key(EKeys::Right);
+        Next(EKeys::Down);
+        break;
+    case 35:
+        if (Pilot->CargoIndex == 0 && Pilot->CargoAmount == 2) Next(EKeys::One);
+        break;
+    case 36:
+        if (View.revision == 12 && View.hold[0] == 3 && View.credits == BeforeCargoSale + 20) Next(EKeys::Two);
         break;
     }
 }

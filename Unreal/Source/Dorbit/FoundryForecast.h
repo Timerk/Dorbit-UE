@@ -128,11 +128,14 @@ struct FoundryForecast
             for (const auto& recipe : Recipes)
                 if (recipe[i] && (!batch[i] || recipe[i] < batch[i])) batch[i] = recipe[i];
         }
+        // Each job and active slot can split a minute once. Replacements
+        // last 48 hours, so no slot can expire twice within the forecast.
+        const auto budget = std::uint32_t(1 + lab.finish.size() + lab.robots.size() * CollectorRobots::Slots);
         for (unsigned m = 1; m <= Hours * 60; ++m)
         {
             const auto before = lab.stock;
             Foundry::Minute minute;
-            if (!lab.advance(lab.lastUtc - lab.lastUtc % 60 + 60, 16, &minute)) return false;
+            if (!lab.advance(lab.lastUtc - lab.lastUtc % 60 + 60, budget, &minute)) return false;
             const int elapsed = int(lab.lastUtc - source.lastUtc);
             virtualUsed += minute.virtualUsed;
             for (std::size_t i = 0; i < rows.size(); ++i)

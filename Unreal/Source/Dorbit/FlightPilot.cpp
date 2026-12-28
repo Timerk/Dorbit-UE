@@ -150,7 +150,9 @@ void AFlightPilot::ResetFlight()
     if (!Link)
     {
         Solo = MakeUnique<DorbitFlight::Encounter>();
-        Solo->fight.seed(FPlatformTime::Cycles());
+        // The packaged journey needs a repeatable drop to fund the third
+        // laser, repair, ammunition and a collector robot in one hunt.
+        Solo->fight.seed(FParse::Param(FCommandLine::Get(), TEXT("DorbitJourney")) ? 5489u : FPlatformTime::Cycles());
         Solo->gallery = FParse::Param(FCommandLine::Get(), TEXT("DorbitSmoke")) ||
             FParse::Param(FCommandLine::Get(), TEXT("DorbitTour"));
         Solo->fight.bind(0, 1);
@@ -254,7 +256,7 @@ void AFlightPilot::StationInput(APlayerController& PC)
     }
     if (PC.WasInputKeyJustPressed(EKeys::Escape)) bStation = false;
     if (!bStation || Panel != EServicePanel::Foundry || PC.WasInputKeyJustPressed(EKeys::Tab))
-        bForecast = false;
+        bForecast = bCollectors = false;
     if (Action || Weapon || Combat.View.rescue) return;
     if (PC.WasInputKeyJustPressed(EKeys::T)) Pulse = (Pulse + 1) % 4;
     if (PC.WasInputKeyJustPressed(EKeys::K)) Kite = (Kite + 1) % 4;
@@ -275,10 +277,27 @@ void AFlightPilot::StationInput(APlayerController& PC)
     }
     if (bStation && PC.WasInputKeyJustPressed(EKeys::Tab))
     {
-        Panel = EServicePanel((uint8(Panel) + 1) % 8);
+        Panel = EServicePanel((uint8(Panel) + 1) % uint8(EServicePanel::Count));
     }
     if (PC.WasInputKeyJustPressed(EKeys::Enter)) Action = Drive.Ship.docked ? Launch : Dock;
     else if (PC.WasInputKeyJustPressed(EKeys::R)) Action = Repair;
+    else if (bStation && Panel == EServicePanel::Cargo)
+    {
+        const auto& Hold = Combat.View.hold;
+        const bool bShift = PC.IsInputKeyDown(EKeys::LeftShift) || PC.IsInputKeyDown(EKeys::RightShift);
+        const uint32 Step = bShift ? 10 : 1;
+        const uint32 Previous = CargoIndex;
+        if (PC.WasInputKeyJustPressed(EKeys::Up)) CargoIndex = (CargoIndex + 7) % 8;
+        if (PC.WasInputKeyJustPressed(EKeys::Down)) CargoIndex = (CargoIndex + 1) % 8;
+        if (Previous != CargoIndex || PC.WasInputKeyJustPressed(EKeys::Home)) CargoAmount = 1;
+        if (PC.WasInputKeyJustPressed(EKeys::Left)) CargoAmount -= FMath::Min(CargoAmount - 1, Step);
+        if (PC.WasInputKeyJustPressed(EKeys::Right)) CargoAmount = FMath::Min(CargoAmount + Step, MaxRefineOrder);
+        if (PC.WasInputKeyJustPressed(EKeys::End))
+            CargoAmount = FMath::Max(1u, bShift ? maximumRefinable(Hold, CargoIndex) : Hold[CargoIndex]);
+        if (PC.WasInputKeyJustPressed(EKeys::One)) Action = uint32(StationAction::SellAmount);
+        else if (PC.WasInputKeyJustPressed(EKeys::Two)) Action = uint32(StationAction::SellResource);
+        else if (PC.WasInputKeyJustPressed(EKeys::Three)) Action = uint32(StationAction::Refine);
+    }
     else if (bStation && Panel == EServicePanel::Shipping)
     {
         if (PC.WasInputKeyJustPressed(EKeys::Up)) ResourceIndex = (ResourceIndex + 7) % 8;
@@ -350,7 +369,15 @@ void AFlightPilot::StationInput(APlayerController& PC)
     }
     else if (bStation && Panel == EServicePanel::Foundry)
     {
-        if (PC.WasInputKeyJustPressed(EKeys::Six))
+        if (!bForecast && PC.WasInputKeyJustPressed(EKeys::Seven))
+        {
+            bCollectors = !bCollectors;
+            if (ModuleIndex >= FoundryBalance::CinderCollector && ModuleIndex <= FoundryBalance::LimeCollector)
+                CollectorIndex = ModuleIndex - FoundryBalance::CinderCollector;
+            RobotCount = 1;
+            return;
+        }
+        if (!bCollectors && PC.WasInputKeyJustPressed(EKeys::Six))
         {
             bForecast = !bForecast;
             ForecastOre = uint32(FoundryForecast::resource(ModuleIndex));
@@ -365,14 +392,31 @@ void AFlightPilot::StationInput(APlayerController& PC)
             if (PC.WasInputKeyJustPressed(EKeys::Right) && ForecastHour < FoundryForecast::Hours) ++ForecastHour;
             return;
         }
-        if (PC.WasInputKeyJustPressed(EKeys::Up)) ModuleIndex = (ModuleIndex + 11) % 12;
-        if (PC.WasInputKeyJustPressed(EKeys::Down)) ModuleIndex = (ModuleIndex + 1) % 12;
-        if (PC.WasInputKeyJustPressed(EKeys::One)) Action = uint32(StationAction::Build) + ModuleIndex;
-        if (PC.WasInputKeyJustPressed(EKeys::Two)) Action = uint32(StationAction::Instant) + ModuleIndex;
-        if (PC.WasInputKeyJustPressed(EKeys::Three)) Action = uint32(StationAction::Rush) + ModuleIndex;
-        if (PC.WasInputKeyJustPressed(EKeys::Four)) Action = uint32(Combat.View.foundry.enabled[ModuleIndex] ?
-            StationAction::Disable : StationAction::Enable) + ModuleIndex;
-        if (PC.WasInputKeyJustPressed(EKeys::Five)) Action = uint32(StationAction::CancelBuild) + ModuleIndex;
+        if (bCollectors)
+        {
+            if (PC.WasInputKeyJustPressed(EKeys::Up)) CollectorIndex = (CollectorIndex + 2) % 3;
+            if (PC.WasInputKeyJustPressed(EKeys::Down)) CollectorIndex = (CollectorIndex + 1) % 3;
+            const bool bShift = PC.IsInputKeyDown(EKeys::LeftShift) || PC.IsInputKeyDown(EKeys::RightShift);
+            const uint32 Step = bShift ? 100 : 1;
+            if (PC.WasInputKeyJustPressed(EKeys::Left)) RobotCount -= FMath::Min(RobotCount - 1, Step);
+            if (PC.WasInputKeyJustPressed(EKeys::Right))
+                RobotCount = FMath::Min(RobotCount + Step, CollectorRobots::OrderLimit);
+            if (PC.WasInputKeyJustPressed(EKeys::Home)) RobotCount = 1;
+            if (PC.WasInputKeyJustPressed(EKeys::End)) RobotCount = CollectorRobots::Slots;
+            if (PC.WasInputKeyJustPressed(EKeys::One)) Action = uint32(StationAction::BuyCreditRobot) + CollectorIndex;
+            if (PC.WasInputKeyJustPressed(EKeys::Two)) Action = uint32(StationAction::BuyAdvancedRobot) + CollectorIndex;
+        }
+        else
+        {
+            if (PC.WasInputKeyJustPressed(EKeys::Up)) ModuleIndex = (ModuleIndex + 11) % 12;
+            if (PC.WasInputKeyJustPressed(EKeys::Down)) ModuleIndex = (ModuleIndex + 1) % 12;
+            if (PC.WasInputKeyJustPressed(EKeys::One)) Action = uint32(StationAction::Build) + ModuleIndex;
+            if (PC.WasInputKeyJustPressed(EKeys::Two)) Action = uint32(StationAction::Instant) + ModuleIndex;
+            if (PC.WasInputKeyJustPressed(EKeys::Three)) Action = uint32(StationAction::Rush) + ModuleIndex;
+            if (PC.WasInputKeyJustPressed(EKeys::Four)) Action = uint32(Combat.View.foundry.enabled[ModuleIndex] ?
+                StationAction::Disable : StationAction::Enable) + ModuleIndex;
+            if (PC.WasInputKeyJustPressed(EKeys::Five)) Action = uint32(StationAction::CancelBuild) + ModuleIndex;
+        }
     }
     else if (bStation && Panel == EServicePanel::Armory)
     {
@@ -417,6 +461,7 @@ void AFlightPilot::StationInput(APlayerController& PC)
     if (!Action) return;
     Combat.bAuto = false;
     OrderedBatches = bStation && Panel == EServicePanel::Armory ? Batches : 1;
+    if (collectorOrder(StationAction(Action))) OrderedBatches = RobotCount;
     Request = Combat.View.handled + 1;
     Transaction = Combat.View.revision + 1;
 }
@@ -572,6 +617,9 @@ void AFlightPilot::Fly(DorbitFlight::Input Command, float Seconds)
     Command.batches = Action ? OrderedBatches : 1;
     if (Action == uint32(DorbitFlight::StationAction::Dispatch) ||
         Action == uint32(DorbitFlight::StationAction::Express)) Command.manifest = Manifest;
+    if (Action == uint32(DorbitFlight::StationAction::SellAmount) || Action == uint32(DorbitFlight::StationAction::Refine))
+        Command.manifest[CargoIndex] = CargoAmount;
+    if (Action == uint32(DorbitFlight::StationAction::SellResource)) Command.manifest[CargoIndex] = 1;
     Command.pulse = Pulse;
     Command.weapon = Weapon;
     Command.press = Press;
@@ -990,7 +1038,43 @@ void AFlightHUD::DrawHUD()
         const TCHAR* const RookName = Pilot->Rook == 4 ? TEXT("S") : TEXT("H");
         const auto Loaded = Fight.launcherType == Pilot->Rook ? Fight.loaded : 0u;
         const auto Available = Fight.rockets[Pilot->Rook] - FMath::Min(Loaded, Fight.rockets[Pilot->Rook]);
-        if (Pilot->bStation && Pilot->Panel == EServicePanel::Shipping)
+        if (Pilot->bStation && Pilot->Panel == EServicePanel::Cargo)
+        {
+            const float X = Left, Y = 166.f;
+            const uint32 Selected = Pilot->CargoIndex, Amount = Pilot->CargoAmount;
+            const uint32 Held = Fight.hold[Selected], Price = DorbitFlight::SalePrices[Selected];
+            const auto Recipe = DorbitFlight::shipRecipe(Selected);
+            const DorbitFlight::RefiningPlan Plan(Fight.hold, Selected, Amount);
+            DrawRect(Ink, (X - 18) * Scale, (Y - 24) * Scale, 1200 * Scale, 302 * Scale);
+            Label(TEXT("CARGO    /    Up or Down to select    /    Left or Right for 1, Shift for 10    /    Tab for services"),
+                X, Y, Ice, KeyFont);
+            FString Ingredients;
+            for (uint32 I = 0; I < 8; ++I)
+            {
+                const FString Name = UTF8_TO_TCHAR(DorbitFlight::FoundryResourceNames[I]);
+                if (Recipe[I]) Ingredients += FString::Printf(TEXT("    %u %s"), Recipe[I] * Amount, *Name);
+                const float Col = X + (I / 4) * 584.f, Row = Y + 34 + (I % 4) * 26.f;
+                const FLinearColor Color = I == Selected ? Amber : White;
+                Label(FString::Printf(TEXT("%s %s"), I == Selected ? TEXT(">") : TEXT(" "), *Name), Col, Row, Color, LabelFont);
+                Label(FString::Printf(TEXT("%u held    %u CR each"), Fight.hold[I], DorbitFlight::SalePrices[I]),
+                    Col + 132, Row, Color, LabelFont);
+                if (Plan.consumed[I] || Plan.intermediates[I])
+                    Label(FString::Printf(TEXT("Use %u    Make %u"), Plan.consumed[I], Plan.intermediates[I]),
+                        Col + 344, Row, Plan.consumed[I] > Fight.hold[I] ? Amber : Ice, LabelFont);
+            }
+            Label(FString::Printf(TEXT("1  Sell %u    +%u CR"), Amount, Amount * Price), X, Y + 149,
+                Amount <= Held ? White : Muted, KeyFont);
+            Label(FString::Printf(TEXT("2  Sell all %s    +%u CR"), UTF8_TO_TCHAR(DorbitFlight::FoundryResourceNames[Selected]),
+                Held * Price), X + 365, Y + 149, Held ? White : Muted, KeyFont);
+            if (!Ingredients.IsEmpty())
+                Label(FString::Printf(TEXT("3  Refine %u    /    Requires%s    /    Can make %u"), Amount, *Ingredients,
+                    DorbitFlight::maximumRefinable(Fight.hold, Selected)), X, Y + 183, Plan.possible ? Ice : Amber, KeyFont);
+            else
+                Label(TEXT("Select Emberglass, Jadesteel or Sunsteel to refine aboard ship."), X, Y + 183, Muted, LabelFont);
+            Label(TEXT("Home  One    /    End  Quantity held    /    Shift+End  Maximum to refine    /    Missing alloys use raw cargo"),
+                X, Y + 218, Muted, LabelFont);
+        }
+        else if (Pilot->bStation && Pilot->Panel == EServicePanel::Shipping)
         {
             const float X = Left, Y = 166.f;
             const auto& Order = Fight.shipment;
@@ -998,7 +1082,7 @@ void AFlightHUD::DrawHUD()
             const uint32 Units = uint32(DorbitFlight::cargoUnits(Pilot->Manifest));
             const bool bPower = Lab.power().admitted[DorbitFlight::FoundryBalance::Transport];
             DrawRect(Ink, (X - 18) * Scale, (Y - 24) * Scale, 1200 * Scale, 302 * Scale);
-            Label(TEXT("SHIPPING    /    Up or Down to select    /    Left or Right for 1, Shift for 10    /    Tab for services"),
+            Label(TEXT("SHIPPING    /    Up or Down to select    /    Left or Right for 1, Shift for 10    /    Tab for cargo"),
                 X, Y, Ice, KeyFont);
             for (uint32 I = 0; I < 8; ++I)
             {
@@ -1134,6 +1218,45 @@ void AFlightHUD::DrawHUD()
             Label(FString::Printf(TEXT("Shift + 2    Reset all skills for %u CR    /    Points refunded, materials spent"), Tree.price()),
                 X, Y + 210.f, Muted, LabelFont);
         }
+        else if (Pilot->bStation && Pilot->Panel == EServicePanel::Foundry && Pilot->bCollectors)
+        {
+            using namespace DorbitFlight;
+            const auto& Lab = Fight.foundry;
+            const auto Rates = Lab.rates();
+            const float X = Left, Y = 166.f;
+            DrawRect(Ink, (X - 18) * Scale, (Y - 24) * Scale, 1380 * Scale, 268 * Scale);
+            Label(TEXT("FOUNDRY    /    COLLECTOR ROBOTS    /    Up or Down to select     /     7 to return"), X, Y, Ice, KeyFont);
+            Label(TEXT("Collector"), X, Y + 34, Muted, LabelFont);
+            Label(TEXT("Active"), X + 230, Y + 34, Muted, LabelFont);
+            Label(TEXT("Bonus"), X + 366, Y + 34, Muted, LabelFont);
+            Label(TEXT("Per hour"), X + 488, Y + 34, Muted, LabelFont);
+            Label(TEXT("Next expiry"), X + 650, Y + 34, Muted, LabelFont);
+            Label(TEXT("Credit queued"), X + 864, Y + 34, Muted, LabelFont);
+            Label(TEXT("Advanced queued"), X + 1090, Y + 34, Muted, LabelFont);
+            for (uint32 I = 0; I < Lab.robots.size(); ++I)
+            {
+                const auto& Fleet = Lab.robots[I];
+                const bool bSelected = I == Pilot->CollectorIndex;
+                const auto Color = bSelected ? Amber : White;
+                const float Row = Y + 59 + 25 * I;
+                Label(FString::Printf(TEXT("%s %s"), bSelected ? TEXT(">") : TEXT(" "),
+                    UTF8_TO_TCHAR(FoundryResourceNames[I])), X, Row, Color, LabelFont);
+                Label(FString::Printf(TEXT("%u / %u"), uint32(Fleet.count), CollectorRobots::Slots), X + 230, Row, Color, LabelFont);
+                Label(FString::Printf(TEXT("+%u%%"), Fleet.bonusPercent()), X + 366, Row, Color, LabelFont);
+                Label(FString::Printf(TEXT("%.1f"), Rates[FoundryBalance::CinderCollector + I] / 10.), X + 488, Row, Color, LabelFont);
+                Label(Fleet.count ? ForecastTime(int(Fleet.expires(0) - Lab.lastUtc)) : FString(TEXT("-")),
+                    X + 650, Row, Color, LabelFont);
+                Label(FString::Printf(TEXT("%u"), Fleet.credit), X + 864, Row, Color, LabelFont);
+                Label(FString::Printf(TEXT("%u"), Fleet.advanced), X + 1090, Row, Color, LabelFont);
+            }
+            Label(TEXT("Active for 48 h, even without power. Queued robots start when a slot opens. Advanced robots go first."),
+                X, Y + 141, Muted, LabelFont);
+            const uint32 Count = Pilot->RobotCount;
+            Label(FString::Printf(TEXT("Order    %u     /     Left or Right to adjust     /     Shift for 100     /     Home for 1     /     End for 12"),
+                Count), X, Y + 177, White, LabelFont);
+            Label(FString::Printf(TEXT("1    Buy Credit (+1%% each)    %llu CR          2    Buy Advanced (+4%% each)    %llu CR"),
+                uint64(Count) * CollectorRobots::CreditPrice, uint64(Count) * CollectorRobots::AdvancedPrice), X, Y + 208, Ice, KeyFont);
+        }
         else if (Pilot->bStation && Pilot->Panel == EServicePanel::Foundry && Pilot->bForecast)
         {
             using namespace DorbitFlight;
@@ -1246,7 +1369,7 @@ void AFlightHUD::DrawHUD()
                 Label(FString::Printf(TEXT("1    Upgrade    %u CR + %u of each raw ore, %u s      2    Instant    %u CR + ore"),
                     Cost.credits, Cost.ore, Cost.seconds, Cost.credits * 2), X, Y + 180.f, Ice, LabelFont);
             else Label(TEXT("No further upgrades"), X, Y + 180.f, Muted, LabelFont);
-            Label(TEXT("4    Toggle power     /     6    24h forecast     /     B    Close"), X, Y + 212.f, Ice, LabelFont);
+            Label(TEXT("4    Toggle power     /     6    24h forecast     /     7    Collector robots"), X, Y + 212.f, Ice, LabelFont);
         }
         else if (Pilot->bStation && Pilot->Panel == EServicePanel::Armory)
         {
@@ -1355,6 +1478,10 @@ void AFlightHUD::DrawHUD()
             case StationResult::NoTransport: Message = TEXT("Transport must be enabled and powered"); break;
             case StationResult::NoManifest: Message = TEXT("Select resources to send"); break;
             case StationResult::NoSpace: Message = TEXT("Not enough free cargo space"); break;
+            case StationResult::QueueFull: Message = TEXT("Collector robot queue full"); break;
+            case StationResult::NeedCargo: Message = TEXT("Not enough of this resource in cargo"); break;
+            case StationResult::NoRecipe: Message = TEXT("This resource cannot be refined aboard ship"); break;
+            case StationResult::NeedIngredients: Message = TEXT("Not enough ingredients in cargo"); break;
             case StationResult::RewardLaser: Message = TEXT("Tern V is a gate reward"); break;
             case StationResult::UnavailableGenerator: Message = TEXT("Unavailable in the shop"); break;
             case StationResult::SlotOccupied: Message = TEXT("Store the installed item first"); break;

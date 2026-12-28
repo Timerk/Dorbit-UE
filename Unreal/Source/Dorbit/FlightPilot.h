@@ -66,7 +66,7 @@ struct FWaymarkDrive
 
 enum class EFlightImpact { Shield, ShieldBreak, Hull, Destruction };
 
-enum class EServicePanel : uint8 { Services, Armory, Foundry, Research, Extras, Generators, Lasers, Shipping };
+enum class EServicePanel : uint8 { Services, Armory, Foundry, Research, Extras, Generators, Lasers, Shipping, Cargo, Count };
 
 struct FSentinelCombat
 {
@@ -115,11 +115,13 @@ private:
     bool bSaveError = false, bTrial = false;
     bool bStation = false;
     EServicePanel Panel = EServicePanel::Services;
-    bool bForecast = false;
+    bool bForecast = false, bCollectors = false;
+    uint32 CollectorIndex = 0, RobotCount = 1;
     uint32 ForecastOre = 0, ForecastHour = DorbitFlight::FoundryForecast::Hours;
     uint32 ModuleIndex = 0, SkillIndex = 0, GeneratorIndex = 0, SlotIndex = 2;
     DorbitFlight::Cargo Manifest{};
     uint32 ResourceIndex = 0;
+    uint32 CargoIndex = 0, CargoAmount = 1;
     uint32 LaserIndex = 0, LaserSlot = 1;
     uint32 Pulse = 0, Kite = 0, Rook = 4;
     uint32 Batches = 1, OrderedBatches = 1;

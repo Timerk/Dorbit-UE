@@ -210,7 +210,8 @@ struct PilotAccount
         }
         const bool usesFoundry = (input.action >= std::uint32_t(StationAction::Build) &&
             input.action <= std::uint32_t(StationAction::ResetSkills)) ||
-            input.action >= std::uint32_t(StationAction::Dispatch);
+            (input.action >= std::uint32_t(StationAction::Dispatch) &&
+             input.action <= std::uint32_t(StationAction::LastRobot));
         if (usesFoundry && production.lastUtc < utc)
         {
             result = StationResult::CatchingUp;
