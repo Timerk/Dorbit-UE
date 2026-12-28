@@ -570,7 +570,8 @@ class TrialLauncherTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             assets = Path(folder)
             marker = assets / ".ready"
-            with patch.multiple(trial, TRIAL=assets, READY=marker):
+            with patch.multiple(trial, TRIAL=assets, READY=marker), \
+                    patch.object(trial.radio_bank, "ready", return_value=True) as radio_ready:
                 (assets / "Outpost.uasset").touch()
                 with self.assertRaises(SystemExit):
                     trial.require_assets()
@@ -590,6 +591,10 @@ class TrialLauncherTest(unittest.TestCase):
                     trial.require_assets()
                 (assets / "Data/map1.json").touch()
                 trial.require_assets()
+                radio_ready.return_value = False
+                with self.assertRaisesRegex(SystemExit, "prepare"):
+                    trial.require_assets()
+                radio_ready.return_value = True
                 # Reject a complete manifest produced before the new effects.
                 for missing in files[2:]:
                     with self.subTest(missing=missing):
