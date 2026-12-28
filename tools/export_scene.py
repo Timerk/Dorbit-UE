@@ -10,8 +10,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENE = ROOT / "build/ue59/scene"
-# Last main commit underlying the standalone prototype. Keep inputs reproducible.
-REVISION = "1496c2231f27255b2346acabbf2507b4fe5345a4"
+# Includes the two assault roles and their per-type finishes.
+REVISION = "8f50b76e769fb73768279f92212e12c9fbff12d0"
 SOURCE = "https://github.com/Timerk/Dorbit.git"
 INPUTS = [
     "tools/import_ship_materials.gd*", "tools/import_alien_materials.gd*",
@@ -24,6 +24,8 @@ INPUTS = [
     "assets/sector/outpost-supply-stage.glb*",
     "assets/ui/fonts", "assets/ui/menu/*.svg*", "assets/ui/menu/hangar-background.png*",
     "assets/ui/skylab/station.png*",
+    "assets/ui/maps/plates/m*.webp", "assets/ui/ships/*.png", "assets/ui/ammo/*.png",
+    "assets/ui/rockets/*.png",
 ]
 SECTOR_FILES = [
     "outpost-01-collision.json", "gantry-roughness.png", "colony-surface-war.png",

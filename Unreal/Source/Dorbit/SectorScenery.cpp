@@ -72,6 +72,77 @@ struct FSectorAssembly
     }
 
     // Positions are UE centimetres. Dimensions are metres in UE axis order.
+    void Mill(FVector P, FVector S)
+    {
+        // Kepler's drums sit in pairs on the ore, with a smaller one below.
+        // Fit all radial parts to the narrower dimension of each box.
+        const double D = FMath::Min(S.X, S.Y);
+        const double H = S.Z;
+        const FVector Drum(D, D, H);
+        const FVector Z = FVector::UpVector;
+        Add(Cone, P - Z * (H * 2.), FVector(D * .94, D * .94, H * .96));
+        Add(Collar, P, FVector(D * .89, D * .89, H * .64));
+        Add(Ice, P, FVector(D * .91, D * .91, 2));
+        for (double Side : {-1., 1.})
+            Add(Rim, P + Z * (Side * H * 32.), FVector(D, D, 7));
+
+        // Only the tall top drum has an exposed loading hatch.
+        if (H > D)
+        {
+            Add(Collar, P + Z * (H * 46.), FVector(D * .73, D * .73, H * .04));
+            Add(Rim, P + Z * (H * 48.), FVector(D * .56, D * .56, H * .022));
+            Add(Collar, P + Z * (H * 49.), FVector(D * .50, D * .50, H * .02));
+        }
+
+        // Eight load-bearing clamps bridge the two copper races. Between
+        // clamps, lit control rooms overlook the exposed drive band.
+        for (int32 I = 0; I < 16; ++I)
+        {
+            const FQuat Q(Z, I * UE_DOUBLE_TWO_PI / 16.);
+            auto Panel = [&](const TCHAR* Mesh, FVector Offset, FVector Size)
+            {
+                Add(Mesh, P + Q.RotateVector(Offset * Drum * 100.), Size * Drum, Q);
+            };
+            if (I % 2 == 0)
+            {
+                Panel(Pearl, {.445,0,0}, {.092,.15,.76});
+                Panel(Frame, {.483,0,0}, {.024,.093,.52});
+                Panel(Copper, {.494,0,0}, {.008,.041,.40});
+            }
+            else
+            {
+                Panel(Steel, {.445,0,.16}, {.054,.205,.18});
+                Panel(Frame, {.470,0,.17}, {.018,.18,.092});
+                for (double Side : {-1., 1.})
+                    Panel(Amber, {.480,Side * .04,.17}, {.008,.063,.017});
+            }
+        }
+    }
+
+    void Trestle(FVector P, FVector S)
+    {
+        // Inset the transfer tunnel to leave room for both truss faces.
+        Add(Frame, P, S - FVector(14, 0, 10));
+        constexpr int32 Bays = 10;
+        const double Pitch = S.Y / Bays;
+        const double Rise = S.Z - 10.;
+        const double Angle = FMath::Atan2(Rise, Pitch - 6.);
+        const double Length = FVector2D(Pitch - 6., Rise).Size();
+        for (double Side : {-1., 1.})
+        {
+            Add(Steel, P + FVector(0, 0, Side * Rise * 50.), FVector(S.X - 2., S.Y, 10));
+            const FVector Face = P + FVector(Side * (S.X - 7.) * 50., 0, 0);
+            for (int32 I = 0; I < Bays; ++I)
+            {
+                const FVector Bay = Face + FVector(0, (I + .5 - Bays * .5) * Pitch * 100., 0);
+                Add(Pearl, Bay, FVector(6, Length, 5), FQuat(FVector::ForwardVector, I % 2 ? Angle : -Angle));
+                Add(Amber, Bay + FVector(0, 0, Rise * 50.), FVector(6, Pitch * .48, 2));
+                if (I % 2 == 0)
+                    Add(Copper, Bay + FVector(0, Pitch * 50., 0), FVector(7, 7, S.Z - 1));
+            }
+        }
+    }
+
     void Dress(const DorbitFlight::SectorGeometry::Piece& Piece, FVector P, int32 Index)
     {
         using DorbitFlight::SectorGeometry::Part;
@@ -86,20 +157,10 @@ struct FSectorAssembly
             Add(Basalt[Index % 3], P, S);
             break;
         case Part::Mill:
-            Add(Cone, P, S);
-            for (double Side : {-1., 1.})
-                Add(Rim, P + Z * (Side * S.Z * 32.), FVector(S.X, S.Y, 7));
-            Add(Collar, P, FVector(S.X, S.Y, S.Z * .48));
-            Add(Ice, P, FVector(S.X * 1.01, S.Y * 1.01, 2));
+            Mill(P, S);
             break;
         case Part::Trestle:
-            Add(Frame, P, S);
-            for (int32 I = -8; I <= 8; ++I)
-            {
-                const FVector Rail = P + FVector(0, I * 2600., 0);
-                Add(Copper, Rail, FVector(64, 5, 57));
-                Add(Amber, Rail + Z * 2650., FVector(65, 16, 2));
-            }
+            Trestle(P, S);
             break;
         case Part::Engine:
         {
@@ -181,6 +242,7 @@ void AFlightSector::SetBackdrop(uint32 MapId)
     Colony->SetWorldScale3D(FVector(2. * Theme.Radius * SkyScale));
     SkySurface->SetVectorParameterValue(TEXT("SunDirection"), AsColor(Theme.SunAxis));
     Sun->SetWorldRotation((-Theme.SunAxis).Rotation());
+    SetBounce(Theme.DustTint, MapId);
 }
 
 void AFlightSector::GateEffects(const FTransform& Gate)

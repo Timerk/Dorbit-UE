@@ -160,45 +160,6 @@ void Bells(FKit& Kit, int32 Ending)
     }
 }
 
-void CommandShip(FKit& Kit, bool bExposed)
-{
-    // Crimson radiators, dorsal armoured spine and swept outer mandibles.
-    // These are decorations on the real hull, not extra hit surfaces.
-    Kit.Part(Frame, {-5,0,13}, {42,8,7});
-    Kit.Part(Rust, {-5,0,17}, {34,6,2});
-    const auto Strip = bExposed ? Amber : Fire;
-    for (int32 I = 0; I < 7; ++I)
-        Kit.Part(Strip, {-18. + I*4.5,0,18.3}, {2,5,.9});
-    for (double Side : {-1.,1.})
-    {
-        Kit.Spar(Frame, {-23,Side*14,2}, {-30,Side*26,13}, 5.);
-        Kit.Spar(Rust, {-30,Side*26,13}, {14,Side*23,6}, 4.);
-        Kit.Spar(Strip, {-30,Side*26,15}, {14,Side*23,8}, 1.4);
-        Kit.Spar(Frame, {14,Side*23,6}, {36,Side*13,1}, 3.5);
-        Kit.Spar(Strip, {14,Side*23,8}, {36,Side*13,3}, 1.1);
-        Kit.Spar(Steel, {-12,Side*8,9}, {3,Side*23,8}, 3.);
-        Kit.Spar(Rust, {-24,Side*9,13}, {-34,Side*13,22}, 4.);
-        Kit.Part(Strip, {-34,Side*13,23}, {4.5,4.5,1.4});
-    }
-}
-
-void Drone(FKit& Kit)
-{
-    // The collector halo surrounds the Skirmisher's drive. The three
-    // outriggers make its silhouette readable even with the HUD hidden.
-    for (int32 I = 0; I < 12; ++I)
-    {
-        Kit.Orientation = FQuat(FVector::ForwardVector, I * UE_DOUBLE_TWO_PI / 12.);
-        Kit.Part(Frame, {-.7,0,2.4}, {.9,1.26,.48});
-        Kit.Part(Fire, {-.7,0,2.68}, {.9,1.,.18});
-        if (!(I % 4))
-        {
-            Kit.Part(Rust, {-.7,0,1.65}, {.8,.45,2.8});
-            Kit.Part(Fire, {-.7,0,3.1}, {.82,.58,.34});
-        }
-    }
-}
-
 void Field(UStaticMeshComponent& Shell, FVector Location, double Radius, float Phase)
 {
     Shell.SetVisibility(true);
@@ -227,8 +188,6 @@ void AFlightSector::ClearSites()
 {
     for (auto& Core : Emitters) Core->SetVisibility(false);
     for (auto& Mount : Pylons) Mount.Change(INDEX_NONE);
-    for (auto& Mount : Drones) Mount.Change(INDEX_NONE);
-    Flagship.Change(INDEX_NONE);
     Mission.Change(INDEX_NONE);
     if (Barrier) Barrier->SetVisibility(false);
     if (CommandLight) CommandLight->SetVisibility(false);
@@ -352,23 +311,14 @@ void AFlightSector::DressFleet()
         ContactModels[First] == uint32(Kind::Harbinger);
     const bool bField = bBoss && CommandStage == uint32(Stage::Barrier);
     const bool bExposed = CommandStage == uint32(Stage::Exposed);
-    if (Flagship.Change(bBoss ? int32(bExposed) : INDEX_NONE))
-    {
-        S::FKit Kit;
-        S::CommandShip(Kit, bExposed);
-        PlaceKit(Kit.Batches, &Flagship.Parts);
-    }
     if (bBoss)
     {
         const auto* Hull = Contacts[First].Get();
         const auto Centre = Hull->GetComponentLocation();
         const auto Hue = bExposed ? FLinearColor(1.f,.38f,.04f) : S::Crimson;
-        Flagship.Pose(FTransform(Hull->GetComponentQuat(), Centre));
         if (!CommandLight) CommandLight = Lamp(Centre, Hue, 13000.f, 540000.f);
         CommandLight->SetWorldLocation(Centre + Hull->GetUpVector() * 3400.);
         CommandLight->SetLightColor(Hue);
-        ContactDrives.Append(Centre - Hull->GetForwardVector() * 4000., -Hull->GetForwardVector(),
-            560., 2000., Hue);
         if (bField)
         {
             if (!Barrier) Barrier = Glow(S::Sphere, {10.f,.11f,.45f}, TEXT("M_Shield"));
@@ -377,23 +327,13 @@ void AFlightSector::DressFleet()
     }
     if (CommandLight) CommandLight->SetVisibility(bBoss);
     if (Barrier && !bField) Barrier->SetVisibility(false);
-    int32 Used = 0;
-    for (int32 I = First + 1; bField && I < Contacts.Num() && Used < int32(UE_ARRAY_COUNT(Drones)); ++I)
+    for (int32 I = First + 1; bField && I < Contacts.Num(); ++I)
     {
         auto* Hull = Contacts[I].Get();
         if (!Hull->IsVisible() || ContactModels[I] != uint32(Kind::ShieldDrone)) continue;
-        auto& Mount = Drones[Used++];
-        if (Mount.Change(0))
-        {
-            S::FKit Kit;
-            S::Drone(Kit);
-            PlaceKit(Kit.Batches, &Mount.Parts);
-        }
         const auto Centre = Hull->GetComponentLocation();
-        Mount.Pose(FTransform(Hull->GetComponentQuat(), Centre));
         ContactDrives.Connect(Centre, Contacts[First]->GetComponentLocation(), 400., S::Crimson * .85f);
     }
-    for (; Used < int32(UE_ARRAY_COUNT(Drones)); ++Used) Drones[Used].Change(INDEX_NONE);
 }
 
 void AFlightSector::TransitStreaks(const FVector& Eye, const FRotator& View, uint32 Cooldown)

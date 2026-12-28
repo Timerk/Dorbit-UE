@@ -39,6 +39,11 @@ def texture(path):
     packed = path.stem.endswith(("-orm", "-mask", "-roughness", "-surface")) or path.stem in {
         "vapour", "markings", "plates_masks", "plates_normal", "weather"}
     mode = "TC_NORMALMAP" if normal else "TC_MASKS" if packed else "TC_DEFAULT"
+    if path.stem.startswith(("Hud", "ChartM")):
+        # Preserve small lettering, alpha edges and the fine lights in the map art.
+        mode = "TC_BC7"
+        tex.set_editor_property("power_of_two_mode", ue.TexturePowerOfTwoSetting.STRETCH_TO_POWER_OF_TWO)
+        tex.set_editor_property("max_texture_size", 512 if path.stem.startswith("ChartM") else 128)
     tex.set_editor_property("compression_settings", getattr(ue.TextureCompressionSettings, mode))
     tex.set_editor_property("srgb", not (normal or packed))
     tex.set_editor_property("flip_green_channel", normal)  # glTF uses +Y, UE uses -Y
@@ -117,7 +122,7 @@ def surface(name, data):
 
     paint = sample("albedo", -560)
     if "finish" in data:
-        return alien_surface(mat, data, scale(paint, data["color"], -660))
+        return alien_surface(mat, data, paint)
     orm = sample("orm", 0, "MASKS")
     normal = sample("normal", 400, "NORMAL")
     glow = data["glow"]
@@ -198,7 +203,30 @@ def alien_surface(mat, data, paint):
     # channels linear, including the alpha used for light behind crystal.
     baked = map_texture(mat, SCENE / data["finish"], 0, "MASKS", True)
     connect(node(mat, "TextureCoordinate", -1550, 0, coordinate_index=1), baked, "UVs")
-    hue = node(mat, "Constant3Vector", -900, -820, constant=ue.LinearColor(*data["hue"], 1))
+    # The same two meshes also fly as the Harbinger and Shield Drone. Switch
+    # only the settings changed by AlienFinish, leaving the atlas and UVs intact.
+    role = data.get("assault")
+    if role:
+        selector = node(mat, "ScalarParameter", -1800, -1170, parameter_name="AssaultRole",
+                        use_custom_primitive_data=True, primitive_data_index=1, default_value=0.)
+
+    def setting(key, y):
+        def value(source, x):
+            if key == "diameter":
+                return node(mat, "Constant", x, y, r=float(source[key]))
+            return node(mat, "Constant3Vector", x, y, constant=ue.LinearColor(*source[key], 1))
+        normal = value(data, -1700)
+        if not role or role[key] == data[key]:
+            return normal
+        mix = node(mat, "LinearInterpolate", -980, y)
+        connect(normal, mix, "A")
+        connect(value(role, -1350), mix, "B")
+        connect(selector, mix, "Alpha")
+        return mix
+
+    hue = setting("hue", -1450)
+    coat = setting("color", -1700)
+    diameter = setting("diameter", -440)
     detail = custom(mat, -640, """
         float distanceM = length(Pos - Eye) * .01;
         float startM = 4. + Size * 1.2;
@@ -208,32 +236,37 @@ def alien_surface(mat, data, paint):
         return float4(exposed, tone, farMix, Mask.b * Depth * (1. - farMix));
     """, 4, Mask=baked, Alpha=(baked, "A"), Wear=number(mat, data["wear"], -220),
         Depth=number(mat, 100 * data["relief"], -110), Crystal=number(mat, data["crystal"], -340),
-        Size=number(mat, data["diameter"], -440), Pos=node(mat, "WorldPosition", -1650, -690),
+        Size=diameter, Pos=node(mat, "WorldPosition", -1650, -690),
         Eye=node(mat, "CameraPositionWS", -1650, -900))
     color = custom(mat, -410, """
-        float3 plate = (Paint + float3(.262,.045,1.) * (.045 * Crystal)) * (.32 + 1.1 * D.y);
+        float3 plate = (Paint * Coat + float3(.262,.045,1.) * (.045 * Crystal)) * (.32 + 1.1 * D.y);
         float3 base = lerp(plate, float3(.342,.330,.307) * (.55 + .5 * D.y), D.x);
         float luma = dot(base, float3(.2126,.7152,.0722));
         return lerp(base, Hue * (1.5 * luma + .02), Recall * D.z);
-    """, Paint=paint, D=detail, Hue=hue, Crystal=number(mat, data["crystal"], 155),
+    """, Paint=paint, Coat=coat, D=detail, Hue=hue, Crystal=number(mat, data["crystal"], 155),
         Recall=number(mat, data["recall"], 265))
     rough = custom(mat, -120, "return clamp(lerp(Rough + (.62-D.y)*.45,.36,D.x*.8),.06,1.);",
                    1, D=detail, Rough=number(mat, data["rough"], 380))
     metal = custom(mat, 15, "return lerp(Metal,.62,D.x);", 1, D=detail, Metal=number(mat, data["metal"], 480))
     light = custom(mat, 825, """
         float edge = pow(1.-saturate(dot(N,ViewDir)),3.2) * (.55+.45*N.z);
-        float key = saturate(.38 + .62 * dot(N,normalize(ViewDir + float3(0.,0.,1.3))));
-        float3 lit = Base * key * key * lerp(.16,.95,D.z);
-        lit += Hue * edge * lerp(.12,1.1,D.z) * (.25+.75*Shade);
+        // Godot view space looks down -Z, Unreal down +Z.
+        float3 keyDir = mul(float3(-.4851,.6929,-.5335), (float3x3)ResolvedView.ViewToTranslatedWorld);
+        float key = saturate(.38 + .62 * dot(N,keyDir));
+        float sheen = pow(saturate(dot(N,normalize(keyDir+ViewDir))),26.)*(1.-Rough*.8);
+        float lift = clamp(sqrt(14./Diameter),1.,1.4);
+        float3 lit = Base * (key*key + 1.5*sheen) * lerp(.16,.95*lift,D.z);
+        lit += Hue * edge * lerp(.12,1.1*lift,D.z) * (.25+.75*Shade);
         float3 veins = float3(.262,.045,1.) * (Crystal * Alpha * Alpha * 1.6);
         // Preserve the species' colour at distance. Show heat first along
         // exposed seams, then through the plating as hull integrity falls.
         float hot = smoothstep(.3,.94,Damage);
         float ember = hot * (D.x+.14*(1.-Shade)+.15*D.z);
         return lit * (.3+.7*Shade) + veins * (1.+.5*D.z) +
-               float3(1.7,.21,.012)*ember + Hue*(.105*D.z);
+               float3(1.7,.21,.012)*ember;
     """, N=node(mat, "PixelNormalWS", -1050, 740), ViewDir=node(mat, "CameraVectorWS", -1050, 930),
-        D=detail, Base=color, Hue=hue, Shade=(baked, "R"), Alpha=(baked, "A"),
+        D=detail, Base=color, Hue=hue, Rough=rough, Diameter=diameter,
+        Shade=(baked, "R"), Alpha=(baked, "A"),
         Crystal=number(mat, data["crystal"], 1100), Damage=hull_damage(mat))
     return finish(mat, BASE_COLOR=color, METALLIC=metal, ROUGHNESS=rough,
                   AMBIENT_OCCLUSION=(baked, "R"), NORMAL=surface_relief(mat, detail), EMISSIVE_COLOR=light)
@@ -337,6 +370,11 @@ def sky_reflection(mat, rough, metal, color, occlusion):
         float grazing = .46*pow(1.-saturate(dot(N,Eye)),5.);
         float3 f0 = lerp(float3(.04,.04,.04),Coat,Metal);
         float3 fresnel = lerp(f0,max(f0,1.-Rough),grazing);
+        // A broad reflected limb on the polished hull and dock panels. Keep
+        // the dark seams unlit and broaden the highlight on brushed metal.
+        float horizon = abs(r.z + .18);
+        float limb = exp2(-horizon / (.035 + spread)) * (1.-saturate(Rough));
+        radiance += float3(.13,.25,.39) * limb;
         return radiance * fresnel * (1.-.85*Rough) * Occlusion*Occlusion;
     """, Rough=rough, Metal=metal, Coat=color, Occlusion=occlusion, Eye=node(mat, "CameraVectorWS", -1450, 1280),
         N=node(mat, "PixelNormalWS", -1440, 1440),
@@ -609,7 +647,12 @@ def docks():
         float3 v = cross(n,u);
         return Side * normalize(n + u*Detail.x + v*Detail.y);
     """, Detail=plate, SmoothN=inputs["SmoothN"], Side=node(mat, "TwoSidedSign", -970, 1140))
-    return finish(mat, BASE_COLOR=paint, METALLIC=metal, ROUGHNESS=rough, EMISSIVE_COLOR=glow, NORMAL=normal)
+    visibility = custom(mat, 590, "return saturate(Detail.z);", 1, Detail=plate)
+    reflected = sky_reflection(mat, rough, metal, paint, visibility)
+    lit = node(mat, "Add", -110, -45)
+    connect(glow, lit, "A")
+    connect(reflected, lit, "B")
+    return finish(mat, BASE_COLOR=paint, METALLIC=metal, ROUGHNESS=rough, EMISSIVE_COLOR=lit, NORMAL=normal)
 
 
 def skies():
@@ -882,6 +925,24 @@ def alien_drive():
     finish(mat, EMISSIVE_COLOR=plume)
 
 
+def rocket_wake():
+    # World-space puffs share the existing detonation vapour texture. Each
+    # particle receives its own fade from the owner, even after impact.
+    mat = material("M_RocketWake", unlit=True)
+    mat.set_editor_property("blend_mode", ue.BlendMode.BLEND_TRANSLUCENT)
+    MAT.set_base_material_usage(mat, ue.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
+    opacity = custom(mat, 0, """
+        float2 p = LocalCM.xy * .02;
+        float n = Texture2DSample(Vapour,VapourSampler,p*.31+.5).r;
+        float mask = saturate(1.-dot(p,p));
+        return mask*mask*Density*(.28+1.3*n)*saturate((Opaque-Depth)*.015);
+    """, 1, LocalCM=local_position(mat, False), Density=particle_heat(mat),
+        Vapour=map_texture(mat, SCENE / "vapour.png", -220, "MASKS"),
+        Opaque=node(mat, "SceneDepth", -980, 80), Depth=node(mat, "PixelDepth", -980, 310))
+    finish(mat, EMISSIVE_COLOR=node(mat, "Constant3Vector", -570, -490,
+                                    constant=ue.LinearColor(.31, .32, .35, 1)), OPACITY=opacity)
+
+
 def particle_heat(mat):
     value = node(mat, "PerInstanceCustomData", -1400, 100, const_default_value=0.)
     heat = node(mat, "VertexInterpolator", -1060, 100)
@@ -943,6 +1004,7 @@ def detonation():
         float radius = length(p);
         float density = .67-radius + (turbulence-.5)*1.43;
         float heat = saturate(.74+.61*density+(w-.5)*1.34+.42*(fine-.5)-Age*1.94);
+        heat *= 1.-smoothstep(.75,1.25,Age/.36);
         float3 soot = float3(.032,.036,.047)*(.16+1.6*turbulence);
         float3 flame = float3(3.9,.94,.035)*pow(heat,3.) + float3(3.3,2.5,.56)*pow(heat,8.);
         float alpha = smoothstep(-.19,.25,density)*saturate((1.-radius)*6.);
@@ -959,28 +1021,44 @@ def detonation():
 
 def exhaust():
     mat = material("M_Exhaust", unlit=True, additive=True)
-    # Integrate the bright core along the view ray inside a soft engine plume.
-    # This keeps the fade visible on both rear and side views of the ship.
+    # ShipExhaust's lens and hot neck share one additive volume per port.
+    # Project the eye ray into the housing so horizontal slots bank with it.
     code = """
-        float3 v = normalize(Eye);
-        float3 axis = normalize(Axis.rgb);
-        float3 p = Pos - Center + axis * (Extent * .5);
-        float a = dot(axis,v);
-        float t = saturate((dot(p,axis)-a*dot(p,v)) / (Extent*max(.001,1.-a*a)));
-        float3 d = p - axis * (t*Extent);
-        float r = length(d - v*dot(v,d));
-        float diamonds = .5+.5*cos(t*24.-Clock*8.);
-        float widthScale = max(.01,Radius/14.);
-        float w = lerp(15.,3.,t) * (1.-.21*diamonds) * widthScale;
-        float core = exp2(-2.2*r*r/(w*w));
-        float haze = exp2(-.45*r*r/(w*w));
-        float fade = (1.-t)*(1.-t);
-        float3 light = float3(.046,.62,2.4)*haze + float3(1.7,5.2,7.)*core*(1.+diamonds)*fade;
-        // A persistent glow on the grille anchors long plumes at steep angles.
-        float3 nozzle = p - v * dot(v,p);
-        float base = exp2(-dot(nozzle,nozzle)/(85.*widthScale*widthScale));
-        float power = lerp(.097,1.,smoothstep(46.,230.,Extent));
-        return power * (light * fade + float3(.72,2.4,5.)*base) * smoothstep(0.,.22,dot(N,v));
+        float3x3 frame = float3x3(Axis.rgb, Lateral.rgb, cross(Lateral.rgb, Axis.rgb));
+        float3 v = mul(frame, normalize(Eye));
+        float3 p = mul(frame, Pos - Center);
+        p.x += Extent * .5;
+        float thrust = Drive.x, boost = Drive.y;
+        float2 uv = abs(p.yz - v.yz * (p.x / max(.1,v.x))) / Radius;
+        float aa = clamp(.55 * max(fwidth(uv.x),fwidth(uv.y)), .035,.38);
+        float d;
+        if (Drive.z < .5) d = length(float2(max(0.,uv.x-.55),uv.y))-.23;
+        else if (Drive.z < 1.5) d = abs(length(uv)-.59)-.19;
+        else if (Drive.z < 2.5) d = uv.x + .58*uv.y - .48;
+        else d = length(float2(uv.x-.39,max(0.,uv.y-.37)))-.21;
+        float aperture = (1.-smoothstep(-aa,aa,d)) * smoothstep(.1,.45,v.x);
+        float hot = 1.-smoothstep(-.19-aa,.01+aa,d);
+        float3 lens = lerp(Lens.rgb, float3(.85,1.,1.), hot*(.32+.22*thrust));
+        lens *= aperture * (1.3+.75*thrust+.35*boost);
+
+        // Closest point on the finite jet axis in elliptical cross-section.
+        // Clamp the ends, then measure perpendicular to the eye ray.
+        p.yz /= Shape.xy;
+        v.yz /= Shape.xy;
+        float along = p.x - v.x*dot(p.yz,v.yz)/max(.0001,dot(v.yz,v.yz));
+        float t = saturate(along/Extent);
+        p.x -= t*Extent;
+        float r = length(p - v*dot(p,v)/dot(v,v));
+        float width = Radius * (.54+.19*thrust) * (1.+.12*boost);
+        width *= lerp(1.,.1,pow(t,Shape.z));
+        float q = r*r / max(.01,width*width);
+        float pulse = Seed < 0. ? .35 : pow(saturate(.5+.5*sin(6.2831853 *
+            (t*lerp(3.,5.,boost)-Clock*lerp(2.5,4.5,boost)+Seed))),6.);
+        float3 tint = lerp(Gas.rgb,float3(.342,.787,1.),.38*boost);
+        float3 core = lerp(tint,1.,.35*(1.-t));
+        float3 jet = tint*exp2(-.45*q)*2.6 + core*exp2(-2.2*q)*(4.+3.*pulse);
+        float fade = (1.-t)*(1.-t)*lerp(1.,.18,smoothstep(.70,.98,abs(v.x)));
+        return (lens + jet * fade * thrust * (1.+.5*boost)) * smoothstep(0.,.22,dot(N,Eye));
     """
     glow = custom(mat, 0, code, Pos=node(mat, "WorldPosition", -950, -570),
                   Clock=node(mat, "Time", -950, -770),
@@ -989,6 +1067,14 @@ def exhaust():
                   N=node(mat, "PixelNormalWS", -950, 10),
                   Axis=node(mat, "VectorParameter", -950, 220, parameter_name="Axis",
                             default_value=ue.LinearColor(-1, 0, 0, 0)),
+                  Lateral=node(mat, "VectorParameter", -950, 880, parameter_name="Lateral",
+                               default_value=ue.LinearColor(0, 1, 0, 0)),
+                  Gas=node(mat, "VectorParameter", -950, 1070, parameter_name="Gas"),
+                  Lens=node(mat, "VectorParameter", -950, 1260, parameter_name="Lens"),
+                  Shape=node(mat, "VectorParameter", -950, 1450, parameter_name="Shape",
+                             default_value=ue.LinearColor(1, 1, 1, 0)),
+                  Drive=node(mat, "VectorParameter", -950, 1640, parameter_name="Drive"),
+                  Seed=node(mat, "ScalarParameter", -950, 1830, parameter_name="Seed", default_value=0.),
                   Extent=node(mat, "ScalarParameter", -950, 460, parameter_name="Extent", default_value=55.),
                   Radius=node(mat, "ScalarParameter", -950, 670, parameter_name="Radius", default_value=14.))
     finish(mat, EMISSIVE_COLOR=glow)
@@ -1001,6 +1087,9 @@ def build():
     # Python commandlets can run before the editor has indexed project assets.
     ue.AssetRegistryHelpers.get_asset_registry().scan_paths_synchronous([DEST])
     catalog = json.loads((SCENE / "materials.json").read_text(encoding="utf-8"))
+    for pattern in ("Hud*.png", "ChartM*.png"):
+        for path in sorted(SCENE.glob(pattern)):
+            texture(path)
     groups = json.loads((SCENE / "map1.json").read_text(encoding="utf-8"))["groups"]
     opaque_rocks = {g["mesh"].removesuffix("Far") for g in groups if g["kind"] in {"physical", "belt"}}
     skies()
@@ -1035,6 +1124,7 @@ def build():
     light_material("M_Shield", shield=True)
     exhaust()
     alien_drive()
+    rocket_wake()
     detonation()
     for system in ("SimpleExplosion", "DirectionalBurst"):
         target = f"{DEST}/{system}"

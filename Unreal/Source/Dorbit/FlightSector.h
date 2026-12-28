@@ -74,6 +74,7 @@ private:
     void PlaceKit(TMap<FString, TArray<FTransform>>& Batches, TArray<UInstancedStaticMeshComponent*>* Parts = nullptr);
     void GateEffects(const FTransform& Gate);
     void SetBackdrop(uint32 MapId);
+    void SetBounce(FLinearColor DustTint, uint32 MapId);
     void UpdateField();
     void CheckField();
     void BuildDust();
@@ -86,8 +87,10 @@ private:
     void RunSmokeTest();
 #if WITH_EDITOR
     void CheckFleetMotion();
+    void CheckSalvoMotion();
     bool CheckRollCallShot(AFlightPilot& Pilot, APlayerController& PC, int32 Shot);
     bool bFleetMotion = false;
+    bool bSalvoMotion = false;
 #endif
     void CheckLaunchMenu();
     void CheckUpgrade();
@@ -126,6 +129,8 @@ private:
     double PlanetScale = 1.;
     UPROPERTY()
     TObjectPtr<UDirectionalLightComponent> Sun;
+    UPROPERTY()
+    TObjectPtr<UDirectionalLightComponent> Bounce;
     struct FFreightRun
     {
         UStaticMeshComponent* Sled;
@@ -169,7 +174,7 @@ private:
         bool Change(int32 Next);
         void Pose(const FTransform& Transform);
     };
-    FMount Pylons[3], Mission, Flagship, Drones[6];
+    FMount Pylons[3], Mission;
     UPROPERTY()
     TObjectPtr<UStaticMeshComponent> Barrier;
     UPROPERTY()

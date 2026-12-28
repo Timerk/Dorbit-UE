@@ -21,6 +21,7 @@ namespace DorbitFlight { struct PilotAccount; }
 class AFlightSector;
 class FFlightLink;
 class UFont;
+class UTexture2D;
 class UStaticMesh;
 class UStaticMeshComponent;
 
@@ -211,6 +212,7 @@ private:
     double RadioUntil = 0.;
     void UpdateJournal(const DorbitFlight::EncounterView& View);
     void StationInput(APlayerController& PC);
+    void QueueRocket(uint32 Round);
     DorbitFlight::TradeDraft Trade;
     double TradeNoticeUntil = 0.;
     DorbitFlight::Cargo TradePayload{};
@@ -268,6 +270,12 @@ private:
     TObjectPtr<UFont> SpeedFont;
     UPROPERTY(Transient)
     TObjectPtr<UFont> MenuFont;
+    UPROPERTY(Transient)
+    TObjectPtr<UFont> GaugeFont;
+    UPROPERTY(Transient)
+    TArray<TObjectPtr<UTexture2D>> HullIcons;
+    UPROPERTY(Transient)
+    TArray<TObjectPtr<UTexture2D>> AmmoIcons;
     void DrawDeck(const AFlightPilot& Pilot, float Scale);
     void DrawFlightMenu(const AFlightPilot& Pilot);
     void DrawLaunch(const AFlightPilot& Pilot);

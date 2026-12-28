@@ -288,7 +288,7 @@ void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
     Help(TEXT("Shift / ") + Key(EKeys::V) + TEXT(" / ") + Key(EKeys::X), TEXT("Boost   /   Cruise   /   Evade"));
     Help(TEXT("Click / Tab / ") + Key(EKeys::Y), TEXT("Lock   /   Cycle   /   Browse"));
     Help(Key(EKeys::SpaceBar) + TEXT(" / ") + Key(EKeys::T), TEXT("Auto fire   /   Cycle Pulse"));
-    Help(TEXT("N   /   P"), TEXT("Marker   /   Autopilot on or off"));
+    Help(Pilot.bTrial ? TEXT("N   /   P") : TEXT("Alt+N   /   P"), TEXT("Marker   /   Autopilot on or off"));
     Help(Key(EKeys::H) + TEXT(" / ") + Key(EKeys::C), TEXT("HUD   /   Inspect ship"));
     if (Pilot.bTrial && !Pilot.Link)
     {
@@ -299,9 +299,9 @@ void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
         Help(Key(EKeys::F) + TEXT(" / ") + Key(EKeys::K), TEXT("Fire Kite   /   Cycle Kite"));
         Help(Key(EKeys::G) + TEXT(" / ") + Key(EKeys::O) + TEXT(" / ") + Key(EKeys::U),
             TEXT("Load or fire Rook   /   Type   /   Unload"));
-        Help(TEXT("F4   /   F5"), TEXT("Sector map   /   Configure cockpit"));
+        Help(TEXT("M or F4 / N / F5"), TEXT("Map / Discoveries / Cockpit"));
         Help(TEXT("Shift + P"), TEXT("Follow locked target"));
-        Help(TEXT("M   /   J"), TEXT("Sector   /   Use gate or relay"));
+        Help(TEXT("Alt+M   /   J"), TEXT("Sector   /   Use gate or relay"));
         Help(TEXT("Enter   /   R"), TEXT("Dock or launch   /   Repair"));
         Help(TEXT("B or I   /   Tab"), TEXT("Services   /   Next panel"));
         if (Pilot.bCampaign)

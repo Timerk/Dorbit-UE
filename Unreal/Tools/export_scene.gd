@@ -89,6 +89,8 @@ func _initialize() -> void:
 	# Keep every enemy at its authored size. The client applies the encounter
 	# scale once, including the two assault roles that reuse existing hulls.
 	for stem: String in Alien.VISUAL_DIAMETERS:
+		if Alien.model_kind(stem) != stem:
+			continue
 		if Alien.OrchardModel.PETALS.has(stem):
 			if not export_orchard(stem):
 				return
@@ -146,6 +148,26 @@ func write_json(filename: String, data: Dictionary) -> bool:
 
 
 func export_textures() -> bool:
+	# Keep the Godot flight icons and network plates out of the public tree.
+	# Use the same slot order as the flight loadout, independent of file order.
+	var icons := {}
+	for model: String in ShipCatalog.MODELS:
+		icons["Hud" + ShipCatalog.info(model).name] = "ships/" + model
+	for index in range(1, 5):
+		icons["HudPulse%d" % index] = "ammo/x%d" % index
+	var rockets := ["r-310", "plt-2026", "plt-2021", "plt-3030", "eco-10", "hstrm-01"]
+	for index in rockets.size():
+		icons["HudRocket%d" % (index + 1)] = "rockets/" + rockets[index]
+	for icon: String in icons:
+		if DirAccess.copy_absolute("res://assets/ui/%s.png" % icons[icon], OUTPUT + icon + ".png") != OK:
+			push_error("Cannot export " + icon)
+			return false
+	for sector in range(1, 6):
+		var plate := Image.new()
+		var bytes := FileAccess.get_file_as_bytes("res://assets/ui/maps/plates/m%d.webp" % sector)
+		if plate.load_webp_from_buffer(bytes) != OK or plate.save_png(OUTPUT + "ChartM%d.png" % sector) != OK:
+			push_error("Cannot export network plate M%d" % sector)
+			return false
 	for file: String in ["freighter-panel-albedo.png", "gantry-panel-albedo.png", "station-panels.png", "surfaces/markings.png"]:
 		if DirAccess.copy_absolute("res://assets/sector/" + file, OUTPUT + file.get_file()) != OK:
 			push_error("Cannot copy " + file)
@@ -237,6 +259,14 @@ func hull_materials(stem: String, path: String) -> Dictionary:
 			surface.rough *= 0.95
 		elif detailed:
 			alien_finish(surface, item.name, stem)
+			# One mesh and UV set per hull. The assault reuses that geometry
+			# with a different coat, edge colour and apparent diameter.
+			if surface.has("finish"):
+				for role: String in ["Harbinger", "Shield Drone"]:
+					if Alien.model_kind(role) == stem:
+						var variant := {"glow": [0.0, 0.0, 0.0]}
+						alien_finish(variant, item.name, role)
+						surface.assault = {"color": variant.color, "hue": variant.hue, "diameter": variant.diameter}
 		elif stem == "TransitGate":
 			surface.style = "plain"
 		var maps := {

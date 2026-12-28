@@ -9,7 +9,7 @@ import tarfile
 import tempfile
 
 
-REVISION = "1496c2231f27255b2346acabbf2507b4fe5345a4"
+REVISION = "8f50b76e769fb73768279f92212e12c9fbff12d0"
 SOURCE = "https://github.com/Timerk/Dorbit.git"
 BANK = Path(__file__).resolve().parent / "Content/Trial/Data/Radio"
 DIGEST = "01fccbf9fe687d3e97f35458069819b757cafcb3691c43bf93f8a8017bcf521c"

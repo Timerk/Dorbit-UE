@@ -14,11 +14,25 @@ uint32 Tools(const DorbitFlight::EncounterView& View)
 
 FVector Spread(const FQuat& Facing, uint32 Index, uint32 Total, float Age, double Remaining)
 {
-    // Match the opening fan of rocket_effect.gd. Close it early for a
-    // short shot so a side round can never sweep past the actual target.
-    if (Total <= 1 || Age >= 2.f/3.f) return FVector::ZeroVector;
+    // Godot bends the aim point by 18 m, then brings it back over 2/3 s.
+    // The rounds still have lateral separation when that aim offset ends.
+    // Reconstruct the transverse motion from age and the latest range so
+    // a dropped snapshot or a compacted rack needs no per-slot integrator.
+    if (Total <= 1 || Age <= 0.f || Remaining <= 0.) return FVector::ZeroVector;
+    constexpr double Speed = DorbitFlight::RocketCatalog[DorbitFlight::FirstLauncherRound].speed;
+    const double Opening = FMath::Min(double(Age), 2./3.);
+    const double Range = Remaining + Speed * Age;
+    constexpr int32 Steps = 8;
+    const double Dt = Opening / Steps;
+    double Width = 0.;
+    for (int32 I = 0; I < Steps; ++I)
+    {
+        const double Aim = 1800. * (1. - 1.5 * (I + .5) * Dt);
+        Width += (Aim - Width) * (Speed * Dt / (Range - Speed * I * Dt));
+    }
+    // After that opening, home straight in. Limit steep angles on short shots.
+    Width = FMath::Min(.12 * Remaining, Width * Remaining / (Range - Speed * Opening));
     const double Angle = 2. * UE_DOUBLE_PI * Index / Total;
-    const double Width = FMath::Min(550., .12 * Remaining) * FMath::Sin(1.5 * UE_DOUBLE_PI * Age);
     return Facing.RotateVector(FVector(0, FMath::Cos(Angle), FMath::Sin(Angle))) * Width;
 }
 
@@ -95,11 +109,13 @@ void FFlightEquipmentFX::Repair(const UStaticMeshComponent& Hull, uint32 Tools, 
     }
 }
 
-void FFlightEquipmentFX::Rocket(FVector Position, FVector End, uint32 Index, uint32 Total, float Age, bool bReduceMotion)
+void FFlightEquipmentFX::Rocket(FVector Position, FVector End, uint32 Index, uint32 Total, float Age,
+    bool bReduceMotion, bool bEmit)
 {
     const FVector Delta = End - Position;
     if (Delta.IsNearlyZero()) return;
     if (!bReduceMotion) Position += EquipmentFX::Spread(Delta.ToOrientationQuat(), Index, Total, Age, Delta.Size());
+    CaptionPosition = Position;
     const FQuat Facing = (End - Position).ToOrientationQuat();
     const auto Axis = Facing.GetForwardVector();
     Part(Facing, Position, FVector(161,28,28));
@@ -107,6 +123,49 @@ void FFlightEquipmentFX::Rocket(FVector Position, FVector End, uint32 Index, uin
     const double Length = bReduceMotion ? 440. : 440. + 60.*FMath::Sin(Age * 50.);
     Glows.Append(Position - Axis * 75., -Axis, 25., Length, FLinearColor(2.6f,.63f,.12f));
     Glows.Append(Position - Axis * 90., FVector::ZeroVector, 31., 0., FLinearColor(3.2f,1.3f,.32f));
+    if (bEmit && Puffs.Num() < 48 * 20)
+        Puffs.Add(FPuff{Position - Axis * 100., 0.f, Age * 71.f + Index * 2.4f});
+}
+
+void FFlightEquipmentFX::DrawWake(AActor& Pilot, FVector Eye)
+{
+    if (!Vapour.IsValid() && !Puffs.IsEmpty())
+    {
+        auto* Plane = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
+        auto* Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Trial/M_RocketWake.M_RocketWake"));
+        if (!ensure(Plane && Material)) return;
+        auto* Batch = NewObject<UInstancedStaticMeshComponent>(&Pilot);
+        Batch->SetStaticMesh(Plane);
+        Batch->SetMaterial(0, Material);
+        Batch->SetNumCustomDataFloats(1);
+        Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Batch->SetGenerateOverlapEvents(false);
+        Batch->SetCanEverAffectNavigation(false);
+        Batch->SetCastShadow(false);
+        Batch->RegisterComponent();
+        Vapour = Batch;
+    }
+    auto* Batch = Vapour.Get();
+    if (!Batch) return;
+    Clouds.Reset();
+    Opacity.Reset();
+    for (const auto& Puff : Puffs)
+    {
+        const float T = Puff.Age / 1.4f;
+        const FVector Normal = (Eye - Puff.Origin).GetSafeNormal();
+        if (Normal.IsNearlyZero()) continue;
+        const FQuat Facing = FQuat(Normal, Puff.Spin + T) * FRotationMatrix::MakeFromZ(Normal).ToQuat();
+        Clouds.Emplace(Facing, Puff.Origin, FVector(1.1 + 3.8*T, 1.1 + 3.8*T, 1.));
+        Opacity.Add(.52f * (1.f - T) * (1.f - T));
+    }
+    const int32 Count = Clouds.Num();
+    if (Batch->GetInstanceCount() != Count)
+    {
+        Batch->ClearInstances();
+        if (Count) Batch->AddInstances(Clouds, false, true, false);
+    }
+    else if (Count) Batch->BatchUpdateInstancesTransforms(0, Clouds, true, false, true);
+    if (Count) Batch->SetCustomData(0, Count - 1, Opacity, true);
 }
 
 void FFlightEquipmentFX::FRocketMotion::Advance(const DorbitFlight::EncounterView& View, uint32 OwnerId,
@@ -162,6 +221,21 @@ void FFlightEquipmentFX::Update(AFlightSector& Sector, UStaticMeshComponent& Hul
     Heat.Reset();
     Glows.Reset();
     Glows.Camera = Eye;
+    CaptionPosition.Reset();
+    if (bReduceMotion || LastPilot != OwnerId || LastLife != View.life || LastMap != MapId)
+    {
+        LastPilot = OwnerId;
+        LastLife = View.life;
+        LastMap = MapId;
+        Puffs.Reset();
+        EmissionTime = 0.f;
+    }
+    for (auto& Puff : Puffs) Puff.Age += Seconds;
+    Puffs.RemoveAllSwap([](const FPuff& Puff) { return Puff.Age >= 1.4f; });
+    // Distribute 48 samples per 1.4 seconds, regardless of render rate.
+    EmissionTime += Seconds * (48.f / 1.4f);
+    const bool bEmit = !bReduceMotion && EmissionTime >= 1.f;
+    EmissionTime = FMath::Frac(EmissionTime);
     const auto Tools = EquipmentFX::Tools(View);
     if (Tools && Hull.GetStaticMesh())
     {
@@ -177,13 +251,15 @@ void FFlightEquipmentFX::Update(AFlightSector& Sector, UStaticMeshComponent& Hul
         for (uint32 I = 0; I < View.inFlight; ++I)
         {
             const auto& Shot = View.projectiles[I];
+            CaptionPosition.Reset();
             if (!Shot.tracks(View.contacts)) continue;
             float AgeTicks;
             const auto Position = Motion.Sample(Shot, AgeTicks);
-            Rocket(Position, Sector.TargetPosition(Shot.target), Shot.index, Shot.count, AgeTicks / 60.f, bReduceMotion);
+            Rocket(Position, Sector.TargetPosition(Shot.target), Shot.index, Shot.count, AgeTicks / 60.f, bReduceMotion, bEmit);
         }
     }
 
+    DrawWake(*Hull.GetOwner(), Eye);
     if (!Parts.IsEmpty() && !Metal.IsValid()) Metal = EquipmentFX::Shells(*Hull.GetOwner());
     if (auto* Batch = Metal.Get())
     {
@@ -204,6 +280,10 @@ void FFlightEquipmentFX::Clear()
 {
     if (Metal.IsValid() && Metal->GetInstanceCount()) Metal->ClearInstances();
     if (Lights.IsValid() && Lights->GetInstanceCount()) Lights->ClearInstances();
+    if (Vapour.IsValid() && Vapour->GetInstanceCount()) Vapour->ClearInstances();
+    Puffs.Reset();
+    CaptionPosition.Reset();
+    EmissionTime = 0.f;
     Sweep = 0.f;
     Motion.Reset();
 }
@@ -282,7 +362,19 @@ bool FFlightEquipmentFXTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Kite stays on the supplied path"), Spread(FQuat::Identity,0,1,.25f,14000.).IsZero());
     TestTrue(TEXT("Rook separates"), Spread(FQuat::Identity,0,5,.25f,14000.).Size() > 100.);
     TestTrue(TEXT("Fan converges"), Spread(FQuat::Identity,0,5,.25f,0.).IsZero());
-    TestTrue(TEXT("Spread ends after launch"), Spread(FQuat::Identity,0,5,.7f,14000.).IsZero());
+    const auto Mid = Spread(FQuat::Identity,0,3,.8f,14400.);
+    const auto OtherLane = Spread(FQuat::Identity,1,3,.8f,14400.);
+    TestTrue(TEXT("A 280 m launch still has distinct lanes after the initial bend"),
+        FVector::Dist(Mid, OtherLane) > 400. && Mid.X == 0.);
+    TestTrue(TEXT("Closing range narrows the fan"), Spread(FQuat::Identity,0,3,1.5f,2500.).Size() < Mid.Size());
+    TestTrue(TEXT("Short shot stays inside approach cone"), Spread(FQuat::Identity,0,3,.1f,100.).Size() <= 12.01);
+    FFlightEquipmentFX FX;
+    FX.Rocket({}, {14400.,0.,0.}, 0, 3, .8f, false, true);
+    TestTrue(TEXT("Caption follows the rendered lane"), FX.CaptionPosition.GetValue().Equals(Mid) && FX.HasWake());
+    FX.Clear();
+    TestTrue(TEXT("Reset retires smoke and caption"), !FX.HasWake() && !FX.CaptionPosition.IsSet());
+    FX.Rocket({}, {14400.,0.,0.}, 0, 3, .8f, true, false);
+    TestTrue(TEXT("Reduced motion has no bend or smoke"), FX.CaptionPosition.GetValue().IsZero() && !FX.HasWake());
     return true;
 }
 #endif

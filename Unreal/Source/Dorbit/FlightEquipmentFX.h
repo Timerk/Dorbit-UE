@@ -13,9 +13,22 @@ public:
     void Update(AFlightSector& Sector, UStaticMeshComponent& Hull, const DorbitFlight::EncounterView& View,
         FVector Eye, float Seconds, bool bReduceMotion, uint32 OwnerId, uint32 MapId);
     void Clear();
+    bool HasWake() const { return !Puffs.IsEmpty(); }
+    TOptional<FVector> CaptionPosition;
 
 private:
-    TWeakObjectPtr<UInstancedStaticMeshComponent> Metal, Lights;
+    TWeakObjectPtr<UInstancedStaticMeshComponent> Metal, Lights, Vapour;
+    struct FPuff
+    {
+        FVector Origin;
+        float Age, Spin;
+    };
+    TArray<FPuff> Puffs;
+    TArray<FTransform> Clouds;
+    TArray<float> Opacity;
+    uint32 LastPilot = 0, LastLife = 0, LastMap = 0;
+    float EmissionTime = 0.f;
+    void DrawWake(AActor& Pilot, FVector Eye);
     TArray<FTransform> Parts;
     TArray<float> Heat;
     FFlightJetBatch Glows;
@@ -36,5 +49,5 @@ private:
 
     void Part(const FQuat& Facing, FVector Position, FVector Size, float Temperature = 0.f);
     void Repair(const UStaticMeshComponent& Hull, uint32 Tools, float Time);
-    void Rocket(FVector Position, FVector End, uint32 Index, uint32 Total, float Age, bool bReduceMotion);
+    void Rocket(FVector Position, FVector End, uint32 Index, uint32 Total, float Age, bool bReduceMotion, bool bEmit);
 };

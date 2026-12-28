@@ -96,7 +96,7 @@ class FlightPackageTest(unittest.TestCase):
                 "HuntsFlight.png", "Journal.png", "RollCall.png",
                 "CrewJump.png", "CrewReturn.png", "LostMemory.png", "FirstLight.png",
                 "MainMenu.png", "Connection.png", "Preflight.png", "FirstFlight.png", "Cockpit.png",
-                "Quickslots.png", "SectorChart.png", "NetworkChart.png", "Radar.png", "Engineering.png",
+                "Quickslots.png", "SectorChart.png", "NetworkChart.png", "NetworkRoute.png", "Discovery.png", "Radar.png", "Engineering.png",
                 "Utilities.png", "Assault.png", "AssaultWave2.png", "AssaultWave3.png", "Harbinger.png",
                 "HarbingerBarrier.png", "HarbingerExposed.png", "OutpostVictory.png", "OutpostDefeat.png"])
             for bad in (outpost.replace("scouts=3", "scouts=2"), outpost.splitlines()[0],

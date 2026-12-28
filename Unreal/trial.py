@@ -142,7 +142,8 @@ def require_assets():
     # Earlier Map One imports have a valid file list but lack the effects
     # and opaque belt material referenced by the flight scene.
     required = {"M_Vent.uasset", "M_Solid_BasaltWedge.uasset", "M_ShieldCell.uasset", "M_AlienDrive.uasset",
-                "M_Strike.uasset", "M_Tracer.uasset", "M_Spall.uasset",
+                "M_Strike.uasset", "M_Tracer.uasset", "M_Spall.uasset", "M_RocketWake.uasset",
+                "ChartM1.uasset", "ChartM5.uasset", "HudWaymark.uasset", "HudPulse4.uasset", "HudRocket6.uasset",
                 "HullFin.uasset", "HullWedge.uasset", "HullKeel.uasset",
                 "Pinhole.uasset", "Custodian.uasset", "Wisp.uasset"}
     if not radio_bank.ready() or not required.issubset(files) or not all(
@@ -160,7 +161,7 @@ def check(engine):
     expected = {"Dorbit.Flight.Replay", "Dorbit.Flight.Waymark", "Dorbit.Flight.Sentinel", "Dorbit.Flight.MapOne",
                 "Dorbit.Flight.Wingman", "Dorbit.Flight.Navigation", "Dorbit.Flight.Menu",
                 "Dorbit.Flight.FleetArt", "Dorbit.Flight.Cockpit", "Dorbit.Flight.ContactOverlay",
-                "Dorbit.Flight.EquipmentFX", "Dorbit.Flight.Radio", "Dorbit.Trial.MeshDecode"}
+                "Dorbit.Flight.Exhaust", "Dorbit.Flight.EquipmentFX", "Dorbit.Flight.Radio", "Dorbit.Trial.MeshDecode"}
     passed = {test["fullTestPath"] for test in results["tests"] if test["state"] == "Success"}
     if results["failed"] or expected - passed:
         sys.exit(f"Missing or failed tests: {expected - passed}. See {report}")
@@ -170,20 +171,22 @@ def check(engine):
     check_flight(log, SAVED, started)
 
 
-def check_motion(engine):
+def check_motion(engine, salvo=False):
     require_assets()
     build(engine)
     run_id = time.time_ns()
-    frames = SAVED / f"Motion-{run_id}"
+    folder, option, count, receipt = ("Salvo", "SalvoMotion", 120, "DORBIT_SALVO_OK frames=120") if salvo else (
+        "Motion", "Motion", 300, "DORBIT_TRIAL_SMOKE_OK")
+    frames = SAVED / f"{folder}-{run_id}"
     frames.mkdir(parents=True)
     started = time.time()
-    log = editor_job(engine, "Motion", "-game", "-DorbitSmoke", f"-DorbitMotion={run_id}",
+    log = editor_job(engine, option, "-game", "-DorbitSmoke", f"-Dorbit{option}={run_id}",
                      "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60")
-    if "DORBIT_TRIAL_SMOKE_OK" not in log:
+    if receipt not in log:
         sys.exit("Motion flight did not complete")
-    for frame in range(300):
+    for frame in range(count):
         check_capture(frames / f"Frame-{frame:03d}.png", started)
-    print("Ten seconds at 30 frames per second in", frames)
+    print(count, "frames at 30 frames per second in", frames)
 
 
 # Catalog order doubles as the playback order. Validate against the names
@@ -449,7 +452,7 @@ def check_menu_result(log, captures, started, output=None):
     if not re.search(r"DORBIT_MENU_OK invalid_port=1 guest=1 resumed=1 preflight=1 cockpit=1 chart=1\b", log):
         sys.exit("Main menu did not complete. See the DorbitMenu log.")
     check_images(captures, ("MainMenu.png", "Connection.png", "Preflight.png", "FirstFlight.png",
-                            "Cockpit.png", "Quickslots.png", "SectorChart.png", "NetworkChart.png", "Radar.png"), started, output)
+                            "Cockpit.png", "Quickslots.png", "SectorChart.png", "NetworkChart.png", "NetworkRoute.png", "Discovery.png", "Radar.png"), started, output)
 
 
 def check_editor_journey(engine, crew=False, route_motion=False):
@@ -733,6 +736,7 @@ def main():
     parser.add_argument("--small", action="store_true", help="Play at 1152 x 648")
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--motion", action="store_true", help="Capture ten seconds of the 1080p hunt at 30 Hz")
+    checks.add_argument("--salvo-motion", action="store_true", help="Capture two overlapping launches in the gallery")
     checks.add_argument("--fleet-motion", action="store_true", help="Capture a 1080p flight clip of each player hull")
     checks.add_argument("--journey", action="store_true", help="Check guest restart and gate travel in the editor")
     checks.add_argument("--route-motion", action="store_true", help="Run the journey with five 30 Hz arrival clips")
@@ -750,8 +754,8 @@ def main():
     if args.issued and task not in ("check", "check-package"):
         parser.error("--issued is only available for check or check-package")
     if task != "check" and (args.journey or args.route_motion or args.outpost or args.crew or args.menu or
-                            args.session or args.motion or args.fleet_motion):
-        parser.error("--journey, --route-motion, --outpost, --crew, --menu, --motion, --fleet-motion and --session "
+                            args.session or args.motion or args.fleet_motion or args.salvo_motion):
+        parser.error("--journey, --route-motion, --outpost, --crew, --menu, --motion, --salvo-motion, --fleet-motion and --session "
                      "are only available for check")
     if args.pilots is not None and task != "check-pair":
         parser.error("--pilots is only available for check-pair")
@@ -780,8 +784,8 @@ def main():
     if args.fleet_motion:
         check_fleet_motion(engine)
         return
-    if args.motion:
-        check_motion(engine)
+    if args.motion or args.salvo_motion:
+        check_motion(engine, args.salvo_motion)
         return
     if args.menu:
         check_menu(engine)
