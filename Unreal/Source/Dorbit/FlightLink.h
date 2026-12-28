@@ -28,6 +28,10 @@ public:
     bool Ready() const { return World.owner != 0; }
 
 private:
+#if WITH_EDITOR
+    friend class FIssuedFlightCheck;
+    bool bClosedAfterProof = false;
+#endif
     void Connect();
     bool Authenticate();
     bool Exchange(double Now, DorbitFlight::Field Field);

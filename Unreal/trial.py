@@ -54,16 +54,16 @@ def engine_dir():
     return base / "Engine"
 
 
-def editor_job(engine, name, *args):
+def editor_job(engine, name, *args, offline_audio=False, timeout=3600):
     SAVED.mkdir(exist_ok=True)
     log = SAVED / f"{name}-{time.time_ns()}.log"
     editor = engine / "Binaries/Win64/UnrealEditor-Cmd.exe"
     # The private desktop job closes its children even on a timeout.
     try:
         run(sys.executable, REPO / "tools/background.py", editor, GAME,
-            "-unattended", "-nosplash", "-nosound", "-nop4", "-NoLiveCoding",
+            "-unattended", "-nosplash", "-DeterministicAudio" if offline_audio else "-nosound", "-nop4", "-NoLiveCoding",
             "-NoLoadStartupPackages", "-NoAutoLoadPackages", "-NoCrashDialog",
-            "-RenderOffscreen", f"-abslog={log}", *args, timeout=3600)
+            "-RenderOffscreen", f"-abslog={log}", *args, timeout=timeout)
     except subprocess.CalledProcessError:
         if log.is_file() and "GetLastError=4551" in log.read_text(encoding="utf-8-sig", errors="replace"):
             sys.exit("Windows Application Control blocked a module. Check Code Integrity events for the file.")
@@ -76,7 +76,7 @@ def editor_job(engine, name, *args):
 def checked_log(log):
     content = log.read_text(encoding="utf-8-sig", errors="replace")
     if any(item in content for item in ("Fatal error:", "LogPython: Error:", "LogFlightTrial: Error:", "LogFlightLink: Error:",
-                                        "LogMapOne: Error:",
+                                        "LogMapOne: Error:", "LogIssuedFlight: Error:",
                                         "LogShaderCompilers: Error:", "LogMaterial: Error:", "Failed to compile Material",
                                         "Default Material will be used", "Missing bUsedWith", "missing usage flag")):
         sys.exit(f"Errors in {log}")
@@ -304,6 +304,31 @@ def check_editor_journey(engine, crew=False):
         check_journey(launch, SAVED)
 
 
+def check_issued(engine, endpoint, mode):
+    match = re.fullmatch(r"127\.0\.0\.1:([1-9][0-9]{0,4})", endpoint)
+    if not match or int(match[1]) > 65535:
+        sys.exit("Issued checks require 127.0.0.1 and a valid port.")
+    credential = Path(os.environ.get("DORBIT_PILOT_FILE", ""))
+    try:
+        valid = credential.is_absolute() and credential.is_file()
+    except OSError:
+        valid = False
+    if not valid:
+        sys.exit("Set DORBIT_PILOT_FILE to an absolute path to a disposable pilot file.")
+    require_assets()
+    build(engine)
+    with tempfile.TemporaryDirectory(prefix="dorbit-issued-") as profile:
+        log = editor_job(engine, "Issued", "-game", f"-DorbitIssued={mode}", f"-FlightServer={endpoint}",
+                         f"-UserDir={profile}", "-windowed", "-ResX=960", "-ResY=540",
+                         offline_audio=mode == "accepted", timeout=300)
+    expected = (["DOCK", "REJOIN", "CLICK", "LASER", "DAMAGE", "ACCEPTED_OK"] if mode == "accepted"
+                else ["CLOSED", "CLOSED", "REJECTED_OK"])
+    receipts = re.findall(r"LogIssuedFlight: Display: DORBIT_ISSUED_(\S+)", log)
+    if receipts != expected or (mode == "rejected" and "Joined as pilot" in log):
+        sys.exit("Missing or unexpected issued flight receipts.")
+    print("Issued flight:", *receipts)
+
+
 def check_package():
     require_package()
     SAVED.mkdir(exist_ok=True)
@@ -441,17 +466,18 @@ def main():
     parser.add_argument("task", choices=["export", "build", "sign", "prepare", "check", "play",
                                           "package", "check-package", "server", "server-map", "check-pair", "play-pair"])
     parser.add_argument("--zig", help="Path to Zig for a static Linux x86-64 server build")
-    parser.add_argument("--endpoint", default="127.0.0.1:7777", help="IPv4:port for play-pair or check-pair")
+    parser.add_argument("--endpoint", default="127.0.0.1:7777", help="IPv4:port for pairs or check --issued")
     parser.add_argument("--pilots", type=int, choices=(2, 10), help="Pilots for check-pair (default 2)")
     parser.add_argument("--certificate", help="Signing certificate thumbprint for the sign task")
     parser.add_argument("--small", action="store_true", help="Play at 1152 x 648")
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--journey", action="store_true", help="Check guest restart and gate travel in the editor")
     checks.add_argument("--crew", action="store_true", help="Check hunts, campaign, Roll Call and escort in the editor")
+    checks.add_argument("--issued", choices=("accepted", "rejected"), help="Check a disposable loopback issued pilot in the editor")
     args = parser.parse_args()
     task = args.task
-    if (args.journey or args.crew) and task != "check":
-        parser.error("--journey and --crew are only available for check")
+    if (args.journey or args.crew or args.issued) and task != "check":
+        parser.error("--journey, --crew and --issued are only available for check")
     if args.pilots is not None and task != "check-pair":
         parser.error("--pilots is only available for check-pair")
     if task == "server":
@@ -473,6 +499,9 @@ def main():
         export()
         return
     engine = engine_dir()
+    if args.issued:
+        check_issued(engine, args.endpoint, args.issued)
+        return
     if args.journey or args.crew:
         check_editor_journey(engine, args.crew)
         return

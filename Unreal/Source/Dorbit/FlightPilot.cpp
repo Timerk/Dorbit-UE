@@ -6,6 +6,7 @@
 #include "GateNavigation.h"
 #include "PilotAccount.h"
 #include "FlightLink.h"
+#include "IssuedFlightCheck.h"
 #include "FlightSector.h"
 #include "Camera/CameraTypes.h"
 #include "CanvasItem.h"
@@ -109,8 +110,16 @@ void AFlightPilot::BeginPlay()
     Super::BeginPlay();
     Shapes = FWaymarkDrive::LoadField();
     FString Server;
-    if (FParse::Value(FCommandLine::Get(), TEXT("FlightServer="), Server))
-        Link = MakeShared<FFlightLink>(Server);
+    const bool bOnline = FParse::Value(FCommandLine::Get(), TEXT("FlightServer="), Server);
+#if WITH_EDITOR
+    FString Mode;
+    if (FParse::Value(FCommandLine::Get(), TEXT("DorbitIssued="), Mode))
+    {
+        IssuedCheck = MakeShared<FIssuedFlightCheck>();
+        if (!IssuedCheck->Start(Mode, Server)) return;
+    }
+#endif
+    if (bOnline) Link = MakeShared<FFlightLink>(Server);
     if (FFlightLink::IsWingman()) return;
     Menu.Load(FFlightMenu::SettingsPath());
     // The editor import commandlet creates this asset after module startup.
@@ -156,6 +165,9 @@ void AFlightPilot::EndPlay(const EEndPlayReason::Type Reason)
     {
         UE_LOG(LogTemp, Error, TEXT("Cannot save remaining guest ammunition and boosts on exit"));
     }
+#if WITH_EDITOR
+    IssuedCheck.Reset();
+#endif
     Link.Reset();
     Super::EndPlay(Reason);
 }
@@ -1284,7 +1296,15 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
                 Combat.Focus = View.contacts[I].id;
                 break;
             }
-    if ((DorbitFlight::GalaxyGates::find(Drive.Ship.map) || Combat.Focus > DorbitFlight::ContactCount) &&
+    // Interceptors retire instead of counting down to another patrol.
+    // Keep the payout visible briefly without locking the next target.
+    const bool bArena = DorbitFlight::GalaxyGates::find(Drive.Ship.map) != nullptr;
+    const bool bRetired = !bArena && Combat.Focus > DorbitFlight::ContactCount &&
+        View.contacts[Combat.Focus - 1].respawn;
+    if (!bRetired) Combat.InterceptReceiptUntil = 0.;
+    else if (!Old.contacts[Combat.Focus - 1].respawn && View.contacts[Combat.Focus - 1].share)
+        Combat.InterceptReceiptUntil = FPlatformTime::Seconds() + 2.5;
+    if ((bArena || (bRetired && FPlatformTime::Seconds() >= Combat.InterceptReceiptUntil)) &&
         View.contacts[Combat.Focus - 1].respawn)
         for (const auto& Unit : View.contacts)
             if (Unit.id && !Unit.respawn) { Combat.Focus = Unit.id; break; }
@@ -1298,7 +1318,11 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
     const bool bPulse = View.shots > Old.shots;
     if (!bNew && View.life == Old.life)
     {
-        if (View.pilotHull < Old.pilotHull || View.pilotShield < Old.pilotShield)
+        // A generator swap or expiring boost can clamp a full shield to
+        // the new capacity. Neither event is a hit.
+        const bool bShieldHit = View.pilotShield < Old.pilotShield && View.pilotShield <
+            float(View.boosts.stats(DorbitFlight::shipStats(DorbitFlight::ownerProfile(View)).generators).shield);
+        if (!Drive.Ship.docked && (View.pilotHull < Old.pilotHull || bShieldHit))
             Menu.Play(this, FFlightMenu::ECue::Damage);
         else if (bPulse) Menu.Play(this, FFlightMenu::ECue::Pulse);
     }
@@ -1336,6 +1360,13 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
 void AFlightPilot::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+#if WITH_EDITOR
+    if (IssuedCheck)
+    {
+        IssuedCheck->Tick(*this, DeltaSeconds);
+        return;
+    }
+#endif
     if (FFlightLink::IsWingman())
     {
         if (Link) Fly({}, DeltaSeconds);
@@ -2553,7 +2584,7 @@ void AFlightHUD::DrawHUD()
                     if (Log.state.recovered(SectorSlot))
                     {
                         Label(UTF8_TO_TCHAR(Memory.title), Board, Y + 474, Gold, KeyFont);
-                        Label(FString::Printf(TEXT("Engineering    -%d%%"), Log.state.discount()),
+                        Label(FString::Printf(TEXT("Future engineering  -%d%%"), Log.state.discount()),
                             Board + 540, Y + 474, Ice, LabelFont, 1.f);
                         Lines(UTF8_TO_TCHAR(Memory.log), Board, Y + 506, 540, White);
                     }
@@ -2886,6 +2917,14 @@ void AFlightHUD::DrawHUD()
     }
     if (Focus.respawn)
     {
+        if (Combat.Focus > DorbitFlight::ContactCount)
+        {
+            if (FPlatformTime::Seconds() < Combat.InterceptReceiptUntil)
+                Label(FString::Printf(TEXT("%s DESTROYED    +%u CR"), *ContactName, Focus.share),
+                    Right, Base - 29, Amber, KeyFont, 1.f);
+            Label(TEXT("Intercept clear    /    Tab for next"), Right, Base, White, LabelFont, 1.f);
+            return;
+        }
         Label(ContactName + TEXT(" DESTROYED") + (Focus.share ? FString::Printf(TEXT("   +%u CR"), Focus.share) : FString()),
             Right, Base - 29, Amber, KeyFont, 1.f);
         Label(FString::Printf(TEXT("Respawn %u s    Kills %u    /    Tab for next"), (Focus.respawn + 59) / 60,

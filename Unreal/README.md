@@ -209,6 +209,42 @@ DORBIT_TEST_PILOT_SERVER=build/ue59/standalone/Linux/DorbitServer \
   python3 -m unittest discover -s tests -p test_pilot_access.py -v
 ```
 
+### Check issued access in the Windows editor
+
+Use only a fresh disposable registry, one synthetic pilot and a dedicated
+native OpenSSL server. Forward it to `127.0.0.1` on Windows if needed. Keep
+other clients off this server. After [first setup](#first-setup), set
+`$first` and `$replacement` to absolute paths outside the checkout for
+the two test files. Run each step separately and check its exit status.
+
+```powershell
+$env:DORBIT_PILOT_FILE = $first
+py -3.12 Unreal/trial.py check --issued accepted --endpoint 127.0.0.1:7777
+
+# Stop the authority, rotate this ID, then restart with the same registry.
+# Keep the original file selected for this step.
+py -3.12 Unreal/trial.py check --issued rejected --endpoint 127.0.0.1:7777
+
+$env:DORBIT_PILOT_FILE = $replacement
+py -3.12 Unreal/trial.py check --issued accepted --endpoint 127.0.0.1:7777
+Remove-Item Env:DORBIT_PILOT_FILE
+```
+
+Each call builds the editor and runs one game on a private desktop with
+a temporary user directory. The game has 45 seconds from pilot startup,
+with a five-minute limit on the editor process. The accepted check joins,
+docks, drops the connection and verifies another dock receipt under a new
+pilot number and challenge. It then plays the menu click, laser and damage
+cues directly through UE's offline mixer. Look for peak levels and active
+durations in `Unreal/Saved/Issued-*.log`. This checks mixed output without
+speaker playback, live combat or manual input.
+
+The rejected check requires a readable file and two different challenges.
+Both connections must close after sending a full proof and before receiving
+any snapshot bytes. A missing file, timeout or successful join fails the
+check. The protocol gives no reason for closure, so use the accepted runs
+on both sides of the rotation to check the setup.
+
 ### Connect two pilots
 
 Start the server and wait for `DORBIT_SERVER_READY`. For a **single PC** use

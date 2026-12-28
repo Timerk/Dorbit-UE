@@ -43,6 +43,68 @@ class ScenePreparationTest(unittest.TestCase):
 
 
 class TrialLauncherTest(unittest.TestCase):
+    def test_issued_editor_job_uses_private_desktop_and_isolated_audio(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(trial, "SAVED", Path(work)), \
+                patch.object(trial, "require_assets"), patch.object(trial, "build"), \
+                patch.object(trial, "engine_dir", return_value=Path("Engine")):
+            file = Path(work) / "synthetic.pilot.json"
+            file.touch()
+            profiles = []
+
+            def launch(*args, timeout):
+                self.assertEqual(args[1], ROOT / "tools/background.py")
+                self.assertEqual(timeout, 300)
+                self.assertIn("-game", args)
+                self.assertIn("-unattended", args)
+                self.assertIn("-RenderOffscreen", args)
+                self.assertIn("-FlightServer=127.0.0.1:8123", args)
+                self.assertNotIn(str(file), str(args))
+                profile = Path(next(arg[9:] for arg in args if str(arg).startswith("-UserDir=")))
+                self.assertTrue(profile.is_dir())
+                self.assertNotIn(profile, profiles)
+                profiles.append(profile)
+                self.assertIn("-DorbitIssued=" + mode, args)
+                self.assertEqual("-DeterministicAudio" in args, mode == "accepted")
+                self.assertEqual("-nosound" in args, mode == "rejected")
+                log = Path(next(arg[8:] for arg in args if str(arg).startswith("-abslog=")))
+                log.write_text("".join(f"LogIssuedFlight: Display: DORBIT_ISSUED_{s}\n" for s in receipts))
+
+            with patch.dict(trial.os.environ, {"DORBIT_PILOT_FILE": str(file)}), patch.object(trial, "run", side_effect=launch):
+                for mode, receipts in [
+                    ("accepted", ["DOCK ack=1", "REJOIN ack=4", "CLICK", "LASER", "DAMAGE", "ACCEPTED_OK"]),
+                    ("rejected", ["CLOSED", "CLOSED", "REJECTED_OK"]),
+                ]:
+                    with patch.object(trial.sys, "argv", ["trial.py", "check", "--issued", mode, "--endpoint", "127.0.0.1:8123"]):
+                        trial.main()
+                    self.assertFalse(profiles[-1].exists())
+
+    def test_issued_requires_loopback_and_an_explicit_file_before_build(self):
+        with patch.object(trial, "require_assets"), patch.object(trial, "build") as build, \
+                patch.object(trial, "editor_job") as editor, patch.dict(trial.os.environ, {"DORBIT_PILOT_FILE": __file__}):
+            for endpoint in ("localhost:1", "192.0.2.1:7777", "127.0.0.1:0", "127.0.0.1:65536", "127.0.0.1:1 -other"):
+                with self.assertRaisesRegex(SystemExit, "127"):
+                    trial.check_issued(Path("Engine"), endpoint, "accepted")
+            for file in ("", "relative.pilot.json", __file__ + ".absent"):
+                trial.os.environ["DORBIT_PILOT_FILE"] = file
+                with self.assertRaisesRegex(SystemExit, "DORBIT_PILOT_FILE") as error:
+                    trial.check_issued(Path("Engine"), "127.0.0.1:7777", "rejected")
+                if file:
+                    self.assertNotIn(file, str(error.exception))
+            build.assert_not_called()
+            editor.assert_not_called()
+
+    def test_issued_requires_ordered_complete_receipts(self):
+        closed = "LogIssuedFlight: Display: DORBIT_ISSUED_CLOSED\n"
+        rejected = "LogIssuedFlight: Display: DORBIT_ISSUED_REJECTED_OK\n"
+        with patch.dict(trial.os.environ, {"DORBIT_PILOT_FILE": str(Path(__file__).resolve())}), \
+                patch.object(trial, "require_assets"), patch.object(trial, "build"), patch.object(trial, "editor_job") as editor:
+            for mode, log in [("accepted", "LogIssuedFlight: Display: DORBIT_ISSUED_ACCEPTED_OK"),
+                              ("accepted", closed * 2 + rejected), ("rejected", ""), ("rejected", closed + rejected),
+                              ("rejected", closed + rejected + closed), ("rejected", closed * 2 + rejected + "Joined as pilot 7")]:
+                editor.return_value = log
+                with self.assertRaisesRegex(SystemExit, "receipts"):
+                    trial.check_issued(Path("Engine"), "127.0.0.1:7777", mode)
+
     def test_journey_uses_one_fresh_guest_for_both_editor_launches(self):
         def stages(launch, captures):
             self.assertEqual(captures, trial.SAVED)

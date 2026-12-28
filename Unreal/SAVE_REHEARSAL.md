@@ -13,7 +13,7 @@ python3 -m unittest discover -s tests -p test_save_rehearsal.py -v
 
 The [tests](../tests/test_save_rehearsal.py) generate all copies in temporary
 directories. Linux also compiles both C++ programs, imports both kinds and
-checks the 3,552-byte records through the [native reader](../tests/save_rehearsal.cpp).
+checks the 3,556-byte records through the [native reader](../tests/save_rehearsal.cpp).
 This includes all twelve hunt targets, a two-pilot trade already reflected
 in a checkpoint, both campaign endings, an unfinished mission, Roll Call,
 gate operations, surveys, relay reconstruction, journal replay, a timed

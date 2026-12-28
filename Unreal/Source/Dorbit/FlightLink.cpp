@@ -123,6 +123,9 @@ DorbitFlight::Input FFlightLink::Follow(const DorbitFlight::Snapshot& State, boo
 
 void FFlightLink::Connect()
 {
+#if WITH_EDITOR
+    bClosedAfterProof = false;
+#endif
     ConnectedAt = LastPacket = FPlatformTime::Seconds();
     FString Host, PortText;
     int32 Port = 0;
@@ -288,8 +291,16 @@ bool FFlightLink::Exchange(double Now, DorbitFlight::Field Field)
     for (int32 I = 0; I < 16 && Socket->Wait(ESocketWaitConditions::WaitForRead, FTimespan::Zero()); ++I)
     {
         int32 Bytes = 0;
-        if (!Socket->Recv(reinterpret_cast<uint8*>(&Incoming) + Received, sizeof(Incoming) - Received, Bytes)
-            || Bytes <= 0) return false;
+        const bool bRead = Socket->Recv(reinterpret_cast<uint8*>(&Incoming) + Received, sizeof(Incoming) - Received, Bytes);
+        if (!bRead || Bytes <= 0)
+        {
+#if WITH_EDITOR
+            // The issued server closes without a rejection packet. Exclude timeouts,
+            // would-block, partial snapshots and failures after a successful join.
+            bClosedAfterProof = !bRead && !Bytes && bProofSent && !Received && !World.owner;
+#endif
+            return false;
+        }
         Received += Bytes;
         if (Received == sizeof(Incoming))
         {

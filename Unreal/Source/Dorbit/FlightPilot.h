@@ -75,6 +75,7 @@ struct FSentinelCombat
 {
     DorbitFlight::EncounterView View;
     uint32 Selected = 0, Focus = 1;
+    double InterceptReceiptUntil = 0.;
     bool bAuto = false, bAnchored = false;
 };
 
@@ -105,6 +106,10 @@ public:
 private:
     friend class AFlightHUD;
     friend class AFlightSector;
+#if WITH_EDITOR
+    friend class FIssuedFlightCheck;
+    TSharedPtr<class FIssuedFlightCheck> IssuedCheck;
+#endif
     TSharedPtr<FFlightLink> Link;
 
     UPROPERTY()
