@@ -1,6 +1,5 @@
 #include "FlightEquipmentFX.h"
 
-#include "Encounter.h"
 #include "FlightSector.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
@@ -110,8 +109,54 @@ void FFlightEquipmentFX::Rocket(FVector Position, FVector End, uint32 Index, uin
     Glows.Append(Position - Axis * 90., FVector::ZeroVector, 31., 0., FLinearColor(3.2f,1.3f,.32f));
 }
 
+void FFlightEquipmentFX::FRocketMotion::Advance(const DorbitFlight::EncounterView& View, uint32 OwnerId,
+    uint32 MapId, float Seconds)
+{
+    if (!OwnerId || !View.inFlight || View.inFlight > View.projectiles.size())
+    {
+        Reset();
+        return;
+    }
+    const bool bSamePilot = Owner == OwnerId && Life == View.life && Map == MapId;
+    if (!bSamePilot || Tick != View.campaign.tick)
+    {
+        // The authority ticks at 60 Hz and normally publishes every three ticks.
+        // Snap on a long gap, a clock reset, or a change of pilot, life or map.
+        const uint32 Delta = View.campaign.tick - Tick;
+        Steps = bSamePilot && Delta <= 6 ? Delta : 0;
+        if (Steps) Previous = Latest;
+        Latest = View.projectiles;
+        for (uint32 I = 0; I < View.inFlight; ++I)
+            if (!Latest[I].tracks(View.contacts)) Latest[I] = {};
+        Owner = OwnerId;
+        Life = View.life;
+        Map = MapId;
+        Tick = View.campaign.tick;
+        Blend = 0.f;
+    }
+    // Never predict beyond a received point, even when packets stall.
+    Blend = FMath::Clamp(Blend + Seconds * 20.f, 0.f, 1.f);
+}
+
+FVector FFlightEquipmentFX::FRocketMotion::Sample(const DorbitFlight::RocketView& Shot, float& AgeTicks) const
+{
+    AgeTicks = Shot.age;
+    const FVector End(Shot.position.x, Shot.position.y, Shot.position.z);
+    if (!Steps || Blend >= 1.f) return End;
+    // Resolution compacts the rack. Match the launch tick and original fan
+    // slot, even when two salvos have the same target and encounter.
+    for (const auto& Old : Previous)
+    {
+        if (Old.age + Steps != Shot.age || Old.target != Shot.target || Old.encounter != Shot.encounter ||
+            Old.index != Shot.index || Old.count != Shot.count) continue;
+        AgeTicks = FMath::Lerp(float(Old.age), AgeTicks, Blend);
+        return FMath::Lerp(FVector(Old.position.x, Old.position.y, Old.position.z), End, Blend);
+    }
+    return End;
+}
+
 void FFlightEquipmentFX::Update(AFlightSector& Sector, UStaticMeshComponent& Hull, const DorbitFlight::EncounterView& View,
-    FVector Eye, float Seconds, bool bReduceMotion)
+    FVector Eye, float Seconds, bool bReduceMotion, uint32 OwnerId, uint32 MapId)
 {
     Parts.Reset();
     Heat.Reset();
@@ -125,16 +170,17 @@ void FFlightEquipmentFX::Update(AFlightSector& Sector, UStaticMeshComponent& Hul
     }
     else Sweep = 0.f;
 
-    // Solo and connected pilots use the same authoritative trajectories.
-    // The rack can contain overlapping salvos aimed at different contacts.
+    // Only the current live roster can draw. Retired rounds disappear on receipt.
+    Motion.Advance(View, OwnerId, MapId, Seconds);
     if (View.inFlight <= View.projectiles.size())
     {
         for (uint32 I = 0; I < View.inFlight; ++I)
         {
             const auto& Shot = View.projectiles[I];
             if (!Shot.tracks(View.contacts)) continue;
-            const auto P = Shot.position;
-            Rocket({P.x,P.y,P.z}, Sector.TargetPosition(Shot.target), Shot.index, Shot.count, Shot.age / 60.f, bReduceMotion);
+            float AgeTicks;
+            const auto Position = Motion.Sample(Shot, AgeTicks);
+            Rocket(Position, Sector.TargetPosition(Shot.target), Shot.index, Shot.count, AgeTicks / 60.f, bReduceMotion);
         }
     }
 
@@ -159,6 +205,7 @@ void FFlightEquipmentFX::Clear()
     if (Metal.IsValid() && Metal->GetInstanceCount()) Metal->ClearInstances();
     if (Lights.IsValid() && Lights->GetInstanceCount()) Lights->ClearInstances();
     Sweep = 0.f;
+    Motion.Reset();
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -189,6 +236,49 @@ bool FFlightEquipmentFXTest::RunTest(const FString& Parameters)
     Unit.returning = 0;
     ++Unit.life;
     TestFalse(TEXT("Never chase a replacement life"), Shot.tracks(View.contacts));
+    FFlightEquipmentFX::FRocketMotion Motion;
+    View.rescue = 0;
+    Unit.life = 4;
+    View.campaign.tick = 320;
+    View.inFlight = 2;
+    View.projectiles[0] = View.projectiles[1] = Shot;
+    View.projectiles[0].age += 180;
+    View.projectiles[0].position.x = 9000.f;
+    Motion.Advance(View, 8, 0, .025f);
+    View.inFlight = 1;
+    auto& Round = View.projectiles[0];
+    Round = View.projectiles[1];
+    View.projectiles[1] = {};
+    View.campaign.tick += 3;
+    Round.age += 3;
+    Round.position.x = 750.f;
+    Motion.Advance(View, 8, 0, .025f);
+    float Age;
+    TestTrue(TEXT("A compacted fan round blends from its own previous position and age"),
+        Motion.Sample(Round, Age).X == 375. && Age == 18.5f);
+    auto Other = Round;
+    ++Other.index;
+    TestTrue(TEXT("A sibling never borrows the path"), Motion.Sample(Other, Age).X == 750. && Age == 20.f);
+    Other = Round;
+    ++Other.encounter;
+    TestTrue(TEXT("A replacement life never borrows the path"), Motion.Sample(Other, Age).X == 750.);
+    Motion.Advance(View, 8, 0, .1f);
+    TestTrue(TEXT("A stalled stream holds at the newest point"), Motion.Sample(Round, Age).X == 750. && Age == 20.f);
+    View.campaign.tick += 3;
+    Round.age += 3;
+    Round.position.x = 1500.f;
+    ++View.life;
+    Motion.Advance(View, 8, 0, .025f);
+    TestTrue(TEXT("A new pilot life snaps immediately"), Motion.Sample(Round, Age).X == 1500.);
+    View.campaign.tick += 3;
+    Round.age += 3;
+    Round.position.x = 2250.f;
+    Motion.Advance(View, 0, 0, .025f);
+    TestTrue(TEXT("Solo uses the current simulation tick"), Motion.Sample(Round, Age).X == 2250. && Age == 26.f);
+    Motion.Advance(View, 8, 0, .025f);
+    View.inFlight = 0;
+    Motion.Advance(View, 8, 0, .025f);
+    TestTrue(TEXT("Resolution drops the interpolation history"), !Motion.Owner && !Motion.Steps);
     TestTrue(TEXT("Kite stays on the supplied path"), Spread(FQuat::Identity,0,1,.25f,14000.).IsZero());
     TestTrue(TEXT("Rook separates"), Spread(FQuat::Identity,0,5,.25f,14000.).Size() > 100.);
     TestTrue(TEXT("Fan converges"), Spread(FQuat::Identity,0,5,.25f,0.).IsZero());

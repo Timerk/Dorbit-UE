@@ -146,6 +146,90 @@ class RelayServerTest(unittest.TestCase):
                 self.assertEqual((view[17], view[21], view[23], view[32]), (999000, 10999, 0, 6))
                 self.assertEqual((view[-6], view[-3], ships[owner][19]), (7, 6, 4920))
 
+    def test_overlapping_kite_and_rook(self):
+        with tempfile.TemporaryDirectory() as work:
+            profiles = Path(work) / "profiles"
+            (profiles / "automation-only").mkdir(parents=True)
+            key = os.urandom(16)
+            with authority(work) as (peer, _):
+                send(peer, key)
+            # Fund only this stopped, disposable store. Buy, fit, load and
+            # fire through the same protocol as a connected flight.
+            path, = profiles.glob("*.profile")
+            data = bytearray(path.read_bytes())
+            self.assertEqual((len(data), struct.unpack_from("<I", data, 4)[0]), (5504, 21))
+            struct.pack_into("<I", data, 12, 650000)
+            digest = 2166136261
+            for byte in data[:-4]:
+                digest = ((digest ^ byte) * 16777619) & 0xffffffff
+            struct.pack_into("<I", data, len(data) - 4, digest)
+            path.write_bytes(data)
+
+            with authority(work) as (peer, _):
+                # Rook I, fit Rook I, 100 Rook S rounds.
+                for seq, action in enumerate((18, 20, 16), 1):
+                    _, _, _, view, contacts, *_ = send(peer, key, seq, action=action, request=seq, transaction=seq)
+                    for _ in range(10):
+                        if view[33] == seq:
+                            break
+                        view = wire.snapshot(peer)[3]
+                    self.assertEqual(view[32:35], (seq, seq, 0))
+                    wire.snapshot(peer)
+                    wire.snapshot(peer)  # Six ticks between station orders.
+                self.assertEqual((view[17], view[45], view[49], view[55]), (0, 100, 100, 3))
+
+                # Pass to starboard of the tower and load during the flight.
+                # Brake out of cruise early, then coast into range of both Scouts.
+                x = 0
+                for _ in range(200):
+                    peer.sendall(b"".join(wire.command(
+                        key, wire.VERSION, seq + i, int(x < 45000), 0, 0, 0, 11, 6, int(x < 25000), 0,
+                        weapon=5, press=1, rocket_target=3, rocket_life=contacts[2][10]) for i in (1, 2, 3)))
+                    seq += 3
+                    owner, _, ships, view, contacts, *_ = wire.snapshot(peer)
+                    ship = ships[owner]
+                    x = ship[0]
+                    if x >= 45000 and math.hypot(*ship[5:8]) < 1 and view[56] == 3:
+                        break
+                else:
+                    self.fail(f"Failed to reach firing position with a loaded rack: {ship}, {view[55:60]}")
+                self.assertEqual((view[49], view[55:60]), (100, (3, 3, 0, 4, 1)))
+                first, second = contacts[1:3]
+                for scout in (first, second):
+                    self.assertLess(math.dist(ship[:3], scout[:3]), 31000)
+
+                # Two presses in order, without waiting a round trip between launches.
+                peer.sendall(b"".join(wire.command(
+                    key, wire.VERSION, seq + i, 0, 0, 0, 0, 11, 6, 0, 0, weapon=weapon,
+                    press=i + 1, rocket_target=target, rocket_life=life)
+                    for i, weapon, target, life in ((1, 1, 2, first[10]), (2, 5, 3, second[10]))))
+                for _ in range(10):
+                    _, _, _, view, contacts, targets, *_, shots = wire.snapshot(peer, projectiles=True)
+                    if view[59] == 3:
+                        break
+                self.assertEqual((view[45], view[49], view[56], view[59], view[62:64]), (99, 97, 0, 3, (4, 1)))
+                self.assertEqual(targets[2:], (3, second[10]))
+                self.assertEqual(view[64:67], shots[-1][:3])
+                expected = [(2, first[10], 0, 1)] + [(3, second[10], i, 3) for i in range(3)]
+                self.assertEqual([s[3:5] + s[6:] for s in shots], expected)
+                self.assertGreater(shots[0][5], shots[1][5])
+                self.assertEqual(len({s[5] for s in shots[1:]}), 1)
+                self.assertEqual(len({s[:3] for s in shots}), 4)
+
+                # Each path advances by its own speed and heads toward its
+                # original contact, even though the newest lock is Scout 03.
+                _, _, _, _, contacts, *_, later = wire.snapshot(peer, projectiles=True)
+                self.assertEqual([s[3:5] + s[6:] for s in later], expected)
+                for previous, shot, speed in zip(shots, later, (15000, 17000, 17000, 17000)):
+                    ticks = shot[5] - previous[5]
+                    self.assertGreater(ticks, 0)
+                    self.assertAlmostEqual(math.dist(previous[:3], shot[:3]), speed * ticks / 60, delta=1.)
+                    goal = contacts[shot[3] - 1][:3]
+                    self.assertLess(math.dist(shot[:3], goal), math.dist(previous[:3], goal))
+            with authority(work) as (peer, _):
+                view = send(peer, key)[3]
+                self.assertEqual((view[45], view[49], view[56], view[62]), (99, 97, 0, 0))
+
     def test_jam_repair_transit_and_restart(self):
         with tempfile.TemporaryDirectory() as work:
             # This route flies a fixed bearing past the old patrols.

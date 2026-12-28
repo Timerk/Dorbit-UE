@@ -1740,7 +1740,8 @@ void AFlightPilot::Tick(float DeltaSeconds)
             FVector Eye;
             FRotator Facing;
             PC->GetPlayerViewPoint(Eye, Facing);
-            EquipmentFX->Update(*Sector, *HullMesh, View, Eye, DeltaSeconds, Menu.bReducedMotion);
+            EquipmentFX->Update(*Sector, *HullMesh, View, Eye, DeltaSeconds, Menu.bReducedMotion,
+                Link ? Link->Snapshot().owner : 0u, Drive.Ship.map);
         }
         else if (EquipmentFX) EquipmentFX->Clear();
 #if WITH_EDITOR
