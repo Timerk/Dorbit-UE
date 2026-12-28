@@ -70,11 +70,17 @@ struct CampaignView
     std::uint32_t tick = 0; // Authority clock for moving sites.
     std::uint16_t scanning = 0;
     Campaign::Channel channel = Campaign::Channel::Unset;
-    std::uint8_t reserved = 0;
+    std::uint8_t intercept = 0;
 
     bool valid() const
     {
-        if (reserved || !state.valid()) return false;
+        if (!state.valid() || intercept > Campaign::Count || intercept > state.step + 1) return false;
+        if (intercept)
+        {
+            const auto& m = Campaign::Steps[intercept - 1];
+            if (!m.site.intercept && !(m.type == Campaign::Type::Kill && std::string_view(m.kind) == "Scout"))
+                return false;
+        }
         if (!scanning) return channel == Campaign::Channel::Unset;
         const auto* m = state.current();
         return m && m->type == Campaign::Type::Scan && scanning < m->required * 60 &&
@@ -94,7 +100,7 @@ struct EncounterView
     int warning = 0, incoming = 0, lasers = 4;
     std::uint32_t stored = 0, sale = 0, revision = 0, handled = 0, result = 0;
     std::uint32_t exposure = 0;
-    SentinelHunt hunt{};
+    Hunts::Run hunt{};
     std::uint32_t points = 0;
     std::array<std::uint32_t, 3> pulse{};
     RocketAmmo rockets{};
@@ -121,6 +127,9 @@ struct EncounterView
     CampaignView campaign{};
     RollCall::View jobs{};
     GalaxyGates::View gate{};
+    Hunts::Slots hunts{};
+    TradeView trade{};
+    Expedition::View expedition{};
 };
 
 inline bool finitePoint(Point p)
@@ -148,6 +157,10 @@ inline bool validRoster(const EncounterView& view, std::uint32_t map)
             continue;
         }
         const auto home = rosterSlot(map, i);
+        if (!arena && i >= ContactCount &&
+            (unit.respawn > 1 || bool(unit.respawn) != (unit.hull == 0) ||
+             (unit.respawn && (unit.shield || unit.target || unit.warning || unit.incoming || unit.phase != LancePhase::Idle))))
+            return false;
         if (arena &&
             (bool(unit.respawn) != (unit.hull == 0) || (!unit.respawn && view.gate.phase != GalaxyGates::Phase::Fighting)))
             return false;
@@ -167,6 +180,7 @@ inline EncounterView observe(const SentinelRules& fight, int slot)
     EncounterView view{};
     const auto& enemy = fight.enemies[0];
     const auto& self = fight.pilots[slot];
+    view.campaign.intercept = self.intercept;
     view.target = enemy.position;
     view.shield = float(enemy.shield);
     view.hull = float(enemy.hull);
@@ -235,6 +249,7 @@ inline EncounterView observe(const SentinelRules& fight, int slot)
     view.lasers = self.lasers;
     view.exposure = self.exposure;
     view.hunt = self.hunt;
+    view.hunts = self.hunts;
     view.points = self.points;
     view.gate.progress = self.gates;
     view.boosts = self.boosts;
@@ -270,10 +285,14 @@ struct Snapshot
 };
 static_assert(sizeof(Input) == 128 && sizeof(Ship) == 96 && sizeof(ContactView) == 124);
 static_assert(offsetof(EncounterView, contacts) == 884 && offsetof(EncounterView, owned) == 3380);
-static_assert(offsetof(EncounterView, campaign) == 6068);
+static_assert(offsetof(EncounterView, campaign) == 6068 && offsetof(CampaignView, intercept) == 11);
 static_assert(offsetof(EncounterView, jobs) == 6080);
 static_assert(offsetof(EncounterView, gate) == 6092);
-static_assert(sizeof(EncounterView) == 6164 && sizeof(Snapshot) == 7136);
+static_assert(offsetof(EncounterView, hunts) == 6164);
+static_assert(offsetof(EncounterView, trade) == 6216);
+static_assert(offsetof(EncounterView, expedition) == 6336);
+static_assert(offsetof(Expedition::State, memories) == 48 && sizeof(Expedition::View) == 64);
+static_assert(sizeof(EncounterView) == 6400 && sizeof(Snapshot) == 7372);
 
 struct Encounter
 {
@@ -293,6 +312,12 @@ struct Encounter
         sectorSet = true;
         for (std::uint32_t i = 0; i < ContactCount; ++i)
             fight.enemies[i] = SentinelState(i + 1, (*roster)[i]);
+        for (auto i = ContactCount; i < WorldContacts; ++i)
+        {
+            auto& unit = fight.enemies.emplace_back(i + 1, rosterSlot(map, i));
+            unit.respawn = 1;
+            unit.hull = unit.shield = 0.;
+        }
         return true;
     }
 

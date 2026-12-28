@@ -15,27 +15,6 @@ constexpr std::uint32_t WaymarkHold = 400, WaymarkSlots = 4;
 constexpr std::uint32_t TernDamage = 65;
 constexpr std::uint32_t ProfileLimit = 2000000000; // credits, shots, revision
 
-// hunting_contracts.gd stores the accepted terms even across balance
-// changes. The station revision that accepted a run is its per-pilot ID.
-struct SentinelHunt
-{
-    std::uint32_t run = 0, progress = 0, required = 0, reward = 0, research = 0;
-    bool valid(std::uint32_t revision) const
-    {
-        if (!run) return !progress && !required && !reward && !research;
-        return run <= revision && required >= 1 && required <= 1000 && progress <= required &&
-            reward >= 1 && reward <= ProfileLimit && research <= 1000;
-    }
-    void settle(std::uint32_t& balance, std::uint32_t& points)
-    {
-        if (!run || progress != required || balance > ProfileLimit - reward) return;
-        balance += reward;
-        points += research;
-        if (points > 1000000) points = 1000000;
-        *this = {};
-    }
-};
-
 // The authority supplies its own inclusive integer RNG, once per resource.
 template<class Roll>
 inline Cargo rollSentinel(Roll&& roll)

@@ -4,7 +4,7 @@ Fly the Waymark or one of eleven other hulls through M1 / Outpost 01 in Unreal E
 
 The [migration plan](MIGRATION.md) tracks the full port. The Windows build
 can fly solo or join a dedicated Linux flight server. Both modes support
-[five connected sectors](#travel-between-sectors) with five contacts each,
+[five connected sectors](#travel-between-sectors) with five patrols and up to two story contacts each,
 shared cargo drops and a [twelve-hull shipyard](#shipyard).
 
 ## Standalone Windows build
@@ -23,7 +23,7 @@ the Visual C++ runtime. The Development build starts at 1920 × 1080. The game
 reads cooked content and packaged layout data without an editor, Python,
 Godot or a source checkout. `check-package` copies the game outside the
 checkout, launches the top-level executable on a private desktop and verifies
-both gallery encounters, the flight tour and 18 fresh Full HD captures.
+both gallery encounters, the flight tour and 19 fresh Full HD captures.
 It also checks an upgrade, a ship change, a restart, seven sector jumps
 and entry into the Vashar Rift.
 
@@ -37,12 +37,61 @@ verify that the standalone build works outside the checkout.
 
 The packaged check also runs a second guest through Comms Check, the
 journal and Roll Call with an escort. For this part alone in the editor,
-run `py -3.12 Unreal/trial.py check --crew`. The test flies to the first
-mission on autopilot, tracks a job, places the ship at the M2 gate, jumps
-and restarts. It checks the earned credits, mission and tracked job across
-both launches. Inspect `Journal.png`, `RollCall.png`, `CrewJump.png` and
-`CrewReturn.png` in `Unreal/Saved/`. Its profile and wingman setting
-are isolated from your game.
+run `py -3.12 Unreal/trial.py check --crew`. The guest docks, accepts
+three hunts and launches. It flies to the first mission on autopilot,
+tracks a job, jumps from the M2 gate and restarts. Both launches check
+the three hunt targets, earned credits, mission, tracked job and revision.
+Inspect `HuntBoard.png`, `HuntsDocked.png` and `HuntsFlight.png` for the
+contracts. The remaining captures are `Journal.png`, `RollCall.png`, `CrewJump.png` and
+`CrewReturn.png` in `Unreal/Saved/`. After that restart check, the test
+places the ship near a lost memory, verifies the 2,000 CR and two research
+points, then stages the First Light encounter. Inspect `LostMemory.png`
+and `FirstLight.png` for the signal and the extra contact. The test guest
+and wingman setting are isolated from your game.
+
+### Rehearse a release and rollback
+
+Use disposable pilots and a private network. Keep the previous client,
+matching server binary, collider file and release identifier together.
+Record the wire and profile versions for both releases. A staged update
+needs compatible versions or a separately tested conversion. The
+[Godot import rehearsal](SAVE_REHEARSAL.md) only writes test profiles.
+
+1. Copy the full Windows directory to an empty staging directory. Keep
+   the installed version intact. Run `check-package` on the build host
+   to verify startup outside the checkout and guest persistence. Repeat
+   on a clean Windows x64 host with the required runtime before release.
+   Use an isolated Windows test account for manual checks. Packaged
+   players keep the offline guest under the user's settings directory
+   in `DorbitUE/Offline/guest.profile`. Preserve the whole `DorbitUE`
+   directory and any separately issued pilot file privately.
+2. Drain the test authority, stop it cleanly and copy the **whole**
+   pilot directory, including the registry, issued marker, profiles
+   and trade state. Preserve owner and modes. Retain the checkpoint
+   untouched. If a transaction was interrupted, first recover a working
+   copy with the matching previous build and verify both participants.
+   Stop on a recovery error. Never remove a pending journal.
+3. Start the candidate on a separate writable copy. Check new and
+   returning pilots, balances and ship loadouts, perform a transaction
+   and check it again after restart. Run the two- and ten-pilot
+   `check-pair` trials against a separate disposable test authority.
+   Those trials use development profiles. They do not test issued logins.
+4. Stop the candidate and keep its changed store separate. Restore
+   the previous binaries **and** fresh copies of the original server
+   and client checkpoints. Check both returning balances and confirm
+   that the candidate-only transaction is absent. A rollback discards
+   later progress. Keep real players off these test stores.
+
+On Linux, this loopback rehearsal issues two temporary pilots, copies a
+stopped store, updates and restarts the candidate, then checks the
+restored balances and unchanged checkpoint. It uses the same server
+binary on both sides. Test the actual pair of release builds separately.
+
+```sh
+python3 Unreal/trial.py server
+DORBIT_TEST_PILOT_SERVER=build/ue59/standalone/Linux/DorbitServer \
+  python3 -m unittest discover -s tests -p test_pilot_access.py -v
+```
 
 ## Dedicated Linux flight server
 
@@ -61,14 +110,18 @@ After changing Map One, run
 `py -3.12 Unreal/trial.py export` and `py -3.12 Unreal/trial.py server-map`
 to refresh that file, then run the test suite to compare it to the export.
 
-- In Linux or WSL2 with Python 3.10+ and a C++17 compiler, run
-  `python3 Unreal/trial.py server` from the same checkout.
+- In Linux or WSL2 with Python 3.10+, a C++17 compiler and the OpenSSL
+  development package (`libssl-dev` on Debian or Ubuntu), run
+  `python3 Unreal/trial.py server` from the same checkout. The target needs
+  the matching `libcrypto` runtime. Use this build for operator-issued pilots.
 - To cross-compile a static binary on Windows, run
   `py -3.12 Unreal/trial.py server --zig C:\path\to\zig.exe` with Zig 0.14.1.
+  This private test build lacks OpenSSL and refuses `--pilots`.
 
 
 Copy both files from `build/ue59/standalone/Linux` to the same folder on
-Linux. Run them as an ordinary user from that folder.
+Linux. Run as an ordinary user. For a **disposable private test** start
+the server from that folder with no arguments.
 
 ```sh
 chmod +x DorbitServer
@@ -82,6 +135,79 @@ test network. Private test identities are bearer keys, with no encryption or acc
 authentication. The server stores one file per key under `profiles/` in its
 working directory. Use `--profiles PATH` for a dedicated writable directory.
 Keep one authority per directory. Never expose this test server publicly. Stop the server with Ctrl+C.
+
+### Operator-issued pilots
+
+For a trusted group, use the native Linux build and a new directory outside
+the checkout and game installation. Stop the server before issuing files,
+rotating tokens or backing up the directory. Run from the checkout root
+as the Linux user that runs the server.
+
+```sh
+umask 077
+data="$HOME/dorbit-issued"
+files="$HOME/dorbit-delivery"
+mkdir -p "$files"
+python3 Unreal/Tools/pilots.py "$data" alex "$files/alex.pilot.json" --init
+python3 Unreal/Tools/pilots.py "$data" sam "$files/sam.pilot.json"
+cd build/ue59/standalone/Linux
+./DorbitServer --pilots "$data"
+```
+
+Use `--init` once, with an empty directory. IDs use 1–32 lowercase ASCII
+letters, digits, underscores or hyphens. The tool and server lock the same
+directory. Back up the entire directory, including `pilots.access`,
+`pilots.access.issued`, profiles and any pending trade. The registry holds
+verifiers that can authenticate, so keep it and backups private. A missing,
+malformed or group-readable registry blocks startup. Preserve any interrupted
+`pilots.access.tmp` and recover the directory from a known good backup.
+Keep issued and development profiles separate. The server refuses to open
+an issued directory with `--profiles`.
+
+Deliver **only the individual pilot file** through a private channel.
+On Windows, save it in a directory restricted to that user. Launch from
+PowerShell with the file path in the environment. Replace the endpoint
+with the server's private address or a local tunnel.
+
+```powershell
+$env:DORBIT_PILOT_FILE = "$HOME\Dorbit\alex.pilot.json"
+.\build\ue59\standalone\Windows\Dorbit.exe -FlightServer=127.0.0.1:7777
+Remove-Item Env:DORBIT_PILOT_FILE
+```
+
+Restart the client to change files. A bad file or rejected login never
+falls back to a test key. Offline play and the `play-pair` and `check-pair`
+launchers ignore the variable. Use a disposable private server for pairs.
+To replace a token, stop the authority, return to the checkout root and
+issue a **new file** for the same ID. Restart with the same `--pilots` path.
+
+```sh
+python3 Unreal/Tools/pilots.py "$data" alex "$files/alex-new.pilot.json" --rotate
+```
+
+The old file stops working. Keep the replacement with the operator to
+revoke access. Restoring a backup also restores old verifiers. Repeat
+any affected rotations. The stable ID selects the same Unreal profile
+across restarts and rotations. Never reassign it to a different person.
+
+The JSON file has the Godot `id` and `token` format. A 256-bit random
+token is encoded as 64 lowercase hex characters. The client uses OpenSSL
+to compute HMAC-SHA256 over a fresh 32-byte nonce with the SHA-256 digest
+of the token text as the key. Only the ID and proof travel in the versioned
+TCP reply. A connection gets one attempt and five seconds. The first
+login keeps its slot. The server sends no snapshots before success.
+The transport and save files remain Unreal-specific. Use fresh credentials
+for this game. There is **no server authentication or encryption**.
+Use a trusted LAN or private VPN. Never expose this service publicly.
+
+To run the native interoperability, rejection and rotation tests on Linux,
+use a fresh build from the checkout root. Tests create temporary files and
+start their own loopback server.
+
+```sh
+DORBIT_TEST_PILOT_SERVER=build/ue59/standalone/Linux/DorbitServer \
+  python3 -m unittest discover -s tests -p test_pilot_access.py -v
+```
 
 ### Connect two pilots
 
@@ -130,6 +256,7 @@ the player frame rate during approach, combat and return. Use only a disposable 
 ```powershell
 $env:DORBIT_TEST_ENDPOINT = '127.0.0.1:7777'
 py -3.12 -m unittest discover -s tests -p test_unreal_server.py
+py -3.12 -m unittest discover -s tests -p test_player_trading.py
 # Optional timed shipment and longer flight to the radiation boundary
 $env:DORBIT_TEST_LONG = '1'
 py -3.12 -m unittest discover -s tests -p test_unreal_server.py -k test_refine_delivery
@@ -188,12 +315,17 @@ through each other. On the first run, graphics pipeline compilation can
 slow startup or delay shutdown. The client predicts its own movement, replays up to two seconds of
 unacknowledged input after correction and smooths the model and camera over
 120 ms. Corrections above 10 m snap. Remote ships ease toward positions projected up to 50 ms ahead. The
-v21 protocol requires matching builds. Back up profiles before upgrading.
-Profile v15 reads v1 through v14. Existing pilots keep their equipment,
-campaign progress and Roll Call jobs and start with empty gate stocks.
+v25 protocol requires matching builds. Back up profiles before upgrading.
+Profile v18 reads v1 through v17. Existing pilots keep their equipment,
+campaign, Roll Call jobs, gate stocks and active hunts with their original terms.
+Pre-v17 profiles start with empty survey records. Pre-v18 profiles have no recovered memories. If a trade is pending,
+[recover it](#recover-a-trade) with the original build before upgrading.
+On startup the server recovers trades, then reads all saved pilots to reconstruct the shared
+facilities. A corrupt server profile stops startup. Restore the directory
+from backup before continuing.
 The encounter and uncollected boxes reset on server shutdown.
 Saved inventory persists. The server
-does not read or write Godot accounts or saves.
+does not read or write Godot ledgers or saves.
 
 ## Play through the editor
 
@@ -207,6 +339,7 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 
 | Action | Control |
 | --- | --- |
+| [Flight menu and controls](#flight-menu) | F6 or Esc in free flight |
 | Thrust, reverse, strafe | W, S, A, D |
 | Down, up | Q, E |
 | Steer | Hold right mouse and move |
@@ -214,19 +347,20 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Cruise drive | Hold V with thrust. Release to brake. Shift takes priority. |
 | Evasive burst | X with strafe or climb, default right. Costs 25 energy with a 2.5 s cooldown. |
 | Cycle visible contacts or select a specific ship | Tab or left click |
-| Release the lock and browse all five bearings | Y |
+| Release the lock and browse patrols and active interceptors | Y |
 | Toggle tracking lasers | Space |
 | Cycle Pulse I through IV | T |
 | Fire a Kite at the selected contact or change its type | F to fire, K to cycle |
 | Load a Rook launcher or fire the loaded salvo | G, then G again. O cycles Rook S and H. U unloads. |
-| Cycle services, armory, Foundry, research, extras, generators, lasers, shipping, cargo, boosts, shipyard, campaign and Roll Call | Tab while services are open |
+| Cycle services, armory, Foundry, research, extras, generators, lasers, shipping, cargo, boosts, shipyard, campaign, Roll Call and hunts | Tab while services are open |
 | Hide or restore the HUD | H |
 | Orbit the active ship for a closer look | C, then C or right mouse to return |
 | Toggle the offline AI wingman | Backspace, in flight or docked |
-| Cycle local markers, then clear the selection | N. Nine landmarks on M1, departure gates elsewhere. |
+| Cycle local markers, then clear the selection | N. Includes gates, facilities, commissioned beacons and discovered survey sites. |
 | Cycle other sectors, then clear the destination | M |
 | Follow the marker or cancel autopilot | P. With no marker, P heads toward home. |
 | Jump through the nearest gate | J within 50 m, with services closed |
+| Use a [local relay](#reclamation-and-local-relays) | J within 65 m of either online endpoint, with services closed |
 | Open or close the campaign journal | L. Up and Down browse messages. End returns to the latest mission. |
 | Open or close Roll Call | Page Up. Up and Down select a job. 3 tracks, switches or pauses. |
 | Follow a plotted Roll Call site or cancel autopilot | Page Down when the green marker offers a route |
@@ -234,11 +368,44 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Dock at Outpost 01 or launch | Enter |
 | Repair while undocked | R. Outpost service costs up to 15 CR. Beyond 120 m, start or stop a fitted Mender. |
 | Open or close services | B or I. Esc closes. |
+| Trade with another connected pilot | F8 opens the trade panel. F8 or Esc closes and requests cancellation. |
 | Sell cargo, buy a Tern I laser, fit it, buy 100 Pulse I rounds | 1, 2, 3, 4 in services |
 | Accept or abandon the Sentinel hunt | 5 or 6 in services |
 | Open the shipyard | 7 in services |
+| Open the [hunt board](#hunt-board) | 8 in services. Up and Down select a target. Right cycles active hunts. |
 | Open Galaxy Gates | 9 in services |
 | Close the standalone window | Alt+F4 |
+
+## Flight menu
+
+Press **F6** to see the controls and change settings, even with the HUD
+hidden. **Esc** also opens the menu in free flight. If a route or panel
+is active, Esc cancels the route or closes the panel first. F6 over
+services returns to the same panel. While trading, close the trade with
+F8 or Esc before opening the menu. Closing a trade requests cancellation.
+
+Use **Up / Down** to select a row and **Left / Right** to adjust it.
+Click the arrows or a switch to change it with the mouse. **Enter**
+activates the selected row. Choose **Return**, press **F6** or press
+**Esc** to leave. Release held flight controls and mouse buttons to resume.
+Opening the menu stops automatic fire, cancels autopilot and releases
+steering. **Flight continues in solo and online play.** Check hull and
+shield in the menu before staying there in combat.
+
+- Mouse sensitivity runs from 10% to 300% in 10% steps. The default 100%
+  keeps the original response. Invert vertical look reverses pitch only.
+- Effects volume defaults to 70%. Mute keeps the chosen volume. Unreal
+  generates short noise bursts for menu changes, laser fire and damage.
+- Reduce motion stops ship banking, speed zoom and automatic camera orbit.
+  Show FPS adds a frame rate reading to the bottom of the flight HUD.
+
+Changes apply immediately and save to `Flight.ini` under the client's
+`DorbitUE` folder. This is `%LOCALAPPDATA%\DorbitUE` for the packaged
+game and `Unreal/Saved/DorbitUE` for editor play. The local pair launcher
+uses the player's own user directory. Settings stay on the device across
+guest and connected flights. A save failure appears in the menu.
+Unattended checks and headless wingmen skip the player's settings and
+audio. The existing offline wingman toggle still uses GameUserSettings.
 
 ## Campaign
 
@@ -252,12 +419,12 @@ or disconnecting clears the current scan timer.
 1. Fly to Comms Check, Survey Run and Ring Scan. Stay inside the scan field
    for five seconds. Follow the gold bearing to a Scout. Lock it with Tab
    when visible and press Space to fire. Contribute damage to two Scout
-   kills and then a Sentinel kill. Wait for respawn if the patrol is down.
+   kills and then a Sentinel kill. Release cruise outside protection for a Scout intercept.
 2. Recover the recorder and collect ten new units from alien drops. Leave
    space in the hold. Keep five Cinderite for Beacon Parts. Return within
    120 m of Outpost 01, slow to 8 m/s or less, wait five seconds after a
    hit and press **L**, then **1** to deliver. Scan the approach beacon.
-   Accept a Sentinel contract with B then 5. An active hunt also counts.
+   Accept any hunt with B then 8. An active hunt also counts.
 3. Follow the journal through Foundry, Research and Shipping. Start the
    Basic upgrade before upgrading a collector. Wait for the core to finish
    or rush it. Only successful new orders count. If a returning pilot has
@@ -275,10 +442,72 @@ or disconnecting clears the current scan timer.
    public broadcast. Hold within 20 degrees in silence for six seconds.
    Changing channels restarts the timer. The completed choice is permanent.
 
+**First Contact** and **Field Test** bring one Scout at a time to M1.
+Leave station and gate protection, release cruise and keep a clear view
+ahead. The Scout holds fire for four seconds. Allow three seconds between
+dispatches. Patrol Scouts count too.
+
+At 17 later objectives, closing within 150 m can trigger a radio warning
+and one or two interceptors. Contacts 06 and 07 share the sector with the
+five patrols. **Tab** or click to lock, then fire as usual. You can also
+finish the objective under fire. Pilots approaching the same mission
+share its surviving group. Contributors split bounties and anyone with
+room can pick up the cargo. A retreat or defeat ends the encounter.
+Rescue, a jump or reconnecting cannot repeat the same site wave in that
+session. An unpaid introductory Scout can try again after the delay.
+
 Guest and connected campaigns use separate profiles. A fresh campaign pays
 355,200 CR, 53 research points and 50 each of Emberglass and Jadesteel
 before limits, orders and other earnings. The gallery and automated guest
 upgrade check retain their original routes and balances.
+
+## Reclamation and local relays
+
+Open **L** to see your approach beacon, the five shared facilities and
+your survey chart for the current sector. Use **N** to select a site and
+**P** to approach it. Close the journal to fly.
+
+The approach dish near Outpost 01 lights green for you after **Light the
+Beacon**. The sector's travel beacon is a separate arch. Aegis Array starts
+rebuilding after **First Light**. Finishing **Long Distance** brings the
+array online and opens the arch for everyone on that server. Guests build
+their own network. The other four sectors have their own campaign unlocks.
+
+Press **J** within 65 m of either online endpoint to arrive at the other
+one, facing the sector centre and stopped. Wait two seconds between jumps
+and five seconds after attacking or taking a hit to use a local relay.
+Only the sector gates take you to another map.
+Jumping cancels any pending trade. Galaxy Gate arenas have no survey
+sites or local relays. Return to M1 to resume your survey.
+
+Each sector has four survey signals. The first is marked. Archiving a
+signal reveals the next, and passing within 680 m can uncover another.
+An online Aegis extends detection to 1,050 m in every sector. Hold within
+42 m for three seconds at 15 m/s or less. At the second and fourth sites,
+point within 20 degrees of **AIM**. At the third, stop firing lasers and
+slow to 3 m/s or less. A broken lock or reconnect restarts the timer.
+
+Each sector also hides a **lost memory**. Archive any two local signals
+to reveal a clue in **L**. Cycle **N** to Memory search area and press
+**P** for a rough fix. Inside 465 m, look for rotating gold fragments
+and watch the range. Inside 135 m the HUD marks the cache. Fly within
+20 m at any speed to recover it, even before you find the clue. Each
+pilot can recover each memory once, for 2 RP and 2,000 CR times the
+sector number, up to the normal caps. Revisit **L** in that sector to
+read its log. The five memories also record 5% each toward engineering
+fees. Engineering services are still pending.
+
+Survey all four sites to fly repeat circuits at an online facility.
+Follow the next stop in **L** through two samples and a return to the hub.
+Every two completed circuits across all pilots jam that sector's relay.
+Any pilot can restore it by holding within 42 m of the **local beacon**
+at 15 m/s or less for three seconds. Only the first successful repair
+earns the reward. Your chart, circuit progress and earnings stay private.
+
+On M1, each new archive pays 1,000 CR, a completed circuit pays 12,000 CR
+and a repair pays 5,000 CR. Multiply those amounts by the sector number
+on M2 through M5. Each event also pays one research point, or two for
+the fourth archive in a sector. Wallet and research caps still apply.
 
 ## Fly with the offline wingman
 
@@ -289,7 +518,7 @@ the HUD shows its range, hull, shield and ammunition. For human pilots,
 [connect to a flight server](#connect-two-pilots).
 
 The escort flies ahead of your right wing, follows you through sector
-gates and docks when you dock. If a launch spot is blocked it tries the
+gates and local relays and docks when you dock. If a launch spot is blocked it tries the
 other side, then waits for room if necessary. It engages aliens within
 400 m of you and defends itself. Watch for its laser as you leave the
 protected area. Aliens can shoot it down. It relaunches after eight seconds
@@ -304,7 +533,7 @@ cannot take cargo or spend your rounds.
 
 Press **Page Up** in flight or at the station. Pick any of the three jobs
 with Up and Down, press **3**, then close the board. Green bearings take
-priority while tracking. Your campaign and Sentinel hunt still progress.
+priority while tracking. Your campaign and active hunts still progress.
 Switch or pause with **3** to keep finished steps. Only one job listens
 for flight activity at a time. Your board and recordings are private.
 
@@ -341,6 +570,47 @@ without losing your current tracking.
 Both rewards must fit. Make room and retry if needed. Reopen the board to
 read recovered transmissions and each outcome. Resolve all three cases for
 the last entry, then revisit the bells to see your memorial.
+
+## Trade with a pilot
+
+Connect two people to the same private server. Open **F8** in flight or
+while docked. You can trade across sectors. The panel stops manual flight,
+autopilot and automatic fire. The world keeps moving.
+
+1. Select an available pilot with Up or Down and press **1** to invite.
+   The other pilot opens F8 and presses **1** to join.
+2. Select credits or a model with Up or Down. Left and Right remove or add
+   one unit. For credits, hold Shift for steps of 100 or Ctrl for 100,000.
+   End selects your whole wallet on the credits row. Home clears the draft.
+   Press **3** to return to the last offer the server accepted.
+3. Offer up to 12 stored lasers, generators, launchers or extras and any
+   affordable credits. Fitted gear on every hull stays reserved. Press **1**
+   to send changes. A pilot may offer nothing to receive a gift.
+4. Review both columns and press **2** to confirm. Your controls lock.
+   Changing either offer clears both confirmations. The second confirmation
+   saves the exchange. Esc requests cancellation and closes the
+   panel. If the second confirmation reaches the server first, the trade
+   completes. Check the result on the HUD before starting another trade.
+
+Offers expire after two minutes without trade activity. Disconnecting,
+losing a ship, changing ship life or inventory revision, or spending credits
+needed for the offer cancels both sides. Flying outside the station
+radius alone has no effect. Solo guests cannot trade.
+
+### Recover a trade
+
+Keep the Linux profile directory private, on a local filesystem supporting
+hard links, directory sync and exclusive locks. Back it up as a whole with
+the server stopped. A durable `trade.pending` records both profiles before
+either individual save changes. If saving fails, the server stops. Fix
+storage access or space and restart **the same build** with the same
+directory. It completes pending writes before listening. Reconnect and
+check both inventories before repeating any interrupted request.
+
+Never delete the pending record or restore just one profile. If recovery
+reports a conflict or corruption, keep a copy of the directory and inspect
+it offline. A second authority holding the directory lock also prevents
+startup. The journal and temporary files contain private identity keys.
 
 ## Keep an upgrade
 
@@ -619,7 +889,7 @@ crash can restore up to five seconds of time.
 
 Open services with B, press Tab three times, then use Up and Down to
 select one of eleven skills. Press 1 to learn the next level. Earn research
-points by finishing a Sentinel contract. Each level spends one point and
+points by finishing any hunt. Each level spends one point and
 the indicated Foundry materials. Turn off the Sunsteel Refinery while
 saving the first 50 Emberglass and 50 Jadesteel. Turn it back on for
 later levels, which also require Sunsteel and Violetite.
@@ -709,13 +979,40 @@ enemy types and three backdrops. Run state and loose loot stay in memory.
 The server saves each pilot before publishing a victory. A disk failure
 between profile writes can leave only some winners paid.
 
-## Sentinel contract
+## Hunt board
 
-Open services with B and press 5 to accept. Contribute to two Sentinel
-kills for an automatic 4,500 CR and 2 research points on top of the normal
-kill rewards. The HUD shows progress. A full wallet delays the reward until
-there is room. Press 6 in services to abandon the current run without a fee.
-Progress and rewards survive rejoining. Spend points in [pilot research](#pilot-research).
+Press **B**, then **8** while docked or in flight. Use **Up** and **Down**
+to choose a target, **5** to accept and **6** to abandon the selected run.
+**Right** jumps to the next active hunt. **Tab** returns to services, where
+5 and 6 still act directly on the Sentinel hunt. Close with B or Esc.
+
+Track up to **three different targets** on the HUD. You can accept any
+offer from any sector. Travel to the patrol listed on the board and
+damage a matching ship before it dies. Each connected contributor gets
+one kill toward their hunt, even during rescue. The normal bounty splits
+among contributors and a single cargo box drops. Loot pickup gives no
+hunt progress. An unassisted bot kill gives neither progress nor loot.
+
+| Sector | Target | Kills | Credits | Research points |
+| --- | --- | ---: | ---: | ---: |
+| M1 | Scout | 3 | 900 | 1 |
+| M1 | Sentinel | 2 | 4,500 | 2 |
+| M1 | Heavy | 1 | 30,000 | 4 |
+| M2 | Skirmisher | 4 | 6,000 | 2 |
+| M2 | Raider | 2 | 10,500 | 3 |
+| M3 | Marauder | 4 | 18,000 | 3 |
+| M3 | Warden | 2 | 31,000 | 4 |
+| M4 | Ravager | 3 | 42,000 | 4 |
+| M4 | Overlord | 2 | 60,000 | 5 |
+| M5 | Needle | 3 | 72,000 | 5 |
+| M5 | Grafter | 2 | 85,000 | 5 |
+| M5 | Custodian | 1 | 100,000 | 6 |
+
+The final kill pays the full contract reward automatically on top of your
+bounty share. A full wallet keeps that run pending in its slot until the
+credits fit. Abandoning is free and forfeits its progress or pending reward.
+Hunts survive ship changes, jumps and reconnects. You can repeat a paid
+or abandoned hunt from zero. Spend points in [pilot research](#pilot-research).
 
 ## Tour
 
@@ -829,7 +1126,12 @@ the ship to the departure point. It then jumps, waits for the countdown
 and verifies the three active enemies in the first wave against the
 visible ships. Inspect `Arena.png` for the arena scenery and wave display.
 
-The check command runs Unreal automation tests and a bounded game on a private Windows desktop. It checks 24 rock collisions, two kills, boost, braking, camera and HUD controls, a respawn, reset and five tour arrivals. It checks the dimensions and freshness of eighteen 1920 × 1080 captures under `Unreal/Saved`. The flight test simulates the keyboard controls. Mouse handling and frame pacing need a hands-on playtest.
+The check command runs Unreal automation tests and a bounded game on a private Windows desktop. It checks 24 rock collisions, two kills, boost, braking, camera and HUD controls, a respawn, reset and five tour arrivals. It checks the dimensions and freshness of nineteen 1920 × 1080 captures under `Unreal/Saved`. The flight test simulates the keyboard controls. Mouse handling, audible feedback and frame pacing need a hands-on playtest.
+
+`Dorbit.Flight.Menu` checks saved settings with a disposable file. The
+flight test captures `FlightMenu.png`, changes invert with the keyboard
+and checks that thrust, waypoint and HUD actions stay blocked through
+close and release.
 
 Compare `Impact.png`, `ShieldBreak.png`, `HullHit.png`, `Destruction.png` and `Debris.png` with the [Godot combat gallery](https://github.com/Timerk/Dorbit/tree/1496c2231f27255b2346acabbf2507b4fe5345a4/docs/combat-vfx). The five additional `Close*.png` captures show the second encounter at close range with the HUD hidden. The two laser banks converge on one hit. Hexagonal cells lift off the last shield layer, then hits on the hull throw hot sparks. The explosion throws fin, wedge and keel fragments generated by Godot's `DestructionVfx.hull_fragment`. The prototype does not split the original hull into sections.
 

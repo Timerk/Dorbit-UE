@@ -83,7 +83,7 @@ struct Trial
     }
 
     // Place a test pilot at a live contact. Use normal movement, locks and awards.
-    void shoot(int slot, unsigned index)
+    void aim(int slot, unsigned index)
     {
         auto& p = world.pilot(slot);
         auto& unit = world.fight(slot).enemies[index];
@@ -97,8 +97,13 @@ struct Trial
         cmd.encounter = unit.life;
         cmd.fire = 1;
         REQUIRE(cmd.valid(rosterSize(ship.map)));
+    }
+
+    void shoot(int slot, unsigned index)
+    {
+        aim(slot, index);
         tick();
-        REQUIRE(p.volley == Volley::Fired);
+        REQUIRE(world.pilot(slot).volley == Volley::Fired);
     }
 
     void destroy(unsigned index, int slot = 0)
@@ -271,6 +276,13 @@ void completedRun(const G::Definition& gate, std::ofstream& snapshots)
     Trial t;
     t.join(0, 3, file);
     t.join(1, 4);
+    // Keep distinct private M5 survey records through arena entry and exit.
+    for (int i = 0; i < 2; ++i)
+    {
+        auto& chart = t.world.pilot(i).expedition;
+        chart.signals = chart.archive = Expedition::State::bit(4, i);
+    }
+    t.tick();
     t.order(0, 511, S::Ok);
     t.order(1, 512, S::Ok);
     t.order(1, 530, S::Ok);
@@ -304,6 +316,12 @@ void completedRun(const G::Definition& gate, std::ofstream& snapshots)
     invalid = t.view();
     invalid.gate.map = 0;
     REQUIRE(!validOwner(invalid, t.ships[0]));
+    invalid = t.view();
+    invalid.expedition.slot = 0;
+    invalid.expedition.ticks = 1;
+    REQUIRE(!validOwner(invalid, t.ships[0]));
+    t.order(0, 270, S::GateClosed, gate.map + 1);
+    REQUIRE(t.ships[0].map == gate.map && !t.view().expedition.ticks);
     const auto field = sectorField(gate.map, {});
     REQUIRE(field.count == 24 && !clearSegment(field, field.shapes[0].position, G::Exit));
     t.tick(120);
@@ -375,14 +393,22 @@ void completedRun(const G::Definition& gate, std::ofstream& snapshots)
     const auto earned = returned.credits;
     t.join(0, 22, file);
     REQUIRE(t.view().credits == earned && t.view().pulse[2] == gate.reward.pulseIV);
+    REQUIRE(t.view().expedition.state.archive == Expedition::State::bit(4, 0));
     REQUIRE(!std::remove(file));
 }
 
-void sharedRescue(bool disconnect)
+enum class AfterRescue { Dock, Disconnect, SimultaneousKills };
+
+void sharedRescue(AfterRescue next)
 {
     Trial t;
     t.join(0, 1);
     t.join(1, 2);
+    if (next == AfterRescue::SimultaneousKills)
+    {
+        t.world.pilot(1).campaign = {std::uint8_t(Campaign::index("first_contact"))};
+        for (auto action : {541u, 542u, 540u}) t.order(1, action, S::Ok);
+    }
     const auto& gate = G::Catalog[0];
     t.world.pilot(0).gates.gates[0].parts = gate.cost;
     t.tick();
@@ -400,7 +426,7 @@ void sharedRescue(bool disconnect)
     REQUIRE(t.world.pilot(1).arenaContributed == 6);
     REQUIRE(t.view().credits == 18750 && t.view().contacts[0].share == 750);
     REQUIRE(!t.view(1).share && !t.view(1).contacts[0].share);
-    if (disconnect)
+    if (next == AfterRescue::Disconnect)
     {
         t.ships[1] = {};
         t.tick();
@@ -411,6 +437,22 @@ void sharedRescue(bool disconnect)
     }
     t.tick(180);
     REQUIRE(!t.ships[1].rescue);
+    if (next == AfterRescue::SimultaneousKills)
+    {
+        // Kill the M1 Scout and the arena Shardling at the same index on one tick.
+        t.world.pilot(1).fittedDamage = 2000000.;
+        t.aim(1, 1);
+        t.destroy(1);
+        const auto home = t.view(1);
+        REQUIRE(home.kills == 3 && home.credits == 18000 - 10 + 1500 + 300);
+        REQUIRE(home.share == 300 && home.contacts[1].share == 300);
+        REQUIRE(t.view().contacts[1].share == 750 && t.world.pilot(1).arenaContributed == 4);
+        REQUIRE(home.campaign.state.progress == 1 && Hunts::count(home) == 3);
+        REQUIRE(!home.hunt.progress && !Hunts::at(home, 1).progress && Hunts::at(home, 2).progress == 1);
+        const auto& saved = t.accounts[1].profile;
+        REQUIRE(saved.credits == home.credits && Hunts::at(saved, 2).progress == 1);
+        return;
+    }
     t.shoot(1, 1); // The M1 Scout and arena Shardling have the same roster index.
     t.destroy(1);
     REQUIRE(t.world.pilot(1).contributed == 2 && !t.view(1).contacts[1].share);
@@ -474,8 +516,9 @@ int main(int argc, char** argv)
         blockedFlagship(gate);
         completedRun(gate, snapshots);
     }
-    sharedRescue(false);
-    sharedRescue(true);
+    sharedRescue(AfterRescue::Dock);
+    sharedRescue(AfterRescue::Disconnect);
+    sharedRescue(AfterRescue::SimultaneousKills);
     retreatAndRescue();
     std::puts("Gate arena authority passed");
 }

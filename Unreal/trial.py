@@ -29,7 +29,7 @@ FULL_HD = ("-ResX=1920", "-ResY=1080")
 PAIR_GRAPHICS = ("-ForceDPCVars=r.ScreenPercentage=70,r.Streaming.PoolSize=512,"
                  "sg.ShadowQuality=2,sg.GlobalIlluminationQuality=1,sg.ReflectionQuality=1,"
                  "r.Shadow.Virtual.MaxPhysicalPages=512,t.MaxFPS=60")
-CAPTURES = ("Approach", "Impact", "ShieldBreak", "HullHit", "Destruction", "Debris", "Boost", "Waymark",
+CAPTURES = ("FlightMenu", "Approach", "Impact", "ShieldBreak", "HullHit", "Destruction", "Debris", "Boost", "Waymark",
             "Docks", "Channel", "Wreck", "Gate", "Aegis",
             "CloseShield", "CloseBreak", "CloseHull", "CloseBlast", "CloseSmoke")
 
@@ -143,7 +143,7 @@ def check(engine):
                "-TestExit=Automation Test Queue Empty", f"-ReportExportPath={report}")
     results = json.loads((report / "index.json").read_text(encoding="utf-8-sig"))
     expected = {"Dorbit.Flight.Replay", "Dorbit.Flight.Waymark", "Dorbit.Flight.Sentinel", "Dorbit.Flight.MapOne",
-                "Dorbit.Flight.Wingman", "Dorbit.Flight.Navigation", "Dorbit.Trial.MeshDecode"}
+                "Dorbit.Flight.Wingman", "Dorbit.Flight.Navigation", "Dorbit.Flight.Menu", "Dorbit.Trial.MeshDecode"}
     passed = {test["fullTestPath"] for test in results["tests"] if test["state"] == "Success"}
     if results["failed"] or expected - passed:
         sys.exit(f"Missing or failed tests: {expected - passed}. See {report}")
@@ -218,7 +218,7 @@ def server_map():
 def build_server(zig=None):
     if zig:
         compiler = [Path(zig).resolve(), "c++", "-target", "x86_64-linux-musl", "-static",
-                    "-fno-exceptions", "-fno-rtti"]
+                    "-fno-exceptions", "-fno-rtti", "-DDORBIT_PRIVATE_ONLY"]
     elif sys.platform == "linux":
         compiler = ["c++"]
     else:
@@ -227,7 +227,7 @@ def build_server(zig=None):
     binary.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(PROJECT / "Server/map1.colliders", binary.with_name("map1.colliders"))
     run(*compiler, "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "-o", binary,
-        PROJECT / "Server/FlightServer.cpp")
+        PROJECT / "Server/FlightServer.cpp", *([] if zig else ["-lcrypto"]))
     print("Server", binary)
 
 
@@ -275,14 +275,17 @@ def check_crew(launch, captures):
     for returning, mode in enumerate(("DorbitCrew", "DorbitCrewReturn")):
         started = time.time()
         content = launch(mode)
-        receipt = re.search(rf"DORBIT_CREW_OK returning={returning} step=1 tracked=0 credits=(\d+) revision=(\d+)\b",
+        receipt = re.search(rf"DORBIT_CREW_OK returning={returning} step=1 tracked=0 hunts=3 credits=(\d+) revision=(\d+)\b",
                             content)
-        if not receipt or int(receipt[1]) != 18300 or not int(receipt[2]):
+        if not receipt or int(receipt[1]) != 18300 or int(receipt[2]) < 4:
             sys.exit(f"Campaign flight did not complete. See the {mode} log.")
         if returning and receipt.groups() != saved:
             sys.exit("Campaign reward or revision changed across restart.")
         saved = receipt.groups()
-        names = ("CrewReturn.png",) if returning else ("Journal.png", "RollCall.png", "CrewJump.png")
+        if returning and not re.search(r"DORBIT_INTERCEPT_OK memory=1 contacts=6\b", content):
+            sys.exit("Campaign intercept or memory recovery did not complete.")
+        names = ("CrewReturn.png", "LostMemory.png", "FirstLight.png") if returning else (
+            "HuntBoard.png", "HuntsDocked.png", "HuntsFlight.png", "Journal.png", "RollCall.png", "CrewJump.png")
         check_images(captures, names, started)
 
 
@@ -361,8 +364,12 @@ def fly_pair(endpoint, testing, pilots=2):
     session.mkdir(parents=True)
     print("Starting the headless wingman. Logs in", session, flush=True)
     started = time.time()
+    # Both pair tasks always use separate disposable/private keys.
+    pair_env = os.environ.copy()
+    pair_env.pop("DORBIT_PILOT_FILE", None)
     # The private desktop wrapper owns the wingman's process tree, even if the player crashes.
-    wingman = subprocess.Popen(pair_command(endpoint, session, True, testing, pilots), cwd=WINDOWS, stdout=subprocess.DEVNULL)
+    wingman = subprocess.Popen(pair_command(endpoint, session, True, testing, pilots),
+                               cwd=WINDOWS, env=pair_env, stdout=subprocess.DEVNULL)
     traffic = set()
     try:
         log = session / "Wingman.log"
@@ -374,7 +381,7 @@ def fly_pair(endpoint, testing, pilots=2):
         print("Wingman connected. Starting player.", flush=True)
         command = pair_command(endpoint, session, False, testing, pilots)
         if testing and pilots == 10:
-            player = subprocess.Popen(command, cwd=WINDOWS, stdout=subprocess.DEVNULL)
+            player = subprocess.Popen(command, cwd=WINDOWS, env=pair_env, stdout=subprocess.DEVNULL)
             try:
                 # The two original seats must survive the intentional reconnect.
                 # Only add traffic once the player has photographed the wingman.
@@ -387,7 +394,8 @@ def fly_pair(endpoint, testing, pilots=2):
             finally:
                 stop_client(player)
         else:
-            subprocess.run(command, cwd=WINDOWS, check=True, timeout=480 if testing else None, stdout=subprocess.DEVNULL)
+            subprocess.run(command, cwd=WINDOWS, env=pair_env, check=True, timeout=480 if testing else None,
+                           stdout=subprocess.DEVNULL)
         if not testing:
             return
         if wingman.wait(timeout=60):
@@ -439,7 +447,7 @@ def main():
     parser.add_argument("--small", action="store_true", help="Play at 1152 x 648")
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--journey", action="store_true", help="Check guest restart and gate travel in the editor")
-    checks.add_argument("--crew", action="store_true", help="Check campaign, Roll Call and escort in the editor")
+    checks.add_argument("--crew", action="store_true", help="Check hunts, campaign, Roll Call and escort in the editor")
     args = parser.parse_args()
     task = args.task
     if (args.journey or args.crew) and task != "check":

@@ -14,6 +14,7 @@ class AFlightPilot;
 enum class EFlightImpact;
 class USphereComponent;
 class UInstancedStaticMeshComponent;
+namespace DorbitFlight::Expedition { struct View; }
 
 UCLASS()
 class DORBIT_API AFlightMode : public AGameModeBase
@@ -43,6 +44,8 @@ public:
     static FVector MapPoint(const FVector& GodotMetres);
     void ShowSector(uint32 MapId);
     void ShowRift(uint32 MapId);
+    void ShowMemory(const FVector& Centre, bool bVisible);
+    void UpdateConstruction(const DorbitFlight::Expedition::View& Log, bool bLit);
     void Visit(AFlightPilot* Pilot, int32 Stop);
 
 private:
@@ -54,6 +57,7 @@ private:
     void BuildField();
     void CacheScenery(uint32 MapId);
     void BuildDestination(uint32 MapId);
+    void PlaceKit(TMap<FString, TArray<FTransform>>& Batches);
     void GateEffects(const FTransform& Gate);
     void SetBackdrop(uint32 MapId);
     void UpdateField();
@@ -83,6 +87,12 @@ private:
     TMap<uint32, TArray<UActorComponent*>> Rifts;
     void RefreshContactModels();
     TMap<uint32, TArray<UActorComponent*>> Scenery;
+    // Replace just the non-colliding fixtures on a sector or stage change.
+    uint32 ConstructionKey = MAX_uint32;
+    TArray<UActorComponent*> Fixtures;
+    TArray<UInstancedStaticMeshComponent*> ApproachLamps;
+    TArray<FVector> DishRim;
+    UStaticMeshComponent* Sweep = nullptr;
     FVector PlanetOffset, MoonOffset;
     double PlanetScale = 1.;
     UPROPERTY()
@@ -117,6 +127,8 @@ private:
 
     UPROPERTY()
     TArray<TObjectPtr<UStaticMeshComponent>> Contacts;
+    UPROPERTY()
+    TArray<TObjectPtr<UStaticMeshComponent>> MemoryFragments;
     uint32 ImpactTarget = 1;
     double ImpactScale = 1.;
     UPROPERTY()
@@ -172,6 +184,7 @@ private:
     float FlashPower = 0.f;
     float Throttle = 0.f;
     int32 SmokeStep = 0;
+    int32 MenuStep = 0;
     bool bTest = false;
     bool bAssetsReady = true;
 };

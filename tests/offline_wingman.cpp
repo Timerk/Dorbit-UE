@@ -261,6 +261,13 @@ void travel()
         assert((g.wing.ship.position() - g.leader.position()).squared() < 10000. * 10000.);
         assert(g.bot().escort && g.bot().hull == 106000 && g.bot().rounds == 9950);
     }
+    SectorRoutes::place(g.leader, Expedition::location(0, Expedition::Beacon));
+    g.leader.jumpCooldown = 0;
+    assert(transfer(g.leader, g.world.pilot(0), 0, 0, {2}) == StationResult::Ok);
+    g.tick();
+    assert(g.wing.flying() && !g.wing.ship.map && g.bot().hull == 106000 && g.bot().rounds == 9950);
+    assert((g.wing.ship.position() - g.leader.position()).squared() < 10000. * 10000.);
+    assert(!(g.wing.previous - g.wing.ship.position()).squared());
 }
 }
 

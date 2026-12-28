@@ -2,6 +2,7 @@
 
 // Engine-independent Waymark motion. Positions and speeds use Unreal centimetres.
 #include "Shipyard.h"
+#include "TradeWire.h"
 #include "CollectorRobots.h"
 #include <cmath>
 #include <cstdint>
@@ -42,7 +43,7 @@ constexpr float PitchLimit = float(1.48 / Radians);
 constexpr float TurnLimit = 48.f; // 720 degrees/s plus 50 ms banked allowance.
 
 // Fixed records for the two little-endian x86-64 targets. TCP may split any record.
-constexpr std::uint32_t Version = 0x15425244;
+constexpr std::uint32_t Version = 0x19425244;
 constexpr std::uint32_t Dock = 5, Launch = 6, Repair = 7;
 enum class StationAction : std::uint32_t
 {
@@ -70,8 +71,22 @@ enum class StationAction : std::uint32_t
     // Three consecutive job IDs for each Roll Call command.
     TrackJob = 510, PauseJob = 513, OutcomeOne = 516, OutcomeTwo = 519, LastJob = 521,
     // Vashar, Korrath and Sylith, in catalogue order.
-    GateSignal = 530, GateAssemble = 533, LastGate = 535
+    GateSignal = 530, GateAssemble = 533, LastGate = 535,
+    // Catalog order from hunting_contracts.gd. Abandon names the accepted run in batches.
+    AcceptOffer = 540, AbandonOffer = 552, LastOffer = 563
 };
+
+constexpr bool acceptHunt(StationAction action)
+{
+    return action == StationAction::AcceptHunt ||
+        (action >= StationAction::AcceptOffer && action < StationAction::AbandonOffer);
+}
+
+constexpr bool abandonHunt(StationAction action)
+{
+    return action == StationAction::AbandonHunt ||
+        (action >= StationAction::AbandonOffer && action <= StationAction::LastOffer);
+}
 
 inline bool jobOrder(StationAction action)
 {
@@ -101,7 +116,8 @@ inline bool collectorOrder(StationAction action)
 
 inline bool validOrderSize(StationAction action, std::uint32_t count)
 {
-    if (action >= StationAction::BuyShip) return count == 1;
+    if (abandonHunt(action)) return count && count <= ProfileLimit;
+    if (action == StationAction::AcceptHunt || action >= StationAction::BuyShip) return count == 1;
     return count && count <= (collectorOrder(action) ? CollectorRobots::OrderLimit : 10000u);
 }
 
@@ -148,9 +164,11 @@ struct Input
         if (cargo && (batches != 1 || cargoSelection(StationAction(action), manifest) == manifest.size())) return false;
         const bool story = action >= std::uint32_t(StationAction::DeliverStory) &&
             action <= std::uint32_t(StationAction::SkipGroundwork);
-        return (shipping || cargo || manifest == Cargo{}) && version == Version &&
+        const bool trade = tradeAction(action);
+        return (shipping || cargo || trade || manifest == Cargo{}) && version == Version &&
             limit <= MaxContacts && target <= limit && rocketTarget <= limit &&
-            (action <= std::uint32_t(StationAction::LastShipyard) || story || jobOrder(StationAction(action)) ||
+            (action <= std::uint32_t(StationAction::LastShipyard) || story || trade || jobOrder(StationAction(action)) ||
+             acceptHunt(StationAction(action)) || abandonHunt(StationAction(action)) ||
              (action >= std::uint32_t(StationAction::GateSignal) && action <= std::uint32_t(StationAction::LastGate))) &&
             (!action || request) &&
             validOrderSize(StationAction(action), batches) && pulse < 4 && weapon <= 9 && (!weapon || (press && !action)) &&

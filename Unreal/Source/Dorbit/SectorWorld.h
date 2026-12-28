@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Encounter.h"
+#include "StoryIntercepts.h"
 #include "GateSession.h"
 #include "SectorRoutes.h"
 #include "SectorGeometry.h"
@@ -14,6 +14,8 @@ class SectorWorld
 {
     static constexpr auto ArenaIndex = SectorRoutes::Sectors.size();
     std::array<Encounter, ArenaIndex + 1> sectors{};
+    std::array<StoryIntercepts, ArenaIndex> intercepts{};
+    std::uint32_t storyTick = 0;
     std::mt19937 director;
     std::array<std::size_t, Capacity> membership{};
 
@@ -25,6 +27,8 @@ class SectorWorld
         arriving = current.pilots[slot];
         arriving.contributed = 0;
         arriving.arenaContributed = 0;
+        arriving.intercept = 0;
+        arriving.warningTicks = 0;
         arriving.shares = {};
         arriving.share = 0;
         // Event counters and their last target IDs stay together. The
@@ -124,6 +128,7 @@ public:
         for (auto& encounter : sectors) encounter.fight.seed(value++);
     }
 
+    std::uint32_t campaignTick() const { return storyTick; }
     void setGallery(bool value) { sectors.front().gallery = value; }
     SentinelRules& fight(int slot) { return sectors[membership[slot]].fight; }
     SentinelPilot& pilot(int slot) { return fight(slot).pilots[slot]; }
@@ -174,14 +179,18 @@ public:
             locate(i, ships[i].map);
             if (ships[i].docked) pilot(i).arenaContributed = 0;
         }
+        ++storyTick;
         if (!sectors.back().map && gates.run.openMap()) prepareArena(gates.run.openMap());
         for (std::size_t s = 0; s < ArenaIndex + (sectors.back().map != 0); ++s)
         {
             Ship local[Capacity]{};
             for (int i = 0; i < Capacity; ++i)
                 if (membership[i] == s) local[i] = ships[i];
-            sectors[s].advance(local, commands, sectorField(sectors[s].map, mapOne), &gates.run,
+            const auto field = sectorField(sectors[s].map, mapOne);
+            sectors[s].advance(local, commands, field, &gates.run,
                 s == ArenaIndex ? sectors.front().fight.pilots : nullptr);
+            if (s < ArenaIndex && !sectors[s].gallery)
+                intercepts[s].advance(sectors[s].fight, local, field, gates.run, gates.keys, storyTick);
             for (int i = 0; i < Capacity; ++i)
                 if (membership[i] == s) ships[i] = local[i];
         }

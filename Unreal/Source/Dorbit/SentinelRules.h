@@ -2,8 +2,10 @@
 
 #include "ContactTactics.h"
 #include "CampaignState.h"
+#include "Expedition.h"
 #include "RollCall.h"
 #include "Cargo.h"
+#include "HuntBoard.h"
 #include "Armory.h"
 #include "Research.h"
 #include "RepairKit.h"
@@ -71,6 +73,7 @@ struct SentinelState
     std::array<Bolt, 5> bolts{};
     std::array<std::uint32_t, Capacity> victims{};
     bool chargeHit = false;
+    bool paid = false; // Distinguish an assisted kill from a retreat or escort-only kill.
     int shotsLeft = 0;
     ContactTactics tactics{};
     GalaxyGates::Boss boss{};
@@ -108,12 +111,16 @@ struct SentinelPilot
     int share = 0;
     Vector position{};
     Cargo cargo{};
-    SentinelHunt hunt{};
+    Hunts::Run hunt{};
+    Hunts::Slots hunts{};
     Campaign::State campaign{};
+    std::uint8_t intercept = 0; // Owner's radio warning, mission number (one-based).
+    int warningTicks = 0, scoutRetry = 0;
     RollCall::State jobs{};
     GalaxyGates::Progress gates{};
     GalaxyGates::Id victory = 0;
     bool wonItem = false;
+    Expedition::State expedition{};
     // Per-tick authority events. Each contact can die only once in one step.
     std::array<Species, MaxContacts> defeated{};
     std::uint32_t defeatedCount = 0, combatMap = 0, salvaged = 0;
@@ -313,7 +320,7 @@ public:
             if (!enemy.openingGuard()) fly(enemy, chosen >= 0 ? &inputs[chosen] : nullptr, field, course);
         }
         for (auto& enemy : enemies)
-            if (!arena && (waiting & enemy.mask()) && !--enemy.respawn) reset(enemy, true);
+            if (!arena && enemy.id <= ContactCount && (waiting & enemy.mask()) && !--enemy.respawn) reset(enemy, true);
         patrolTime += TickSeconds;
     }
 
@@ -502,8 +509,14 @@ private:
         // Only the director changes arena generations. Losing the last
         // target during rescue must not detach the survivor from its wave.
         enemy.life = GalaxyGates::find(sector) ? old.life : old.life + 1;
-        if (!respawn || old.openingGuard()) enemy.position = old.position;
-        if (!respawn)
+        if (enemy.id > ContactCount && !GalaxyGates::find(sector))
+        {
+            // A retreat ends the life without a wreck or a patrol respawn.
+            enemy.respawn = 1;
+            enemy.hull = enemy.shield = 0.;
+        }
+        else if (!respawn || old.openingGuard()) enemy.position = old.position;
+        if (!respawn && !enemy.respawn)
         {
             enemy.shield = old.shield;
             enemy.hull = old.hull;
@@ -587,6 +600,11 @@ private:
     void award(SentinelState& enemy, SentinelPilot* home)
     {
         enemy.respawn = enemy.stats().respawn;
+        if (enemy.id > ContactCount && !GalaxyGates::find(sector))
+        {
+            enemy.respawn = 1;
+            enemy.shield = 0.;
+        }
         enemy.phase = LancePhase::Idle;
         enemy.phaseTicks = 0;
         enemy.travel = 0;
@@ -602,6 +620,7 @@ private:
             else if (home && (home[i].arenaContributed & enemy.mask())) contributors[count++] = &home[i];
         }
         if (!count) return; // An unaided escort earns no drop.
+        enemy.paid = true;
         dropBox(enemy);
         // All connected contributors, including those awaiting rescue. Rank
         // by peer ID, independent of slot order or which shot was lethal.
@@ -623,9 +642,9 @@ private:
             {
                 pilot.share = pilot.shares[enemy.id - 1] = int(share);
                 pilot.defeated[pilot.defeatedCount++] = enemy.home().species;
-                if (enemy.home().species == Species::Sentinel && pilot.hunt.progress < pilot.hunt.required) ++pilot.hunt.progress;
+                if (auto* run = Hunts::find(pilot, enemy.home().species); run && !run->ready()) ++run->progress;
             }
-            pilot.hunt.settle(pilot.credits, pilot.points);
+            Hunts::settle(pilot);
         }
         for (auto& pilot : pilots) pilot.contributed &= ~enemy.mask();
     }
@@ -639,7 +658,7 @@ private:
             pilot.respawn = 180;
             if (pilot.escort) return; // The guest handles relaunch separately.
             pilot.credits = pilot.credits > 10 ? pilot.credits - 10 : 0;
-            pilot.hunt.settle(pilot.credits, pilot.points);
+            Hunts::settle(pilot);
         }
     }
 

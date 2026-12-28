@@ -1,0 +1,274 @@
+// Private staging helper for save_rehearsal.py. Input contains only game
+// values, catalog IDs and slot names. No legacy identities or file paths.
+#include "../Source/Dorbit/StationRules.h"
+#include <charconv>
+#include <iostream>
+#include <limits>
+
+namespace Rehearsal
+{
+using namespace DorbitFlight;
+static_assert(StationStorage::Record{}.version == 18);
+
+struct Reader
+{
+    std::istream& source;
+
+    bool tag(const char* expected)
+    {
+        std::string token;
+        return (source >> token) && token == expected;
+    }
+
+    template<class T>
+    bool number(T& target)
+    {
+        std::int64_t value;
+        if (!(source >> value) || value < std::numeric_limits<T>::min() ||
+            value > std::numeric_limits<T>::max()) return false;
+        target = static_cast<T>(value);
+        return true;
+    }
+
+    template<class T, std::size_t N>
+    bool array(std::array<T, N>& values)
+    {
+        for (auto& value : values) if (!number(value)) return false;
+        return true;
+    }
+
+    bool model(std::uint32_t& result)
+    {
+        std::string id;
+        if (!(source >> id)) return false;
+        result = shipModel(id);
+        return result < ShipCatalog.size();
+    }
+};
+
+bool foundry(Reader& in, StationProfile& p)
+{
+    auto& lab = p.foundry;
+    if (!in.tag("foundry") || !in.number(lab.lastUtc) || !in.number(lab.fairTurn) ||
+        !in.array(lab.stock)) return false;
+    for (std::size_t i = 0; i < lab.level.size(); ++i)
+    {
+        std::uint32_t start;
+        if (!in.tag("module") || !in.number(lab.level[i]) || !in.number(lab.enabled[i]) ||
+            !in.number(lab.carry[i]) || !in.number(start) || !in.number(lab.finish[i])) return false;
+        if (!lab.finish[i])
+        {
+            if (start) return false;
+        }
+        else if (start > lab.lastUtc || lab.finish[i] <= start ||
+            lab.finish[i] - start != lab.cost(i).seconds) return false;
+    }
+    for (auto& queue : lab.robots)
+    {
+        if (!in.tag("robots") || !in.number(queue.credit) || !in.number(queue.advanced) ||
+            !in.number(queue.count) || queue.count > queue.Slots) return false;
+        for (unsigned i = 0; i < queue.count; ++i)
+        {
+            unsigned advanced;
+            if (!in.number(queue.started[i]) || !in.number(advanced) || advanced > 1) return false;
+            queue.advancedMask |= static_cast<std::uint16_t>(advanced << i);
+        }
+    }
+    auto& shipment = p.shipment;
+    return lab.started() && lab.valid() && in.tag("shipment") && in.number(shipment.sequence) &&
+        (!shipment.sequence || (in.model(p.yard.recipient) && in.number(shipment.departure) &&
+        in.number(shipment.arrival) && in.array(shipment.manifest)));
+}
+
+bool slotIndex(std::string_view slot, std::string_view prefix, unsigned limit, unsigned& index)
+{
+    if (slot.substr(0, prefix.size()) != prefix) return false;
+    slot.remove_prefix(prefix.size());
+    if (slot.empty() || slot.front() == '0') return false;
+    const auto end = slot.data() + slot.size();
+    const auto parsed = std::from_chars(slot.data(), end, index);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || !index || index > limit) return false;
+    --index;
+    return true;
+}
+
+// Count every instance once. The active loadout is moved from staging only
+// after all ships are fitted, so installed gear stays in the global totals.
+bool item(Reader& in, StationProfile& p, std::array<unsigned, ShipCatalog.size()>& extras)
+{
+    std::string id, location, slot;
+    unsigned enabled;
+    if (!in.tag("item") || !(in.source >> id >> location >> slot) ||
+        !in.number(enabled) || enabled > 1 || (!enabled && id != "repair-auto")) return false;
+    const auto model = shipModel(location);
+    const bool stored = location == "-";
+    if (stored ? slot != "-" || !enabled : !p.yard.owns(model)) return false;
+    const auto ship = stored ? Waymark : model;
+    const auto& spec = ShipCatalog[ship];
+    auto& fit = p.yard.parked[ship];
+    unsigned index;
+    static constexpr std::string_view lasers[]{"laser", "mp-1", "lf-2", "lf-3", "lf-4"};
+    static_assert(std::size(lasers) == LaserCatalog.size());
+    for (unsigned i = 0; i < std::size(lasers); ++i)
+    {
+        if (id != lasers[i]) continue;
+        ++(i ? p.bay.owned[i - 1] : p.owned);
+        if (stored) return true;
+        if (!slotIndex(slot, "laser", spec.lasers, index) || fit.lasers[index]) return false;
+        fit.lasers[index] = i + 1;
+        return true;
+    }
+    for (unsigned i = 0; i < GeneratorCatalog.size(); ++i)
+    {
+        if (id != GeneratorCatalog[i].id) continue;
+        ++p.generators.owned[i];
+        if (stored) return true;
+        if (!slotIndex(slot, "generator", spec.generators, index) ||
+            fit.generators[index] != Generators::Empty) return false;
+        fit.generators[index] = i;
+        return true;
+    }
+    if (id == "hst-1" || id == "hst-2")
+    {
+        const unsigned rack = id == "hst-1" ? 1 : 2;
+        ++p.arms.owned[rack - 1];
+        if (stored) return true;
+        if (slot != "launcher1" || fit.rack) return false;
+        fit.rack = rack;
+        return true;
+    }
+    if (id != "rep-1" && id != "rep-2" && id != "repair-auto") return false;
+    const unsigned extra = id == "rep-1" ? 0 : id == "rep-2" ? 1 : 2;
+    ++p.kit.owned[extra];
+    if (stored) return true;
+    if (!slotIndex(slot, "extra", spec.extras, index) || (extras[ship] & (1u << index))) return false;
+    extras[ship] |= 1u << index;
+    if (extra == 2)
+    {
+        if (fit.controller) return false;
+        fit.controller = 1;
+        fit.enabled = enabled;
+    }
+    else
+    {
+        if (fit.robot) return false;
+        fit.robot = extra + 1;
+    }
+    return true;
+}
+
+bool hunts(Reader& in, StationProfile& p)
+{
+    unsigned count;
+    if (!in.tag("hunts") || !in.number(count) || count > Hunts::Limit) return false;
+    // Godot accepts hunts outside the equipment sequence. Allocate local IDs
+    // from the latest revision down, reserving any shipment's sequence.
+    p.revision = (std::max)(p.revision, count + unsigned(p.shipment.sequence != 0));
+    auto sequence = p.revision;
+    for (unsigned i = 0; i < count; ++i)
+    {
+        std::string target;
+        auto& run = Hunts::at(p, i);
+        if (!in.tag("hunt") || !(in.source >> target) || !in.number(run.progress) ||
+            !in.number(run.required) || !in.number(run.reward) || !in.number(run.research)) return false;
+        const auto offer = std::find_if(std::begin(Hunts::Offers), std::end(Hunts::Offers),
+            [&](const auto& entry) { return target == entry.target().model; });
+        if (offer == std::end(Hunts::Offers)) return false;
+        p.hunts.species[i] = offer->species;
+        if (sequence == p.shipment.sequence) --sequence;
+        run.run = sequence--;
+    }
+    return Hunts::valid(p);
+}
+
+const char* convert(std::istream& source, ProfileKind& kind, StationProfile& p)
+{
+    Reader in{source};
+    p = {};
+    std::string mode;
+    if (!in.tag("rehearsal-v18") || !(source >> mode) || (mode != "guest" && mode != "server") ||
+        !in.number(p.credits) || !in.number(p.revision)) return "pilot";
+    kind = mode == "guest" ? ProfileKind::Offline : ProfileKind::Server;
+    if (!in.tag("ammo") || !in.number(p.ammo) || !in.array(p.arms.pulse) ||
+        !in.array(p.arms.rockets)) return "ammunition";
+    for (std::size_t i = 0; i < p.gates.gates.size(); ++i)
+    {
+        auto& stock = p.gates.gates[i];
+        unsigned signal;
+        if (!in.tag("gate") || !in.tag(GalaxyGates::Catalog[i].key) || !in.number(stock.parts) ||
+            !in.number(signal) || !in.number(stock.progress)) return "gate stock";
+        stock.signal = static_cast<GalaxyGates::SignalState>(signal);
+    }
+    if (!p.gates.valid()) return "gate progress";
+    auto& chart = p.expedition;
+    if (!in.tag("expedition") || !in.number(chart.signals) || !in.number(chart.archive) ||
+        !in.array(chart.legs) || !in.array(chart.repairs) || !in.number(chart.memories) || !chart.valid()) return "expedition";
+    if (!in.tag("research") || !in.number(p.points) || !in.number(p.skills.resets) ||
+        !in.array(p.skills.levels) || !p.skills.valid()) return "research";
+    unsigned channel;
+    if (!in.tag("story") || !in.number(p.campaign.step) || !in.number(p.campaign.progress) ||
+        !in.number(channel) || channel > 2) return "story";
+    p.campaign.channel = static_cast<Campaign::Channel>(channel);
+    if (!p.campaign.valid()) return "campaign progress or ending";
+    if (!in.tag("jobs") || !in.number(p.jobs.tracked) || !in.array(p.jobs.steps) ||
+        !in.array(p.jobs.endings) || !p.jobs.valid()) return "Roll Call";
+    unsigned initialized;
+    if (!in.tag("industry") || !in.number(initialized) || initialized > 1 ||
+        (initialized && !foundry(in, p))) return "Foundry stock, clock, carry, robots or build timing";
+
+    auto& yard = p.yard;
+    yard.owned = 0;
+    unsigned count;
+    if (!in.tag("fleet") || !in.model(yard.active) || !in.number(count) ||
+        count > ShipCatalog.size()) return "fleet";
+    for (unsigned i = 0; i < count; ++i)
+    {
+        std::uint32_t ship;
+        if (!in.tag("ship") || !in.model(ship) || yard.owns(ship)) return "unknown or duplicate hull";
+        yard.owned |= 1u << ship;
+        auto& fit = yard.parked[ship];
+        if (!in.array(fit.cargo)) return "cargo";
+        for (auto& group : fit.boosts.groups)
+            if (!in.number(group.resource) || !in.number(group.remaining) ||
+                !in.number(group.elapsed)) return "boost";
+        if (!fit.boosts.valid(p.revision)) return "boost or revision";
+    }
+    if (!yard.owns(Waymark) || !yard.owns(yard.active) || !yard.owns(yard.recipient))
+        return "missing Waymark, active hull or shipment recipient";
+    if (!p.shipment.valid(p.revision, shipHold(yard.recipient, p.skills), p.foundry.lastUtc))
+        return "shipment timing, capacity or sequence";
+    p.owned = 0;
+    p.generators.owned.fill(0);
+    std::array<unsigned, ShipCatalog.size()> extras{};
+    if (!in.tag("items") || !in.number(count)) return "inventory";
+    for (unsigned i = 0; i < count; ++i)
+        if (!item(in, p, extras)) return "item model, location or conflicting slot";
+    ShipyardDetail::install(p, yard.parked[yard.active]);
+    yard.parked[yard.active] = {};
+    // Check the original revision budget before allocating local hunt IDs.
+    if (!p.valid()) return "UE profile constraints (hold size or revision budget)";
+    if (!hunts(in, p)) return "hunt board";
+    if (!in.tag("end") || (source >> std::ws).peek() != std::char_traits<char>::eof()) return "trailing data";
+    return nullptr;
+}
+}
+
+int main()
+{
+    using namespace DorbitFlight;
+    StationProfile profile, loaded;
+    ProfileKind kind{};
+    if (const auto* reason = Rehearsal::convert(std::cin, kind, profile))
+    {
+        std::cerr << "invalid or unsupported " << reason << '\n';
+        return 1;
+    }
+    const ProfileFile file{"converted.profile", kind};
+    if (file.create(profile) != StationResult::Ok || file.load(loaded) != StationResult::Ok ||
+        std::memcmp(&profile, &loaded, sizeof(profile)) != 0)
+    {
+        std::cerr << "profile creation or read-back failed\n";
+        return 2;
+    }
+    return 0;
+}

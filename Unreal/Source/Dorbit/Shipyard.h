@@ -262,7 +262,7 @@ inline bool validShipyard(const Profile& p)
     kit.controller = starter.controller;
     kit.enabled = starter.enabled;
     const auto budget = p.revision - required;
-    return bay.valid(p.owned, bay.count(1), budget) && generators.valid(budget) &&
+    return bay.valid(p.owned, bay.count(1), budget) && generators.valid(budget, true) &&
         arms.valid(budget) && kit.valid(budget);
 }
 

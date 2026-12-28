@@ -5,6 +5,7 @@
 #include "FlightPilot.h"
 #include "FlightTiming.h"
 #include "PilotAccount.h"
+#include "PilotProof.h"
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "IPAddress.h"
@@ -12,6 +13,20 @@
 #include "UnrealClient.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFlightLink, Log, All);
+
+static bool LoadPilotCredential(const FString& Path, DorbitFlight::PilotAccess::Credential& Result)
+{
+    TUniquePtr<FArchive> File(IFileManager::Get().CreateFileReader(*Path, FILEREAD_Silent));
+    if (!File) return false;
+    const int64 Size = File->TotalSize();
+    if (Size <= 0 || Size > 1024) return false;
+    char Text[1024];
+    File->Serialize(Text, Size);
+    const bool bValid = !File->IsError() &&
+        DorbitFlight::PilotAccess::parseCredential(std::string_view(Text, size_t(Size)), Result);
+    OPENSSL_cleanse(Text, sizeof(Text));
+    return bValid;
+}
 
 FString FFlightLink::ProfileRoot(bool bAutomation)
 {
@@ -29,6 +44,16 @@ FFlightLink::FFlightLink(const FString& InEndpoint) : Endpoint(InEndpoint)
     FString Name = Endpoint.Replace(TEXT(":"), TEXT("-"));
     if (Name.Contains(TEXT("/")) || Name.Contains(TEXT("\\"))) return;
     bPairTest = FParse::Param(FCommandLine::Get(), TEXT("DorbitPairTest"));
+    if (!bPairTest)
+    {
+        const FString File = FPlatformMisc::GetEnvironmentVariable(TEXT("DORBIT_PILOT_FILE"));
+        if (!File.IsEmpty())
+        {
+            bIssued = true;
+            bCredentialReady = LoadPilotCredential(File, Credential);
+            return; // A configured credential must never fall back to a test key.
+        }
+    }
     const FString Root = ProfileRoot(bPairTest) / TEXT("Connections");
     const FString Path = Root / (Name + TEXT(".key"));
     FString Value;
@@ -49,6 +74,11 @@ FFlightLink::FFlightLink(const FString& InEndpoint) : Endpoint(InEndpoint)
         if (FParse::Param(FCommandLine::Get(), TEXT("DorbitTenPilots"))) ExpectedPilots = 10;
         if (!IsWingman()) FrameMs.Reserve(90 * 60);
     }
+}
+
+FFlightLink::~FFlightLink()
+{
+    OPENSSL_cleanse(Credential.verifier.data(), Credential.verifier.size());
 }
 
 bool FFlightLink::IsWingman()
@@ -133,12 +163,22 @@ void FFlightLink::Disconnect(bool bPlanned)
     Owner = {};
     Incoming = World = {};
     bConnected = false;
+    bProofSent = false;
+    ProofBytes = 0;
+    Challenge = {};
+    Response = {};
     RetryAt = FPlatformTime::Seconds() + 1.;
 }
 
 FString FFlightLink::Status() const
 {
-    if (!Profile.IsValid()) return TEXT("Cannot open server profile key");
+    if (bIssued)
+    {
+        if (!bCredentialReady) return TEXT("Cannot read pilot credential    /    Check DORBIT_PILOT_FILE");
+        if (!Socket && RetryAt) return TEXT("Join failed    /    Check server, pilot file or existing login    /    Retrying");
+        if (!World.owner) return TEXT("Authenticating pilot");
+    }
+    else if (!Profile.IsValid()) return TEXT("Cannot open server profile key");
     if (!WarmupFrames && !Socket) return TEXT("Disconnected    /    Retrying connection");
     if (!World.owner) return TEXT("Connecting to flight server");
     return FString::Printf(TEXT("Flight test    /    Pilot %u    /    %d in sector"), World.owner, Pilots);
@@ -158,7 +198,7 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
             (MapId != DorbitFlight::SectorRoutes::None && MapId != Ship.map)) return false;
         MapId = Ship.map;
     }
-    if (!DorbitFlight::validRoster(Fight, MapId)) return false;
+    if (!DorbitFlight::validRoster(Fight, MapId) || !Fight.trade.valid(Incoming.owner)) return false;
     if (Fight.repairing > 1 || !DorbitFlight::finitePoint(Fight.projectile) || Fight.inFlight > 20 || Fight.loaded > Fight.capacity || Fight.capacity > 5 ||
         !DorbitFlight::finitePoint(Fight.target) || !DorbitFlight::finitePoint(Fight.bolt) || !DorbitFlight::finitePoint(Fight.drop) ||
         !FMath::IsFinite(Fight.hull) || !FMath::IsFinite(Fight.shield) ||
@@ -204,8 +244,32 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
     return true;
 }
 
+bool FFlightLink::Authenticate()
+{
+    if (!ProofBytes)
+    {
+        if (!Socket->Wait(ESocketWaitConditions::WaitForRead, FTimespan::Zero())) return true;
+        int32 Bytes = 0;
+        if (!Socket->Recv(reinterpret_cast<uint8*>(&Challenge) + Received, int32(sizeof(Challenge)) - Received, Bytes)
+            || Bytes <= 0) return false;
+        Received += Bytes;
+        if (Received < int32(sizeof(Challenge))) return true;
+        if (!DorbitFlight::PilotAccess::answer(Credential, Challenge, Response)) return false;
+        Received = 0;
+        ProofBytes = sizeof(Response);
+    }
+    if (!Socket->Wait(ESocketWaitConditions::WaitForWrite, FTimespan::Zero())) return true;
+    int32 Bytes = 0;
+    if (!Socket->Send(reinterpret_cast<const uint8*>(&Response) + sizeof(Response) - ProofBytes, ProofBytes, Bytes)
+        || Bytes <= 0) return false;
+    ProofBytes -= Bytes;
+    bProofSent = !ProofBytes;
+    return true;
+}
+
 bool FFlightLink::Exchange(double Now, DorbitFlight::Field Field)
 {
+    if (bIssued && !World.owner && Now - ConnectedAt >= DorbitFlight::PilotAccess::TimeoutSeconds) return false;
     if (!bConnected)
     {
         const auto State = Socket->GetConnectionState();
@@ -213,6 +277,7 @@ bool FFlightLink::Exchange(double Now, DorbitFlight::Field Field)
         if (State != SCS_Connected) return Now - ConnectedAt < 15.;
         bConnected = true;
     }
+    if (bIssued && !bProofSent) return Authenticate();
     if (!Outgoing.IsEmpty() && Socket->Wait(ESocketWaitConditions::WaitForWrite, FTimespan::Zero()))
     {
         int32 Bytes = 0;
@@ -240,7 +305,7 @@ bool FFlightLink::Exchange(double Now, DorbitFlight::Field Field)
 void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWaymarkDrive& Drive,
     DorbitFlight::Input Command, DorbitFlight::Field Field, float Seconds)
 {
-    if (!Profile.IsValid()) return;
+    if (bIssued ? !bCredentialReady : !Profile.IsValid()) return;
     if (WarmupFrames > 0 && --WarmupFrames > 0) return;
     const double Now = FPlatformTime::Seconds();
     if (!PairStarted) PairStarted = Now;
@@ -309,8 +374,11 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
                 World.owner, Fight.share, Fight.shots, Fight.rounds, Pilots);
         }
     }
-    FMemory::Memcpy(Command.profile, &Profile, sizeof(Command.profile));
-    if (bConnected)
+    if (bIssued) FMemory::Memzero(Command.profile);
+    else FMemory::Memcpy(Command.profile, &Profile, sizeof(Command.profile));
+    // The first authoritative snapshot acknowledges login. Wait for it before
+    // predicting or sending inputs on an issued connection.
+    if (bConnected && (!bIssued || World.owner))
     {
         for (int32 Step = Drive.Steps(Seconds); Step > 0; --Step)
         {

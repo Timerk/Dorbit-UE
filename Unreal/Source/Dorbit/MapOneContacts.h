@@ -137,17 +137,28 @@ constexpr const ContactRoster* sectorContacts(std::uint32_t map)
     }
 }
 
+// The final two world slots are dormant between story deployments.
+constexpr unsigned WorldContacts = ContactCount + 2;
 constexpr unsigned rosterSize(std::uint32_t map)
 {
     const auto* gate = GalaxyGates::find(map);
-    return gate ? gate->size() : sectorContacts(map) ? ContactCount : 0;
+    return gate ? gate->size() : sectorContacts(map) ? WorldContacts : 0;
 }
 
 // Call with a validated zero-based index. Spawn positions come from Run.
 constexpr ContactHome rosterSlot(std::uint32_t map, unsigned index)
 {
     const auto* gate = GalaxyGates::find(map);
-    if (!gate) return (*sectorContacts(map))[index];
+    if (!gate)
+    {
+        if (index < ContactCount) return (*sectorContacts(map))[index];
+        const bool first = index == ContactCount;
+        using S = Species;
+        const auto kind = map == 0 ? (first ? S::Scout : S::Sentinel) :
+            map == 7 ? (first ? S::Needle : S::Grafter) :
+            ((map == 1 && first) || (map == 2 && !first)) ? S::Skirmisher : S::Raider;
+        return {kind, {}};
+    }
     const unsigned role = index < gate->pool.runners ? 0 : index + 1 == gate->size() ? 2 : 1;
     return {Species(unsigned(Species::Shardling) + (map - GalaxyGates::Vashar) * 3 + role), {}};
 }

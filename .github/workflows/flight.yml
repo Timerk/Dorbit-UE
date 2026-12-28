@@ -16,6 +16,10 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 Unreal/trial.py server
+      - name: Test issued pilot access on loopback
+        env:
+          DORBIT_TEST_PILOT_SERVER: build/ue59/standalone/Linux/DorbitServer
+        run: python3 -m unittest discover -s tests -p test_pilot_access.py -v
       - name: Test two pilots on the packaged Map One
         env:
           DORBIT_TEST_ENDPOINT: 127.0.0.1:7777
@@ -31,3 +35,8 @@ jobs:
           grep DORBIT_SERVER_READY server.log
           cd "$GITHUB_WORKSPACE"
           python3 -m unittest discover -s tests -p test_unreal_server.py -v
+          python3 -m unittest discover -s tests -p test_player_trading.py -v
+      - name: Test shared construction and relay travel across restarts
+        env:
+          DORBIT_TEST_RELAY_SERVER: build/ue59/standalone/Linux/DorbitServer
+        run: python3 -m unittest discover -s tests -p test_relay_server.py -v

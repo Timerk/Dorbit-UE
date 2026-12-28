@@ -61,14 +61,17 @@ struct Generators
     std::array<std::uint32_t, GeneratorCatalog.size()> owned{1,0,0,0,0,0,0,0,0,0,0,0,0,1};
     std::array<std::uint32_t, 6> slots{WardI, Ion, Empty, Empty, Empty, Empty};
 
-    bool valid(std::uint32_t revision) const
+    bool valid(std::uint32_t revision, bool allowTrades = false) const
     {
-        if (revision > RevisionLimit || !owned[WardI] || owned[Ion] != 1) return false;
+        if (revision > RevisionLimit || (!allowTrades && (!owned[WardI] || owned[Ion] != 1))) return false;
         // Each non-starter acquisition and each changed slot costs at least
         // one transaction. Other station actions also advance the revision.
         std::uint64_t required = 0;
-        for (auto count : owned) required += count;
-        required -= 2;
+        for (std::size_t i = 0; i < owned.size(); ++i)
+        {
+            if (i == WardI || i == Ion) required += owned[i] ? owned[i] - 1 : 1;
+            else required += owned[i];
+        }
         auto remaining = owned;
         constexpr Generators starter{};
         for (std::size_t i = 0; i < slots.size(); ++i)
@@ -94,10 +97,10 @@ struct Generators
     }
 
     // The caller checks valid(currentRevision) and advances it once on Ok.
-    GeneratorResult buy(std::size_t model, std::uint32_t& credits)
+    GeneratorResult buy(std::size_t model, std::uint32_t& credits, bool allowTrades = false)
     {
         using R = GeneratorResult;
-        if (model >= owned.size() || !valid(RevisionLimit - 1)) return R::Invalid;
+        if (model >= owned.size() || !valid(RevisionLimit - 1, allowTrades)) return R::Invalid;
         const auto price = GeneratorCatalog[model].price;
         if (!price) return R::Unavailable;
         if (credits < price) return R::InsufficientCredits;

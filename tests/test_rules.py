@@ -17,7 +17,7 @@ class GameRulesTest(unittest.TestCase):
                             "-fno-exceptions", "-fno-rtti", source, "-o", exe],
                            cwd=work, check=True, timeout=90)
             args = [exe]
-            if name in ("flight_autopilot", "map_one_contacts", "campaign_play", "roll_call"):
+            if name in ("flight_autopilot", "map_one_contacts", "campaign_play", "roll_call", "expedition", "story_intercepts"):
                 args.append(source.parents[1] / "Unreal/Server/map1.colliders")
             if snapshots:
                 packets = Path(work) / "snapshots.bin"
@@ -42,16 +42,25 @@ class GameRulesTest(unittest.TestCase):
                 for pilot in (3, 4):
                     sender.sendall(data[:wire.SNAPSHOT_SIZE])
                     data = data[wire.SNAPSHOT_SIZE:]
-                    owner, _, ships, _, contacts, _, _, _, jobs, gate = wire.snapshot(reader)
+                    owner, _, ships, _, contacts, _, _, story, jobs, gate, hunts, trade, field = wire.snapshot(reader)
                     self.assertEqual((owner, list(ships)), (pilot, [pilot]))
                     self.assertEqual(ships[pilot][20], arena if pilot == 3 else 0)
                     self.assertEqual(jobs[0], pilot - 2)
                     self.assertEqual(gate[:9], (0, pilot - 3) + (0,) * 7)
                     self.assertEqual(gate[9:], (arena, 2, 3, 1, wave, 0, 3, 1, 0))
-                    self.assertEqual(len(contacts), size if pilot == 3 else 5)
+                    self.assertEqual((hunts, trade), ({}, (0,) * 48))
+                    self.assertEqual(field[:2], (1 << (16 + pilot - 3),) * 2)
+                    self.assertEqual(story[-1], 0)  # No campaign warning from an arena wave.
+                    self.assertEqual(field[2:12], (0,) * 10)
+                    self.assertEqual(field[12], 0)  # Private memory mask precedes the eight shared stages.
+                    self.assertEqual(field[13:], (0,) * 8 + (-1, 0, 0))
+                    self.assertEqual(len(contacts), size if pilot == 3 else 7)
                     if pilot == 3:
                         self.assertEqual(contacts[-1][8:10], (size, boss))
                         self.assertEqual(contacts[-1][11], 0)
+                    else:
+                        self.assertEqual([unit[8:10] for unit in contacts[5:]], [(6, 1), (7, 0)])
+                        self.assertTrue(all(unit[11] == 1 for unit in contacts[5:]))
 
     def test_sector_geometry(self):
         self.run_rules("sector_geometry")
@@ -66,8 +75,17 @@ class GameRulesTest(unittest.TestCase):
         self.run_rules("campaign")
         self.run_rules("campaign_play")
 
+    def test_story_intercepts(self):
+        self.run_rules("story_intercepts")
+
+    def test_hunt_board(self):
+        self.run_rules("hunt_board")
+
     def test_roll_call(self):
         self.run_rules("roll_call")
+
+    def test_expedition(self):
+        self.run_rules("expedition")
 
     def test_autopilot(self):
         self.run_rules("flight_autopilot")
@@ -122,3 +140,6 @@ class GameRulesTest(unittest.TestCase):
 
     def test_account(self):
         self.run_rules("pilot_account")
+
+    def test_player_trading(self):
+        self.run_rules("player_trading")
