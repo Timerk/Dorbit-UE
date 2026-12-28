@@ -2549,7 +2549,11 @@ void AFlightHUD::DrawHUD()
                                 Stroke(At + FVector2D(FMath::Cos(A), FMath::Sin(A)) * 16.,
                                     At + FVector2D(FMath::Cos(B), FMath::Sin(B)) * 16., Gold, 2.f);
                             }
-                            Label(Text, At.X, At.Y + 34, Gold, KeyFont, .5f);
+                            // Keep the marker caption clear of the mission and Roll Call text.
+                            if (At.X > X - 110 && At.Y < 366)
+                                Label(Text, FMath::Min(float(At.X) - 25.f, X - 28.f), At.Y, Gold, KeyFont, 1.f);
+                            else
+                                Label(Text, At.X, At.Y + 34, Gold, KeyFont, .5f);
                         };
                         const bool bInside = (Goal.position - Drive.Ship.position()).squared() <= Goal.radius * Goal.radius;
                         if (!bInside || Current->site.drift) Mark(Goal.position, UTF8_TO_TCHAR(Goal.name), 54.f);

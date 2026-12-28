@@ -140,6 +140,7 @@ void journey(ProfileKind kind, Story::Channel ending)
     for (int step = 0; step < Story::Count; ++step)
     {
         const auto before = p.campaign;
+        const auto credits = p.credits, points = p.points;
         const auto& m = Story::Steps[step];
         REQUIRE(before.current() == &m);
         const auto guide = Story::instructions(m, Story::destination(m));
@@ -181,13 +182,22 @@ void journey(ProfileKind kind, Story::Channel ending)
         }
         const auto saved = run.account.profile;
         REQUIRE(saved.campaign.step == step + 1 && !run.view().campaign.scanning);
+        // Two story scans also finish a first survey at the very same site.
+        // Check the separate awards before reopening the pilot at each step.
+        if (step == Story::index("night_shift") || step == Story::index("grey_ink"))
+        {
+            REQUIRE(saved.expedition.archive & Expedition::State::bit(m.map, 3));
+            REQUIRE(saved.credits == credits + m.reward.credits + (m.map == 0 ? 1000u : 2000u));
+            REQUIRE(saved.points == points + m.reward.research + 1);
+        }
         REQUIRE(!Story::radio(before, saved.campaign, false, false).empty());
         run.open(file, kind);
         REQUIRE(!std::memcmp(&saved, &run.account.profile, sizeof(saved)));
         REQUIRE(p.campaign == saved.campaign && p.credits == saved.credits && p.points == saved.points);
     }
     REQUIRE(p.campaign.complete() && p.campaign.channel == ending);
-    REQUIRE(p.credits == 18000 + 355200 + bounties - 1500 && p.points == 52);
+    REQUIRE(p.expedition.archive == (Expedition::State::bit(0, 3) | Expedition::State::bit(1, 3)));
+    REQUIRE(p.credits == 18000 + 355200 + bounties - 1500 + 3000 && p.points == 52 + 2);
     REQUIRE(Story::radio({}, p.campaign, true, false).find(
         ending == Story::Channel::Public ? "roll call" : "laughing") != std::string::npos);
     REQUIRE(!Story::marker(run.view(), run.ship).name);
