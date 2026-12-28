@@ -1027,7 +1027,7 @@ void AFlightSector::CheckLaunchMenu()
     using Page = FFlightLaunch::EPage;
     auto* PC = GetWorld()->GetFirstPlayerController();
     auto* Pilot = PC ? Cast<AFlightPilot>(PC->GetPawn()) : nullptr;
-    if (TimeInFlight > 20.f)
+    if (TimeInFlight > 35.f)
     {
         UE_LOG(LogFlightTrial, Error, TEXT("Menu check timed out at step %d"), MenuStep);
         FPlatformMisc::RequestExit(false);
@@ -1043,6 +1043,15 @@ void AFlightSector::CheckLaunchMenu()
         FScreenshotRequest::RequestScreenshot(FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / Name), false, false);
     };
     const auto& Menu = Pilot->MainMenu;
+    // Expiry uses real time. Once the deadline passes, fixed-step input may
+    // be several seconds behind. Leave the normal processing interval for
+    // each key transition and its associated menu action.
+    if (MenuStep >= 68 && Waiting > 0) { --Waiting; return; }
+    if (MenuStep >= 61 && MenuStep <= 72 && !Waiting)
+        UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_RECOVERY step=%d passed=%d page=%d row=%d writer=%d console=%d docked=%d"),
+            MenuStep, int32(bAssetsReady), int32(Menu.Page), Menu.Row, int32(Pilot->CanResetGuest()),
+            int32(Pilot->FirstFlight.InConsole()), int32(Pilot->Drive.Ship.docked));
+    if (MenuStep >= 68) Waiting = 14;
     switch (MenuStep++)
     {
     case 0:
@@ -1246,9 +1255,47 @@ void AFlightSector::CheckLaunchMenu()
     case 60:
         Key(EKeys::LeftMouseButton, false);
         bAssetsReady &= !Pilot->Combat.Selected && !Pilot->Combat.bAuto && Pilot->DestinationIndex == 3;
-        if (bAssetsReady && !Pilot->Chart.bOpen && Pilot->Chart.bRevealed && !Menu.Visible() &&
-            !Pilot->Link && !Pilot->bSaveError)
+        bAssetsReady &= !Pilot->Chart.bOpen && Pilot->Chart.bRevealed && !Menu.Visible() &&
+            !Pilot->Link && !Pilot->bSaveError && Pilot->CanResetGuest();
+        Key(EKeys::F7);
+        break;
+    case 61: Key(EKeys::F7, false); Key(EKeys::Up); break;
+    case 62: Key(EKeys::Up, false); Key(EKeys::Enter); break;
+    case 63:
+        Key(EKeys::Enter, false);
+        bAssetsReady &= Menu.Page == Page::ConfirmReset && !Menu.Row;
+        Capture(TEXT("GuestReset.png"));
+        Key(EKeys::Escape);
+        break;
+    case 64:
+        Key(EKeys::Escape, false);
+        bAssetsReady &= Menu.Page == Page::Home && Pilot->CanResetGuest();
+        Key(EKeys::Up);
+        break;
+    case 65: Key(EKeys::Up, false); Key(EKeys::Enter); break;
+    case 66:
+        Key(EKeys::Enter, false);
+        bAssetsReady &= Menu.Page == Page::ConfirmReset;
+        break;
+    case 67:
+        if (Menu.Page == Page::ConfirmReset) { --MenuStep; ++Waiting; break; }
+        Waiting = 14;
+        bAssetsReady &= Menu.Page == Page::Home && !Menu.Notice.IsEmpty() && Pilot->CanResetGuest();
+        Key(EKeys::Up);
+        break;
+    case 68: Key(EKeys::Up, false); Key(EKeys::Enter); break;
+    case 69: Key(EKeys::Enter, false); Key(EKeys::Down); break;
+    case 70:
+        bAssetsReady &= Menu.Page == Page::ConfirmReset && Menu.Row == 1;
+        Key(EKeys::Down, false);
+        Key(EKeys::Enter);
+        break;
+    case 71: Key(EKeys::Enter, false); break;
+    case 72:
+        if (bAssetsReady && Pilot->CanResetGuest() && !Menu.Visible() &&
+            Pilot->FirstFlight.InConsole() && Pilot->Drive.Ship.docked && !Pilot->bStation)
         {
+            UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_RESET_OK escape=1 expiry=1 confirmed=1 docked=1"));
             UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_MENU_OK invalid_port=1 guest=1 resumed=1 preflight=1 cockpit=1 chart=1 pad=1 retarget=1"));
         }
         else
@@ -2271,6 +2318,34 @@ void AFlightSector::CheckCrew()
                 Capture(TEXT("DefenseScan.png"));
             return;
         case 8:
+        {
+            // Stage a remote discovery on this disposable return pilot. Fly
+            // the journal with speech off and leave the actual ship in M1.
+            auto& Remote = Pilot->Solo->pilot(0).expedition;
+            Remote.signals |= Field::State::bit(4, 0);
+            Remote.archive |= Field::State::bit(4, 0);
+            Pilot->Radio.Level = 0;
+            Key(EKeys::N, true);
+            CrewKey = EKeys::N;
+            Waiting = 5;
+            ++SmokeStep;
+            return;
+        }
+        case 9:
+            if (Pilot->Chart.bJournal && !Pilot->Chart.Ledger) Press(EKeys::Left);
+            return;
+        case 10:
+            if (Pilot->Chart.Ledger == 4) Press(EKeys::Down);
+            return;
+        case 11:
+            if (Pilot->Chart.Record == 0 && Survey.recording(4, 0) == 0) Press(EKeys::Home);
+            return;
+        case 12:
+            if (!Pilot->Radio.IsReplayingRecord(7, 0) && !Pilot->Radio.Level && Pilot->Chart.bJournal)
+                Capture(TEXT("RemoteReport.png"));
+            return;
+        case 13:
+            UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_ARCHIVE_OK map=7 slot=0 speech=0"));
             UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_INTERCEPT_OK memory=1 contacts=%u"),
                 View.contacts[DorbitFlight::ContactCount].id);
             UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, true);

@@ -414,7 +414,9 @@ def check_crew(launch, captures, output=None):
         saved = receipt.groups()
         if returning and not re.search(r"DORBIT_INTERCEPT_OK memory=1 contacts=6\b", content):
             sys.exit("Campaign intercept or memory recovery did not complete.")
-        names = ("CrewReturn.png", "LostMemory.png", "FirstLight.png", "DefenseScan.png") if returning else (
+        if returning and "DORBIT_ARCHIVE_OK map=7 slot=0 speech=0" not in content:
+            sys.exit("Missing muted remote expedition report.")
+        names = ("CrewReturn.png", "LostMemory.png", "FirstLight.png", "DefenseScan.png", "RemoteReport.png") if returning else (
             "HuntBoard.png", "HuntsDocked.png", "HuntsFlight.png", "Journal.png", "RollCall.png", "CrewJump.png")
         check_images(captures, names, started, output or SAVED)
 
@@ -512,8 +514,11 @@ def check_menu_result(log, captures, started, output=None):
         sys.exit("Main menu did not complete. See the DorbitMenu log.")
     check_images(captures, ("MainMenu.png", "Connection.png", "Preflight.png", "FirstFlight.png",
                             "Cockpit.png", "Quickslots.png", "SectorChart.png", "NetworkChart.png", "NetworkRoute.png", "Discovery.png", "Radar.png"), started, output)
-    if "DORBIT_CHART_INPUT" in log:
-        check_images(captures, ("ChartDrag.png",), started, output)
+    if ("DORBIT_RESET_OK escape=1 expiry=1 confirmed=1 docked=1" not in log or
+            "DORBIT_POINTER pad=0 cursor=1" not in log or "DORBIT_CHART_INPUT" not in log or
+            "pad=1 retarget=1" not in log):
+        sys.exit("Main menu reset, pad or chart check incomplete.")
+    check_images(captures, ("GuestReset.png", "ChartDrag.png"), started, output)
 
 
 def check_editor_journey(engine, crew=False, route_motion=False):

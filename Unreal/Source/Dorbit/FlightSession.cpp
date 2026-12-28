@@ -3,6 +3,7 @@
 #include "FlightLink.h"
 #include "FlightSector.h"
 #include "PilotAccount.h"
+#include "GuestStore.h"
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
@@ -16,7 +17,7 @@ void AFlightPilot::ResetSessionControls()
     Trade = {};
     TradePayload = Manifest = {};
     Action = Request = Transaction = Weapon = Press = AimTarget = AimLife = 0;
-    MessageUntil = TradeNoticeUntil = WeaponUntil = PayoutUntil = SurveyUntil = DeliveryUntil = RadioUntil = 0.;
+    MessageUntil = TradeNoticeUntil = WeaponUntil = PayoutUntil = SurveyUntil = DeliveryUntil = 0.;
     bStation = bInspect = bTrackPulse = bEscortPulse = bHideHUD = bRadioReady = false;
     bForecast = bCollectors = bUtilities = false;
     Pulse = Kite = ShipIndex = GateIndex = 0;
@@ -101,10 +102,37 @@ bool AFlightPilot::PollLaunch(APlayerController& PC, float Seconds)
         return true;
     }
 
-    const Choice Selected = MainMenu.Poll(PC, Menu.Pad, Link.IsValid(), Link.IsValid() || Solo.IsValid());
+    const Choice Selected = MainMenu.Poll(PC, Menu.Pad, Link.IsValid(), Link.IsValid() || Solo.IsValid(), CanResetGuest());
     if (Selected != Choice::None) Menu.Play(&PC, FFlightMenu::ECue::Click);
     switch (Selected)
     {
+    case Choice::ResetGuest:
+    {
+        if (!CanResetGuest()) break;
+        if (!Guest->settle(Solo->pilot(0), true))
+        {
+            bSaveError = true;
+            break;
+        }
+        const auto Outcome = GuestSave->reset(*Guest);
+        if (Outcome != DorbitFlight::StationResult::Ok)
+        {
+            bSaveError = Outcome == DorbitFlight::StationResult::DurabilityUnknown ||
+                Outcome == DorbitFlight::StationResult::Stale;
+            MainMenu.Notice = TEXT("Guest reset stopped. Check the Offline folder.");
+            break;
+        }
+        ResetSessionControls();
+        FirstFlight = {};
+        if (Sector.IsValid())
+        {
+            Sector->ShowSector(0);
+            Sector->ShowMemory(FVector::ZeroVector, false);
+            Sector->ShowRift(0);
+        }
+        ResetFlight();
+    }
+        [[fallthrough]];
     case Choice::Play:
         if (!Link && !Solo)
         {

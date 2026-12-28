@@ -6,8 +6,8 @@ class APlayerController;
 
 struct FFlightLaunch
 {
-    enum class EPage { Closed, Home, Address, Connecting, Quit };
-    enum class EAction { None, Play, Settings, Connect, Cancel, Disconnect, Exit };
+    enum class EPage { Closed, Home, Address, Connecting, Quit, ConfirmReset };
+    enum class EAction { None, Play, Settings, Connect, Cancel, Disconnect, Exit, ResetGuest };
     EPage Page = EPage::Closed;
     int32 Row = 0;
     bool bEnabled = false, bProbe = false, bReleasing = false;
@@ -20,9 +20,10 @@ struct FFlightLaunch
     bool Validate();
     void Load(const FString& File);
     void Joined();
-    EAction Poll(APlayerController& PC, const struct FFlightGamepad& Pad, bool bOnline, bool bCanResume);
+    EAction Poll(APlayerController& PC, const struct FFlightGamepad& Pad, bool bOnline, bool bCanResume, bool bCanReset);
 
 private:
     FString Path;
     bool bReplace = true;
+    double ResetDeadline = 0.;
 };

@@ -17,7 +17,7 @@
 #include "EngineeringBoard.h"
 #include "FlightPilot.generated.h"
 
-namespace DorbitFlight { struct PilotAccount; }
+namespace DorbitFlight { struct PilotAccount; class GuestStore; }
 class AFlightSector;
 class FFlightLink;
 class UFont;
@@ -169,6 +169,9 @@ private:
     TUniquePtr<DorbitFlight::OfflineWingman> ParkedEscort;
     bool IsMenuCheck() const;
     void OpenGuest();
+    bool CanResetGuest() const;
+    FString GuestWarning;
+    TSharedPtr<DorbitFlight::GuestStore> GuestSave;
     bool PollLaunch(APlayerController& PC, float Seconds);
     void LeaveServer(const FString& Message);
     void ResetSessionControls();
@@ -215,8 +218,6 @@ private:
     int32 JournalPage = 0, ConfirmChapter = INDEX_NONE;
     DorbitFlight::RollCall::Board JobBoard;
     bool bRadioReady = false, bCampaign = false, bCrewCheck = false;
-    FString Transmission;
-    double RadioUntil = 0.;
     void UpdateJournal(const DorbitFlight::EncounterView& View);
     void StationInput(APlayerController& PC);
     void QueueRocket(uint32 Round);

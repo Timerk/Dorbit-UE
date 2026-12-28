@@ -186,7 +186,9 @@ void AFlightHUD::DrawPreflight(const AFlightPilot& Pilot)
     // Leave the active hull framed in the centre of the live camera view.
     Box(26, 26, 286, 488, Ink);
     Box(26, 26, 286, 3, Amber);
-    Text(Pilot.Link ? TEXT("PRIVATE MULTIPLAYER") : TEXT("OFFLINE GUEST   /   LOCAL SAVE"), 46, 60, 246, Ice);
+    if (!Pilot.Link && !Pilot.GuestWarning.IsEmpty())
+        Text(Pilot.GuestWarning, 46, 60, 246, Amber);
+    else Text(Pilot.Link ? TEXT("PRIVATE MULTIPLAYER") : TEXT("OFFLINE GUEST   /   LOCAL SAVE"), 46, 60, 246, Ice);
     Text(TEXT("PREFLIGHT"), 46, 94, 246, White, .92f, true);
     Text(Pilot.bSaveError ? TEXT("Save failed. Flight paused.") :
         bAway ? TEXT("Dock unavailable. Return to flight.") :

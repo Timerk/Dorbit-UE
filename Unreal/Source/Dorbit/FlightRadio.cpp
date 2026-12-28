@@ -166,6 +166,12 @@ void FFlightRadio::Interrupt()
 
 void FFlightRadio::Clear()
 {
+    Captions.Reset();
+    Silence();
+}
+
+void FFlightRadio::Silence()
+{
     Stop();
     Pending.Reset();
     Manual.Reset();
@@ -187,7 +193,7 @@ void FFlightRadio::Load(bool bSave, bool bMute)
 void FFlightRadio::Adjust(int32 Delta)
 {
     Level = FMath::Clamp(Level + Delta, 0, 100);
-    if (!Level) Clear();
+    if (!Level) Silence();
     else if (auto* Player = Voice.Get()) Player->SetVolumeMultiplier(Level * .01f);
     if (bPersist)
     {
@@ -212,12 +218,22 @@ void FFlightRadio::Observe(const DorbitFlight::EncounterView& Old, const DorbitF
     if (After < 0 || After > Campaign::Count) return;
     if (bInitial || bSkipped || Before != After)
     {
-        if (bSkipped) Pending.Reset();
+        if (bSkipped)
+        {
+            Pending.Reset();
+            if (!bManual) Stop();
+        }
         if (!bInitial && Before < After)
         {
             const FString Stale = Mission(Before, TEXT("briefing"));
-            Pending.Remove(Stale);
-            if (!bManual && Current == Stale) Stop();
+            // Preserve a briefing that arrived behind a menu. Its matching
+            // caption and recording still need their first turn in flight.
+            if (!Captions.ContainsByPredicate([&](const FCaption& Page)
+                { return !Page.bSeen && Page.Briefing == Stale; }))
+            {
+                Pending.Remove(Stale);
+                if (!bManual && Current == Stale) Stop();
+            }
         }
         if (!bInitial && !bSkipped)
             for (int32 I = FMath::Max(0, Before); I < After; ++I)
@@ -312,15 +328,68 @@ void FFlightRadio::Record(const DorbitFlight::EncounterView& View, uint32 Map, i
     namespace Field = DorbitFlight::Expedition;
     const int32 Local = Field::index(Map);
     if (Local < 0 || Slot < 0 || Slot > 4) return;
-    const auto& Log = View.expedition.state;
-    if (Slot == 4 ? Log.recovered(Local) : !!(Log.archive & Field::State::bit(Local, Slot)))
+    if (View.expedition.state.recording(Local, Slot == 4 ? Field::Search : Slot) == Slot)
         Listen({FlightRadio::RecordId(Map, Slot)});
+}
+
+bool FFlightRadio::IsReplayingRecord(uint32 Map, int32 Slot) const
+{
+    return ReplayId == FlightRadio::RecordId(Map, Slot);
+}
+
+bool FFlightRadio::HasVoice(const FCaption& Page) const
+{
+    const auto Waiting = [&](const FString& Id)
+    {
+        return !Id.IsEmpty() && (Current == Id || Pending.Contains(Id));
+    };
+    return Waiting(Page.Debrief) || Waiting(Page.Briefing);
+}
+
+void FFlightRadio::Caption(FString Text, int32 Step, bool bReset)
+{
+    using namespace DorbitFlight;
+    if (bReset) Captions.Reset();
+    if (Text.IsEmpty() || Step < 0 || Step > Campaign::Count) return;
+    if (Captions.Num() == 1 && Captions[0].bSeen && !Captions[0].bMore && !HasVoice(Captions[0]))
+        Captions.Reset();
+    auto& Page = Captions.AddDefaulted_GetRef();
+    Page.Text = MoveTemp(Text);
+    if (!bReset && Step) Page.Debrief = FlightRadio::Mission(Step - 1, TEXT("done"));
+    if (Step < Campaign::Count) Page.Briefing = FlightRadio::Mission(Step, TEXT("briefing"));
+    // Dorbit story_sites.gd at 8f50b76e. Split the reading time across
+    // measured pages, allowing a minimum of four seconds for a short tail.
+    Page.Duration = Step ? FMath::Clamp(2. + Page.Text.Len() / 15., 8., 26.) : 8.;
+}
+
+void FFlightRadio::ReadPage(int32 Rows, double Seconds)
+{
+    if (Captions.IsEmpty()) return;
+    auto& Page = Captions[0];
+    if (Rows <= Page.First) { Captions.RemoveAt(0); return; }
+    Page.bMore = Page.First + PageRows < Rows;
+    if (!Page.bSeen)
+    {
+        const int32 Count = FMath::Min(PageRows, Rows - Page.First);
+        Page.Seconds = FMath::Max(4., Page.Duration * Count / Rows);
+        Page.bSeen = true;
+    }
+    Page.Seconds -= Seconds;
+    if (!Page.bMore)
+    {
+        if (HasVoice(Page)) Page.Seconds = FMath::Max(Page.Seconds, .4);
+        else if (Captions.Num() > 1 && HasVoice(Captions[1])) Page.Seconds = FMath::Min(Page.Seconds, .4);
+    }
+    if (Page.Seconds > 0.) return;
+    if (!Page.bMore) { Captions.RemoveAt(0); return; }
+    Page.First += PageRows;
+    Page.bSeen = false;
 }
 
 void FFlightRadio::Tick(const UObject* Context, bool bHeld, bool bMute)
 {
     bMuted = bMute;
-    if (bMute || !Level) { Clear(); return; }
+    if (bMute || !Level) { Silence(); return; }
     if (IsBusy())
     {
         if (bHeld && !bManual) { Interrupt(); return; }
@@ -428,6 +497,65 @@ bool FFlightRadioTest::RunTest(const FString& Parameters)
         Receiver.Manual[0] == TEXT("bill_of_lading_warning") && Receiver.Pending.Contains(TEXT("comms_check_briefing")));
     Receiver.Tick(nullptr, false, true);
     TestTrue(TEXT("Mute empties both queues"), Receiver.Pending.IsEmpty() && Receiver.Manual.IsEmpty());
+
+    EncounterView Journal{};
+    Receiver.Tick(nullptr, true, false);
+    for (int32 Map : FlightRadio::Maps)
+    {
+        const int32 Index = Expedition::index(Map);
+        for (int32 Slot = 0; Slot <= 4; ++Slot)
+        {
+            Receiver.Record(Journal, Map, Slot);
+            TestTrue(TEXT("An undiscovered recording stays locked"), Receiver.Manual.IsEmpty());
+            if (Slot == 4) Journal.expedition.state.memories |= 1u << Index;
+            else Journal.expedition.state.archive |= Expedition::State::bit(Index, Slot);
+            Receiver.Record(Journal, Map, Slot);
+            TestTrue(TEXT("A remote discovery plays the corresponding clip"),
+                Receiver.IsReplayingRecord(Map, Slot) && Receiver.Manual.Num() == 1 &&
+                Bank.Contains(Receiver.Manual[0]));
+            Receiver.Record(Journal, Map, Slot);
+            TestTrue(TEXT("Stop the selected recording"), Receiver.Manual.IsEmpty() &&
+                !Receiver.IsReplayingRecord(Map, Slot));
+        }
+    }
+    Receiver.Record(Journal, 4, 0);
+    Receiver.Record(Journal, 7, 5);
+    TestTrue(TEXT("No arena or nonexistent recording"), Receiver.Manual.IsEmpty());
+    Receiver.Adjust(-100);
+    Receiver.Record(Journal, 7, 4);
+    TestTrue(TEXT("Speech at zero disables replay"), Receiver.Manual.IsEmpty());
+    Receiver.Caption(TEXT("First receipt"), 1, true);
+    Receiver.Caption(TEXT("Second receipt"), 2, false);
+    Receiver.Tick(nullptr, true, true);
+    TestTrue(TEXT("Muted or covered receipts wait for the HUD"), Receiver.Captions.Num() == 2 &&
+        Receiver.Caption() && Receiver.Caption()->Text == TEXT("First receipt") && !Receiver.Caption()->bSeen);
+    Receiver.ReadPage(5, 6.5);
+    TestTrue(TEXT("Long exchanges continue past row four"), Receiver.Caption() && Receiver.Caption()->First == 4);
+    Receiver.ReadPage(5, 4.1);
+    TestTrue(TEXT("The next receipt follows its predecessor"), Receiver.Caption() &&
+        Receiver.Caption()->Text == TEXT("Second receipt"));
+    Receiver.Caption(TEXT("Skip"), 12, true);
+    TestTrue(TEXT("Skip supersedes unseen receipts"), Receiver.Captions.Num() == 1 &&
+        Receiver.Caption() && Receiver.Caption()->Text == TEXT("Skip"));
+    Receiver.Clear();
+    TestFalse(TEXT("New sessions inherit no caption"), Receiver.Caption() != nullptr);
+    Receiver.Adjust(90);
+    Receiver.Tick(nullptr, false, false);
+    EncounterView Docked{}, Progressed{};
+    Progressed.campaign.state.step = 1;
+    Receiver.Observe({}, Docked, true, false);
+    Receiver.Caption(TEXT("Opening"), 0, true);
+    Receiver.Observe(Docked, Progressed, false, false);
+    TestTrue(TEXT("A covered briefing keeps its matching voice"),
+        Receiver.Pending.Contains(TEXT("comms_check_briefing")) && Receiver.Pending.Contains(TEXT("comms_check_done")));
+    Receiver.Clear();
+    Receiver.Caption(TEXT("Opening"), 0, true);
+    Receiver.Current = TEXT("comms_check_briefing");
+    Receiver.ReadPage(1, 8.5);
+    TestTrue(TEXT("An active voice holds the caption"), Receiver.Caption() != nullptr);
+    Receiver.Current.Reset();
+    Receiver.ReadPage(1, .5);
+    TestFalse(TEXT("The caption releases after the voice"), Receiver.Caption() != nullptr);
     return true;
 }
 #endif

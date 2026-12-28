@@ -829,10 +829,19 @@ The journal also plays local archive entries with **5–8** and the
 recovered memory with **9**. The server supplies progress and the client
 chooses the matching recording.
 
+Open **N** in flight to browse all five sectors. Select a recovered memory
+or archived signal to read its report. Click **Listen**, press **Home**
+or use **X** on a controller. Repeat to stop. You can listen to a record
+from another sector without travelling there.
+
+Campaign captions wait while the HUD is covered. Long exchanges advance
+through numbered pages. Messages received behind a panel appear in order
+after it closes, even with speech off.
+
 A background worker reads and decodes each requested line.
 Automatic dialogue waits while you are docked or have a panel open.
 An interrupted line starts over when you resume flight. A completed
-objective clears its old briefing from the automatic queue.
+objective clears its old briefing once you have seen it on the HUD.
 
 Use **−** and **+** on either page to change the speech level in steps
 of ten percent. Zero silences the receiver. The F6 mute setting applies
@@ -1132,8 +1141,9 @@ Windows. Editor sessions use `Unreal/Saved/DorbitUE/`. In either location
 `Offline/guest.profile` is the guest and `Connections/` contains one private
 key per server. Keep that key to resume. Never distribute it. The local pair
 launcher provides separate user directories under `Unreal/Saved/LocalPair/`.
-Automated checks use isolated test profiles. A corrupt file does not create
-a fresh balance. A silent network loss can hold a key for 15 seconds before
+Automated checks use isolated test profiles. An invalid offline save stays untouched.
+See [guest recovery](GUEST_RECOVERY.md) for read-only flight, the writer lock,
+confirmed reset and restoring a local backup. A silent network loss can hold a key for 15 seconds before
 the old session expires.
 
 Guest ammo and boost consumption are saved together within 60 simulation
