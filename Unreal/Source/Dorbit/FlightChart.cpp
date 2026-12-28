@@ -28,6 +28,7 @@ const FBox2D ResetButton({1425.,66.}, {1572.,114.});
 const FBox2D Back({1587.,66.}, {1866.,114.});
 const FBox2D Tabs[] = {{{54.,148.},{244.,193.}}, {{244.,148.},{468.,193.}}, {{468.,148.},{724.,193.}}};
 const FBox2D RangeButtons[] = {{{1.,2.},{31.,33.}},{{37.,2.},{67.,33.}}};
+const FBox2D ListenButton({975.,900.},{1334.,989.});
 const FBox2D Navigate({1350.,900.},{1866.,989.});
 FBox2D PageButton(int32 I) { return {{65.,225.+I*80.},{439.,295.+I*80.}}; }
 FBox2D RecordButton(int32 I) { return {{485.,460.+I*66.},{955.,517.+I*66.}}; }
@@ -409,6 +410,12 @@ bool AFlightPilot::PollChart(APlayerController& PC)
         if (bLeft)
             for (int32 Slot : Slots)
                 if (RecordButton(Slot == Field::Search ? 5 : Slot).IsInside(CursorPos)) Chart.Record = Slot;
+        const int32 Recording = State.recording(PageIndex, Chart.Record);
+        if (Recording >= 0 && (Tap(EKeys::Home) || Pad.Tap(G::X) || (bLeft && ListenButton.IsInside(CursorPos))))
+        {
+            Radio.Record(Combat.View, Routes::Sectors[PageIndex].id, Recording);
+            return true;
+        }
         if ((Tap(EKeys::Enter) || (bLeft && Navigate.IsInside(CursorPos))) && !Rifts::find(Drive.Ship.map) &&
             !(Chart.Record == Field::Search && State.recovered(PageIndex)))
         {
@@ -856,14 +863,38 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
         }
         const bool bMemory = Chart.Record == Field::Search;
         const bool bHub = Chart.Record == Field::Hub;
-        const bool bLogged = !bHub && !bMemory && (State.archive & Field::State::bit(Index,Chart.Record));
-        Text(bHub ? TEXT("RECLAMATION") : bMemory ? TEXT("RETURN ADDRESS") : TEXT("FIELD LOG"),{1010.,508.},Amber,720.,17.,0.,true);
-        Text(bHub ? UTF8_TO_TCHAR(Field::Status[Stage]) : bMemory ? (bRecovered ? TEXT("Memory recovered") : TEXT("Trace a lost memory")) :
-            bLogged ? TEXT("Archived") : TEXT("Unidentified signal"),{1010.,553.},White,760.,31.,0.,true);
-        const FString Summary = bMemory ? UTF8_TO_TCHAR(bRecovered ? Memory.log : Memory.hint) :
-            bHub ? (Stage == 3 ? TEXT("Recalibrate the local beacon. Stay within 42 m for three seconds.") :
-                TEXT("Survey all four signals to open field assignments once the facility is online.")) :
-            bLogged ? UTF8_TO_TCHAR(Site.signals[Chart.Record].name) : TEXT("Stay within 42 m for three seconds to archive this signal.");
+        const int32 Recording = State.recording(Index, Chart.Record);
+        const auto* Entry = !bMemory && Recording >= 0 ? &Site.signals[Recording] : nullptr;
+        const FString Tag = Entry ? FString::Printf(TEXT("FIELD LOG    /    %s"), UTF8_TO_TCHAR(Entry->contact)).ToUpper() :
+            FString(bHub ? TEXT("RECLAMATION") : bMemory ? TEXT("RETURN ADDRESS") : TEXT("UNRESOLVED"));
+        Text(Tag,{1010.,508.},Amber,720.,17.,0.,true);
+        Text(bHub ? UTF8_TO_TCHAR(Field::Status[Stage]) : bMemory ? (bRecovered ? UTF8_TO_TCHAR(Memory.title) : TEXT("Trace a lost memory")) :
+            Entry ? UTF8_TO_TCHAR(Entry->name) : TEXT("Unidentified signal"),{1010.,553.},White,760.,31.,0.,true);
+        FString Summary;
+        if (bMemory) Summary = UTF8_TO_TCHAR(bRecovered ? Memory.log : Memory.hint);
+        else if (bHub) Summary = Stage == 3 ? TEXT("Stay within 42 m of the beacon at 15 m/s or less for three seconds to recalibrate it.") :
+            TEXT("Survey all four signals to open field assignments once the facility is online.");
+        else if (Entry) Summary = UTF8_TO_TCHAR(Entry->report);
+        else
+        {
+            Summary = TEXT("Stay within 42 m for three seconds. ");
+            Summary += Chart.Record == 2 ? TEXT("Hold fire and slow to 3 m/s or less.") :
+                Chart.Record == 0 ? TEXT("Slow to 15 m/s or less.") :
+                TEXT("Face the source within 20 degrees and slow to 15 m/s or less.");
+            Summary += Log.stages[0] == 2 ? TEXT(" Receiver range 1,050 m.") : TEXT(" Receiver range 680 m.");
+        }
+        if (Recording >= 0)
+        {
+            Text(bMemory ? FString(TEXT("MEMORY RECOVERED")) :
+                FString::Printf(TEXT("ARCHIVED    /    M%d    /    RECORD %02d"), Index + 1, Recording + 1),
+                {1010.,827.},Mint,730.,17.,0.,true);
+            if (Pilot.Menu.bMuted || !Pilot.Radio.Level)
+                Text(Pilot.Menu.bMuted ? TEXT("Audio muted    /    Settings") : TEXT("Radio off    /    Campaign journal"),
+                    ListenButton.GetCenter(),Silver,345.,16.,.5,true);
+            else
+                Button(ListenButton, FString::Printf(TEXT("%s    %s"), bPad ? TEXT("X") : TEXT("HOME"),
+                    Pilot.Radio.IsReplayingRecord(Map, Recording) ? TEXT("STOP") : TEXT("LISTEN")));
+        }
         int32 First = 0;
         for (double Y = 612.; First < Summary.Len(); Y += 32.)
         {

@@ -83,8 +83,8 @@ class FlightPackageTest(unittest.TestCase):
                 patch.object(trial.shutil, "copyfile"), patch.object(trial, "check_capture") as capture, \
                 patch.object(trial, "checked_log") as log, patch("builtins.print"):
             crew = "DORBIT_CREW_OK returning=0 step=1 tracked=0 hunts=3 credits=18300 revision=4"
-            returning = crew.replace("returning=0", "returning=1") + "\nDORBIT_INTERCEPT_OK memory=1 contacts=6"
-            menu = "DORBIT_MENU_OK invalid_port=1 guest=1 resumed=1 preflight=1 cockpit=1 chart=1"
+            returning = crew.replace("returning=0", "returning=1") + "\nDORBIT_INTERCEPT_OK memory=1 contacts=6\nDORBIT_ARCHIVE_OK map=7 slot=0 speech=0"
+            menu = "DORBIT_POINTER pad=0 cursor=1\nDORBIT_CHART_INPUT\nDORBIT_RESET_OK escape=1 expiry=1 confirmed=1 docked=1\nDORBIT_MENU_OK invalid_port=1 guest=1 resumed=1 preflight=1 cockpit=1 chart=1 pad=1 retarget=1"
             outpost = ("DORBIT_OUTPOST_OK hunter=1 quartermaster=1 credits=17750 revision=4 wave=1 scouts=3 lane=2\n"
                        "DORBIT_DEFENSE_OK waves=4 drones=3 exposed=1 victory=15 defeat=1 jam=600")
             log.side_effect = ["", first, route, crew, returning, menu, outpost]
@@ -95,9 +95,10 @@ class FlightPackageTest(unittest.TestCase):
                 "Arena.png", "ArenaLocal.png", "ArenaNetwork.png", "LongspanLasers.png", "LongspanGenerators.png",
                 "HuntBoard.png", "HuntsDocked.png",
                 "HuntsFlight.png", "Journal.png", "RollCall.png",
-                "CrewJump.png", "CrewReturn.png", "LostMemory.png", "FirstLight.png", "DefenseScan.png",
+                "CrewJump.png", "CrewReturn.png", "LostMemory.png", "FirstLight.png", "DefenseScan.png", "RemoteReport.png",
                 "MainMenu.png", "Connection.png", "Preflight.png", "FirstFlight.png", "Cockpit.png",
-                "Quickslots.png", "SectorChart.png", "NetworkChart.png", "NetworkRoute.png", "Discovery.png", "Radar.png", "Engineering.png",
+                "Quickslots.png", "SectorChart.png", "NetworkChart.png", "NetworkRoute.png", "Discovery.png", "Radar.png",
+                "GuestReset.png", "ChartDrag.png", "Engineering.png",
                 "Utilities.png", "Assault.png", "DefenseArrival.png", "AssaultWave2.png", "AssaultWave3.png", "Harbinger.png",
                 "HarbingerBarrier.png", "HarbingerExposed.png", "OutpostVictory.png", "OutpostDefeat.png"])
             for bad in (outpost.replace("scouts=3", "scouts=2"), outpost.splitlines()[0],

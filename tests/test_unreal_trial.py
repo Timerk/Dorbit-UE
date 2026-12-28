@@ -326,10 +326,10 @@ class InstalledPackageTest(unittest.TestCase):
             ("DorbitReturn", route, ("Sector2", "Sector3", "Sector4", "Sector5", "Arena", "ArenaLocal", "ArenaNetwork",
                                      "LongspanLasers", "LongspanGenerators")),
             ("DorbitCrew", crew.format(0), ("HuntBoard", "HuntsDocked", "HuntsFlight", "Journal", "RollCall", "CrewJump")),
-            ("DorbitCrewReturn", crew.format(1) + "\nDORBIT_INTERCEPT_OK memory=1 contacts=6",
-             ("CrewReturn", "LostMemory", "FirstLight", "DefenseScan")),
-            ("DorbitMenu", "DORBIT_MENU_OK invalid_port=1 guest=1 resumed=1 preflight=1 cockpit=1 chart=1",
-             ("MainMenu", "Connection", "Preflight", "FirstFlight", "Cockpit", "Quickslots", "SectorChart", "NetworkChart", "NetworkRoute", "Discovery", "Radar")),
+            ("DorbitCrewReturn", crew.format(1) + "\nDORBIT_INTERCEPT_OK memory=1 contacts=6\nDORBIT_ARCHIVE_OK map=7 slot=0 speech=0",
+             ("CrewReturn", "LostMemory", "FirstLight", "DefenseScan", "RemoteReport")),
+            ("DorbitMenu", "DORBIT_POINTER pad=0 cursor=1\nDORBIT_CHART_INPUT\nDORBIT_RESET_OK escape=1 expiry=1 confirmed=1 docked=1\nDORBIT_MENU_OK invalid_port=1 guest=1 resumed=1 preflight=1 cockpit=1 chart=1 pad=1 retarget=1",
+             ("MainMenu", "Connection", "Preflight", "FirstFlight", "Cockpit", "Quickslots", "SectorChart", "NetworkChart", "NetworkRoute", "Discovery", "Radar", "GuestReset", "ChartDrag")),
             ("DorbitOutpost", "DORBIT_OUTPOST_OK hunter=1 quartermaster=1 credits=17750 revision=4 wave=1 scouts=3 lane=1\n"
              "DORBIT_DEFENSE_OK waves=4 drones=3 exposed=1 victory=15 defeat=1 jam=600",
              ("Engineering", "Utilities", "Assault", "DefenseArrival", "AssaultWave2", "AssaultWave3", "Harbinger",
@@ -446,7 +446,7 @@ class TrialLauncherTest(unittest.TestCase):
                     trial.main()
 
     def test_menu_requires_isolated_launch_receipt_and_all_captures(self):
-        receipt = "DORBIT_MENU_OK invalid_port=1 guest=1 resumed=1 preflight=1 cockpit=1 chart=1"
+        receipt = "DORBIT_POINTER pad=0 cursor=1\nDORBIT_CHART_INPUT\nDORBIT_RESET_OK escape=1 expiry=1 confirmed=1 docked=1\nDORBIT_MENU_OK invalid_port=1 guest=1 resumed=1 preflight=1 cockpit=1 chart=1 pad=1 retarget=1"
         with patch.object(trial, "require_assets"), patch.object(trial, "build"), \
                 patch.object(trial, "engine_dir", return_value=Path("Engine")), \
                 patch.object(trial, "editor_job", return_value=receipt) as editor, \
@@ -457,10 +457,12 @@ class TrialLauncherTest(unittest.TestCase):
             self.assertIn("-game", editor.call_args.args)
             self.assertIn("-DorbitMenu", editor.call_args.args)
             self.assertIn("-DorbitJourneyId=123", editor.call_args.args)
-            images.assert_called_once_with(trial.SAVED, (
+            images.assert_any_call(trial.SAVED, (
                 "MainMenu.png", "Connection.png", "Preflight.png", "FirstFlight.png",
                 "Cockpit.png", "Quickslots.png", "SectorChart.png", "NetworkChart.png", "NetworkRoute.png", "Discovery.png", "Radar.png"), 42, None)
-            for bad in ("", receipt.replace("guest=1", "guest=0"), receipt + "0"):
+            images.assert_any_call(trial.SAVED, ("GuestReset.png", "ChartDrag.png"), 42, None)
+            for bad in ("", receipt.replace("guest=1", "guest=0"), receipt.replace("chart=1", "chart=10"),
+                        receipt.replace("expiry=1", "expiry=0"), receipt.replace("pad=0", "pad=1")):
                 editor.return_value = bad
                 with self.assertRaisesRegex(SystemExit, "Main menu"):
                     trial.main()

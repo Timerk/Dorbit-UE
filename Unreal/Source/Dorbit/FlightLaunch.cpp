@@ -78,9 +78,14 @@ void FFlightLaunch::Joined()
         TEXT("Connected. Could not remember this address."));
 }
 
-FFlightLaunch::EAction FFlightLaunch::Poll(APlayerController& PC, const FFlightGamepad& Pad, bool bOnline, bool bCanResume)
+FFlightLaunch::EAction FFlightLaunch::Poll(APlayerController& PC, const FFlightGamepad& Pad, bool bOnline, bool bCanResume, bool bCanReset)
 {
     const auto Pressed = [&](FKey Key) { return PC.WasInputKeyJustPressed(Key) || Pad.Navigate(Key); };
+    if (Page == EPage::ConfirmReset && (!bCanReset || FPlatformTime::Seconds() >= ResetDeadline))
+    {
+        Open(EPage::Home, 0, TEXT("Guest reset cancelled."));
+        return EAction::None;
+    }
     if (Page == EPage::Connecting)
     {
         if (Pressed(EKeys::Escape) || Pressed(EKeys::Enter)) return EAction::Cancel;
@@ -89,11 +94,18 @@ FFlightLaunch::EAction FFlightLaunch::Poll(APlayerController& PC, const FFlightG
     else if (Pressed(EKeys::Escape) || Pressed(EKeys::F7))
     {
         if (Page == EPage::Home) return bCanResume ? EAction::Play : EAction::None;
-        Open(EPage::Home, Page == EPage::Quit ? 3 : 1);
+        Open(EPage::Home, Page == EPage::Quit ? 3 : Page == EPage::ConfirmReset ? 0 : 1);
         return EAction::None;
     }
-    else if (Pressed(EKeys::F6)) return EAction::Settings;
-    const int32 Count = Page == EPage::Connecting ? 1 : Page == EPage::Quit ? 2 : 4;
+    else if (Pressed(EKeys::F6))
+    {
+        if (Page == EPage::ConfirmReset) Open(EPage::Home);
+        return EAction::Settings;
+    }
+    const bool bFiveRows = Page == EPage::Home && bCanReset;
+    const float Pitch = bFiveRows ? 50.f : LaunchPitch;
+    const int32 Count = Page == EPage::Connecting ? 1 :
+        Page == EPage::Quit || Page == EPage::ConfirmReset ? 2 : bFiveRows ? 5 : 4;
     const bool bClick = Pressed(EKeys::LeftMouseButton);
     if (bClick)
     {
@@ -103,9 +115,9 @@ FFlightLaunch::EAction FFlightLaunch::Poll(APlayerController& PC, const FFlightG
         FVector2D Mouse;
         if (Layout.Scale <= 0 || !PC.GetMousePosition(Mouse.X, Mouse.Y)) return EAction::None;
         const auto Point = (Mouse - Layout.Offset) / Layout.Scale;
-        const int32 Index = FMath::RoundToInt((Point.Y - LaunchY) / LaunchPitch);
+        const int32 Index = FMath::RoundToInt((Point.Y - LaunchY) / Pitch);
         if (Index < 0 || Index >= Count || Point.X < LaunchX || Point.X > LaunchX + LaunchWidth ||
-            FMath::Abs(Point.Y - LaunchY - Index * LaunchPitch) > 24.f) return EAction::None;
+            FMath::Abs(Point.Y - LaunchY - Index * Pitch) > 24.f) return EAction::None;
         Row = Index;
         bReplace = true;
         if (Page == EPage::Connecting) return EAction::Cancel;
@@ -144,6 +156,12 @@ FFlightLaunch::EAction FFlightLaunch::Poll(APlayerController& PC, const FFlightG
         return EAction::None;
     }
     if (!bClick && !Pressed(EKeys::Enter)) return EAction::None;
+    if (Page == EPage::ConfirmReset)
+    {
+        const bool bConfirmed = Row == 1;
+        Open(EPage::Home);
+        return bConfirmed ? EAction::ResetGuest : EAction::None;
+    }
     if (Page == EPage::Quit)
     {
         if (Row == 1) return EAction::Exit;
@@ -161,6 +179,11 @@ FFlightLaunch::EAction FFlightLaunch::Poll(APlayerController& PC, const FFlightG
         Open(EPage::Address, 2);
     }
     else if (Row == 2) return EAction::Settings;
+    else if (Row == 4 && bFiveRows)
+    {
+        ResetDeadline = FPlatformTime::Seconds() + 5.;
+        Open(EPage::ConfirmReset);
+    }
     else Open(EPage::Quit);
     return EAction::None;
 }
@@ -190,10 +213,11 @@ void AFlightHUD::DrawLaunch(const AFlightPilot& Pilot)
         Item.Scale = FVector2D(Size * S);
         Canvas->DrawItem(Item);
     };
+    const bool bFiveRows = Menu.Page == Page::Home && Pilot.CanResetGuest();
     const auto Button = [&](int32 Index, const TCHAR* Label, const FString& Value = {})
     {
         const bool bFocus = Menu.Row == Index;
-        const float Y = LaunchY + LaunchPitch * Index;
+        const float Y = LaunchY + (bFiveRows ? 50.f : LaunchPitch) * Index;
         Box(LaunchX, Y - 24, LaunchWidth, 48, bFocus ? Amber : Tile);
         Text(Label, LaunchX + 16, Y, Value.IsEmpty() ? 285 : 98, bFocus ? Ink : White, .70f);
         if (!Value.IsEmpty()) Text(Value, LaunchX + 124, Y, 190, bFocus ? Ink : Ice, .68f);
@@ -232,6 +256,16 @@ void AFlightHUD::DrawLaunch(const AFlightPilot& Pilot)
         Hint = FString::Printf(TEXT("Authenticating pilot    /    %d second timeout"), DorbitFlight::PilotAccess::TimeoutSeconds);
         Footer = TEXT("Enter or Esc to cancel");
     }
+    else if (Menu.Page == Page::ConfirmReset)
+    {
+        Text(TEXT("RESET OFFLINE PROGRESS?"), 52, 143, 328, Amber);
+        Button(0, TEXT("Keep current guest"));
+        Button(1, TEXT("Start new guest"));
+        Heading = TEXT("REPLACE THE OFFLINE GUEST");
+        Status = TEXT("All guest progression will restart.");
+        Hint = TEXT("A backup stays in Offline. Private pilots are unaffected.");
+        Footer = TEXT("Confirm within five seconds    /    Esc to cancel");
+    }
     else if (Menu.Page == Page::Quit)
     {
         Text(TEXT("QUIT DORBIT?"), 52, 143, 328, Ice);
@@ -249,6 +283,7 @@ void AFlightHUD::DrawLaunch(const AFlightPilot& Pilot)
         Button(1, Pilot.Link ? TEXT("Disconnect") : TEXT("Private multiplayer"));
         Button(2, TEXT("Settings and controls"));
         Button(3, TEXT("Quit to desktop"));
+        if (bFiveRows) Button(4, TEXT("Reset guest progress"));
         if (Pilot.Link)
         {
             Heading = TEXT("ONLINE    /    ") + Menu.Endpoint();
@@ -260,7 +295,9 @@ void AFlightHUD::DrawLaunch(const AFlightPilot& Pilot)
             Heading = TEXT("OFFLINE GUEST    /    PAUSED");
             Status = FString::Printf(TEXT("%u CR     /     Hull %.0f     Shield %.0f"),
                 Pilot.Combat.View.credits, Pilot.Combat.View.pilotHull, Pilot.Combat.View.pilotShield);
-            Hint = TEXT("Progress saves on this device. Switching keeps your flight paused.");
+            Hint = !Pilot.GuestWarning.IsEmpty() ? Pilot.GuestWarning :
+                Pilot.bSaveError ? TEXT("Progress may be lost. Quit and check the save folder.") :
+                TEXT("Progress saves on this device. Switching keeps your flight paused.");
         }
         else
         {
@@ -274,7 +311,7 @@ void AFlightHUD::DrawLaunch(const AFlightPilot& Pilot)
     Text(Status, 450, 451, 462, White, .79f);
     Text(Hint, 450, 488, 462, Soft);
     if (Pilot.bSaveError) Text(TEXT("Guest save failed. Progress may be lost."), 52, 426, 328, Amber);
-    else Text(Menu.Notice, 52, 426, 328, Amber);
+    else Text(Menu.Notice, 52, bFiveRows ? 438 : 426, 328, Amber);
     Box(52, 459, 328, 1, Tile);
     if (Pilot.Menu.Pad.bActive)
         Footer = Menu.Page == Page::Address ? TEXT("Type with keyboard     A Select     B Back") :

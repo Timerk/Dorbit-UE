@@ -9,6 +9,7 @@
 #include "EngineeringHUD.h"
 #include "GateNavigation.h"
 #include "PilotAccount.h"
+#include "GuestStore.h"
 #include "FlightLink.h"
 #include "IssuedFlightCheck.h"
 #include "MenuSessionCheck.h"
@@ -198,6 +199,11 @@ bool AFlightPilot::IsMenuCheck() const
     return MainMenu.bProbe;
 }
 
+bool AFlightPilot::CanResetGuest() const
+{
+    return !Link && !Joining && Solo && Guest && GuestSave && GuestSave->writable() && !bSaveError;
+}
+
 void AFlightPilot::OpenGuest()
 {
     const bool bJourney = FParse::Param(FCommandLine::Get(), TEXT("DorbitJourney")) ||
@@ -213,9 +219,27 @@ void AFlightPilot::OpenGuest()
         Root /= LexToString(JourneyId);
     const FString Path = Root / TEXT("guest.profile");
     Guest = MakeShared<DorbitFlight::PilotAccount>();
-    bSaveError = !IFileManager::Get().MakeDirectory(*Root, true) ||
-        !Guest->open(TCHAR_TO_UTF8(*Path), DorbitFlight::ProfileKind::Offline,
+    const bool bDirectory = IFileManager::Get().MakeDirectory(*Root, true);
+    GuestWarning.Reset();
+    const bool bRecoveryProbe = MainMenu.bProbe && IsMenuCheck() && FApp::IsUnattended() && JourneyId;
+    if (bAutomation && !bRecoveryProbe)
+    {
+        // Scripted restarts require a durable save and a dedicated run directory.
+        bSaveError = !bDirectory || !Guest->open(TCHAR_TO_UTF8(*Path), DorbitFlight::ProfileKind::Offline,
             bJourney || bCrewCheck ? DorbitFlight::PilotStart::Automation : DorbitFlight::PilotStart::Standard);
+    }
+    else
+    {
+        using GuestMode = DorbitFlight::GuestStore::Mode;
+        GuestSave = MakeShared<DorbitFlight::GuestStore>();
+        switch (GuestSave->start(*Guest, TCHAR_TO_UTF8(*Path)))
+        {
+        case GuestMode::Writer: break;
+        case GuestMode::ReadOnly: GuestWarning = TEXT("Read-only guest. Progress is not saved."); break;
+        case GuestMode::InvalidSave: GuestWarning = TEXT("Invalid guest. Temporary flight is not saved."); break;
+        case GuestMode::Unavailable: GuestWarning = TEXT("Save unavailable. Progress is not saved."); break;
+        }
+    }
     // The packaged hunt and its return/route check use the original solo script.
     if (!bJourney && !bSaveError)
     {
@@ -242,6 +266,8 @@ void AFlightPilot::EndPlay(const EEndPlayReason::Type Reason)
     SessionCheck.Reset();
 #endif
     Link.Reset();
+    Guest.Reset();
+    GuestSave.Reset();
     Super::EndPlay(Reason);
 }
 
@@ -1517,11 +1543,12 @@ void AFlightPilot::UpdateJournal(const DorbitFlight::EncounterView& View)
     const int32 Local = Expedition::index(Map);
     if (Local >= 0 && bRadioReady && SurveyLog != Previous)
     {
-        SurveyReceipt = TEXT("New signal located    /    L for local survey");
+        const FString JournalKey = Menu.Pad.bActive ? Menu.Pad.Label(Gamepad::Discoveries) : FString(TEXT("N"));
+        SurveyReceipt = FString::Printf(TEXT("New signal located    /    %s for discoveries"), *JournalKey);
         if (SurveyLog.recovered(Local) && !Previous.recovered(Local))
         {
-            SurveyReceipt = FString::Printf(TEXT("%s    /    Memory recovered    /    L for log"),
-                UTF8_TO_TCHAR(Expedition::Memories[Local].title));
+            SurveyReceipt = FString::Printf(TEXT("%s    /    Memory recovered    /    %s for log"),
+                UTF8_TO_TCHAR(Expedition::Memories[Local].title), *JournalKey);
             if (Waypoint == FieldWaypoint + Expedition::Search)
             {
                 Drive.CancelRoute();
@@ -1539,7 +1566,8 @@ void AFlightPilot::UpdateJournal(const DorbitFlight::EncounterView& View)
         else if (SurveyLog.archive != Previous.archive)
             for (int32 Slot = 0; Slot < Expedition::Hub; ++Slot)
                 if ((SurveyLog.archive ^ Previous.archive) & Expedition::State::bit(Local, Slot))
-                    SurveyReceipt = FString::Printf(TEXT("Archived    /    %s"), UTF8_TO_TCHAR(Expedition::name(Map, Slot)));
+                    SurveyReceipt = FString::Printf(TEXT("Archived    /    %s    /    %s for log"),
+                        UTF8_TO_TCHAR(Expedition::name(Map, Slot)), *JournalKey);
         SurveyUntil = FPlatformTime::Seconds() + 4.;
     }
     const auto& Jobs = View.jobs.state;
@@ -1554,8 +1582,7 @@ void AFlightPilot::UpdateJournal(const DorbitFlight::EncounterView& View)
     JournalPage = After.step;
     ConfirmChapter = INDEX_NONE;
     const auto Message = Campaign::radio(Before, After, !bRadioReady, bSkipped);
-    Transmission = UTF8_TO_TCHAR(Message.c_str());
-    RadioUntil = FPlatformTime::Seconds() + FMath::Clamp(Transmission.Len() * .065, 7., 35.);
+    Radio.Caption(UTF8_TO_TCHAR(Message.c_str()), After.step, !bRadioReady || bSkipped);
     bRadioReady = true;
 }
 
@@ -2128,6 +2155,8 @@ void AFlightHUD::DrawHUD()
             Labels.Add(Deck.BarBounds(W, H, Pilot->FlightSlots().Num()));
         }
     }
+    if (!Pilot->Link && !Pilot->GuestWarning.IsEmpty())
+        Label(Pilot->GuestWarning, W*.5f, H-350, Amber, KeyFont, .5f);
     if (Deck.bSaveFailed || Deck.bReadFailed)
         Label(Deck.bSaveFailed ? TEXT("Cockpit settings unsaved    /    F5 to retry") :
             TEXT("Some cockpit settings could not load    /    F5 to review"), W*.5f, H-320, Amber, KeyFont, .5f);
@@ -3567,17 +3596,21 @@ void AFlightHUD::DrawHUD()
                     const auto* Warning = Alert.site.intercept ? Alert.site.warning : "Scout inbound. Follow the gold bearing.";
                     Lines(UTF8_TO_TCHAR(Warning), Left, 464, 564, White);
                 }
-                else if (FPlatformTime::Seconds() < Pilot->RadioUntil && !Pilot->Transmission.IsEmpty())
+                else if (const auto* Caption = Pilot->Radio.Caption(); Caption && !Drive.Ship.docked && !Fight.rescue)
                 {
-                    const auto& Rows = Wrap(Pilot->Transmission, 564.f);
-                    // A single snapshot can settle several missions. Keep the
-                    // full history in the journal and show the latest lines here.
-                    const int32 Count = FMath::Min(4, Rows.Num());
+                    const auto& Rows = Wrap(Caption->Text, 564.f);
+                    constexpr int32 PageSize = FFlightRadio::PageRows;
+                    const int32 Count = FMath::Min(PageSize, Rows.Num() - Caption->First);
                     FlightPanel(Left - 16, 404, 602, 62 + Count * 24);
-                    Label(Rows.Num() > Count ? TEXT("RADIO    /    Latest    /    L for full log") :
-                        TEXT("RADIO    /    L for log"), Left, 430, Gold, KeyFont);
+                    FString Title = TEXT("RADIO");
+                    if (Rows.Num() > PageSize)
+                        Title += FString::Printf(TEXT("    /    %d of %d"), Caption->First / PageSize + 1,
+                            (Rows.Num() + PageSize - 1) / PageSize);
+                    if (!Pad.bActive) Title += TEXT("    /    L for log");
+                    Label(Title, Left, 430, Gold, KeyFont);
                     for (int32 I = 0; I < Count; ++I)
-                        Label(Rows[Rows.Num() - Count + I], Left, 462 + I * 24, White, LabelFont);
+                        Label(Rows[Caption->First + I], Left, 462 + I * 24, White, LabelFont);
+                    Pilot->Radio.ReadPage(Rows.Num(), GetWorld()->GetDeltaSeconds());
                 }
             }
         }

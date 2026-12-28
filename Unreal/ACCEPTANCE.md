@@ -20,17 +20,18 @@ a player can reach it through the ordinary interface.
 | --- | --- | --- |
 | First launch, pilot introduction, pause and return | Packaged menu, guest and return checks, seven launches in total | Ordinary progression and controller equivalents |
 | Steering, navigation, map controls, interruptions | [PR 34](https://github.com/Timerk/Dorbit-UE/pull/34), 5da1e3c. Editor input from 778 m to Alpha, D and mouse interruption on Bravo, P resumed. Each stopped at 45.98 m with ≥18.90 m conservative destination clearance. Two views, chart drag, 1.20× wheel zoom, reset and M4 route retained. | Reproduced both stops and interruptions in the packaged check below. This route does not establish avoidance of intervening emitters on arbitrary paths. |
-| Controller | [Controls and limits](CONTROLLER.md) against Godot b2c22a9b. At 4146ea6 the editor and packaged menu tests passed simulated pad navigation and retargeting. Moving the pointer alone restored the cursor. See the combined test build below. | Test physical identity, reconnect, pacing, partial thrust and controller-only play. |
+| Controller | [Controls and limits](CONTROLLER.md) against Godot b2c22a9b. [PR 35](https://github.com/Timerk/Dorbit-UE/pull/35) merged 4146ea6 as a16ae59. The editor and packaged menu tests passed simulated pad navigation and retargeting. Moving the pointer alone restored the cursor. See the combined test build below. | Test physical identity, reconnect, pacing, partial thrust and controller-only play. |
 | Campaign, story, radio and choices | Packaged guest commands completed 64 missions in order twice. Both endings and a restart at mission 47 passed. Staged crew and intercept, voice catalog | Verify the on-screen experience across the journey and accessible dialogue playback |
 | Economy, progression, Foundry, fitting and trading | Staged packaged purchase, saved revision 20, engineering and utility purchases, Linux rules | The guest command test earns and spends from zero. Verify interface, reconnect, rollback and inventory reconciliation |
 | Hunt, survival, ships and encounters | Packaged hunt, shields, damage, death and rescue, twelve gallery ships | Ordinary journey, every roster, recovery and loss evidence |
 | Network, five sectors, gates and assaults | Seven staged jumps, arena, four-wave victory, defeat and relay jam | Each campaign path made 21 jumps. Verify all gate outcomes and reconnection away from home |
 | Offline, multiplayer, settings and audio | Guest saves and wingman, issued sessions on earlier builds, one rendered client in pair runs | Candidate persistence, settings, audio output, disconnect and rejoin, adverse network |
-| Install, update, rollback, migration and restoration | Synthetic baseline migration and restoration. All 41 files verified after update, rollback and reinstall on Windows | Launch reinstalled copy and repeat server and guest reload on the candidate |
+| Install, update, rollback, migration and restoration | Synthetic baseline migration and restoration. At 07513dd all 41 files verified after update, rollback and reinstall on Windows. The reinstalled package passed all seven launches. Two v30 Linux builds with identical hashes passed issued pilot trade and restore. The import and rollback suites also passed in the emulated Linux guest with extra compiler time | Repeat with the next protocol and changed server. Keep the original profiles with their matching server for rollback |
 | Acceptance | PR-level reviews only | Independent full-phase decision on the tested candidate |
 
 ### Combined controller and campaign test build
 
+[PR 36](https://github.com/Timerk/Dorbit-UE/pull/36) merged 07e475f as 07513dd.
 Built the Windows package from controller revision `4146ea6` plus the
 non-shipping campaign harness in this change. The harness adds a separate
 unattended entry point. The controller checks used the regular menu path.
@@ -54,6 +55,22 @@ Use the [release rehearsal](RELEASE_REHEARSAL.md) for private staging.
 The first reinstall met a directory lock after rollback. A bounded retry
 and a regression test for restoration after a persistent failure were
 added before the successful second run.
+
+The separate packaged approach movie recorded 1,100 frames at 30 fps over
+36.67 s of fixed simulation. Alpha and Bravo stopped on ticks 1,221 and
+2,049. The capture includes diagnostic camera cuts for both side views.
+Sampled frames show a change of position for the defense status at arrival
+and high beacon brightness nearby. Check both again after visual work.
+Capture overhead makes this run unsuitable for measuring frame pacing.
+
+### Offline and discovery checks
+
+Use [guest recovery](GUEST_RECOVERY.md) with disposable profiles only.
+The Windows multiprocess test verified single-writer access, read-only
+flight, process termination, corrupt input preservation and reset backup.
+The expedition test checks all 20 report entries. The editor menu run recorded escape cancellation, timeout, backup creation and docked preflight after a confirmed reset. Exercise the real menus
+with `check --menu` and `check --crew`. The latter stages a recovered
+M5 field log during a return visit in M1 with speech at zero.
 
 ## Phase 2 · Visual quality
 

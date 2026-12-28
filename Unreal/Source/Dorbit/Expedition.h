@@ -15,26 +15,87 @@ struct Sector
 {
     const char* name;
     Campaign::Point beacon;
-    struct Signal { const char* name; Campaign::Point point; } signals[4];
+    // Field log contacts and reports from Timerk/Dorbit, scripts/expedition_sites.gd
+    // (CATALOG, 8f50b76e). Only the owning pilot's archive bits reveal them.
+    struct Signal
+    {
+        const char* name;
+        Campaign::Point point;
+        const char *contact, *report;
+    } signals[4];
     Cargo supplies;
 };
 
 inline constexpr Sector Sites[] = {
     {"Aegis Array", {330,200,-590}, {
-        {"Last boat out", {-1280,340,-1310}}, {"Tooth 19", {-2730,540,220}},
-        {"Sunday service", {-1370,-690,2310}}, {"Winter garden", {1510,880,2050}}}, {}},
+        {"Last boat out", {-1280,340,-1310}, "Flight crew",
+            "Every escape seat is occupied by a bag of soil. The pilot went back for the seed bank after "
+            "the last passenger left. Her return heading points to a piece of the defense ring."},
+        {"Tooth 19", {-2730,540,220}, "Orbital defense",
+            "The cuts stop just short of the wiring. Someone spent hours teasing out each copper strand "
+            "intact. One wire is still carrying the colony's weather report."},
+        {"Sunday service", {-1370,-690,2310}, "Civilian network",
+            "A school borrowed the weather dish every Sunday. Thirty children read the names of the "
+            "missing into the sky. A second voice repeats each name seven seconds early."},
+        {"Winter garden", {1510,880,2050}, "Colony archive",
+            "The glass is dark. Under it, rows of brass labels mark empty beds. The names you heard on "
+            "the dish belong to varieties of wheat. The colony gave its children the job of remembering "
+            "what could grow here."}}, {}},
     {"Kepler Excavation", {-350,240,680}, {
-        {"Shift six", {1490,-430,910}}, {"The sieve", {2650,690,-560}},
-        {"Room for two", {400,1230,-2770}}, {"Bellstone", {-1790,710,2240}}}, {0,0,0,18,12}},
+        {"Shift six", {1490,-430,910}, "Kepler personnel",
+            "The drill ended its shift at full depth. Someone wrote 'Leave the grey seam' on the duty "
+            "board. The next tool down the shaft has no human maker's mark."},
+        {"The sieve", {2650,690,-560}, "Alien industry",
+            "Gold, platinum and fuel oxides lie untouched in the waste stream. The sieve keeps only the "
+            "grey dust. Each grain turns a few degrees when your radio transmits."},
+        {"Room for two", {400,1230,-2770}, "Habitat 12",
+            "The bunks are bolted together, padded sides facing inward. Two miners made a quiet room "
+            "here. Inside, you can still hear someone tapping a map of the lower vein."},
+        {"Bellstone", {-1790,710,2240}, "Mineralogy",
+            "Resonant crystals line a cavity the size of a chapel. Strike one and its neighbours repeat "
+            "the vibration hours later. Sato asks for the core sample to be stored away from the flight "
+            "recorders."}}, {0,0,0,18,12}},
     {"Ashfall Shipyards", {540,230,470}, {
-        {"The tender Iris", {-1490,480,1220}}, {"Cradle 14", {-2440,-800,-890}},
-        {"False colours", {60,780,-2710}}, {"Towline", {2510,-860,-1250}}}, {0,0,0,0,0,0,5}},
+        {"The tender Iris", {-1490,480,1220}, "Naval losses",
+            "The bridge clock is nine hours fast. Its last entry orders a departure tomorrow morning, "
+            "signed by an officer listed as killed the night before."},
+        {"Cradle 14", {-2440,-800,-890}, "Yard telemetry",
+            "The crane weighed the same frigate twice. On the second lift she was lighter by exactly the "
+            "mass of her crew and air. There is no entry in the launch log."},
+        {"False colours", {60,780,-2710}, "Classified",
+            "An unmanned decoy carried the Iris transponder. The admiralty gave it recordings of a crew "
+            "calling for help. They wanted the whole enemy fleet listening."},
+        {"Towline", {2510,-860,-1250}, "Evacuation",
+            "A tug carried the real crew behind the moon in a string of unlit pressure tanks. In the "
+            "manifest margin, a mechanic has written one question. Who volunteered to make those "
+            "recordings?"}}, {0,0,0,0,0,0,5}},
     {"Meridian Relay", {-530,-230,525}, {
-        {"North ear", {1520,530,1130}}, {"Interference", {2710,-630,-320}},
-        {"Field splice", {420,-1040,-2750}}, {"The quiet side", {-2120,910,-1610}}}, {0,0,0,0,0,0,0,2}},
+        {"North ear", {1520,530,1130}, "Relay anatomy",
+            "The spire swivels past every inhabited world and settles on the empty point where the colony "
+            "was thirty years ago. Its tracking data accounts for stellar drift."},
+        {"Interference", {2710,-630,-320}, "Sylith harmonics",
+            "Four reeds ring in the vacuum. Your hull supplies a fifth note. For one pulse the signal "
+            "resolves into the sound of people waiting in a queue."},
+        {"Field splice", {420,-1040,-2750}, "Forensics",
+            "A human cable passes straight through the relay skin. It has grown a layer of enamel around "
+            "the splice. The serial number matches a line taken from the Aegis defense ring."},
+        {"The quiet side", {-2120,910,-1610}, "Unknown origin",
+            "The lens bends a strip of starlight into a circle. In the stillness at its centre, a woman "
+            "reads the names of the seed varieties from the winter garden. At the end she asks if it is "
+            "safe to plant."}}, {0,0,0,0,0,0,0,2}},
     {"The Orchard", {230,165,630}, {
-        {"The sick bay", {-1350,310,780}}, {"Water music", {1550,930,-760}},
-        {"Letters to Earth", {1910,-610,-2080}}, {"The school bell", {-1590,-590,-2490}}}, {0,0,0,0,0,0,0,4}}
+        {"The sick bay", {-1350,310,780}, "Medical",
+            "The doctor wrote prescriptions on the backs of seed envelopes. One pea plant per bunk. She "
+            "crossed out the dosage and wrote, Talk to it every morning."},
+        {"Water music", {1550,930,-760}, "Maintenance",
+            "The condenser rattled in three different keys. A mechanic tuned the pipes to a lullaby. The "
+            "maintenance log records seven complaints when the rattle was fixed."},
+        {"Letters to Earth", {1910,-610,-2080}, "Postal service",
+            "The courier made a trip around the ark every Sunday. People mailed letters to their own "
+            "children, care of Earth. Each Monday the children wrote back."},
+        {"The school bell", {-1590,-590,-2490}, "Education",
+            "A steel triangle hangs on a length of copper wire. The children taught the cutters to ring "
+            "it at noon. Across the hull, hundreds of blades stop working for lunch."}}, {0,0,0,0,0,0,0,4}}
 };
 constexpr int Count = int(std::size(Sites));
 static_assert(Count == int(SectorRoutes::Sectors.size()));
@@ -132,6 +193,14 @@ struct State
         for (int i = 0; i < Count; ++i)
             if (legs[i] < old.legs[i] || repairs[i] < old.repairs[i]) return false;
         return true;
+    }
+    // The journal uses Search for memories and Hub for the facility.
+    // Radio slot four is a memory, never the facility itself.
+    int recording(int i, int slot) const
+    {
+        if (i < 0 || i >= Count) return -1;
+        if (slot == Search) return recovered(i) ? 4 : -1;
+        return slot >= 0 && slot < Hub && (archive & bit(i, slot)) ? slot : -1;
     }
     bool surveyed(int i) const { return ((archive >> (4 * i)) & 15u) == 15u; }
     bool valid() const

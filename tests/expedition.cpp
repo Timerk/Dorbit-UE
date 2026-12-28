@@ -434,6 +434,25 @@ void validation()
 
 int main(int argc, char** argv)
 {
+    E::State journal;
+    for (int i = 0; i < E::Count; ++i)
+    {
+        for (int s = 0; s < E::Hub; ++s)
+        {
+            const auto& entry = E::Sites[i].signals[s];
+            assert(*entry.contact && std::string_view(entry.report).size() > 100);
+            journal.signals |= E::State::bit(i, s);
+            assert(journal.recording(i, s) == -1);
+            journal.archive |= E::State::bit(i, s);
+            assert(journal.recording(i, s) == s);
+        }
+        assert(journal.recording(i, E::Search) == -1);
+        journal.memories |= 1u << i;
+        assert(journal.recording(i, E::Search) == 4);
+        assert(journal.recording(i, E::Hub) == -1);
+        assert(journal.recording(i, E::Beacon) == -1);
+    }
+    assert(journal.recording(-1, 0) == -1 && journal.recording(E::Count, 0) == -1);
     assert(argc == 2);
     std::ifstream in(argv[1]);
     std::string tag;
