@@ -1,3 +1,4 @@
+#include "../Unreal/Source/Dorbit/BossMotion.h"
 #include "../Unreal/Source/Dorbit/OfflineWingman.h"
 #include "../Unreal/Source/Dorbit/PilotAccount.h"
 #include <cassert>
@@ -106,6 +107,59 @@ struct Session
         assert(view().phase == Phase::Fighting);
     }
 };
+
+void bossMotion(Field field)
+{
+    namespace B = DorbitFlight::BossMotion;
+    Session s;
+    s.join(0, 1);
+    PilotAccount account;
+    assert(account.open("", ProfileKind::Offline, PilotStart::Automation));
+    auto& pilot = s.world.pilot(0);
+    account.equip(pilot, true);
+    pilot.campaign = {std::uint8_t(Campaign::index("ore_tax"))};
+    s.step();
+    for (int i = 0; i < A::FirstDelay && !s.world.assault.active(); ++i) s.wait(1);
+    s.wait(A::WarningTicks - 1);
+    s.step();
+    for (int i = 0; i < 3; ++i)
+    {
+        s.clear();
+        s.next();
+    }
+    s.fire(1);
+    auto& ship = s.ships[0];
+    SectorRoutes::place(ship, s.unit(0).position + Vector{-18500, 0, 6600});
+    const auto shots = pilot.shots;
+    const auto credits = pilot.credits;
+    const auto points = pilot.points;
+    const auto ammo = pilot.pulse[2];
+    for (int tick = -30; tick < B::Ticks; ++tick)
+    {
+        auto& command = s.commands[0];
+        command = {};
+        command.life = ship.life;
+        const auto delta = s.unit(0).position - ship.position();
+        command.yaw = float(std::atan2(delta.y, delta.x) / Radians);
+        command.pitch = float(std::atan2(delta.z, std::hypot(delta.x, delta.y)) / Radians);
+        const auto& cue = B::Cues[B::current(tick + 1)];
+        if (cue.power && tick + 1 == cue.tick)
+        {
+            command.target = s.unit(cue.slot).id;
+            command.fire = 1;
+            command.encounter = s.unit(cue.slot).life;
+            pilot.fittedDamage = cue.power;
+        }
+        s.step(1, field);
+        if (tick >= -1)
+        {
+            const auto view = s.world.view(0);
+            assert(validRoster(view, 0) && B::matches(view, tick + 1, shots));
+            assert(!ship.rescue && (!command.fire || view.volley == Volley::Fired));
+        }
+    }
+    assert(pilot.credits == credits + 71200 && pilot.points == points + 4 && pilot.pulse[2] == ammo + 5000);
+}
 
 void engineeredDefense(const char* path)
 {
@@ -347,5 +401,6 @@ int main(int argc, char** argv)
     schedule();
     victory();
     shared();
+    bossMotion({shapes.data(), count});
     defeat({shapes.data(), count});
 }

@@ -65,6 +65,10 @@ Capture overhead makes this run unsuitable for measuring frame pacing.
 
 ### Offline and discovery checks
 
+[PR 37](https://github.com/Timerk/Dorbit-UE/pull/37) merged `2f1f8ce` as
+`cf77cb3`. Recheck voice intelligibility with sound enabled and exercise
+read-only and invalid profile notices on a disposable installed copy.
+
 Use [guest recovery](GUEST_RECOVERY.md) with disposable profiles only.
 The Windows multiprocess test verified single-writer access, read-only
 flight, process termination, corrupt input preservation and reset backup.
@@ -83,6 +87,25 @@ M5 field log during a return visit in M1 with speech at zero.
 | Weapons, engines, shields, damage and destruction | Volley, side, close breach, debris and ordinary flight samples | Continuous HUD-on motion, separation, timing, attachment, contrast and occlusion |
 | Performance | RX 590, 1920 × 1080 at 70% screen percentage, one rendered client, 60 FPS cap, headless wingman plus eight wire pilots for ten | Repeat two and ten, record percentiles, stalls and server tick overruns |
 | Acceptance | Focused independent sample review only. No continuous 1× interval viewed | Fresh blind impression, prompted comparison, playback intervals, fixes and separate full-phase decision |
+
+### Multi-angle baseline
+
+The bay departure branch on top of `cf77cb3` recorded catalog run
+`1798501848093894600` with `check --catalog`. All 191 unique 1080p
+stills passed in the editor. A fresh reviewer recorded an independent
+first impression before seeing the comparison brief. The undersides and
+the approach and reverse pairs reveal more than the launch angle.
+
+| Views | Observation and follow-up |
+| --- | --- |
+| 000–059 | Preserve the distinct hulls. In 025, 030, 035 and 045 the hotbar cuts into the engines. Recheck all twelve after camera adjustment. |
+| 060–174 | Check small targets, especially 075 and 120, in active encounters. The isolated subjects have no radar entry. Check rear lighting, 134 underside, Harbinger and Shield Drone recognition in combat. Darken the radar label backing over M2. |
+| 175–184 | Retain M1 and M2 detail. M3 and M5 have repetitive blockwork. M4 warning lights appear suspended between columns. Recheck with the same cameras. |
+| 185–190 | Three distinct skies share the same exit. Inspect the arena identity in play and confirm the exit stays conspicuous. |
+
+Use the [flight guide](README.md) to reproduce departure, approach
+and boss captures. Keep visual receipts separate from motion judgment.
+No real-time viewing interval has been verified for these sequences.
 
 ## Release boundary
 

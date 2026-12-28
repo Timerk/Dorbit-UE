@@ -315,6 +315,7 @@ void AFlightPilot::ResetFlight()
     Waypoint = DestinationIndex = INDEX_NONE;
     Chart.Reset();
     DisplayedMap = 0;
+    ArrivalSeconds = 0.f;
     bHideHUD = false;
     FindSector();
     TourPose(FVector::ZeroVector, FRotator::ZeroRotator);
@@ -1432,7 +1433,7 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
     VerticalFov = Menu.bReducedMotion ? 65.f :
         FMath::FInterpTo(VerticalFov, (Drive.Ship.boost || Drive.Ship.cruising) ? 73.f : 65.f, Seconds, 3.f);
     HullMesh->SetWorldLocation(GetActorLocation() + Drive.Presentation());
-    if (Sector.IsValid())
+    if (Sector.IsValid() && !DepartureShot.Active())
     {
         Sector->SetDrive(*HullMesh, VisibleHull, bGuided ? Drive.GuidedPower : Input.Size(), Drive.Ship.boost != 0);
     }
@@ -1603,6 +1604,15 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
     const bool bTransit = View.life != Combat.View.life && Drive.Ship.jumpCooldown;
     if (DisplayedMap != Drive.Ship.map || bTransit)
     {
+        // An ordinary crossing arrives at the reciprocal gate. Do not
+        // announce a respawn, first snapshot, local warp or forced ejection.
+        const auto* ReturnGate = DorbitFlight::SectorRoutes::link(Drive.Ship.map, DisplayedMap);
+        if (!ReturnGate) ReturnGate = DorbitFlight::GalaxyGates::portal(Drive.Ship.map, DisplayedMap);
+        const bool bCrossing = bTransit && Combat.bAnchored && !Combat.View.rescue &&
+            !View.rescue && ReturnGate && ReturnGate->destination == DisplayedMap &&
+            (Drive.Ship.position() - ReturnGate->position).squared() <=
+                DorbitFlight::GateRadius * DorbitFlight::GateRadius;
+        ArrivalSeconds = bCrossing ? 3.5f : 0.f;
         DisplayedMap = Drive.Ship.map;
         if (Sector.IsValid())
         {
@@ -1896,6 +1906,14 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
 void AFlightPilot::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+    if (ArrivalSeconds > 0.f)
+    {
+        const auto& Active = Combat.View;
+        const bool bClear = !Drive.Ship.locked && !Drive.Ship.docked && !Active.rescue &&
+            !Active.warning && !Active.incoming && !Combat.bAuto && !MainMenu.Visible() &&
+            !Menu.bOpen && !Deck.bOpen && !bStation && !Chart.bOpen && !Trade.open;
+        ArrivalSeconds = bClear ? FMath::Max(0.f, ArrivalSeconds - DeltaSeconds) : 0.f;
+    }
 #if !UE_BUILD_SHIPPING
     if (IssuedCheck)
     {
@@ -1911,7 +1929,43 @@ void AFlightPilot::Tick(float DeltaSeconds)
     FindSector();
     if (APlayerController* PC = Cast<APlayerController>(GetController()); PC && PC->IsLocalController())
     {
+        const bool bWasDocked = Drive.Ship.docked != 0;
+        // Restore the ordinary pose before polling, including on an input
+        // frame that cancels the shot. Never rotate or move the pawn itself.
+        if (DepartureShot.Active())
+        {
+            HullMesh->SetRelativeRotation(FRotator::ZeroRotator);
+            HullMesh->SetWorldLocation(GetActorLocation() + Drive.Presentation());
+        }
         PollInput(*PC, DeltaSeconds);
+        if (bWasDocked && !Drive.Ship.docked && !Drive.Ship.map && !Drive.Ship.rescue &&
+            !Menu.bReducedMotion && !bTrial && (!FApp::IsUnattended() ||
+                FParse::Param(FCommandLine::Get(), TEXT("DorbitBayShot"))))
+        {
+            DepartureShot.Age = 0.;
+            DepartureShot.bWaitForPadRelease = Menu.Pad.AnyHeld();
+            DepartureShot.Berth = GetActorLocation();
+        }
+        else if (DepartureShot.Active()) DepartureShot.Age += DeltaSeconds;
+        if (DepartureShot.Active())
+        {
+            if (!Menu.Pad.AnyHeld()) DepartureShot.bWaitForPadRelease = false;
+            if (Menu.bReducedMotion || MainMenu.Visible() || Menu.bOpen || Deck.bOpen || Trade.open ||
+                bStation || Chart.bOpen || Drive.Ship.map || Drive.Ship.rescue || Drive.Ship.docked ||
+                bSteering || bInspect || Combat.bAuto || Drive.Navigator.enabled() ||
+                (!bWasDocked && PC->WasInputKeyJustPressed(EKeys::AnyKey)) ||
+                (!DepartureShot.bWaitForPadRelease && Menu.Pad.AnyHeld()) || !HullMesh->GetStaticMesh() ||
+                !GetActorLocation().Equals(DepartureShot.Berth, 50.) || !Sector.IsValid())
+                DepartureShot.Stop();
+            else
+            {
+                const FBox Bounds = HullMesh->GetStaticMesh()->GetBoundingBox();
+                const auto Pose = DepartureShot.Pose(AFlightSector::MapPoint({-38.,-8.,0.}),
+                    18. - Bounds.Min.Z * HullMesh->GetComponentScale().Z);
+                HullMesh->SetWorldLocationAndRotation(Pose.Point, Pose.Orientation);
+                Sector->SetDrive(*HullMesh, VisibleHull, Pose.Power, false);
+            }
+        }
         Radio.Tick(this, bStation || Menu.bOpen || Deck.bOpen || Chart.bOpen || Trade.open ||
             MainMenu.Visible() || FirstFlight.InConsole() || Drive.Ship.docked || Drive.Ship.rescue, Menu.bMuted);
         // Place the repair tools after the hull's bank and presentation
@@ -1963,6 +2017,12 @@ void AFlightPilot::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
         ECC_Visibility, FCollisionShape::MakeSphere(50.f), FCollisionQueryParams(SCENE_QUERY_STAT(ChaseCamera), false, this));
     OutResult.Location = bObstructed ? Hit.Location : Desired;
 
+    if (DepartureShot.Active())
+    {
+        OutResult.Location = DepartureShot.Eye;
+        OutResult.Rotation = DepartureShot.Rotation;
+    }
+
     // Unreal stores a horizontal FOV. Convert the vertical lens for the actual viewport.
     int32 Width = 0, Height = 0;
     if (APlayerController* PC = Cast<APlayerController>(GetController()))
@@ -1972,7 +2032,7 @@ void AFlightPilot::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
     OutResult.AspectRatio = Width > 0 && Height > 0 ? float(Width) / Height : 16.f / 9.f;
     OutResult.AspectRatioAxisConstraint = AspectRatio_MaintainXFOV;
     OutResult.bConstrainAspectRatio = false;
-    OutResult.FOV = FMath::RadiansToDegrees(2.f * FMath::Atan(OutResult.AspectRatio * FMath::Tan(FMath::DegreesToRadians(Lens() * 0.5f))));
+    OutResult.FOV = FMath::RadiansToDegrees(2.f * FMath::Atan(OutResult.AspectRatio * FMath::Tan(FMath::DegreesToRadians((DepartureShot.Active() ? DepartureShot.Fov : Lens()) * 0.5f))));
 }
 
 namespace
@@ -2038,7 +2098,7 @@ void AFlightHUD::DrawHUD()
     Super::DrawHUD();
     APlayerController* PC = GetOwningPlayerController();
     AFlightPilot* Pilot = PC ? Cast<AFlightPilot>(PC->GetPawn()) : nullptr;
-    if (!Canvas || !Pilot || !LabelFont) return;
+    if (!Canvas || !Pilot || !LabelFont || Pilot->DepartureShot.Active()) return;
 
     const float Scale = FMath::Min(Canvas->SizeX / 1920.f, Canvas->SizeY / 1080.f);
     if (Scale <= 0.f) return;
@@ -2463,22 +2523,46 @@ void AFlightHUD::DrawHUD()
                 Label(Pilot->SurveyReceipt, W * .5f, 110, Ice, LabelFont, .5f);
         }
     }
+    // Match the source crossing notice without hiding the reticle. Give
+    // a live assault, the arena panel, and immediate warnings precedence.
+    if (Pilot->ArrivalSeconds > 0.f && !Pilot->bStation && Outside <= 0. && !Pilot->bSaveError &&
+        !Fight.rescue && !Fight.warning && !Fight.incoming && !Drive.Ship.locked &&
+        !Arena && (Drive.Ship.map || !Fight.assault.visible(Fight.campaign.state.step)) &&
+        FPlatformTime::Seconds() >= Pilot->SurveyUntil && Drive.Ship.map < 8)
+    {
+        static constexpr const TCHAR* Threat[] = {
+            TEXT("Home station   /   Repairs and fitting"),
+            TEXT("Tier 1   /   Skirmishers and Raiders"),
+            TEXT("Tier 2   /   Marauders and Wardens"),
+            TEXT("Tier 3   /   Ravagers and Overlords"),
+            TEXT(""), TEXT(""), TEXT(""),
+            TEXT("Tier 4   /   Needles, Grafters and the Custodian")
+        };
+        const float Middle = W * .5f;
+        const float Y = bNavigating ? 249.f : 180.f;
+        FlightPanel(Middle-238,Y,476,87);
+        Stroke({Middle-238,Y+6},{Middle-238,Y+81},Ice,3.f);
+        Label(FString(UTF8_TO_TCHAR(Galaxy::locationName(Drive.Ship.map))).ToUpper(),
+            Middle,Y+25,White,KeyFont,.5f);
+        Label(Threat[Drive.Ship.map], Middle,Y+59,Ice,LabelFont,.5f);
+    }
     // Keep the attacked lane separate from the pilot's chosen destination.
-    // During manual flight the two readouts share the centre column.
+    // Retain both rows in the same column through braking, arrival and
+    // manual override. Keep the centre of the barrier clear for targeting.
     const auto& Assault = Fight.assault;
     const bool bDefensePlate = Pilot->bCampaign && !Pilot->bStation && !Drive.Ship.map &&
-        !Drive.Ship.rescue && !Drive.Navigator.enabled() && !Pilot->bSaveError &&
+        !Drive.Ship.rescue && !Pilot->bSaveError &&
         Assault.visible(Fight.campaign.state.step) && Assault.phase >= DorbitFlight::Assault::Phase::Warning &&
         Assault.phase <= DorbitFlight::Assault::Phase::Interval;
     if (bDefensePlate)
     {
         const float X = W * .5f - 249.f;
         const float Y = FPlatformTime::Seconds() < Pilot->SurveyUntil ? 134.f : 96.f;
-        FlightPanel(X,Y,498,116);
-        Stroke({X,Y+8},{X,Y+108},Orange,3.f);
-        Label(DorbitFlight::Assault::headline(Assault), X+18, Y+23, Amber, KeyFont);
-        Label(DorbitFlight::Assault::strengths(Assault), X+18, Y+57, White, LabelFont);
-        Label(TEXT("> Attack lane    /    Alt+N emitter    P approach    Tab lock"), X+18, Y+89, Ice, LabelFont);
+        FlightPanel(X,Y,498,96);
+        Stroke({X,Y+6},{X,Y+90},Orange,3.f);
+        Label(DorbitFlight::Assault::headline(Assault), X+18, Y+18, Amber, KeyFont);
+        Label(DorbitFlight::Assault::strengths(Assault), X+18, Y+48, White, LabelFont);
+        Label(TEXT("> Attack lane    /    Alt+N emitter    P approach    Tab lock"), X+18, Y+78, Ice, LabelFont);
     }
     if (bNavigating && !Pilot->bStation && !Pilot->bSaveError)
     {
@@ -2508,7 +2592,7 @@ void AFlightHUD::DrawHUD()
         const float X = (W - PanelWidth) * .5f;
         const float Top = Galaxy::find(GateRun.map) || Drive.Ship.rescue ? 182.f :
             FPlatformTime::Seconds() < Pilot->SurveyUntil ? 134.f : 96.f;
-        const float Y = Top + (bDefensePlate ? 118.f : 0.f);
+        const float Y = Top + (bDefensePlate ? 98.f : 0.f);
         const float Height = bDefensePlate ? 86.f : 120.f;
         FlightPanel(X,Y,PanelWidth,Height);
         Stroke({X,Y+10},{X,Y+Height-10},bDefensePlate ? Ice : Orange,3.f);
