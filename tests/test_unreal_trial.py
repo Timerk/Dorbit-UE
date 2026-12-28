@@ -3,6 +3,8 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -20,6 +22,19 @@ SPEC.loader.exec_module(trial)
 
 
 class ScenePreparationTest(unittest.TestCase):
+    def test_motion_requires_every_frame_from_a_fresh_directory(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(trial, "SAVED", Path(work)), \
+                patch.object(trial, "require_assets"), patch.object(trial, "build"), \
+                patch.object(trial, "editor_job", return_value="DORBIT_TRIAL_SMOKE_OK") as editor, \
+                patch.object(trial, "check_capture") as capture, patch.object(trial.time, "time_ns", return_value=42):
+            trial.check_motion(Path("Engine"))
+            self.assertIn("-DorbitMotion=42", editor.call_args.args)
+            self.assertIn("-DorbitSmoke", editor.call_args.args)
+            self.assertEqual([call.args[0] for call in capture.call_args_list],
+                             [Path(work) / "Motion-42" / f"Frame-{i:03d}.png" for i in range(300)])
+            with self.assertRaises(FileExistsError):
+                trial.check_motion(Path("Engine"))
+
     def test_logged_import_error_is_fatal_even_with_zero_exit(self):
         result = trial.subprocess.CompletedProcess([], 0, stdout=b"ERROR: missing resource")
         with patch.object(export_scene.subprocess, "run", return_value=result), \
@@ -46,7 +61,380 @@ class ScenePreparationTest(unittest.TestCase):
                 export_scene.main()
 
 
+class InstalledPackageTest(unittest.TestCase):
+    files = ("Dorbit.exe", "Dorbit/Binaries/Win64/Dorbit.exe", "Dorbit/Content/Paks/Dorbit-Windows.pak",
+             "Dorbit/Content/Paks/Dorbit-Windows.utoc", "Dorbit/Content/Paks/Dorbit-Windows.ucas",
+             "Dorbit/Content/Paks/global.utoc", "Engine/Binaries/Win64/runtime.dll")
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name).resolve()
+        self.source = root / "Windows"
+        self.installed = root / "Installed Game"
+        self.saved = root / "Test Results"
+        for name in self.files:
+            path = self.source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"release")
+        shutil.copytree(self.source, self.installed)
+        for mock in (patch.multiple(trial, WINDOWS=self.source, SAVED=self.saved), patch("builtins.print"),
+                     patch.object(trial.sys, "stderr")):
+            mock.start()
+            self.addCleanup(mock.stop)
+        run = patch.object(trial.subprocess, "run")
+        self.run_game = run.start()
+        self.addCleanup(run.stop)
+
+    def invoke(self, *args, task="check-package"):
+        with patch.object(trial.sys, "argv", ["trial.py", task, *map(str, args)]):
+            trial.main()
+
+    def path_arg(self, command, flag):
+        value, = [arg.removeprefix(flag) for arg in command[3:] if arg.startswith(flag)]
+        return Path(value)
+
+    def test_issued_package_uses_private_desktop_and_only_accepted_flights_mix_audio(self):
+        file = self.source.parent / "synthetic.pilot.json"
+        file.touch()
+        profiles = []
+
+        def launch(command, *, cwd, timeout, check):
+            self.assertEqual(command[:3], [trial.sys.executable, ROOT / "tools/background.py", cwd / "Dorbit.exe"])
+            self.assertTrue(check)
+            self.assertEqual(timeout, 600)
+            self.assertNotEqual(cwd, self.source)
+            self.assertEqual(cwd == self.installed, bool(installed))
+            self.assertTrue((cwd / "Dorbit/Binaries/Win64/Dorbit.exe").is_file())
+            self.assertNotIn(str(file), str(command))
+            for flag in ("-DorbitIssued=" + mode, "-FlightServer=127.0.0.1:8123", "-unattended", "-RenderOffscreen"):
+                self.assertIn(flag, command)
+            self.assertNotIn("-DorbitPairTest", command)
+            self.assertNotIn("-UseFixedTimeStep", command)
+            self.assertEqual("-DeterministicAudio" in command, mode == "accepted")
+            self.assertEqual("-NoSound" in command, mode == "rejected")
+            profile = self.path_arg(command, "-UserDir=")
+            self.assertTrue(profile.is_dir())
+            self.assertFalse(profile.is_relative_to(cwd))
+            self.assertNotIn(profile, profiles)
+            profiles.append(profile)
+            log = self.path_arg(command, "-abslog=")
+            self.assertTrue(log.is_relative_to(self.saved))
+            log.write_text("".join(f"LogIssuedFlight: Display: DORBIT_ISSUED_{s}\n" for s in receipts))
+
+        self.run_game.side_effect = launch
+        with patch.dict(trial.os.environ, {"DORBIT_PILOT_FILE": str(file)}), patch.object(trial, "engine_dir") as engine:
+            for installed in ([], ["--installed", self.installed]):
+                for mode, receipts in [
+                    ("accepted", ["DOCK ack=1", "REJOIN ack=4", "CLICK", "LASER", "DAMAGE", "ACCEPTED_OK"]),
+                    ("rejected", ["CLOSED", "CLOSED", "REJECTED_OK"]),
+                ]:
+                    self.invoke("--issued", mode, "--endpoint", "127.0.0.1:8123", *installed)
+                    self.assertFalse(profiles[-1].exists())
+            engine.assert_not_called()
+        self.assertEqual(self.run_game.call_count, 4)
+
+    def test_issued_package_requires_loopback_file_and_complete_audio_receipts(self):
+        with patch.dict(trial.os.environ, {"DORBIT_PILOT_FILE": ""}):
+            with self.assertRaisesRegex(SystemExit, "DORBIT_PILOT_FILE"):
+                self.invoke("--issued", "accepted")
+        with patch.dict(trial.os.environ, {"DORBIT_PILOT_FILE": str(Path(__file__).resolve())}):
+            with self.assertRaisesRegex(SystemExit, "127"):
+                self.invoke("--issued", "accepted", "--endpoint", "192.0.2.1:7777")
+            with self.assertRaises(SystemExit):
+                self.invoke("--issued", "accepted", task="check-pair")
+            self.run_game.assert_not_called()
+            log = "".join(f"LogIssuedFlight: Display: DORBIT_ISSUED_{s}\n"
+                          for s in ("DOCK", "REJOIN", "CLICK", "DAMAGE", "ACCEPTED_OK"))
+            self.run_game.side_effect = lambda cmd, **kw: self.path_arg(cmd, "-abslog=").write_text(log)
+            with self.assertRaisesRegex(SystemExit, "receipts"):
+                self.invoke("--issued", "accepted")
+
+    def test_installed_is_explicit_and_requires_the_matching_standalone(self):
+        for args in (("--installed",), ("--installed", "Windows"), ("--installed", self.installed / "Dorbit.exe"),
+                     ("--installed", self.installed / "missing")):
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                self.invoke(*args)
+        with self.assertRaises(SystemExit):
+            self.invoke("--installed", self.installed, task="play")
+        with patch.object(trial, "SAVED", self.installed / "Saved"), self.assertRaisesRegex(SystemExit, "output"):
+            self.invoke("--installed", self.installed)
+        for name in self.files:
+            path = self.installed / name
+            path.write_bytes(b"changed")
+            with self.subTest(name=name), self.assertRaisesRegex(SystemExit, "differs"):
+                self.invoke("--installed", self.installed)
+            path.write_bytes(b"release")
+        extra = self.installed / "Dorbit/Content/Paks/patch.pak"
+        extra.write_bytes(b"patch")
+        with self.assertRaisesRegex(SystemExit, "differs"):
+            self.invoke("--installed", self.installed)
+        extra.unlink()
+        (self.installed / "Dorbit.exe").unlink()
+        with self.assertRaisesRegex(SystemExit, "differs"):
+            self.invoke("--installed", self.installed)
+        (self.source / "Dorbit.exe").unlink()
+        with self.assertRaisesRegex(SystemExit, "package task"):
+            self.invoke("--installed", self.source)
+        self.run_game.assert_not_called()
+        self.assertFalse(self.saved.exists())
+
+    def test_installed_never_uses_an_existing_capture(self):
+        old = self.installed / "Dorbit/Saved" / (trial.CAPTURES[0] + ".png")
+        old.parent.mkdir(parents=True)
+        old.write_bytes(b"player")
+        self.run_game.side_effect = lambda cmd, **kw: self.path_arg(cmd, "-abslog=").write_text("DORBIT_TRIAL_SMOKE_OK")
+        with self.assertRaisesRegex(SystemExit, "Missing or stale image") as failure:
+            self.invoke("--installed", self.installed)
+        profile = self.path_arg(self.run_game.call_args.args[0], "-UserDir=")
+        self.assertIn(str(profile / "Saved" / old.name), str(failure.exception))
+        self.assertFalse(profile.exists())
+        self.assertEqual(old.read_bytes(), b"player")
+
+    def test_installed_checks_every_stage_from_one_disposable_profile(self):
+        player = self.installed / "Dorbit/Saved/Config/GameUserSettings.ini"
+        player.parent.mkdir(parents=True)
+        player.write_bytes(b"player")
+        before = {p: p.read_bytes() for p in self.installed.rglob("*") if p.is_file()}
+        upgrade = "DORBIT_UPGRADE_OK returning={} credits=135 rounds=9910 revision=20"
+        crew = "DORBIT_CREW_OK returning={} step=1 tracked=0 hunts=3 credits=18300 revision=4"
+        route = upgrade.format(1) + "\nDORBIT_ROUTES_OK jumps=7 map=0\nDORBIT_ARENA_OK map=4 wave=1 active=3"
+        stages = [
+            ("DorbitSmoke", "DORBIT_TRIAL_SMOKE_OK", trial.CAPTURES),
+            ("DorbitJourney", upgrade.format(0), ("Forecast", "Collectors", "Cargo", "Boosts", "Shipyard")),
+            ("DorbitReturn", route, ("Sector2", "Sector3", "Sector4", "Sector5", "Arena",
+                                     "LongspanLasers", "LongspanGenerators")),
+            ("DorbitCrew", crew.format(0), ("HuntBoard", "HuntsDocked", "HuntsFlight", "Journal", "RollCall", "CrewJump")),
+            ("DorbitCrewReturn", crew.format(1) + "\nDORBIT_INTERCEPT_OK memory=1 contacts=6",
+             ("CrewReturn", "LostMemory", "FirstLight")),
+            ("DorbitMenu", "DORBIT_MENU_OK invalid_port=1 guest=1 resumed=1 preflight=1 cockpit=1 chart=1",
+             ("MainMenu", "Connection", "Preflight", "FirstFlight", "Cockpit", "SectorChart", "NetworkChart", "Radar")),
+            ("DorbitOutpost", "DORBIT_OUTPOST_OK hunter=1 quartermaster=1 credits=17750 revision=4 wave=1 scouts=3 lane=1",
+             ("Engineering", "Utilities", "Assault")),
+        ]
+        profiles = set()
+        image = bytes(16) + (1920).to_bytes(4, "big") + (1080).to_bytes(4, "big") + bytes(4096)
+
+        def launch(command, **kwargs):
+            mode, receipt, shots = stages[self.run_game.call_count - 1]
+            if mode in ("DorbitMenu", "DorbitOutpost"):
+                self.assertTrue(any(str(arg).startswith("-DorbitJourneyId=") for arg in command))
+            if mode == "DorbitOutpost":
+                self.assertIn("-DorbitCrew", command)
+            self.assertEqual(command[:3], [trial.sys.executable, trial.REPO / "tools/background.py",
+                                           self.installed / "Dorbit.exe"])
+            self.assertEqual(kwargs, dict(cwd=self.installed, check=True, timeout=600))
+            for flag in ("-" + mode, "-unattended", "-NoCrashDialog", "-RenderOffscreen", *trial.FULL_HD):
+                self.assertIn(flag, command)
+            profile = self.path_arg(command, "-UserDir=")
+            self.assertTrue(profile.is_relative_to(self.saved))
+            profiles.add(profile)
+            log = self.path_arg(command, "-abslog=")
+            self.assertEqual(log.parent, profile.parent)
+            log.write_text(receipt)
+            (profile / "Saved").mkdir(exist_ok=True)
+            for shot in shots:
+                (profile / "Saved" / f"{shot}.png").write_bytes(image)
+
+        self.run_game.side_effect = launch
+        with patch.object(trial.time, "time", return_value=1), patch.object(trial.shutil, "copytree") as tree:
+            self.invoke("--installed", self.installed)
+        tree.assert_not_called()
+        self.assertEqual(self.run_game.call_count, len(stages))
+        output, = self.saved.glob("Installed-*")
+        profile, = profiles
+        self.assertFalse(profile.exists())
+        self.assertEqual({p.stem for p in output.glob("*.png")}, {shot for _, _, shots in stages for shot in shots})
+        self.assertEqual(before, {p: p.read_bytes() for p in self.installed.rglob("*") if p.is_file()})
+
+    def test_standalone_itself_uses_a_fresh_profile_even_after_failure(self):
+        self.run_game.side_effect = TimeoutError
+        profiles = set()
+        for _ in range(2):
+            with self.assertRaises(TimeoutError):
+                self.invoke("--installed", self.source)
+            command = self.run_game.call_args.args[0]
+            self.assertEqual(command[2], self.source / "Dorbit.exe")
+            profile = self.path_arg(command, "-UserDir=")
+            self.assertFalse(profile.exists())
+            profiles.add(profile)
+        self.assertEqual(len(profiles), 2)
+
+    def test_default_still_launches_a_clean_copy(self):
+        self.run_game.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
+            self.invoke()
+        command = self.run_game.call_args.args[0]
+        self.assertNotEqual(command[2], self.source / "Dorbit.exe")
+        self.assertEqual(command[2], self.run_game.call_args.kwargs["cwd"] / "Dorbit.exe")
+        self.assertFalse(any(arg.startswith("-UserDir=") for arg in command[3:]))
+
+
 class TrialLauncherTest(unittest.TestCase):
+    def test_outpost_requires_new_guest_receipt_and_three_fresh_full_hd_captures(self):
+        receipt = "DORBIT_OUTPOST_OK hunter=1 quartermaster=1 credits=17750 revision=4 wave=1 scouts=3 lane=3"
+        with tempfile.TemporaryDirectory() as work, patch.object(trial, "SAVED", Path(work)), \
+                patch.object(trial, "require_assets"), patch.object(trial, "build"), \
+                patch.object(trial, "engine_dir", return_value=Path("Engine")), \
+                patch.object(trial.sys, "argv", ["trial.py", "check", "--outpost"]), \
+                patch.object(trial.time, "time", return_value=42), patch.object(trial.time, "time_ns") as clock:
+            def launch(*args, timeout):
+                self.assertEqual(args[1], ROOT / "tools/background.py")
+                self.assertEqual(timeout, 300)
+                for flag in ("-game", "-DorbitCrew", "-DorbitOutpost", "-unattended", "-RenderOffscreen",
+                             "-ResX=1920", "-ResY=1080", f"-DorbitJourneyId={clock.return_value}"):
+                    self.assertIn(flag, args)
+                self.assertNotIn("-FlightServer=", str(args))
+                log = Path(next(arg[8:] for arg in args if str(arg).startswith("-abslog=")))
+                log.write_text(result)
+
+            with patch.object(trial, "run", side_effect=launch):
+                for run_id, result in enumerate(("", receipt.replace("hunter=1", "hunter=0"),
+                                                 receipt.replace("quartermaster=1", "quartermaster=0"),
+                                                 receipt.replace("scouts=3", "scouts=2"), receipt + "0"), 1):
+                    clock.return_value = run_id
+                    with self.assertRaisesRegex(SystemExit, "Outpost flight"):
+                        trial.main()
+                result = receipt
+                full_hd = bytes(16) + struct.pack(">II", 1920, 1080) + bytes(4096)
+                for run_id, name in enumerate(("Engineering", "Utilities", "Assault"), 10):
+                    clock.return_value = run_id
+                    with self.assertRaisesRegex(SystemExit, name):
+                        trial.main()
+                    (Path(work) / f"{name}.png").write_bytes(full_hd)
+                assault = Path(work) / "Assault.png"
+                trial.os.utime(assault, (1, 1))
+                clock.return_value = 13
+                with self.assertRaisesRegex(SystemExit, "stale image"):
+                    trial.main()
+                assault.write_bytes(bytes(4096))
+                clock.return_value = 14
+                with self.assertRaisesRegex(SystemExit, "1920 x 1080"):
+                    trial.main()
+                assault.write_bytes(full_hd)
+                clock.return_value = 20
+                trial.main()
+                with self.assertRaises(FileExistsError):
+                    trial.main()
+
+    def test_menu_requires_isolated_launch_receipt_and_all_captures(self):
+        receipt = "DORBIT_MENU_OK invalid_port=1 guest=1 resumed=1 preflight=1 cockpit=1 chart=1"
+        with patch.object(trial, "require_assets"), patch.object(trial, "build"), \
+                patch.object(trial, "engine_dir", return_value=Path("Engine")), \
+                patch.object(trial, "editor_job", return_value=receipt) as editor, \
+                patch.object(trial, "check_images") as images, \
+                patch.object(trial.time, "time_ns", return_value=123), patch.object(trial.time, "time", return_value=42), \
+                patch.object(trial.sys, "argv", ["trial.py", "check", "--menu"]):
+            trial.main()
+            self.assertIn("-game", editor.call_args.args)
+            self.assertIn("-DorbitMenu", editor.call_args.args)
+            self.assertIn("-DorbitJourneyId=123", editor.call_args.args)
+            images.assert_called_once_with(trial.SAVED, (
+                "MainMenu.png", "Connection.png", "Preflight.png", "FirstFlight.png",
+                "Cockpit.png", "SectorChart.png", "NetworkChart.png", "Radar.png"), 42, None)
+            for bad in ("", receipt.replace("guest=1", "guest=0"), receipt + "0"):
+                editor.return_value = bad
+                with self.assertRaisesRegex(SystemExit, "Main menu"):
+                    trial.main()
+
+    def test_menu_session_drives_an_isolated_private_desktop_without_direct_join(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(trial, "SAVED", Path(work)), \
+                patch.object(trial, "require_assets"), patch.object(trial, "build"), \
+                patch.object(trial, "engine_dir", return_value=Path("Engine")), \
+                patch.object(trial.time, "time_ns", side_effect=range(100, 108)), \
+                patch.object(trial.time, "time", return_value=42):
+            file = Path(work) / "synthetic.pilot.json"
+            file.write_text('{"id":"testpilot","token":"dummysecret"}')
+            other = Path(work) / "other.pilot.json"
+            other.write_text('{"id":"otherpilot","token":"othersecret"}')
+            profiles, guests = set(), set()
+
+            def launch(*args, timeout):
+                self.assertEqual(args[1], ROOT / "tools/background.py")
+                self.assertEqual(timeout, 300)
+                for flag in ("-game", "-unattended", "-RenderOffscreen", "-nosound",
+                             "-DorbitSession=" + mode, "-DorbitSessionPort=8118"):
+                    self.assertIn(flag, args)
+                for private in ("-FlightServer", "-DorbitMenu", "-DorbitIssued", "-DorbitPairTest",
+                                str(file), "testpilot", "dummysecret", str(other), "otherpilot", "othersecret"):
+                    self.assertNotIn(private, " ".join(map(str, args)))
+                profile = Path(next(arg[9:] for arg in args if str(arg).startswith("-UserDir=")))
+                self.assertTrue(profile.is_dir())
+                profiles.add(profile)
+                guest = next(arg for arg in args if str(arg).startswith("-DorbitJourneyId="))
+                if mode == "trade":
+                    for flag in trial.FULL_HD:
+                        self.assertIn(flag, args)
+                    (profile / "Trade.png").write_bytes(bytes(16) + struct.pack(">II", 1920, 1080) + bytes(4096))
+                self.assertRegex(guest, r"^-DorbitJourneyId=[1-9][0-9]*$")
+                guests.add(guest)
+                log = Path(next(arg[8:] for arg in args if str(arg).startswith("-abslog=")))
+                self.assertTrue(log.match(f"Session-{mode}-*.log"))
+                log.write_text("".join(f"LogMenuSession: Display: DORBIT_SESSION_{s}\n"
+                                       for s in ["PARKED", *outcome, "RESUMED_OK"]))
+
+            pilots = {"DORBIT_PILOT_FILE": str(file), "DORBIT_TRADE_PILOT_FILE": str(other)}
+            with patch.dict(trial.os.environ, pilots), patch.object(trial, "run", side_effect=launch):
+                for mode, outcome in [("accepted", ["ACCEPTED", "DISCONNECTED"]), ("rejected", ["REJECTED"]),
+                                      ("lost", ["LOST_JOINED", "LOST"]),
+                                      ("trade", ["INVITE_CANCELLED", "OFFER_CANCELLED", "DISCONNECTED"])]:
+                    with patch.object(trial.sys, "argv", ["trial.py", "check", "--session", mode, "--endpoint", "127.0.0.1:8118"]):
+                        trial.main()
+                    self.assertFalse(any(profile.exists() for profile in profiles))
+            self.assertEqual(len(profiles), 4)
+            self.assertEqual(len(guests), 4)
+            self.assertTrue((Path(work) / "Trade.png").is_file())
+
+    def test_trade_session_requires_distinct_files_and_both_cancellations(self):
+        primary = str(Path(__file__).resolve())
+        with patch.dict(trial.os.environ, {"DORBIT_PILOT_FILE": primary}), patch.object(trial, "require_assets"), \
+                patch.object(trial, "build") as build, patch.object(trial, "editor_job") as editor:
+            for other in ("", "relative.json", primary, primary + ".absent"):
+                trial.os.environ["DORBIT_TRADE_PILOT_FILE"] = other
+                with self.assertRaisesRegex(SystemExit, "DORBIT_TRADE_PILOT_FILE"):
+                    trial.check_session(Path("Engine"), "127.0.0.1:7777", "trade")
+            build.assert_not_called()
+            trial.os.environ["DORBIT_TRADE_PILOT_FILE"] = str(SPEC.origin)
+            for missing in ("INVITE_CANCELLED", "OFFER_CANCELLED"):
+                receipts = ["PARKED", "INVITE_CANCELLED", "OFFER_CANCELLED", "DISCONNECTED", "RESUMED_OK"]
+                editor.return_value = "".join(f"LogMenuSession: Display: DORBIT_SESSION_{s}\n"
+                                              for s in receipts if s != missing)
+                with self.assertRaisesRegex(SystemExit, "receipts"):
+                    trial.check_session(Path("Engine"), "127.0.0.1:7777", "trade")
+
+    def test_menu_session_rejects_missing_or_inconsistent_outcomes(self):
+        with patch.dict(trial.os.environ, {"DORBIT_PILOT_FILE": str(Path(__file__).resolve())}), \
+                patch.object(trial, "require_assets"), patch.object(trial, "build"), patch.object(trial, "editor_job") as editor:
+            for mode, receipts in [
+                ("accepted", "PARKED ACCEPTED RESUMED_OK"),
+                ("accepted", "PARKED ACCEPTED DISCONNECTED"),
+                ("rejected", "PARKED RESUMED_OK"),
+                ("rejected", "PARKED REJECTED RESUMED_OK Joined as pilot"),
+                ("lost", "PARKED LOST RESUMED_OK"),
+                ("lost", "PARKED LOST_JOINED DISCONNECTED RESUMED_OK"),
+                ("lost", "PARKED LOST LOST_JOINED RESUMED_OK"),
+                ("lost", "PARKED LOST_JOINED LOST LOST RESUMED_OK"),
+            ]:
+                editor.return_value = "".join(f"LogMenuSession: Display: DORBIT_SESSION_{s}\n"
+                                              for s in receipts.split() if s.isupper())
+                if "Joined as pilot" in receipts:
+                    editor.return_value += "Joined as pilot 7\n"
+                with self.assertRaisesRegex(SystemExit, "receipts"):
+                    trial.check_session(Path("Engine"), "127.0.0.1:7777", mode)
+        with tempfile.TemporaryDirectory() as work:
+            log = Path(work) / "session.log"
+            log.write_text("LogMenuSession: Error: Menu session timed out\n")
+            with self.assertRaisesRegex(SystemExit, "Errors"):
+                trial.checked_log(log)
+
+    def test_menu_session_only_accepts_check_and_excludes_other_probes(self):
+        with patch.object(trial, "engine_dir") as engine, patch.object(trial.sys, "stderr"):
+            for task, extra in [("play", []), ("check", ["--menu"]), ("check", ["--issued", "accepted"])]:
+                with patch.object(trial.sys, "argv", ["trial.py", task, "--session", "accepted", *extra]), \
+                        self.assertRaises(SystemExit):
+                    trial.main()
+            engine.assert_not_called()
+
     def test_issued_editor_job_uses_private_desktop_and_isolated_audio(self):
         with tempfile.TemporaryDirectory() as work, patch.object(trial, "SAVED", Path(work)), \
                 patch.object(trial, "require_assets"), patch.object(trial, "build"), \
@@ -86,14 +474,16 @@ class TrialLauncherTest(unittest.TestCase):
         with patch.object(trial, "require_assets"), patch.object(trial, "build") as build, \
                 patch.object(trial, "editor_job") as editor, patch.dict(trial.os.environ, {"DORBIT_PILOT_FILE": __file__}):
             for endpoint in ("localhost:1", "192.0.2.1:7777", "127.0.0.1:0", "127.0.0.1:65536", "127.0.0.1:1 -other"):
-                with self.assertRaisesRegex(SystemExit, "127"):
-                    trial.check_issued(Path("Engine"), endpoint, "accepted")
+                for probe in (trial.check_issued, trial.check_session):
+                    with self.assertRaisesRegex(SystemExit, "127"):
+                        probe(Path("Engine"), endpoint, "accepted")
             for file in ("", "relative.pilot.json", __file__ + ".absent"):
                 trial.os.environ["DORBIT_PILOT_FILE"] = file
-                with self.assertRaisesRegex(SystemExit, "DORBIT_PILOT_FILE") as error:
-                    trial.check_issued(Path("Engine"), "127.0.0.1:7777", "rejected")
-                if file:
-                    self.assertNotIn(file, str(error.exception))
+                for probe in (trial.check_issued, trial.check_session):
+                    with self.assertRaisesRegex(SystemExit, "DORBIT_PILOT_FILE") as error:
+                        probe(Path("Engine"), "127.0.0.1:7777", "rejected")
+                    if file:
+                        self.assertNotIn(file, str(error.exception))
             build.assert_not_called()
             editor.assert_not_called()
 
@@ -161,7 +551,8 @@ class TrialLauncherTest(unittest.TestCase):
                     trial.require_assets()
                 files = ["Outpost.uasset", "Waymark.uasset", "M_Vent.uasset", "M_Solid_BasaltWedge.uasset",
                          "M_ShieldCell.uasset", "M_Strike.uasset", "M_Tracer.uasset", "M_Spall.uasset",
-                         "HullFin.uasset", "HullWedge.uasset", "HullKeel.uasset"]
+                         "HullFin.uasset", "HullWedge.uasset", "HullKeel.uasset",
+                         "Pinhole.uasset", "Custodian.uasset", "Wisp.uasset", "M_AlienDrive.uasset"]
                 marker.write_text(json.dumps(files))
                 for name in files[2:]:
                     (assets / name).touch()

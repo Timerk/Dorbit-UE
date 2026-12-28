@@ -15,7 +15,7 @@ inline TradeResult checkOffer(const StationProfile& profile, const TradeOffer& o
     for (auto model : offer.items)
     {
         if (!model) break;
-        if (offer.count(model) > tradeStock(stock, model)) return TradeResult::NotStored;
+        if (offer.count(model) > tradeAvailable(stock, profile.engineering, model)) return TradeResult::NotStored;
     }
     return TradeResult::Ok;
 }
@@ -26,6 +26,7 @@ inline std::uint32_t& tradeUnits(StationProfile& profile, unsigned model)
     if (model <= TradeGenerators) return profile.bay.owned[model - 2];
     if (model <= TradeRacks) return profile.generators.owned[model - TradeGenerators - 1];
     if (model <= TradeExtras) return profile.arms.owned[model - TradeRacks - 1];
+    if (model > TradeUtilities) return profile.utilities.owned[model - TradeUtilities - 1];
     return profile.kit.owned[model - TradeExtras - 1];
 }
 
@@ -54,11 +55,24 @@ inline TradeResult stageTrade(TradeStore::Journal& journal, const TradeOffer (&o
         next.credits += incoming.credits;
         // Shipyard save validation budgets one revision per acquisition.
         // Count outgoing units as well, including gifts of unique starters.
-        const auto steps = (std::max)(1u, incoming.size() + offers[i].size());
+        auto steps = (std::max)(1u, incoming.size() + offers[i].size());
+        // Incoming grades carry their own revision budget. A fresh pilot
+        // may receive a +10 copy without having engineered it personally.
+        for (auto code : incoming.items) steps += Engineering::level(tradeGrade(code));
         if (steps > ProfileLimit - next.revision) return R::Limit;
         next.revision += steps;
-        for (auto model : offers[i].items) if (model) --tradeUnits(next, model);
-        for (auto model : incoming.items) if (model) ++tradeUnits(next, model);
+        for (auto code : offers[i].items) if (code)
+        {
+            const auto model = tradeModel(code);
+            --tradeUnits(next, model);
+            if (auto grade = tradeGrade(code)) --next.engineering.stored[model - 1][grade - 1];
+        }
+        for (auto code : incoming.items) if (code)
+        {
+            const auto model = tradeModel(code);
+            ++tradeUnits(next, model);
+            if (auto grade = tradeGrade(code)) ++next.engineering.stored[model - 1][grade - 1];
+        }
         // Net credits are final. Include newly affordable payouts in the
         // same durable exchange, even when installation requires recovery.
         Hunts::settle(next);
@@ -252,7 +266,8 @@ public:
         else if (!trade->version) return refuse(R::Waiting);
         else if (action == A::Offer)
         {
-            const auto offer = TradeOffer::decode(data);
+            if (!input.batches || input.batches > 4096) return refuse(R::Invalid);
+            const auto offer = TradeOffer::decode(data, input.batches);
             const auto blocker = checkOffer(peer.account->profile, offer);
             if (blocker != R::Ok) return refuse(blocker);
             if (!(trade->offers[side] == offer))

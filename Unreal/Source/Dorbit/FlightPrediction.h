@@ -64,13 +64,14 @@ struct Prediction
     Ship ship{};
     Vector offset{};
     BoostReserve engine{};
+    GeneratorStats base{0., 0.};
 
     void move(const Input& input, Field field)
     {
         const auto percent = boostPercent(EngineBoost, engine.resource);
-        simulate(ship, input, field, percent);
-        // Fitted speeds are whole m/s, so this recovers exact cm/s on expiry.
-        if (engine.tick()) ship.speed = ship.speed * 100 / (100 + percent);
+        simulate(ship, input, field, percent, base.boost * (100 + percent));
+        // Recover fractional Cruise fittings from the owner loadout, before rounding.
+        if (engine.tick()) ship.speed = base.speed ? base.speedCm() : ship.speed * 100 / (100 + percent);
     }
 
     Input predict(Input input, Field field)
@@ -87,7 +88,8 @@ struct Prediction
         return input;
     }
 
-    bool reconcile(const Ship& authority, std::uint32_t ack, Field field, BoostReserve reserve = {})
+    bool reconcile(const Ship& authority, std::uint32_t ack, Field field, BoostReserve reserve = {},
+        GeneratorStats fitting = {0., 0.})
     {
         if (ack < acknowledged || ack > sequence) return false;
         acknowledged = ack;
@@ -100,6 +102,7 @@ struct Prediction
         const bool joining = !ship.id || ship.life != authority.life;
         ship = authority;
         engine = reserve;
+        base = fitting;
         for (int i = 0; i < size; ++i) move(pending[(first + i) % History], field);
         offset = offset + previous - ship.position();
         if (joining || offset.squared() > 1000. * 1000.) offset = {};

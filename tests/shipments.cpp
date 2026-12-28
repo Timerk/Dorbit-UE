@@ -57,7 +57,7 @@ void orders()
 void timedDelivery(const std::string& path, ProfileKind kind)
 {
     PilotAccount account;
-    REQUIRE(account.open(path, kind));
+    REQUIRE(account.open(path, kind, PilotStart::Automation));
     Ship ship{1};
     SentinelPilot pilot;
     account.equip(pilot, true);

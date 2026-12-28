@@ -4,7 +4,35 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "FlightLink.h"
 #include "ImageCore.h"
+#include "Engine/StaticMesh.h"
 #include "Misc/AutomationTest.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFleetArtTest, "Dorbit.Flight.FleetArt",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
+    EAutomationTestFlags::CommandletContext | EAutomationTestFlags::ProductFilter)
+
+bool FFleetArtTest::RunTest(const FString& Parameters)
+{
+    using namespace DorbitFlight;
+    TSet<UStaticMesh*> Models;
+    auto CheckModel = [&](UStaticMesh* Mesh, const FString& Name)
+    {
+        if (!TestNotNull(*Name, Mesh)) return;
+        TestEqual(*Name, Mesh->GetName(), Name);
+        TestTrue(*Name, Mesh->GetBounds().SphereRadius > 0.f && !Mesh->GetStaticMaterials().IsEmpty());
+        TestFalse(*Name, Models.Contains(Mesh));
+        Models.Add(Mesh);
+    };
+    for (uint32 I = 0; I < ShipCatalog.size(); ++I)
+        CheckModel(AFlightPilot::LoadHull(I), UTF8_TO_TCHAR(ShipCatalog[I].name));
+    for (uint32 I = 0; I < uint32(Species::Harbinger); ++I)
+    {
+        const FString Name = UTF8_TO_TCHAR(ContactCatalog[I].model);
+        const FString Path = FString::Printf(TEXT("/Game/Trial/%s.%s"), *Name, *Name);
+        CheckModel(LoadObject<UStaticMesh>(nullptr, *Path), Name);
+    }
+    return TestEqual(TEXT("Unique fleet and alien hulls"), Models.Num(), 33);
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFlightNavigationTest, "Dorbit.Flight.Navigation",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |

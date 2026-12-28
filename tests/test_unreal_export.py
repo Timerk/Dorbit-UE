@@ -15,6 +15,12 @@ from Unreal import trial
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = Path(os.environ["DORBIT_EXPORT_PROJECT"]) if "DORBIT_EXPORT_PROJECT" in os.environ else None
 SCENE = (PROJECT or ROOT) / "build/ue59/scene"
+SHIPS = {"Pinhole", "Waymark", "Longwake", "Crosswind", "Ballast", "Farreach", "Breakline",
+         "Parallax", "Longspan", "Havenframe", "Watchpost", "Driftward"}
+ORCHARD = {"Needle", "Grafter", "Custodian"}
+SYLITH = {"Wisp", "Veilcaster", "Ascendant"}
+ALIENS = {"Scout", "Sentinel", "Heavy", "Skirmisher", "Raider", "Marauder", "Warden", "Ravager",
+          "Overlord", "Shardling", "Spireguard", "Mothership", "Husk", "Bulwark", "Siegebreaker"}
 
 
 def read_array(stream, kind, count):
@@ -37,24 +43,64 @@ class UnrealExportTest(unittest.TestCase):
 
     @unittest.skipUnless(PROJECT, "Source comparison runs during export")
     def test_source_textures(self):
-        for stem, source in [("Waymark", "ships/liberator.glb"), ("Sentinel", "aliens/sentinel.glb"),
-                             ("Scout", "aliens/scout.glb"), ("Heavy", "aliens/heavy.glb")]:
+        ships = json.loads((PROJECT / "assets/ships/catalog.json").read_text(encoding="utf-8"))
+        self.assertEqual(self.world["exhausts"], {ship["name"]: ship["exhausts"] for ship in ships.values()})
+        sources = {ship["name"]: f"ships/{model}.glb" for model, ship in ships.items()}
+        sources.update({stem: f"aliens/{stem.lower()}.glb" for stem in ALIENS | SYLITH})
+        for stem, source in sources.items():
             glb = (PROJECT / "assets" / source).read_bytes()
             end = 20 + struct.unpack_from("<I", glb, 12)[0]
             doc = json.loads(glb[20:end])
             for image in doc["images"]:
                 view = doc["bufferViews"][image["bufferView"]]
                 start = end + 8 + view.get("byteOffset", 0)
-                name = f"{stem}-{image['name']}.png"
+                extension = {"image/png": "png", "image/jpeg": "jpg"}[image["mimeType"]]
+                name = f"{stem}-{image['name']}.{extension}"
                 self.assertEqual((SCENE / name).read_bytes(), glb[start:start + view["byteLength"]])
-                for material in self.manifest[stem]:
-                    self.assertEqual(material[image["name"]], name)
+                if image["name"] == "emission":
+                    self.assertIn(name, [m.get("emissive") for m in self.manifest[stem]])
+                else:
+                    for material in self.manifest[stem]:
+                        self.assertEqual(material[image["name"]], name)
+            if stem in ALIENS:
+                source_map = PROJECT / f"assets/aliens/{stem.lower()}-surface.png"
+                self.assertEqual((SCENE / f"{stem}-surface.png").read_bytes(), source_map.read_bytes())
+
+    def test_exhaust_layout(self):
+        mounts = self.world["exhausts"]
+        self.assertEqual(set(mounts), SHIPS)
+        for name, ports in mounts.items():
+            self.assertEqual(len(ports), 4 if name in {"Breakline", "Driftward"} else 2)
+            for x, y, z, radius in ports:
+                self.assertTrue(all(map(math.isfinite, (x, y, z, radius))))
+                self.assertGreater(z, 0)
+                self.assertGreater(radius, 0)
+        self.assertEqual(mounts["Waymark"], [[1.02, .11, 2.69, .14], [-1.02, .11, 2.69, .14]])
+
+    def test_fleet_finishes(self):
+        for name in ALIENS:
+            plates = [m for m in self.manifest[name] if not any(m["glow"])]
+            self.assertTrue(plates)
+            for material in plates:
+                self.assertEqual(material["finish"], f"{name}-surface.png")
+                self.assertGreater(material["diameter"], 0)
+                self.assertEqual(len(material["hue"]), 3)
+        for name in SYLITH:
+            self.assertIn(f"{name}-emission.jpg", [m.get("emissive") for m in self.manifest[name]])
+        for name in ORCHARD:
+            self.assertEqual(self.manifest[name], [{"style": "orchard"}])
+            with (SCENE / f"{name}.mesh").open("rb") as stream:
+                _, _, count, _ = struct.unpack("<4I", stream.read(16))
+                vertices = read_array(stream, "f", 14 * count)
+                masks = vertices[11::14]
+                self.assertTrue(any(.25 <= value < .75 for value in masks))
+                self.assertEqual(max(masks) >= .75, name == "Custodian")
 
     def test_textures(self):
         images = {"vapour.png"}
         for stem, surfaces in self.manifest.items():
             for material in surfaces:
-                images.update(value for value in material.values() if isinstance(value, str) and value.endswith(".png"))
+                images.update(value for value in material.values() if isinstance(value, str) and value.endswith((".png", ".jpg")))
                 if stem.startswith("Basalt"):
                     self.assertEqual(material["style"], "basalt")
                     for channel in ("albedo", "normal", "orm"):
@@ -65,7 +111,8 @@ class UnrealExportTest(unittest.TestCase):
             package = Path(name).stem.replace("-", "_").casefold()
             self.assertNotIn(package, {stem.casefold() for stem in self.manifest})
             with (SCENE / name).open("rb") as stream:
-                self.assertEqual(stream.read(8), b"\x89PNG\r\n\x1a\n")
+                signature = b"\xff\xd8\xff" if name.endswith(".jpg") else b"\x89PNG\r\n\x1a\n"
+                self.assertEqual(stream.read(len(signature)), signature)
         lights = [m for m in self.manifest["Waymark"] if m.get("emissive") == m["albedo"]]
         self.assertEqual(sorted(m["glow"][0] for m in lights), [1.25, 1.5])
 
@@ -88,6 +135,8 @@ class UnrealExportTest(unittest.TestCase):
                     self.assertTrue(all(map(math.isfinite, vertices)))
                     for i in range(0, count, max(1, count // 100)):
                         self.assertAlmostEqual(math.hypot(*vertices[i * 14 + 3:i * 14 + 6]), 1, places=5)
+                    if "finish" in material:
+                        self.assertTrue(any(vertices[12::14]) and any(vertices[13::14]))
                     if name == "Outpost":
                         self.assertEqual(material, {})
                         self.check_docks(section, vertices)
@@ -119,8 +168,8 @@ class UnrealExportTest(unittest.TestCase):
                                   "hub": 2377, "terrain": 522, "survey": 1105, "relay": 630,
                                   "parked": 12, "freight": 10, "markings": 1})
         placed = {g["mesh"] for g in self.world["groups"]}
-        self.assertEqual(set(self.manifest), placed | {"Waymark", "Scout", "Sentinel", "Heavy", "Outpost",
-                                                       "HullFin", "HullWedge", "HullKeel"})
+        self.assertEqual(set(self.manifest), placed | SHIPS | ALIENS | SYLITH | ORCHARD |
+                         {"Outpost", "HullFin", "HullWedge", "HullKeel"})
         for group in self.world["groups"]:
             self.assertTrue(group["instances"])
             for pose in group["instances"]:

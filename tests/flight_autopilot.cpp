@@ -1,5 +1,6 @@
 // Standalone C++17 tests. Pass an optional absolute path to map1.colliders.
 #include "../Unreal/Source/Dorbit/FlightAutopilot.h"
+#include "../Unreal/Source/Dorbit/FlightTracking.h"
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -207,6 +208,93 @@ Trip fly(Field field, Vector start, Vector target, bool station = false, int tic
     return result;
 }
 
+void tracking()
+{
+    using namespace Navigation;
+    REQUIRE(length(bearing({100., 0., 50.}, 0.) - Vector{0., -100., 50.}) < .001);
+    REQUIRE(length(bearing({0., 100., 0.}, 90.) - Vector{0., -100., 0.}) < .001);
+    REQUIRE(length(bearing({-100., 0., 0.}, 90.) - Vector{100., 0., 0.}) < .001);
+    REQUIRE(project({0., 0., 100.}, 0., 45.).y < -70.);
+
+    Ship inclined = at({});
+    inclined.yaw = 118.f;
+    inclined.pitch = 63.f;
+    REQUIRE(length(bearing(rotate(inclined, {100., -50., 30.}), inclined.yaw, inclined.pitch)
+        - Vector{-50., -100., 30.}) < .001);
+
+    Ship self = at({});
+    Snapshot frame;
+    auto& enemy = frame.encounter.contacts[0];
+    enemy.id = 1;
+    enemy.life = 24;
+    enemy.position.x = 16000.f;
+    auto& ally = frame.ships[1];
+    frame.ships[0] = self;
+    ally = at({5000., 0., 0.});
+    ally.id = 3;
+    Vector fix{};
+    const auto find = [&](Key wanted)
+    {
+        bool seen = false;
+        contacts(self, frame.encounter, &frame, nullptr, [&](Key key, Vector point)
+        {
+            if (key == wanted)
+            {
+                REQUIRE(!seen);
+                fix = point;
+                seen = true;
+            }
+        });
+        return seen;
+    };
+    const Key pilot{Kind::Pilot, 0, ally.id, ally.life}, lock{Kind::Hostile, 0, 1, 24};
+    REQUIRE(!find({Kind::Pilot, 0, self.id, self.life}) && find(pilot) && fix.x == 5000.);
+    ally.docked = 1;
+    REQUIRE(!find(pilot));
+    ally.docked = 0;
+    ally.rescue = 1;
+    REQUIRE(!find(pilot));
+    ally.rescue = 0;
+    ally.map = 1;
+    REQUIRE(!find(pilot));
+    ally.map = 0;
+    ++ally.life;
+    REQUIRE(!find(pilot));
+    ally = {};
+    REQUIRE(!find(pilot));
+
+    // The target moves by several replanning thresholds during a rock detour.
+    FlightAutopilot assist;
+    assist.start(self, 1);
+    const Field field{&Rock, 1};
+    bool detour = false;
+    for (int tick = 0; tick < 1200 && assist.enabled(); ++tick)
+    {
+        if (tick < 720) enemy.position.y += 14.f;
+        if (tick == 719) REQUIRE(length(fix - self.position()) < 3000.);
+        REQUIRE(find(lock) && fix.y == enemy.position.y);
+        const auto input = assist.command(self, field, 1, fix);
+        REQUIRE(input.valid() && !input.fire && !input.boost && !input.evade);
+        if (assist.status() == Status::Detour) detour = true;
+        Ship freeFlight = self;
+        simulate(freeFlight, input, {});
+        simulate(self, input, field);
+        REQUIRE((freeFlight.position() - self.position()).squared() == 0.);
+    }
+    REQUIRE(detour && assist.status() == Status::Arrived);
+    REQUIRE(length(fix - self.position()) <= 2101. && length(self.position() - Destination) > 2101.);
+    enemy.respawn = 50;
+    enemy.loot = 1;
+    enemy.drop.z = 100.f;
+    const Key cargo{Kind::Salvage, 0, 1, 24};
+    REQUIRE(!find(lock) && find(cargo) && fix.z == 100.);
+    enemy.loot = 0;
+    enemy.respawn = 0;
+    ++enemy.life;
+    REQUIRE(!find(cargo) && !find(lock));
+    REQUIRE(find({Kind::Hostile, 0, 1, 25}));
+}
+
 void movement()
 {
     const Trip direct = fly({}, {}, {20000., 0., 0.});
@@ -271,6 +359,7 @@ int main(int argc, char** argv)
     REQUIRE(argc <= 2);
     routes();
     lifecycle();
+    tracking();
     movement();
     if (argc == 2) mapOne(argv[1]);
     std::puts("flight autopilot passed");

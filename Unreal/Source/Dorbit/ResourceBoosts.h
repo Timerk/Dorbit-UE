@@ -73,7 +73,7 @@ struct ResourceBoosts
         return active <= revision;
     }
 
-    // Only a new station transaction may add reserve or change resource.
+    // Reserve increases require a station order or a verified utility refill.
     bool spentFrom(const ResourceBoosts& previous) const
     {
         for (std::size_t i = 0; i < groups.size(); ++i)

@@ -63,7 +63,7 @@ void ledger()
     assert(checkOffer(a.after, {0, {1}}) == R::NotStored);
     assert(checkOffer(a.after, {0, {6}}) == R::NotStored);
     assert(checkOffer(a.after, {0, {0, 1}}) == R::Invalid);
-    assert(checkOffer(a.after, {0, {25}}) == R::Invalid);
+    assert(checkOffer(a.after, {0, {29}}) == R::Invalid);
     assert(checkOffer(a.after, {0, {2, 1}}) == R::Invalid);
     assert(checkOffer(a.after, {UINT32_MAX}) == R::Invalid);
     // The starter laser and generators can leave only after being stored,
@@ -90,6 +90,29 @@ void ledger()
     assert(b.after.arms.owned[1] == 1 && b.after.kit.owned[2] == 1 && b.after.bay.owned[3] == 4);
     assert(applyStation(b.after, {}, {}, StationAction::BuyGenerator, b.after.revision + 1) == StationResult::Ok);
     assert(b.after.valid());
+}
+
+void utilities()
+{
+    Journal journal;
+    auto& a = journal.pilots[0];
+    auto& b = journal.pilots[1];
+    a.key = keys[0];
+    b.key = keys[1];
+    auto& p = a.before;
+    p.revision = 4;
+    p.utilities.owned = {1, 1, 1, 1};
+    const TradeOffer offers[2]{{0, {25, 26, 27, 28}}, {}};
+    assert(checkOffer(p, offers[0]) == R::Ok);
+    for (auto action : {586u, 587u, 271u, 283u})
+        assert(applyStation(p, {}, {}, StationAction(action), p.revision + 1) == StationResult::Ok);
+    assert(checkOffer(p, offers[0]) == R::NotStored); // Parked controllers
+    for (auto action : {284u, 590u, 591u})
+        assert(applyStation(p, {}, {}, StationAction(action), p.revision + 1) == StationResult::Ok);
+    a.after = a.before;
+    assert(stageTrade(journal, offers, {p.revision, 0}) == R::Ok);
+    assert(a.after.utilities.owned == Utilities::State{}.owned && b.after.utilities.owned == p.utilities.owned);
+    assert(checkOffer(b.after, offers[0]) == R::Ok);
 }
 
 // Removing a unique starter and acquiring its replacement both count.
@@ -319,7 +342,7 @@ void lifecycle()
     Ship ships[3];
     for (int i = 0; i < 3; ++i)
     {
-        assert(accounts[i].open(path(dir.name, keys[i]), ProfileKind::Server));
+        assert(accounts[i].open(path(dir.name, keys[i]), ProfileKind::Server, PilotStart::Automation));
         accounts[i].equip(pilots[i], true);
         ships[i].id = 10 + i;
         desk.bind(i, ships[i], keys[i], accounts[i], pilots[i]);
@@ -452,6 +475,14 @@ void editor()
     assert(draft.canConfirm(view));
     view.confirmed = 1;
     assert(!draft.canConfirm(view));
+    // The main menu can cover an already confirmed exchange. A later
+    // acknowledgement must still yield exactly one matching cancellation.
+    draft.close(view, 0);
+    assert(!draft.open && !draft.canConfirm(view));
+    draft.refresh(view);
+    assert(draft.withdraw(view));
+    assert(!draft.withdraw(view));
+    draft.open = true;
     view.token[0] = 3;
     view.own = {};
     draft.refresh(view);
@@ -462,6 +493,7 @@ void editor()
 int main()
 {
     ledger();
+    utilities();
     starterSwaps();
     pendingPayout(false);
     pendingPayout(true);

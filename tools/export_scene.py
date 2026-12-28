@@ -15,12 +15,13 @@ REVISION = "1496c2231f27255b2346acabbf2507b4fe5345a4"
 SOURCE = "https://github.com/Timerk/Dorbit.git"
 INPUTS = [
     "tools/import_ship_materials.gd*", "tools/import_alien_materials.gd*",
-    "scripts", "shaders", "scenes", "assets/ships/catalog.json",
+    "tools/import_sylith_ships.gd*", "scripts", "shaders", "scenes",
+    "assets/ships/catalog.json", "assets/ships/*.glb*", "assets/aliens/*.glb*",
+    "assets/aliens/*-surface.png",
     "assets/sector/asteroid-belt-*.glb*", "assets/sector/lane", "assets/sector/tidal",
     "assets/sector/surfaces", "assets/sector/*.png*", "assets/sector/*.json",
     "assets/sector/transit-gate.glb*", "assets/sector/derelict.glb*",
-    "assets/sector/outpost-supply-stage.glb*", "assets/ships/liberator.glb*",
-    "assets/aliens/sentinel.glb*", "assets/aliens/scout.glb*", "assets/aliens/heavy.glb*",
+    "assets/sector/outpost-supply-stage.glb*",
     "assets/ui/fonts", "assets/ui/menu/*.svg*", "assets/ui/menu/hangar-background.png*",
     "assets/ui/skylab/station.png*",
 ]

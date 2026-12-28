@@ -25,7 +25,7 @@ void separateMaps()
     world.bind(1, b.id);
     place(a, OuterPatrolGate);
     PilotAccount account{};
-    assert(account.open({}, ProfileKind::Offline));
+    assert(account.open({}, ProfileKind::Offline, PilotStart::Automation));
     account.equip(world.pilot(0), true);
     Input commands[Capacity]{};
     auto& jump = commands[0];
@@ -93,7 +93,7 @@ void fleetTransfer()
     using Result = StationResult;
     constexpr auto pinhole = shipModel("phoenix");
     PilotAccount account;
-    assert(account.open({}, ProfileKind::Server));
+    assert(account.open({}, ProfileKind::Server, PilotStart::Automation));
     auto& p = account.profile;
     p.cargo[6] = 2;
     p.revision = 1;

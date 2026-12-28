@@ -1,6 +1,7 @@
 #pragma once
 
 #include "StoryIntercepts.h"
+#include "StationAssault.h"
 #include "GateSession.h"
 #include "SectorRoutes.h"
 #include "SectorGeometry.h"
@@ -16,7 +17,7 @@ class SectorWorld
     std::array<Encounter, ArenaIndex + 1> sectors{};
     std::array<StoryIntercepts, ArenaIndex> intercepts{};
     std::uint32_t storyTick = 0;
-    std::mt19937 director;
+    std::mt19937 director, patrolRandom;
     std::array<std::size_t, Capacity> membership{};
 
     void move(int slot, std::size_t next)
@@ -115,6 +116,8 @@ class SectorWorld
 
 public:
     GalaxyGates::Session gates;
+    Assault::Run assault;
+    bool commissioned = false;
 
     SectorWorld()
     {
@@ -125,7 +128,28 @@ public:
     void seed(std::uint32_t value)
     {
         director.seed(value ^ 0x7d910ccau);
+        patrolRandom.seed(value ^ 0x1247a165u);
         for (auto& encounter : sectors) encounter.fight.seed(value++);
+    }
+
+    // Called after seeding, before binding any pilots. Keep the placement
+    // stream independent of cargo rolls, gate waves and siege timing.
+    void startPatrols(Field mapOne)
+    {
+        for (std::size_t s = 0; s < ArenaIndex; ++s)
+        {
+            auto& encounter = sectors[s];
+            auto& battle = encounter.fight;
+            if (encounter.gallery || battle.livePatrols) continue;
+            battle.livePatrols = true;
+            const auto field = sectorField(encounter.map, mapOne);
+            for (unsigned i = 0; i < ContactCount; ++i)
+            {
+                auto& unit = battle.enemies[i];
+                relocatePatrol(battle, unit, field, nullptr, patrolRandom);
+                unit.position = unit.home().position;
+            }
+        }
     }
 
     std::uint32_t campaignTick() const { return storyTick; }
@@ -137,6 +161,7 @@ public:
     {
         auto result = observe(fight(slot), slot);
         const auto status = gates.run.status(gates.keys[slot]);
+        result.assault = assault.view(gates.keys[slot]);
         auto& g = result.gate;
         g.map = status.map;
         g.phase = status.phase;
@@ -179,6 +204,14 @@ public:
             locate(i, ships[i].map);
             if (ships[i].docked) pilot(i).arenaContributed = 0;
         }
+        bool online = false;
+        for (int i = 0; i < Capacity; ++i)
+        {
+            if (!ships[i].id || !pilot(i).defender()) continue;
+            online = true;
+            if (!commissioned) commissioned = Campaign::construction(pilot(i).campaign)[0] >= 2;
+        }
+        sectors.front().fight.fleetPaused = assault.running() && !online;
         ++storyTick;
         if (!sectors.back().map && gates.run.openMap()) prepareArena(gates.run.openMap());
         for (std::size_t s = 0; s < ArenaIndex + (sectors.back().map != 0); ++s)
@@ -187,6 +220,11 @@ public:
             for (int i = 0; i < Capacity; ++i)
                 if (membership[i] == s) local[i] = ships[i];
             const auto field = sectorField(sectors[s].map, mapOne);
+            auto& battle = sectors[s].fight;
+            if (battle.livePatrols)
+                for (unsigned i = 0; i < ContactCount; ++i)
+                    if (battle.enemies[i].respawn == 1)
+                        relocatePatrol(battle, battle.enemies[i], field, local, patrolRandom);
             sectors[s].advance(local, commands, field, &gates.run,
                 s == ArenaIndex ? sectors.front().fight.pilots : nullptr);
             if (s < ArenaIndex && !sectors[s].gallery)
@@ -198,6 +236,21 @@ public:
         // before transferring the pilot so no one gets a second tick.
         for (int i = 0; i < Capacity; ++i)
             if (!ships[i].map && membership[i]) move(i, 0);
+        if (!sectors.front().gallery)
+        {
+            assault.advance(sectors.front().fight, ships, gates.keys, online, commissioned, sectors.back().map != 0, director);
+            gates.defending = assault.active();
+            gates.relayJammed = assault.jammed();
+            for (int i = 0; i < Capacity && !assault.awards.empty(); ++i)
+            {
+                if (!ships[i].id || pilot(i).escort) continue;
+                auto found = assault.awards.find(gates.keys[i]);
+                if (found == assault.awards.end()) continue;
+                auto& owner = pilot(i);
+                found->second.apply(owner.credits, owner.points, owner.pulse[2]);
+                assault.awards.erase(found);
+            }
+        }
         if (sectors.back().map) advanceRun(ships);
     }
 };

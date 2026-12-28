@@ -65,6 +65,34 @@ void AFlightSector::BuildField()
         bAssetsReady = false;
         return;
     }
+    const TSharedPtr<FJsonObject>* Mounts = nullptr;
+    if (!Map->TryGetObjectField(TEXT("exhausts"), Mounts))
+    {
+        UE_LOG(LogMapOne, Error, TEXT("Missing fleet exhaust layout. Run prepare again."));
+        bAssetsReady = false;
+        return;
+    }
+    for (const auto& Spec : DorbitFlight::ShipCatalog)
+    {
+        const FValues* Ports = nullptr;
+        if (!(*Mounts)->TryGetArrayField(UTF8_TO_TCHAR(Spec.name), Ports) || Ports->IsEmpty() || Ports->Num() > 4)
+        {
+            UE_LOG(LogMapOne, Error, TEXT("Invalid exhaust layout for %s"), UTF8_TO_TCHAR(Spec.name));
+            bAssetsReady = false;
+            return;
+        }
+        auto& Nozzles = Exhausts.AddDefaulted_GetRef();
+        for (const auto& Port : *Ports)
+        {
+            const FValues& A = Port->AsArray();
+            if (A.Num() != 4 || A[3]->AsNumber() <= 0.)
+            {
+                bAssetsReady = false;
+                return;
+            }
+            Nozzles.Add(FNozzle{Axes(Triple(A)) * StageScale, A[3]->AsNumber() * StageScale});
+        }
+    }
     for (const auto& Entry : Map->GetArrayField(TEXT("boxes")))
     {
         const auto Box = Entry->AsObject();

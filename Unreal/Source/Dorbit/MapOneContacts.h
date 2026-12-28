@@ -10,7 +10,7 @@ enum class Species : std::uint32_t
 {
     Sentinel, Scout, Heavy, Skirmisher, Raider, Marauder, Warden, Ravager, Overlord,
     Needle, Grafter, Custodian,
-    Shardling, Spireguard, Mothership, Husk, Bulwark, Siegebreaker, Wisp, Veilcaster, Ascendant
+    Shardling, Spireguard, Mothership, Husk, Bulwark, Siegebreaker, Wisp, Veilcaster, Ascendant, Harbinger, ShieldDrone
 };
 enum class AttackKind { Laser, Lance, Charge, Fan, Burst };
 
@@ -67,6 +67,10 @@ inline constexpr ContactStats ContactCatalog[] = {
     arenaStats(GalaxyGates::Enemies[0][0]), arenaStats(GalaxyGates::Enemies[0][1]), arenaStats(GalaxyGates::Enemies[0][2]),
     arenaStats(GalaxyGates::Enemies[1][0]), arenaStats(GalaxyGates::Enemies[1][1]), arenaStats(GalaxyGates::Enemies[1][2]),
     arenaStats(GalaxyGates::Enemies[2][0]), arenaStats(GalaxyGates::Enemies[2][1]), arenaStats(GalaxyGates::Enemies[2][2]),
+    {"Harbinger", 5.5, 70000, 30000, 4500, 54, 10000, 1, 28000, 32000, 500000, 1300, 1300,
+        66, 360, 36000, 34000, 900, 4, {0,0,0,0,0,10,18,8}, {0,0,0,0,0,14,24,12}, AttackKind::Lance, 1, 2},
+    {"Shield Drone", .9, 1500, 750, 1200, 66, 400, 1, 20000, 22000, 500000, 3400, 3400,
+        0, 0, 0, 0, 0, 0, {6,0,2}, {10,0,4}, AttackKind::Laser},
 };
 
 struct ContactHome
@@ -139,10 +143,13 @@ constexpr const ContactRoster* sectorContacts(std::uint32_t map)
 
 // The final two world slots are dormant between story deployments.
 constexpr unsigned WorldContacts = ContactCount + 2;
-constexpr unsigned rosterSize(std::uint32_t map)
+// M1 reserves a separate, generation-checked pool for the largest simultaneous wave.
+constexpr unsigned FleetContacts = WorldContacts + 12;
+static_assert(FleetContacts <= MaxContacts);
+constexpr unsigned rosterSize(std::uint32_t map, bool fleet = false)
 {
     const auto* gate = GalaxyGates::find(map);
-    return gate ? gate->size() : sectorContacts(map) ? WorldContacts : 0;
+    return gate ? gate->size() : !map && fleet ? FleetContacts : sectorContacts(map) ? WorldContacts : 0;
 }
 
 // Call with a validated zero-based index. Spawn positions come from Run.

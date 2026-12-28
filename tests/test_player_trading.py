@@ -25,7 +25,7 @@ class Pilot:
         deadline = time.monotonic() + 4
         while time.monotonic() < deadline:
             (self.id, _, _, self.view, _, _, self.yard, self.campaign, self.jobs,
-             self.gate, self.hunts, trade, self.field) = wire.snapshot(self.peer)
+             self.gate, self.hunts, trade, self.field, _) = wire.snapshot(self.peer)
             self.token = trade[:4]
             (self.version, self.partner, self.invitation, self.joined, self.confirmed,
              self.other_confirmed, self.seconds, self.result) = trade[4:12]
@@ -43,16 +43,19 @@ class Pilot:
             self.request += 1
         data = (0,) * 8
         transaction = 0
+        batches = 1
         if action == INVITE:
             data = (peer,) + (0,) * 7
         elif action > INVITE:
             token, transaction = reviewed or (self.token, self.version)
-            data = token + (credits,) + struct.unpack("<3I", bytes(items).ljust(12, b"\0"))
+            low = bytes(code & 255 for code in items)
+            batches += sum((code >> 8) << i for i, code in enumerate(items))
+            data = token + (credits,) + struct.unpack("<3I", low.ljust(12, b"\0"))
         elif action and action < LIST:
             transaction = self.revision + 1
         self.peer.sendall(wire.command(self.key, wire.VERSION, self.sequence, 0, 0, 0, 0, 0, 0, 0, 0,
                                        life=life, action=action, request=self.request,
-                                       transaction=transaction, manifest=data))
+                                       transaction=transaction, manifest=data, batches=batches))
         self.read(lambda: self.view[33] == self.request)
 
     def close(self):
@@ -91,7 +94,8 @@ class PlayerTradingTest(unittest.TestCase):
         self.assertFalse(outsider.partner)
         a.send(OFFER, items=(1, 1))  # second unit still fitted
         self.assertEqual(a.own, (0, ()))
-        for amount, items in ((8001, ()), (0, (0, 1)), (0, (25,))):
+        # 257 shares its low byte with the stored Tern I. The ninth bit must survive.
+        for amount, items in ((8001, ()), (0, (0, 1)), (0, (29,)), (0, (257,))):
             a.send(OFFER, credits=amount, items=items)
             self.assertEqual((a.version, a.own), (1, (0, ())))
         a.send(OFFER, credits=100, items=(1,))

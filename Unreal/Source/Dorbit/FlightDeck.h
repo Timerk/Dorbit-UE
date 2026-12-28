@@ -1,0 +1,44 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "InputCoreTypes.h"
+
+class APlayerController;
+namespace DorbitFlight { struct EncounterView; }
+
+// Local UI state. Shortcuts choose an existing command; the authority still
+// checks inventory, target identity, cooldowns and fees.
+struct FFlightDeck
+{
+    enum EPage { Bindings, Shortcuts, Instruments, Video, Pages };
+    enum EInstrument { Speed, Target, Radar, Bar, Performance, Tips, InstrumentCount };
+    enum EShortcut { Empty, Pulse1, Pulse2, Pulse3, Pulse4, Kite1, Kite2, Kite3, Kite4,
+        RookS, RookH, Single, Launcher, Unload, Repair, Watchdog, ShortcutCount };
+
+    using FSlots = TArray<int32, TInlineAllocator<10>>;
+    TArray<FKey> Keys;
+    int32 Slots[10]{};
+    FVector2D Offset[InstrumentCount]{};
+    bool Hidden[InstrumentCount]{};
+    bool bVertical = false, bCustom = false, bReadFailed = false;
+    bool bOpen = false, bListening = false, bReleasing = false, bSaveFailed = false;
+    int32 Page = Bindings, Row = 0;
+    int32 Quality = -1, FrameLimit = -1;
+    FString Path, Note;
+
+    FFlightDeck();
+    void Load(const FString& SettingsPath);
+    void Save();
+    void ResetPage();
+    FKey Key(FKey Default) const;
+    FString Caption(FKey Default) const;
+    FKey SlotKey(int32 Index) const;
+    bool Bind(int32 Index, FKey NewKey);
+    bool Poll(APlayerController& PC);
+    void ApplyVideo() const;
+    FSlots VisibleSlots(const DorbitFlight::EncounterView& View, uint32 Pulse, uint32 Kite, bool bCampaign) const;
+    EShortcut Pressed(APlayerController& PC, const FSlots& Shown, bool bShowBar, bool& bClicked) const;
+    FBox2D BarBounds(double W, double H, int32 Count) const;
+    int32 HitSlot(const FSlots& Shown, FVector2D Mouse, double W, double H) const;
+    FVector2D Position(EInstrument Id, FVector2D Anchor, FVector2D Size, double W, double H) const;
+};

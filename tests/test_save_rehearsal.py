@@ -29,8 +29,8 @@ def foundry():
             "inventory": {key: i+15 for i, key in enumerate(save.RESOURCES)},
             "modules": modules, "robots": robots, "carry": dict.fromkeys(save.MODULES, 0) | {"prometiumCollector": 0.5},
             "last_outputs": dict.fromkeys(save.MODULES, 0), "last_net": dict.fromkeys(save.RESOURCES, -1),
-            "shipment": {"id": "shipment-81", "dispatchedAt": 199990, "arrivesAt": 200070,
-                         "recipientId": "little", "manifest": {"prometium": 40}, "delivered": False}}
+            "shipment": {"id": "shipment-81", "dispatchedAt": 199790, "arrivesAt": 200070,
+                         "recipientId": "little", "manifest": {"prometium": 140}, "delivered": False}}
 
 
 def hunt(kind, digit, progress, required, reward, **terms):
@@ -56,6 +56,30 @@ def returning(channel="public"):
     gear["items"]["repair-auto"]["enabled"] = False
     gear["items"]["spare"] = {"model": "laser", "ship": "", "slot": ""}
     gear["items"]["reward"] = {"model": "sg3n-b00", "ship": "", "slot": ""}
+    items = gear["items"]
+    items["lf-4"].update(level=10, specialization="Hunter")
+    items["fs-01"].update(level=3, specialization="Recovery")
+    items["laser"].update(level=1, specialization="Power")
+    items["engine"].update(level=5, specialization="Sprint")
+    items["reward"].update(level=4, specialization="Capacity")
+    items["vector"] = dict(model="g3n-7900", ship="", slot="", level=2, specialization="Cruise")
+    for key in ("first", "second"):
+        items[key] = dict(items["spare"], level=2, specialization="Hunter")
+    # Godot tests/extras_test.gd fits a Mender, Watchdog and Stowaway on
+    # the starter with Junction. Write expanded occupants before Junction.
+    items.update({
+        "purchase-1": dict(model="rep-1", ship="starter", slot="extra2"),
+        "purchase-2": dict(model="repair-auto", ship="starter", slot="extra3"),
+        "purchase-3": dict(model="cargo-expander", ship="starter", slot="extra4"),
+        "purchase-4": dict(model="ammo-cpu", ship="large", slot="extra4", enabled=True, ammo_type="x3"),
+        "purchase-5": dict(model="generator-cpu", ship="large", slot="extra5", enabled=True),
+        "purchase-6": dict(model="cargo-expander", ship="little", slot="extra2"),
+        "purchase-7": dict(model="ammo-cpu", ship="little", slot="extra3", enabled=False, ammo_type="x2"),
+    })
+    for ship in gear["ships"]:
+        items["junction-" + ship] = dict(model="slot-cpu-1", ship=ship, slot="extra1")
+    for model in ("slot-cpu-1", "cargo-expander", "ammo-cpu", "generator-cpu"):
+        items["spare-" + model] = dict(model=model, ship="", slot="")
     return {"verifier": "0"*64, "credits": 7654321, "equipment": gear, "premium": False, "skylab": foundry(),
             "ammo": {key: i+500 for i, key in enumerate(save.AMMO)},
             "cargo": {"starter": {"terbium": 37}, "little": {"prometium": 5},
@@ -135,7 +159,7 @@ class ReaderTest(Copies):
         self.guest(returning())
         before = self.contents()
         rows = self.payload()
-        self.assertEqual(rows[0], ("rehearsal-v18", "guest", 7654321, 82))
+        self.assertEqual(rows[0], ("rehearsal-v20", "guest", 7654321, 82))
         self.assertIn(("expedition", 0xf002f, 0xf000f, 6, 0, 0, 0, 7, 0, 0, 0, 0, 1, 17), rows)
         self.assertIn(("story", 64, 0, 2), rows)
         self.assertIn(("jobs", 1, 2, 3, 4, 2, 0, 1), rows)
@@ -146,12 +170,54 @@ class ReaderTest(Copies):
         self.assertEqual([row for row in rows if row[0] == "hunt"], [
             ("hunt", "Sentinel", 3, 4, 6700, 2), ("hunt", "Raider", 0, 3, 11000, 7),
             ("hunt", "Grafter", 1, 2, 85000, 5)])
-        self.assertIn(("item", "repair-auto", "goliath", "extra3", 0), rows)
+        self.assertIn(("item", "repair-auto", "goliath", "extra3", 0, 0, "-", 0), rows)
+        self.assertIn(("item", "repair-auto", "pathfinder", "extra3", 1, 0, "-", 0), rows)
+        self.assertIn(("item", "lf-4", "goliath", "laser15", 1, 10, "Hunter", 0), rows)
+        self.assertIn(("item", "engine", "pathfinder", "generator2", 1, 5, "Sprint", 0), rows)
+        self.assertIn(("item", "laser", "-", "-", 1, 0, "-", 0), rows)
+        self.assertEqual(rows.count(("item", "laser", "-", "-", 1, 2, "Hunter", 0)), 2)
+        self.assertIn(("item", "slot-cpu-1", "pathfinder", "extra1", 1, 0, "-", 0), rows)
+        self.assertIn(("item", "cargo-expander", "phoenix", "extra2", 1, 0, "-", 0), rows)
+        self.assertIn(("item", "ammo-cpu", "goliath", "extra4", 1, 0, "-", 2), rows)
+        self.assertIn(("item", "generator-cpu", "goliath", "extra5", 1, 0, "-", 0), rows)
+        self.assertIn(("item", "ammo-cpu", "phoenix", "extra3", 0, 0, "-", 1), rows)
+        for model in ("ammo-cpu", "generator-cpu"):
+            self.assertIn(("item", model, "-", "-", 0, 0, "-", 0), rows)
         self.assertIn(("module", 1, 1, 18000, 0, 0), rows)
-        self.assertIn(("shipment", 81, "phoenix", 199990, 200070, 40, 0, 0, 0, 0, 0, 0, 0), rows)
+        self.assertIn(("shipment", 81, "phoenix", 199790, 200070, 140, 0, 0, 0, 0, 0, 0, 0), rows)
         for private in ("0"*64, "b"*64, "c"*64, "d"*64, "large", "little", "starter", "spare"):
             self.assertNotIn(private, str(rows))
         self.assertEqual(self.contents(), before)
+
+    def test_controller_settings_and_storage(self):
+        pilot = returning()
+        items = pilot["equipment"]["items"]
+        items["purchase-4"].pop("ammo_type")
+        items["purchase-4"].pop("enabled")
+        items["spare-ammo-cpu"].update(enabled=False, ammo_type="x1")
+        self.guest(pilot)
+        self.assertIn(("item", "ammo-cpu", "goliath", "extra4", 0, 0, "-", 0), self.payload())
+        for key, changes in (("purchase-4", dict(ammo_type="x4")), ("purchase-4", dict(ammo_type=None)),
+                             ("purchase-4", dict(enabled=1)), ("purchase-5", dict(ammo_type="x1")),
+                             ("purchase-3", dict(enabled=True)), ("junction-little", dict(enabled=False)),
+                             ("spare-ammo-cpu", dict(ammo_type="x2")), ("spare-generator-cpu", dict(enabled=True)),
+                             ("repair-auto", dict(ship="", slot=""))):
+            original = items[key]
+            items[key] = original | changes
+            self.guest(pilot)
+            with self.subTest(key=key, changes=changes), self.assertRaises(save.Refused):
+                self.payload()
+            items[key] = original
+
+    def test_invalid_engineering_fields(self):
+        for changes in (dict(level=1), dict(specialization="Power"),
+                        dict(level=1, specialization="power"), dict(level=1, specialization="Power\nend"),
+                        *(dict(level=value, specialization="Hunter") for value in (0, 11, 1.5, True, None))):
+            pilot = returning()
+            pilot["equipment"]["items"]["spare"].update(changes)
+            self.guest(pilot)
+            with self.subTest(changes=changes), self.assertRaises(save.Refused):
+                self.payload()
 
     def test_four_counter_and_absent_surveys(self):
         pilot = pending()
@@ -334,8 +400,8 @@ class ReaderTest(Copies):
                 lambda p: p.update(credits=2_000_000_001), lambda p: p.update(contracts={"heavy": {}}),
                 lambda p: p["equipment"].update(expedition={"intel": 3}),
                 lambda p: p["equipment"]["items"]["spare"].update(ship="missing", slot="laser2"),
-                lambda p: p["equipment"]["items"]["laser"].update(level=3),
-                lambda p: p["equipment"]["items"]["spare"].update(model="slot-cpu-1"),
+                lambda p: p["equipment"]["items"]["laser"].update(level=-1),
+                lambda p: p["equipment"]["items"]["spare"].update(model="slot-cpu-1", slot="extra1"),
                 lambda p: p["equipment"]["story"].pop("channel"),
                 lambda p: p["equipment"]["story"].update(step=3),
                 lambda p: p["equipment"]["ships"].update(large="goliath\nend"),
@@ -437,8 +503,10 @@ class ProfileTest(Copies):
             subprocess.run(command, check=True, timeout=30)
             profile = output / kind / name
             original = profile.read_bytes()
-            self.assertEqual(len(original), 3556)
-            self.assertEqual(original[:8], b"DBRP\x12\0\0\0")
+            self.assertEqual(len(original), 5500)
+            self.assertEqual(original[:8], b"DBRP\x14\0\0\0")
+            self.assertEqual(original[5448:5456], bytes((7, 5, 0, 1, 3, 33, 0, 0)))
+            self.assertEqual(original[5480:5484], bytes((14, 12, 12, 2)))
             subprocess.run([*command, "--verify"], check=True, timeout=30)
             self.assertEqual(original, profile.read_bytes())
             self.assertEqual(self.contents(), before)
@@ -451,6 +519,23 @@ class ProfileTest(Copies):
                 shutil.copyfile(second, working)
                 subprocess.run([self.check, "pending", working], check=True, cwd=self.root, timeout=30)
             subprocess.run([*command, "--verify"], check=True, timeout=30)
+
+    def test_expanded_slot_with_empty_base_slot(self):
+        pilot = returning()
+        items = pilot["equipment"]["items"]
+        items["purchase-1"].update(ship="", slot="")
+        self.guest(pilot)
+        save.rehearse(self.source, "guest", self.output, self.helper)
+        profile = (self.output / "guest/guest.profile").read_bytes()
+        self.assertEqual(profile[5452:5456], bytes((3, 33, 0, 0)))
+        pilot["equipment"]["items"] = dict(reversed(list(items.items())))
+        self.guest(pilot)
+        save.rehearse(self.source, "guest", self.output, self.helper, verify=True)
+        # A Junction cannot be installed in its own expansion.
+        items["junction-starter"]["slot"], items["purchase-3"]["slot"] = "extra4", "extra1"
+        self.guest(pilot)
+        with self.assertRaises(save.Refused):
+            save.rehearse(self.source, "guest", self.root / "invalid", self.helper)
 
     def test_board_without_equipment_revision(self):
         for start in range(0, 12, 3):
@@ -499,6 +584,17 @@ class ProfileTest(Copies):
                 lambda p: p["equipment"]["ships"].update(little="liberator"),
                 lambda p: p["equipment"]["items"]["rep-2"].update(slot="extra3"),
                 lambda p: p["equipment"]["items"]["laser"].update(slot="laser5"),
+                lambda p: p["equipment"]["items"]["lf-4"].update(specialization="Capacity"),
+                lambda p: p["equipment"]["items"]["engine"].update(specialization="Hunter"),
+                lambda p: p["equipment"]["items"]["reward"].update(specialization="Sprint"),
+                lambda p: p["equipment"]["items"]["hst-2"].update(level=1, specialization="Power"),
+                lambda p: p["equipment"]["items"]["repair-auto"].update(level=1, specialization="Recovery"),
+                lambda p: p["equipment"]["items"]["purchase-5"].update(level=1, specialization="Power"),
+                lambda p: p["equipment"]["items"].pop("junction-large"),
+                lambda p: p["equipment"]["items"]["purchase-5"].update(slot="extra6"),
+                lambda p: p["equipment"]["items"]["purchase-5"].update(model="ammo-cpu"),
+                lambda p: p["equipment"]["items"]["purchase-3"].update(model="slot-cpu-1"),
+                lambda p: p["equipment"]["items"].pop("purchase-6"),
                 lambda p: p["equipment"].update(revision=1),
                 lambda p: p["equipment"]["research"]["skills"].update(shield_harmonics=1),
                 lambda p: p["equipment"]["side_quests"].update(tracked=0),

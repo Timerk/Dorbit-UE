@@ -19,7 +19,7 @@ struct Guest
     Guest()
     {
         world.bind(0, leader.id);
-        assert(account.open({}, ProfileKind::Offline));
+        assert(account.open({}, ProfileKind::Offline, PilotStart::Automation));
         account.equip(world.pilot(0), true);
     }
 

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "FlightPrediction.h"
+#include "FlightJetBatch.h"
 #include "PilotAccess.h"
 #include "Encounter.h"
 #include "SocketSubsystem.h"
@@ -15,7 +16,7 @@ struct FWaymarkDrive;
 class FFlightLink
 {
 public:
-    explicit FFlightLink(const FString& Endpoint);
+    explicit FFlightLink(const FString& Endpoint, bool bRequireIssued = false);
     ~FFlightLink();
     static bool IsWingman();
     static bool IsFormationFrame(const struct FImage& Frame, FIntPoint Player, FIntPoint Wingman);
@@ -27,11 +28,16 @@ public:
     const DorbitFlight::EncounterView& Encounter() const { return World.encounter; }
     const DorbitFlight::Snapshot& Snapshot() const { return World; }
     bool Ready() const { return World.owner != 0; }
+    bool Failed() const { return RetryAt != 0. || (bIssued && !bCredentialReady); }
+    void Leave() { Disconnect(true); }
 
 private:
-#if WITH_EDITOR
+#if !UE_BUILD_SHIPPING
     friend class FIssuedFlightCheck;
     bool bClosedAfterProof = false;
+#endif
+#if WITH_EDITOR
+    friend class FMenuSessionCheck;
 #endif
     void CaptureFormation(AFlightPilot& Pilot, const UStaticMeshComponent& Hull, const UStaticMeshComponent& Remote);
     void Connect();
@@ -39,14 +45,26 @@ private:
     bool Exchange(double Now, DorbitFlight::Field Field);
     bool AcceptSnapshot(DorbitFlight::Field Field);
     void Disconnect(bool bPlanned = false);
+    void ClearViews();
     struct FShipView
     {
         TWeakObjectPtr<UStaticMeshComponent> Mesh;
         uint32 Id = 0;
         FVector Start = FVector::ZeroVector;
         uint32 Life = 0;
+        uint32 Model = MAX_uint32;
+        uint32 Map = MAX_uint32;
+        float Throttle = 0.f;
     };
     FShipView Views[DorbitFlight::Capacity];
+    TWeakObjectPtr<UInstancedStaticMeshComponent> RemoteJets;
+    FFlightJetBatch RemoteDrives;
+#if WITH_EDITOR
+    // The trade check uses a second issued connection without changing the
+    // process-wide credential or driving the player's camera and ship.
+    FFlightLink(const FString& Endpoint, const FString& PilotFile);
+    bool bDeferTradeSnapshots = false;
+#endif
     FString Endpoint;
     FGuid Profile;
     DorbitFlight::PilotAccess::Credential Credential{};

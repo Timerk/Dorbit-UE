@@ -3,6 +3,10 @@
 #include "SectorGeometry.h"
 
 #include "FlightPilot.h"
+#include "FlightRemoteDrive.h"
+#include "FlightSector.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Misc/App.h"
 #include "FlightTiming.h"
 #include "PilotAccount.h"
 #include "PilotProof.h"
@@ -40,19 +44,19 @@ FString FFlightLink::ProfileRoot(bool bAutomation)
     return FPaths::Combine(FPlatformProcess::UserSettingsDir(), TEXT("DorbitUE"));
 }
 
-FFlightLink::FFlightLink(const FString& InEndpoint) : Endpoint(InEndpoint)
+FFlightLink::FFlightLink(const FString& InEndpoint, bool bRequireIssued) : Endpoint(InEndpoint)
 {
     // Separate local tokens for each private server. Never send the guest profile.
     FString Name = Endpoint.Replace(TEXT(":"), TEXT("-"));
     if (Name.Contains(TEXT("/")) || Name.Contains(TEXT("\\"))) return;
     bPairTest = FParse::Param(FCommandLine::Get(), TEXT("DorbitPairTest"));
-    if (!bPairTest)
+    if (bRequireIssued || !bPairTest)
     {
         const FString File = FPlatformMisc::GetEnvironmentVariable(TEXT("DORBIT_PILOT_FILE"));
-        if (!File.IsEmpty())
+        if (bRequireIssued || !File.IsEmpty())
         {
             bIssued = true;
-            bCredentialReady = LoadPilotCredential(File, Credential);
+            bCredentialReady = !File.IsEmpty() && LoadPilotCredential(File, Credential);
             return; // A configured credential must never fall back to a test key.
         }
     }
@@ -78,8 +82,17 @@ FFlightLink::FFlightLink(const FString& InEndpoint) : Endpoint(InEndpoint)
     }
 }
 
+#if WITH_EDITOR
+FFlightLink::FFlightLink(const FString& InEndpoint, const FString& PilotFile) : Endpoint(InEndpoint)
+{
+    bIssued = true;
+    bCredentialReady = !PilotFile.IsEmpty() && LoadPilotCredential(PilotFile, Credential);
+}
+#endif
+
 FFlightLink::~FFlightLink()
 {
+    if (IsInGameThread()) ClearViews();
     OPENSSL_cleanse(Credential.verifier.data(), Credential.verifier.size());
 }
 
@@ -125,7 +138,7 @@ DorbitFlight::Input FFlightLink::Follow(const DorbitFlight::Snapshot& State, boo
 
 void FFlightLink::Connect()
 {
-#if WITH_EDITOR
+#if !UE_BUILD_SHIPPING
     bClosedAfterProof = false;
 #endif
     ConnectedAt = LastPacket = FPlatformTime::Seconds();
@@ -148,6 +161,18 @@ void FFlightLink::Connect()
         Disconnect();
 }
 
+void FFlightLink::ClearViews()
+{
+    for (auto& View : Views)
+    {
+        if (View.Mesh.IsValid()) View.Mesh->DestroyComponent();
+        View = {};
+    }
+    if (RemoteJets.IsValid()) RemoteJets->DestroyComponent();
+    RemoteJets.Reset();
+    RemoteDrives.Reset();
+}
+
 void FFlightLink::Disconnect(bool bPlanned)
 {
     if (bPairTest && !bPlanned)
@@ -155,13 +180,9 @@ void FFlightLink::Disconnect(bool bPlanned)
         UE_LOG(LogFlightLink, Error, TEXT("Unexpected pair disconnect"));
         FPlatformMisc::RequestExit(false);
     }
-    UE_LOG(LogFlightLink, Warning, TEXT("Flight server connection closed"));
+    if (!bPlanned) UE_LOG(LogFlightLink, Warning, TEXT("Flight server connection closed"));
     Socket.Reset();
-    for (auto& View : Views)
-    {
-        if (View.Mesh.IsValid()) View.Mesh->DestroyComponent();
-        View = {};
-    }
+    ClearViews();
     Pilots = Received = 0;
     SentThrough = 0;
     Outgoing.Reset();
@@ -186,7 +207,7 @@ FString FFlightLink::Status() const
     else if (!Profile.IsValid()) return TEXT("Cannot open server profile key");
     if (!WarmupFrames && !Socket) return TEXT("Disconnected    /    Retrying connection");
     if (!World.owner) return TEXT("Connecting to flight server");
-    return FString::Printf(TEXT("Flight test    /    Pilot %u    /    %d in sector"), World.owner, Pilots);
+    return FString::Printf(TEXT("Online    /    Pilot %u    /    %d in sector"), World.owner, Pilots);
 }
 
 bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
@@ -222,7 +243,7 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
             FMath::Abs(Ship.pitch) > DorbitFlight::PitchLimit || FMath::Abs(Ship.yaw) > 180.f ||
             Ship.model >= DorbitFlight::ShipCatalog.size() ||
             Ship.speed < DorbitFlight::ShipCatalog[Ship.model].speed * 100 ||
-            Ship.speed > (DorbitFlight::ShipCatalog[Ship.model].speed + 10 * DorbitFlight::ShipCatalog[Ship.model].generators) * 120 ||
+            Ship.speed > (DorbitFlight::ShipCatalog[Ship.model].speed + 11 * DorbitFlight::ShipCatalog[Ship.model].generators) * 120 ||
             Ship.energy < 0 || Ship.energy > 100 || Ship.boost > 1 || Ship.cruising > 1 || Ship.braking > 1 ||
             Ship.burst > 18 || Ship.cooldown > 150 || Ship.velocity().squared() > 60000. * 60000.) return false;
         if (Ship.id == Incoming.owner)
@@ -232,7 +253,8 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
         }
     }
     if (!Self || Self->life != Fight.life || Incoming.ack > SentThrough ||
-        !Owner.reconcile(*Self, Incoming.ack, DorbitFlight::sectorField(MapId, Field), Fight.boosts.groups[DorbitFlight::EngineBoost])) return false;
+        !Owner.reconcile(*Self, Incoming.ack, DorbitFlight::sectorField(MapId, Field),
+            Fight.boosts.groups[DorbitFlight::EngineBoost], DorbitFlight::shipStats(DorbitFlight::ownerProfile(Fight)).generators)) return false;
     if (bPairTest)
     {
         // Empty authority, wingman first. The player reconnects in slot one
@@ -290,13 +312,18 @@ bool FFlightLink::Exchange(double Now, DorbitFlight::Field Field)
         Outgoing.RemoveAt(0, Bytes, EAllowShrinking::No);
         SentThrough = Owner.sequence - FMath::DivideAndRoundUp(Outgoing.Num(), int32(sizeof(DorbitFlight::Input)));
     }
+#if WITH_EDITOR
+    // Leave the invitation acknowledgement on the socket until F7 has
+    // closed the panel, even when the authority is on this machine.
+    if (bDeferTradeSnapshots) return Now - LastPacket <= 15.;
+#endif
     for (int32 I = 0; I < 16 && Socket->Wait(ESocketWaitConditions::WaitForRead, FTimespan::Zero()); ++I)
     {
         int32 Bytes = 0;
         const bool bRead = Socket->Recv(reinterpret_cast<uint8*>(&Incoming) + Received, sizeof(Incoming) - Received, Bytes);
         if (!bRead || Bytes <= 0)
         {
-#if WITH_EDITOR
+#if !UE_BUILD_SHIPPING
             // The issued server closes without a rejection packet. Exclude timeouts,
             // would-block, partial snapshots and failures after a successful join.
             bClosedAfterProof = !bRead && !Bytes && bProofSent && !Received && !World.owner;
@@ -510,6 +537,14 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
     // Advance the presentation by at most one server tick between updates.
     const double Age = FMath::Clamp(Now - LastPacket, 0., .05);
     bool bSelfMoved = false, bOtherMoved = false;
+    const auto* Sector = !IsWingman() && FApp::CanEverRender() ? Pilot.GetFlightSector().Get() : nullptr;
+    RemoteDrives.Reset();
+    if (Sector)
+    {
+        const auto* PC = Cast<APlayerController>(Pilot.GetController());
+        RemoteDrives.Camera = PC && PC->PlayerCameraManager ?
+            PC->PlayerCameraManager->GetCameraLocation() : Pilot.GetActorLocation();
+    }
     for (int32 I = 0; I < DorbitFlight::Capacity; ++I)
     {
         const auto& Ship = World.ships[I];
@@ -540,18 +575,39 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
         {
             auto* Remote = NewObject<UStaticMeshComponent>(&Pilot);
             Remote->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-            Remote->SetStaticMesh(Hull.GetStaticMesh());
             Remote->SetWorldLocation(Target);
             Remote->RegisterComponent();
             View.Mesh = Remote;
         }
         if (auto* Remote = View.Mesh.Get())
         {
+            const bool bNewPose = View.Life != Ship.life || View.Map != Ship.map;
+            if (bNewPose || View.Model != Ship.model) View.Throttle = 0.f;
+            if (View.Model != Ship.model)
+            {
+                Remote->SetStaticMesh(AFlightPilot::LoadHull(Ship.model));
+                View.Model = Ship.model;
+            }
             Remote->SetVisibility(!Ship.rescue && !Ship.docked);
-            Remote->SetWorldLocationAndRotation(View.Life != Ship.life ? Target :
+            Remote->SetWorldLocationAndRotation(bNewPose ? Target :
                 FMath::VInterpTo(Remote->GetComponentLocation(), Target, Seconds, 16.f),
                 FRotator(Ship.pitch, Ship.yaw, 0.));
             View.Life = Ship.life;
+            View.Map = Ship.map;
+            if (Sector && Remote->IsVisible() && Remote->GetStaticMesh() &&
+                FVector::DistSquared(RemoteDrives.Camera, Remote->GetComponentLocation()) < FMath::Square(150000.))
+            {
+                const auto& Pose = Remote->GetComponentTransform();
+                const FVector Nose = Pose.GetUnitAxis(EAxis::X);
+                const double Forward = FVector::DotProduct(FVector(Ship.vx, Ship.vy, Ship.vz), Nose);
+                View.Throttle = DorbitFlight::remoteThrottle(Ship, Forward, View.Throttle, Seconds);
+                const double Length = 46. + 255. * View.Throttle;
+                const float Power = .097f + .903f * float(FMath::SmoothStep(46., 230., Length));
+                const FLinearColor Light = FLinearColor(.046f, .62f, 2.4f) * Power;
+                for (const auto& Port : Sector->GetExhausts(Ship.model))
+                    RemoteDrives.Append(Pose.TransformPosition(Port.Origin), -Nose, Port.Radius, Length, Light);
+            }
+            else View.Throttle = 0.f;
             if (bPairTest && I == 0 && Remote->IsRegistered() && Remote->GetStaticMesh())
             {
                 const FVector Position = Remote->GetComponentLocation();
@@ -561,6 +617,9 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
             }
         }
     }
+    if (Sector && !RemoteDrives.IsEmpty() && !RemoteJets.IsValid())
+        RemoteJets = Sector->NewRemoteJets(Pilot);
+    if (auto* Batch = RemoteJets.Get()) RemoteDrives.Flush(*Batch);
     if (bPairTest && !PairPassed && Pilots == ExpectedPilots && bSelfMoved && bOtherMoved)
     {
         UE_LOG(LogFlightLink, Display, TEXT("DORBIT_PAIR_OK pilot=%u pilots=%d ack=%u previous=%u"), World.owner, Pilots, World.ack, PreviousPilot);

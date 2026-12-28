@@ -56,15 +56,19 @@ struct LaserBay
     }
     template<std::size_t N>
     static double damage(const std::array<std::uint32_t, N>& fitting, std::uint32_t targeting,
-        const ResourceBoosts& boosts = {})
+        const ResourceBoosts& boosts = {}, const std::array<std::uint8_t, N>& grades = {})
     {
         double total = 0.;
         auto enhanced = boosts.groups[LaserBoost].remaining;
-        for (auto item : fitting)
+        for (std::size_t i = 0; i < N; ++i)
         {
+            const auto item = fitting[i];
             if (!item || item > LaserCatalog.size()) continue;
             const auto& spec = LaserCatalog[item - 1];
-            const double base = spec.damage * (1. + spec.alienBonus + .01 * targeting);
+            const auto grade = grades[i];
+            const double power = grade <= 10 ? .004 * grade : 0.;
+            const double hunter = grade > 10 ? .006 * (grade - 10) : 0.;
+            const double base = spec.damage * (1. + power) * (1. + spec.alienBonus + hunter + .01 * targeting);
             total += base * (enhanced ? 1. + boosts.bonus(LaserBoost) : 1.);
             if (enhanced) --enhanced;
         }

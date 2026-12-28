@@ -58,8 +58,9 @@ struct ContactView
     std::uint32_t life = 0, respawn = 0, target = 0;
     LancePhase phase = LancePhase::Idle;
     std::uint32_t warning = 0, share = 0, shots = 0, incoming = 0;
-    Point bolts[3]{}, drop;
-    std::uint32_t loot = 0;
+    Point bolts[MaxBolts]{}, drop;
+    std::uint32_t loot = 0, returning = 0;
+    bool available() const { return id && !respawn && !returning; }
 };
 
 // Owner-only inventory. Event counters let clients skip intermediate snapshots
@@ -130,6 +131,11 @@ struct EncounterView
     Hunts::Slots hunts{};
     TradeView trade{};
     Expedition::View expedition{};
+    Engineering::State engineering{};
+    Assault::View assault{};
+    Utilities::State utilities{};
+
+    unsigned contactCount(std::uint32_t map) const { return rosterSize(map, contacts[WorldContacts].id != 0); }
 };
 
 inline bool finitePoint(Point p)
@@ -141,8 +147,9 @@ inline bool finitePoint(Point p)
 // can still name the last target on the far side of a jump.
 inline bool validRoster(const EncounterView& view, std::uint32_t map)
 {
-    const auto count = rosterSize(map);
-    if (!count) return false;
+    const auto count = view.contactCount(map);
+    if (!count || !view.assault.valid()) return false;
+    unsigned raiders = 0, drones = 0;
     if (view.shotTarget > MaxContacts || view.hitTarget > MaxContacts ||
         view.projectileTarget > count || (view.shots && !view.shotTarget) ||
         (view.hits && !view.hitTarget) || (view.inFlight && (!view.projectileTarget || !view.projectileLife)))
@@ -153,10 +160,33 @@ inline bool validRoster(const EncounterView& view, std::uint32_t map)
         const auto& unit = view.contacts[i];
         if (i >= count)
         {
-            if (unit.id || unit.loot) return false;
+            if (unit.id || unit.loot || unit.returning || unit.incoming) return false;
             continue;
         }
-        const auto home = rosterSlot(map, i);
+        const bool fleet = !map && i >= WorldContacts;
+        if (fleet)
+        {
+            using S = Species;
+            if (unit.species != S::Scout && unit.species != S::Sentinel && unit.species != S::Heavy &&
+                unit.species != S::Harbinger && unit.species != S::ShieldDrone) return false;
+            if (!unit.respawn)
+            {
+                if (view.assault.phase != Assault::Phase::Fighting) return false;
+                unsigned start = WorldContacts;
+                bool expected = false;
+                for (const auto group : Assault::fleet(view.assault.wave, view.assault.pilots))
+                {
+                    if (i >= start && i < start + group.count && unit.species == group.kind) expected = true;
+                    start += group.count;
+                }
+                if (!expected || (unit.species == S::Harbinger && view.assault.stage == Assault::Stage::None)) return false;
+                ++raiders;
+                if (unit.species == S::ShieldDrone) ++drones;
+            }
+        }
+        const auto home = fleet ? ContactHome{unit.species, {}} : rosterSlot(map, i);
+        const double factor = fleet && unit.species == Species::Harbinger && !unit.respawn ?
+            Assault::durability(view.assault.pilots) : 1.;
         if (!arena && i >= ContactCount &&
             (unit.respawn > 1 || bool(unit.respawn) != (unit.hull == 0) ||
              (unit.respawn && (unit.shield || unit.target || unit.warning || unit.incoming || unit.phase != LancePhase::Idle))))
@@ -166,13 +196,16 @@ inline bool validRoster(const EncounterView& view, std::uint32_t map)
             return false;
         if (unit.id != i + 1 || unit.species != home.species || !unit.life ||
             !finitePoint(unit.position) || !finitePoint(unit.facing) || !finitePoint(unit.drop) ||
-            !(unit.hull >= 0 && unit.hull <= home.stats().hull) ||
-            !(unit.shield >= 0 && unit.shield <= home.stats().shield) ||
+            !(unit.hull >= 0 && unit.hull <= home.stats().hull * factor) ||
+            !(unit.shield >= 0 && unit.shield <= home.stats().shield * factor) ||
             unit.respawn > std::uint32_t(home.stats().respawn) || unit.phase > LancePhase::Charging ||
-            unit.incoming > 7 || unit.warning > std::uint32_t(home.stats().windUp)) return false;
+            unit.incoming >= (1u << MaxBolts) || unit.returning > 1 ||
+            (unit.returning && (arena || i >= ContactCount || unit.respawn || !unit.hull ||
+                unit.target || unit.warning || unit.incoming || unit.phase != LancePhase::Idle)) ||
+            unit.warning > std::uint32_t(home.stats().windUp)) return false;
         for (const auto& bolt : unit.bolts) if (!finitePoint(bolt)) return false;
     }
-    return true;
+    return map || (raiders == view.assault.left && drones == view.assault.escorts);
 }
 
 inline EncounterView observe(const SentinelRules& fight, int slot)
@@ -211,16 +244,15 @@ inline EncounterView observe(const SentinelRules& fight, int slot)
         current.shield = float(unit.shield);
         current.hull = float(unit.hull);
         current.respawn = unit.respawn;
+        current.returning = unit.returnTicks != 0;
         current.target = unit.target;
         current.phase = unit.phase;
         current.warning = unit.target == self.id && unit.aiming() ? unit.phaseTicks : 0;
         current.share = self.shares[unit.id - 1];
         current.shots = unit.shots;
-        // The wire has three markers. For an Overlord show the centre
-        // and both edges, falling back to surviving inner bolts.
-        for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t i = 0; i < MaxBolts; ++i)
         {
-            const auto& bolt = i && unit.bolts[i + 2].remaining ? unit.bolts[i + 2] : unit.bolts[i];
+            const auto& bolt = unit.bolts[i];
             if (!bolt.remaining) continue;
             current.incoming |= 1u << i;
             current.bolts[i] = bolt.position;
@@ -283,16 +315,18 @@ struct Snapshot
     Ship ships[Capacity]{};
     EncounterView encounter{};
 };
-static_assert(sizeof(Input) == 128 && sizeof(Ship) == 96 && sizeof(ContactView) == 124);
-static_assert(offsetof(EncounterView, contacts) == 884 && offsetof(EncounterView, owned) == 3380);
-static_assert(offsetof(EncounterView, campaign) == 6068 && offsetof(CampaignView, intercept) == 11);
-static_assert(offsetof(EncounterView, jobs) == 6080);
-static_assert(offsetof(EncounterView, gate) == 6092);
-static_assert(offsetof(EncounterView, hunts) == 6164);
-static_assert(offsetof(EncounterView, trade) == 6216);
-static_assert(offsetof(EncounterView, expedition) == 6336);
+static_assert(sizeof(Input) == 128 && sizeof(Ship) == 96 && sizeof(ContactView) == 152);
+static_assert(offsetof(EncounterView, contacts) == 884 && offsetof(EncounterView, owned) == 3940);
+static_assert(offsetof(EncounterView, campaign) == 6628 && offsetof(CampaignView, intercept) == 11);
+static_assert(offsetof(EncounterView, jobs) == 6640);
+static_assert(offsetof(EncounterView, gate) == 6652);
+static_assert(offsetof(EncounterView, hunts) == 6724);
+static_assert(offsetof(EncounterView, trade) == 6776);
+static_assert(offsetof(EncounterView, expedition) == 6920);
 static_assert(offsetof(Expedition::State, memories) == 48 && sizeof(Expedition::View) == 64);
-static_assert(sizeof(EncounterView) == 6400 && sizeof(Snapshot) == 7372);
+static_assert(offsetof(EncounterView, engineering) == 6984 && offsetof(EncounterView, assault) == 8864);
+static_assert(offsetof(EncounterView, utilities) == 8884);
+static_assert(sizeof(EncounterView) == 8948 && sizeof(Snapshot) == 9920);
 
 struct Encounter
 {
@@ -327,7 +361,7 @@ struct Encounter
         const GalaxyGates::Run* run = nullptr, SentinelPilot* home = nullptr)
     {
         sectorSet = true;
-        if (!map && !fight.enemies[0].respawn)
+        if (!map && !fight.livePatrols && !fight.enemies[0].respawn)
         {
             phase += .37 * TickSeconds;
             fight.enemies[0].position = {(gallery ? 7150. : 23500.) + 850. * std::sin(phase), -1150. + 1300. * std::sin(phase * .72),
@@ -341,8 +375,7 @@ struct Encounter
             const auto& input = commands[i];
             const auto& pilot = fight.pilots[i];
             ship.speed = pilot.generators.speedCm();
-            simulate(ship, input, field, boostPercent(EngineBoost, pilot.boosts.groups[EngineBoost].resource),
-                pilot.escort ? pilot.generators.boost * 100. : 0.);
+            simulate(ship, input, field, 0, pilot.generators.boost * 100.);
             actions[i] = {ship.id, ship.position(), rotate(ship, {1, 0, 0}),
                 input.fire && !ship.docked, input.encounter, input.life, ship.docked != 0, ship.cruising || ship.braking,
                 !gallery && (SectorRoutes::protectedArea(ship.map, ship.position()) ||

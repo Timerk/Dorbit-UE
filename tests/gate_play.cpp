@@ -28,7 +28,7 @@ struct Trial
         world.bind(slot, id, {100u + unsigned(slot), 42});
         auto& a = accounts[slot];
         a = {};
-        REQUIRE(a.open(file, slot ? ProfileKind::Server : ProfileKind::Offline));
+        REQUIRE(a.open(file, slot ? ProfileKind::Server : ProfileKind::Offline, PilotStart::Automation));
         a.equip(world.pilot(slot), true);
     }
 

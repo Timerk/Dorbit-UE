@@ -1,7 +1,8 @@
 #pragma once
 
 #include "Generators.h"
-#include "LaserBay.h"
+#include "Utilities.h"
+#include "EngineeringState.h"
 #include "Research.h"
 #include "Shipment.h"
 #include <algorithm>
@@ -32,6 +33,8 @@ inline constexpr std::array<ShipSpec, 12> ShipCatalog{{
     {"yamato",    "Driftward",  260000, 26,  8, 12, 2, 1000,  150000}
 }};
 constexpr std::uint32_t Waymark = 1, MaxLasers = 15, MaxGenerators = 15;
+static_assert(ShipCatalog.size() == Utilities::State{}.hulls.size());
+static_assert(ShipCatalog.size() == Engineering::Storage && MaxLasers == Engineering::Slots && MaxGenerators == Engineering::Slots);
 static_assert(ShipCatalog[Waymark].cargo == WaymarkHold && ShipCatalog[Waymark].lasers == WaymarkSlots);
 static_assert(ShipCatalog[Waymark].generators == Generators{}.slots.size());
 static_assert([] {
@@ -48,10 +51,10 @@ inline constexpr std::uint32_t shipModel(std::string_view id)
     return std::uint32_t(ShipCatalog.size());
 }
 
-inline std::uint32_t shipHold(std::uint32_t model, const Research& skills)
+inline std::uint32_t shipHold(std::uint32_t model, const Research& skills, bool expanded = false)
 {
     return model < ShipCatalog.size() ?
-        ShipCatalog[model].cargo * (100 + skills.bonus(Skill::Compression)) / 100 : 0;
+        ShipCatalog[model].cargo * (expanded ? 2 : 1) * (100 + skills.bonus(Skill::Compression)) / 100 : 0;
 }
 
 template<std::size_t N>
@@ -119,7 +122,12 @@ inline ShipLoadout shipLoadout(const Profile& p, std::uint32_t model)
 }
 
 template<class Profile>
-inline std::uint32_t shipHold(const Profile& p) { return shipHold(p.yard.active, p.skills); }
+inline std::uint32_t shipHold(const Profile& p, std::uint32_t model)
+{
+    return model < ShipCatalog.size() ? shipHold(model, p.skills, p.utilities.hulls[model].fitted & Utilities::Hold) : 0;
+}
+template<class Profile>
+inline std::uint32_t shipHold(const Profile& p) { return shipHold(p, p.yard.active); }
 
 struct ShipStats
 {
@@ -136,11 +144,12 @@ inline ShipStats shipStats(const Profile& p, std::uint32_t model)
     const auto fit = shipLoadout(p, model);
     ShipStats result;
     result.hull = p.skills.hull(spec.hull);
-    result.hold = shipHold(model, p.skills);
+    result.hold = shipHold(p, model);
     for (auto laser : fit.lasers) if (laser) ++result.lasers;
-    result.damage = LaserBay::damage(fit.lasers, p.skills.bonus(Skill::Targeting));
+    const auto& grades = p.engineering.fitted[model];
+    result.damage = LaserBay::damage(fit.lasers, p.skills.bonus(Skill::Targeting), {}, grades.lasers);
     result.generators = Generators::stats(fit.generators, spec.speed,
-        p.skills.bonus(Skill::Capacitors), p.skills.bonus(Skill::Harmonics));
+        p.skills.bonus(Skill::Capacitors), p.skills.bonus(Skill::Harmonics), grades.generators);
     return result;
 }
 
@@ -154,7 +163,7 @@ struct ShipStock
     std::array<std::uint32_t, LaserCatalog.size()> lasers{};
     std::array<std::uint32_t, GeneratorCatalog.size()> generators{};
     std::array<std::uint32_t, 2> racks{};
-    std::array<std::uint32_t, 3> extras{};
+    std::array<std::uint32_t, 3 + Utilities::Catalog.size()> extras{};
 
     template<std::size_t N>
     static bool take(std::array<std::uint32_t, N>& counts, std::uint32_t model)
@@ -164,15 +173,17 @@ struct ShipStock
         return true;
     }
 
-    bool reserve(const ShipLoadout& fit, const ShipSpec& spec)
+    bool reserve(const ShipLoadout& fit, const ShipSpec& spec, const Utilities::Fitting& utilities)
     {
         for (std::size_t i = 0; i < fit.lasers.size(); ++i)
             if (fit.lasers[i] && (i >= spec.lasers || !take(lasers, fit.lasers[i] - 1))) return false;
         for (std::size_t i = 0; i < fit.generators.size(); ++i)
             if (fit.generators[i] != Generators::Empty &&
                 (i >= spec.generators || !take(generators, fit.generators[i]))) return false;
+        for (unsigned i = 0; i < Utilities::Catalog.size(); ++i)
+            if ((utilities.fitted & (1u << i)) && !take(extras, 3 + i)) return false;
         return fit.enabled <= 1 && fit.controller <= 1 && fit.robot <= 2 &&
-            (fit.robot != 0) + fit.controller <= spec.extras &&
+            utilities.valid(spec.extras, fit.robot, fit.controller) &&
             (!fit.robot || take(extras, fit.robot - 1)) && (!fit.controller || take(extras, 2)) &&
             (!fit.rack || take(racks, fit.rack - 1));
     }
@@ -184,9 +195,10 @@ struct ShipStock
         std::copy(p.bay.owned.begin(), p.bay.owned.end(), lasers.begin() + 1);
         generators = p.generators.owned;
         racks = p.arms.owned;
-        extras = p.kit.owned;
+        std::copy(p.kit.owned.begin(), p.kit.owned.end(), extras.begin());
+        std::copy(p.utilities.owned.begin(), p.utilities.owned.end(), extras.begin() + 3);
         for (std::uint32_t i = 0; i < ShipCatalog.size(); ++i)
-            if (p.yard.owns(i) && !reserve(shipLoadout(p, i), ShipCatalog[i])) return false;
+            if (p.yard.owns(i) && !reserve(shipLoadout(p, i), ShipCatalog[i], p.utilities.hulls[i])) return false;
         return true;
     }
 };
@@ -223,25 +235,51 @@ inline bool validShipyard(const Profile& p)
     if (p.revision > ProfileLimit || p.credits > ProfileLimit || !p.skills.valid() ||
         !yard.owns(Waymark) || !yard.owns(yard.active) || (yard.owned >> ShipCatalog.size()) ||
         !yard.owns(yard.recipient) || (!p.shipment.sequence && yard.recipient != Waymark) ||
-        !p.shipment.valid(p.revision, shipHold(yard.recipient, p.skills), p.foundry.lastUtc)) return false;
+        !p.shipment.valid(p.revision, shipHold(p, yard.recipient), p.foundry.lastUtc)) return false;
 
     ShipStock stock;
     if (!stock.load(p)) return false;
-    std::uint32_t required = 0;
+    std::uint64_t required = 0;
+    for (auto quantity : p.utilities.owned) required += quantity;
+    for (unsigned model = 1; model <= Engineering::Models; ++model)
+    {
+        auto remaining = Engineering::laser(model) ? stock.lasers[model - 1] : stock.generators[Engineering::generator(model)];
+        for (unsigned grade = 1; grade <= Engineering::Grades; ++grade)
+        {
+            const auto quantity = p.engineering.stored[model - 1][grade - 1];
+            if (quantity > remaining) return false;
+            remaining -= quantity;
+            required += std::uint64_t(quantity) * Engineering::level(grade);
+        }
+    }
     for (std::uint32_t i = 0; i < ShipCatalog.size(); ++i)
     {
-        if ((!yard.owns(i) || i == yard.active) && !yard.parked[i].empty()) return false;
-        if (!yard.owns(i)) continue;
         const auto fit = shipLoadout(p, i);
+        const auto& grades = p.engineering.fitted[i];
+        for (unsigned slot = 0; slot < Engineering::Slots; ++slot)
+        {
+            const auto l = grades.lasers[slot], g = grades.generators[slot];
+            if (l > Engineering::Grades || g > Engineering::Grades ||
+                (l && !fit.lasers[slot]) || (g && fit.generators[slot] == Generators::Empty)) return false;
+            required += Engineering::level(l) + Engineering::level(g);
+        }
+        if ((!yard.owns(i) || i == yard.active) && !yard.parked[i].empty()) return false;
+        const auto& utilities = p.utilities.hulls[i];
+        if (!yard.owns(i))
+        {
+            if (utilities.fitted || utilities.expanded || utilities.enabled || utilities.pulse) return false;
+            continue;
+        }
+        required += Utilities::count(utilities.fitted);
         if (!fit.boosts.valid(p.revision)) return false;
-        const auto limit = shipHold(i, p.skills);
+        const auto limit = shipHold(p, i);
         if (cargoUnits(fit.cargo) > (p.shipment.sequence && i == yard.recipient ? 1u : 2u) * limit)
             return false;
         if (i == yard.active && std::uint32_t(std::count(fit.lasers.begin(), fit.lasers.end(), 1u)) != p.fitted)
             return false;
         if (i == Waymark) continue;
         ++required; // Purchase, including the free Pinhole.
-        if (i == yard.active || !fit.empty() || i == yard.recipient) ++required; // At least one switch.
+        if (i == yard.active || !fit.empty() || utilities.fitted || i == yard.recipient) ++required; // At least one switch.
         for (auto laser : fit.lasers) if (laser) ++required;
         for (auto generator : fit.generators) if (generator != Generators::Empty) ++required;
         required += (fit.rack != 0) + (fit.robot != 0) + fit.controller;
@@ -261,7 +299,7 @@ inline bool validShipyard(const Profile& p)
     kit.model = starter.robot;
     kit.controller = starter.controller;
     kit.enabled = starter.enabled;
-    const auto budget = p.revision - required;
+    const auto budget = p.revision - std::uint32_t(required);
     return bay.valid(p.owned, bay.count(1), budget) && generators.valid(budget, true) &&
         arms.valid(budget) && kit.valid(budget);
 }
@@ -305,7 +343,8 @@ inline void install(Profile& p, const ShipLoadout& next)
 }
 
 template<class Profile>
-inline ShipyardResult changeSlot(Profile& p, bool laser, std::uint32_t slot, std::uint32_t model)
+inline ShipyardResult changeSlot(Profile& p, bool laser, std::uint32_t slot, std::uint32_t model,
+    unsigned selection = Engineering::Grades + 1)
 {
     if (p.revision >= ProfileLimit || !validShipyard(p)) return ShipyardResult::Invalid;
     const auto& spec = ShipCatalog[p.yard.active];
@@ -313,14 +352,24 @@ inline ShipyardResult changeSlot(Profile& p, bool laser, std::uint32_t slot, std
     auto next = shipLoadout(p, p.yard.active);
     auto& item = laser ? next.lasers[slot] : next.generators[slot];
     const auto empty = laser ? 0u : std::uint32_t(Generators::Empty);
+    auto& grades = p.engineering.fitted[p.yard.active];
+    auto& grade = laser ? grades.lasers[slot] : grades.generators[slot];
     if (model == empty)
     {
         if (item == empty) return ShipyardResult::EmptySlot;
+        if (grade) ++p.engineering.stored[Engineering::modelId(laser, item) - 1][grade - 1];
+        grade = 0;
     }
     else
     {
         if (item != empty) return ShipyardResult::SlotOccupied;
-        if (!(laser ? storedLaser(p, model) : storedGenerator(p, model))) return ShipyardResult::NoStored;
+        const auto total = laser ? storedLaser(p, model) : storedGenerator(p, model);
+        if (!total) return ShipyardResult::NoStored;
+        const auto id = Engineering::modelId(laser, model);
+        if (selection == Engineering::Grades + 1) selection = p.engineering.best(id);
+        if (selection > Engineering::Grades || !p.engineering.count(id, selection, total)) return ShipyardResult::NoStored;
+        grade = std::uint8_t(selection);
+        if (grade) --p.engineering.stored[id - 1][grade - 1];
     }
     item = model;
     install(p, next);
@@ -373,7 +422,7 @@ inline bool deliverShipment(Profile& p)
     const auto model = p.yard.recipient;
     if (!p.shipment.sequence || !p.yard.owns(model)) return false;
     auto& cargo = model == p.yard.active ? p.cargo : p.yard.parked[model].cargo;
-    const auto capacity = shipHold(model, p.skills);
+    const auto capacity = shipHold(p, model);
     const auto units = cargoUnits(p.shipment.manifest);
     if (!units || units > capacity || cargoUnits(cargo) > capacity) return false;
     p.shipment.deliver(cargo);
@@ -385,7 +434,8 @@ template<class Profile>
 inline bool canResetCargo(const Profile& p)
 {
     for (std::uint32_t i = 0; i < ShipCatalog.size(); ++i)
-        if (p.yard.owns(i) && cargoUnits(i == p.yard.active ? p.cargo : p.yard.parked[i].cargo) > ShipCatalog[i].cargo)
+        if (p.yard.owns(i) && cargoUnits(i == p.yard.active ? p.cargo : p.yard.parked[i].cargo) >
+            shipHold(i, Research{}, p.utilities.hulls[i].fitted & Utilities::Hold))
             return false;
     return true; // Check the pending manifest separately for an InTransit response.
 }

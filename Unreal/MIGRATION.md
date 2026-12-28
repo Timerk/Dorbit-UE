@@ -103,9 +103,13 @@ The roster is transient. Only the boosts require new profile fields.
 The [portable cases](../tests/map_one_contacts.cpp) exercise simultaneous
 kills, independent locks, damage, evasion, shared rewards, stale fire and
 the two-Scout flight path. Species use the Godot combat values and drop
-ranges. The four outer patrols use the trial's fixed homes, approach to
-weapons range and return to patrol when disengaged. Full Godot steering,
-random relocation and retreat behavior remain open. The gallery keeps
+ranges. Ordinary guest and server flights place patrols on clear ground
+at startup and after a kill. The [patrol tests](../tests/patrol_homes.cpp)
+cover placement, fallback, species tactics and withdrawal. A lost
+target or leash crossing retires the fight before any weapons resolve.
+The ship keeps its hull and shield, drops its claims and returns home at
+pursuit speed. A blocked return times out after 30 seconds. Scripted
+checks keep fixed positions. The gallery keeps
 its launch-pad guard and suppresses unprovoked attacks. One local impact
 effect is shown at a time, with priority for the pilot's laser.
 
@@ -119,12 +123,16 @@ loot are temporary. Each profile is replaced atomically. A crash between
 writes to different pilots can leave a partial group payout. A transactional
 multi-pilot ledger and account recovery are still required before live use.
 
-The private trial advances 18,000 CR on a fresh profile to make the two-laser
-hunt and third laser purchase possible on the automated route.
+Fresh guests and server pilots start at zero credits, matching Godot
+8f50b76e in offline_store.gd and tools/pilots.py. Only scripted journeys,
+crew checks and explicitly marked test authorities advance 18,000 CR.
+Opening any existing profile preserves its balance. No network request
+can select or renew the advance.
 The original four-laser captures use a disposable gallery. This is a new UE
 format. The [offline rehearsal](SAVE_REHEARSAL.md) supports synthetic
 Godot ledgers through schema 8, including recovered memories. Live account
-migration, extra equipment and preflight menus remain open. The
+migration remains separate. Equipment, the preflight console and the
+cockpit editor are available in the Windows client. The
 [flight menu](README.md#flight-menu) stores device settings separately.
 [Operator-issued pilots](README.md#operator-issued-pilots) use the native
 Linux build. Keep temporary server keys on isolated test networks.
@@ -177,8 +185,19 @@ planner uses the 166 colliders, a 5.2 m clearance, 64 work units and a
 1.5 ms planning budget per step. The current controls have digital axes,
 so the pilot turns before applying thrust and brakes with short inputs.
 Godot can also apply fractional thrust. The campaign uses a tighter
-stopping distance for small fixed sites. Moving targets still need manual
-steering and each gate jump needs a pilot command.
+stopping distance for small fixed sites. The [radar and sector map](README.md#radar-and-sector-map)
+use the same local stops as N and the same route graph as M. A tracked
+contact refreshes the destination from the local encounter or the latest
+authoritative snapshot. Ship, life and sector identify a contact, so a
+respawn or a reused slot cannot redirect an existing approach. The planner
+keeps following while the target moves. Each jump needs a pilot command.
+
+The [portable navigation checks](../tests/flight_autopilot.cpp) exercise
+heading, height, contact visibility, lock lifetime and an approach to a
+moving ship around a rock. For a HUD check, compare the radar and map
+against a locked ship, rotate and zoom the chart, select a row and fly
+the approach. Verify that H hides the radar, Esc closes only the open
+panel and manual thrust cancels guidance.
 
 ### Five connected sectors
 
@@ -202,9 +221,9 @@ and contacts in the owner's sector appear in its snapshot. The client
 registers scenery and collision for the visible sector and caches the
 other sectors it has visited. M2 through M5 share 96, 61, 53 and 113
 collision shapes respectively between the guest, prediction and server.
-The client reuses existing meshes and three enemy hulls for twelve species.
-Patrol homes are fixed. The HUD tracks at most three incoming bolts per
-enemy, including the centre and outer edges of an Overlord's five-shot fan.
+The client uses the species catalog to select the imported alien hull.
+The HUD tracks all five incoming bolts in an Overlord fan. Covered
+or expired bolts clear independently, leaving the other lanes intact.
 
 The [route checks](README.md#check-a-route) cover different parts of the
 journey. The packaged guest test places the ship at the gates and checks
@@ -221,8 +240,10 @@ Protocol v8 supports batches and explicit launcher unloading.
 The authority resolves salvos and tracks kills, supplies and cooldowns.
 The HUD shows the newest projectile. The v3 trial profile reads v1 and
 v2 records and initializes the original 100 starter Kite I rounds. Reverting
-to an older build requires restoring a matching profile backup. Launcher
-visuals are pending.
+to an older build requires restoring a matching profile backup. The
+launcher shows individual local rounds and a short spread for the newest
+network salvo. The owner snapshot omits the other active rounds, so the
+network spread is an estimate and never determines hits.
 
 ### Foundry production
 
@@ -267,8 +288,9 @@ and the required Foundry stock together and applies the bonuses to combat,
 cargo capacity, collection and kill payouts. Learning new capacity leaves
 current hull and shield charge unchanged. Protocol v11 adds Mender I and II and
 Watchdog with Field Repairs bonuses. Profiles write v6 and read v1 through
-v5. The HUD reports active repair. Robot models, other extras and expanded
-slots remain open. Keep the two endpoints on the same build.
+v5. The HUD reports active repair. The local Mender shows two or four
+welding tools, depending on the fitted kit. See [utility equipment](#utility-equipment)
+for the other extras. Keep the two endpoints on the same build.
 
 The same Godot build and the portable C++ rules agreed on point spending,
 material costs and cumulative bonuses across all 55 skill levels. All 65
@@ -278,7 +300,7 @@ reset counters matched for price, refunded points and the next counter.
 
 Protocol v12 adds fitted speed to movement prediction and reconciliation.
 Only the owner receives the inventory and six generator slots. Profiles
-write v7 and read v1 through v6. Engineering remains open.
+write v7 and read v1 through v6.
 
 A headless comparison of the original thrust code at 8f50b76e and the C++
 simulation covered 720 ticks each at 33, 41, 43, 51, 78 and 93 m/s. All
@@ -298,7 +320,7 @@ Mixed Tern I through IV volleys, partial ammunition rejection and the
 reward-only Tern V have portable tests. A headless comparison against
 `equipment.gd` and `resource_boosts.gd` at 8f50b76e covered all 1,296
 four-slot arrangements at each of six Xeno Targeting levels. All 7,776
-unboosted alien damage totals matched. Engineering is still pending.
+unboosted alien damage totals matched. See the later gate and engineering sections for rewards and bonuses.
 
 ### Foundry shipments
 
@@ -311,7 +333,7 @@ The initial recipient was the Waymark. Like `skylab.gd`, the authority checks
 free space at dispatch, subtracts stock once and delivers everything even if
 subsequent loot fills the hold. Normal orders use elapsed UTC time. Express
 delivery or finishing an order costs 125,000 CR. Premium transit times
-and direct trading remain pending. The portable
+remain pending. Direct trades use the private server. The portable
 [shipment tests](../tests/shipments.cpp) exercise both save kinds, including
 reopening a pending shipment and delivering while ammo debits are buffered.
 
@@ -414,8 +436,9 @@ The [catalog tests](../tests/shipyard.cpp) cover every hull and the
 15-slot fittings, combat, repairs, prediction and delivery to a parked
 ship. The wire test checks private loadouts and public models across
 reconnect. The packaged journey moves a laser to Pinhole and checks both
-ships after restart. All models still use the Waymark mesh, collision
-radius and camera. Engineering and additional extras remain open.
+ships after restart. The scene exporter reads the twelve hulls and their
+engine mounts from the pinned models. Local and remote pilots use the
+active ship's mesh. The collision rules and chase camera remain shared.
 
 ### Campaign
 
@@ -502,15 +525,17 @@ The five memory caches use the sector coordinates, search offsets, clues
 and logs in expedition_sites.gd. The client uses pooled beacon meshes for
 the fragments. Recovery uses the authoritative position and pays in the
 same checkpoint as the five-bit mask. Each recovered memory earns a 5%
-engineering discount. Applying that discount awaits engineering services.
-Assault setbacks and the original effects remain open.
+engineering discount.
+The separate station assault can also jam the M1 relay. Original effects remain open.
 
 Profile v18 appends the four-byte memory mask at offset 3,548 before the
 checksum. The loader accepts v1 through v17 with no recovered memories.
 Protocol v25 keeps the 128-byte input and 20 contact records. The owner
 campaign byte at offset 7,051 carries a one-based intercept warning
 (zero when idle). The private field log grows to 64 bytes with a memory
-mask at offset 7,356 before the shared stages. Snapshots are 7,372 bytes.
+mask at offset 7,356 before the shared stages. Snapshots were 7,372 bytes
+in v25. In [v27](#equipment-engineering) the intercept stays at 7,051
+and the wider trade entries move the memory mask to 7,380.
 Rebuild both ends together and resolve any pending trade with its original
 server before upgrading.
 
@@ -528,6 +553,37 @@ DORBIT_TEST_RELAY_SERVER=build/ue59/standalone/Linux/DorbitServer \
   python3 -m unittest discover -s tests -p test_relay_server.py
 ```
 
+### Outpost 01 assault
+
+[StationAssault.h](Source/Dorbit/StationAssault.h) follows the session
+director and [portable tests](../tests/station_assault.cpp) based on
+`station_assault.gd` and `station_assault_test.gd` at 8f50b76e. Both hosts
+use the same 60 Hz simulation. No preview command can start a paid run.
+The crew HUD, cooked Scout and Heavy meshes and three beacon lights stand
+in for the original console, drone and flagship art and emitter effects.
+
+Protocol v27 added 20 bytes at offset 9,276 for the assault summary.
+[Protocol v28](#utility-equipment) kept it there and appended utilities.
+[Protocol v29](#patrol-withdrawal-and-bolt-markers) moves the summary to 9,836.
+Commands remain 128 bytes. The event adds no profile fields.
+M1 uses one-based
+slots 8 through 19 for the largest concurrent wave. Each deployment changes
+the life and assigns its species. The first seven slots, other maps and
+all arena layouts are unchanged. Dormant slots retain their generations
+and loot sources for the rest of the session. A private wave mask follows
+the authenticated identity. Connected awards settle with combat. Absent
+contributors use their existing server files. Each profile is durable
+before publication, but a crash between files can split a group payout.
+The timer, jam, repair progress and unfinished wave credit do not survive
+an authority restart.
+
+Run `python3 -m unittest discover -s tests -p test_rules.py -k station_assault`
+on Linux. The test fires an engineered laser at a Scout with and without a
+resource boost, then reads the C++ snapshot in Python to verify damage,
+fitting grades, speed, shield and fleet state.
+See [the defense controls](README.md#defend-outpost-01) for a
+manual guest and multiplayer run.
+
 ### Offline escort
 
 The [guest wingman](Source/Dorbit/OfflineWingman.h) follows
@@ -539,8 +595,8 @@ but never counts toward a reward. Only the guest owns a profile.
 The dedicated server and connected clients never create this escort.
 The separate headless client in the pair check remains a regular pilot.
 
-The [flight switch](README.md#fly-with-the-offline-wingman) uses local
-game settings in place of the Godot preflight menu. The HUD reads local
+The [wingman switch](README.md#fly-with-the-offline-wingman) is available
+at preflight and during a guest flight. The HUD reads local
 simulation state directly and interpolates between steps. Gate arrivals
 and regroups snap to a clear slot. The gallery, packaged upgrade and
 seven-jump return check leave the bot out of their scripted flights.
@@ -635,6 +691,111 @@ draft edits and interrupted writes. The [wire tests](../tests/test_player_tradin
 use three real connections to check privacy, revisions, disconnects, slot
 reuse, refitting and reloading.
 
+### Equipment engineering
+
+[Rules](Source/Dorbit/Engineering.h) and the [preview](Source/Dorbit/EngineeringBoard.h)
+follow engineering.gd and engineering_plan.gd. Fees round half up per step.
+The live pilot, partial laser reserves and owner prediction use the same
+fitting grades. Upgrades keep current shield charge and combat timers.
+
+Profile v19 introduced grades in a 5,436-byte record. Profiles through
+v18 load with factory grades. [Profile v20](#utility-equipment) preserves
+the grade offsets below.
+The [synthetic import rehearsal](SAVE_REHEARSAL.md) maps each legacy
+item's model, level and specialization and keeps installed gear in the
+existing ownership totals. Starting at
+file offset 3,552, write 12 blocks in ShipCatalog order, including the
+active hull. Each block contains 15 laser bytes then 15 generator bytes
+in zero-based slot order. Factory and empty slots use zero. Power,
+Capacity and Cruise use the level (1 through 10). Hunter, Recovery and
+Sprint use 10 plus the level. Only lasers and generators may have grades.
+
+At offset 3,912 write 19 rows of 20 little-endian uint32 storage counts,
+lasers first then generators in catalogue order. An upgraded spare adds
+one to its model row at grade minus one. Factory spares are implicit.
+Include the sum of all installed and stored levels in the revision budget
+on top of the original acquisition and fitting minimum. A trade credits the
+recipient with those incoming levels as well as the usual exchange steps.
+The v19 checksum at 5,432 moves to 5,496 in v20. Recover any pending
+trade with its original server before upgrading.
+
+Protocol v27 keeps the 128-byte input and existing action IDs. Actions 570
+and 571 upgrade and fit a specific copy. The manifest contains the 1-based
+model, hull (12 for storage), slot (zero for storage), current grade,
+matching copy count (one if fitted), requested grade or destination slot,
+and two zeros. A purchase must match the next grade and station revision.
+Trade codes 1 through 24 remain factory items. An upgraded copy uses
+32 + 20 times the zero-based model index + grade minus one. The offer
+stores low bytes as before and sends one plus the mask of ninth bits in
+batches. Snapshot trade entries widen to uint16. The 64-byte field log
+starts at 7,892 and the private engineering block at 7,956 in v29. The
+assault summary follows at 9,836. Python callers can use `snapshot(peer, engineering=True)`
+to append the private grades after the usual results, including the assault summary.
+
+[Portable tests](../tests/engineering.cpp) cover all paths, cost projections,
+stale orders, transfers and actual shots and movement. The [loopback test](../tests/test_relay_server.py)
+checks a v18 upgrade, owner privacy, replay and restart.
+
+### Utility equipment
+
+The four remaining extras follow equipment.gd and extras.gd at 8f50b76e.
+The [flight guide](README.md#utility-equipment) lists prices and controls.
+[Portable tests](../tests/utilities.cpp) cover shared slots, capacity,
+spending and save failures. [Loopback tests](../tests/test_relay_server.py)
+cover purchases, privacy and restart. The guest and Linux authority both
+check supplies before movement and fire. A pilot's ammo, wallet, cargo
+and reserves commit together before live effects. Each pilot has a separate
+file. Supply checks leave the station revision unchanged.
+
+Profile v20 is 5,500 bytes. V1 through v19 load with zeroed utilities.
+The v19 payload ends immediately before offset 5,432. Append four
+little-endian uint32 ownership counts including installed units, in order
+cargo-expander, slot-cpu-1, ammo-cpu, generator-cpu. Budget one revision
+per acquisition and one per installed utility. At 5,448 write twelve
+four-byte records in ShipCatalog order, including the active ship.
+
+| Byte | Value |
+| --- | --- |
+| 0 | Installed bits 1 Stowaway, 2 Junction, 4 Quartermaster and 8 Regulator |
+| 1 | Members of Junction's two added slots using the same bits, plus 16 for a Mender and 32 for Watchdog. Junction itself must use a base slot |
+| 2 | Enabled bits 4 for Quartermaster and 8 for Regulator |
+| 3 | Quartermaster tier 0 for x1, 1 for x2 or 2 for x3 |
+
+Use zero for absent settings and unowned hulls. Preserve existing repair
+fields. Stored spending controllers have no settings. Recompute the
+checksum at 5,496 over the preceding bytes. Recover any pending trade with
+the original build before upgrading.
+
+The [synthetic rehearsal](SAVE_REHEARSAL.md) maps Godot extra slots before
+checking delivery capacity. It preserves added-slot membership even if a
+base slot is vacant. Stored controllers with non-default settings cannot
+be represented by ownership counts and stop the import.
+
+Protocol v28 appended the same 64 bytes after the assault summary at
+offset 9,296 for 9,360 bytes total. Python can request them with
+`snapshot(peer, utilities=True)`. With both options enabled the final
+three results are assault, engineering and utilities. Inputs remain 128 bytes. Commands
+580-583 buy, 584-587 fit and 588-591 store in the order above. Commands
+592/593 disable/enable Quartermaster, 594/595 disable/enable Regulator,
+and 596-598 choose Pulse I-III. Trade codes 25-28 use the same model order.
+
+### Patrol withdrawal and bolt markers
+
+Protocol v29 uses 128-byte commands and 9,920-byte snapshots. Rebuild
+the server and clients together. The v20 save layout is unchanged.
+The 20 contact records start at byte 1,856 and grow from 124 to 152 bytes
+each. At offset 68 within each record, the low five mask bits select five
+XYZ bolt positions starting at 72. The cargo position starts at 132, the
+loot count at 144 and the returning flag at 148. Following records shift
+by 560 bytes, including utility equipment, now at 9,856.
+
+The [authority tests](../tests/patrol_homes.cpp) exercise the shot that
+races a retreat, the escort's target selection, reacquisition and a blocked
+return. The [Python reader](flight_wire.py) decodes both a withdrawing
+Sentinel and a live Overlord fan from these C++ snapshots. Run
+`python3 -m unittest discover -s tests -p test_rules.py -k patrol_homes`
+on Linux to check both ends without launching the game.
+
 ### First comparison cases
 
 The trial at `91b00f0` runs through the editor. Its four automation tests pass
@@ -673,7 +834,8 @@ possible so balance values have one source during the transition.
 ### Before calling gameplay complete
 
 - Run the [offline import rehearsal](SAVE_REHEARSAL.md) with synthetic
-  server and guest copies in separate v18 stores. Check inventory, mission
+  server and guest copies in separate v20 stores. Check per-copy grades, utility
+  settings, expanded slots, shipment capacity, mission
   choices, timed jobs, combat replay and relay reconstruction across pilots.
   Repeat the import to detect duplicate grants. The rehearsal uses anonymous
   profiles. Live account migration and a full server restore still need
@@ -690,6 +852,25 @@ possible so balance values have one source during the transition.
   release or Linux service.
 
 ## Pass 2 — AAA visual quality
+
+The scene export uses the pinned Godot inputs for twelve player hulls,
+their engine mounts and the alien fleet. The generated packages stay
+under the ignored trial directory. Rebuild the scene with `prepare` when
+changing the exporter, material sources or the importer.
+
+The sky material selects a sector palette and landmark at runtime.
+Vashar's disk and Korrath's crust are shader approximations. The cockpit
+offers remappable shortcuts and instruments, a sector map, directional
+combat feedback and higher contrast readouts. The keyboard shortcut
+editor differs from the Godot drag-and-drop picker.
+
+The packaged RX 590 run previously attempted unsupported TSR compute
+permutations at startup. The D3D12 profile for that card disables
+global shader precaching while leaving material and component precaching
+on. Check the selected profile, the startup log and first-use hitches
+together. Pair runs set the frame limit through game user settings.
+Use `check --motion` for the hunt sequence and time separate pair runs
+without recording.
 
 Use the same flight paths and combat scenarios for before-and-after captures.
 Finish one representative route from the docks through the asteroid field

@@ -64,6 +64,8 @@ struct StationProfile
     GalaxyGates::Progress gates{};
     Hunts::Slots hunts{};
     Expedition::State expedition{};
+    Engineering::State engineering{};
+    Utilities::State utilities{};
 
     Campaign::Ledger ledger() { return {campaign, credits, points, cargo, foundry}; }
 
@@ -73,6 +75,52 @@ struct StationProfile
             points <= 1000000 && validShipyard(*this);
     }
 };
+
+namespace Utilities
+{
+inline std::uint32_t refillPrice(unsigned pulse)
+{
+    return (pulse ? Armory::BatchPrices[pulse - 1] : PulsePrice) * 100;
+}
+
+// Called on a private copy. A due check can buy ammo and refill both
+// generator groups in one write, without advancing the command sequence.
+inline bool supply(StationProfile& p)
+{
+    const auto& fit = p.utilities.hulls[p.yard.active];
+    bool changed = false;
+    if (fit.enabled & Ammo)
+    {
+        auto& rounds = fit.pulse ? p.arms.pulse[fit.pulse - 1] : p.ammo;
+        const auto cost = refillPrice(fit.pulse);
+        if (rounds < 1000 && p.credits >= cost)
+        {
+            rounds += PulseBatch * 100;
+            p.credits -= cost;
+            changed = true;
+        }
+    }
+    if (fit.enabled & Boost)
+    {
+        const auto stats = shipStats(p).generators;
+        for (auto group : {ShieldBoost, EngineBoost})
+        {
+            auto& reserve = p.boosts.groups[group];
+            if (reserve.remaining || (group == ShieldBoost ? !stats.shield :
+                stats.speed <= ShipCatalog[p.yard.active].speed)) continue;
+            for (auto ore : {FoundryBalance::Violetite, FoundryBalance::Sunsteel, FoundryBalance::Jadesteel})
+            {
+                if (!p.cargo[ore] || !boostPercent(group, ore)) continue;
+                --p.cargo[ore];
+                reserve = {std::uint32_t(ore), boostUnits(group), 0};
+                changed = true;
+                break;
+            }
+        }
+    }
+    return changed;
+}
+}
 
 struct StationVisit
 {
@@ -102,8 +150,55 @@ enum class StationResult
     InTransit, NoShipment, NoTransport, NoManifest, NoSpace, QueueFull, NeedCargo, NoRecipe, NeedIngredients,
     IncompatibleBoost, ConfirmBoost, ReserveFull, OutOfRange, Stabilizing, ShipOwned, ShipMissing, ShipActive, StoryChanged, JobChanged, RewardFull,
     SignalActive, SignalDone, GateBusy, NeedParts, GateClosed, NoLives, Sealed, HuntsFull, HuntChanged,
-    RelayOffline, RelayJammed, RelayRange
+    RelayOffline, RelayJammed, RelayRange, CopyChanged, PathLocked, GradeMax, NeedSurveys
 };
+
+inline StationResult utilityTransaction(StationProfile& p, StationAction action, bool service)
+{
+    using namespace Utilities;
+    using A = StationAction;
+    using R = StationResult;
+    const auto hull = p.yard.active;
+    auto& fit = p.utilities.hulls[hull];
+    if (action >= A::DisableAmmo)
+    {
+        const auto bit = action == A::DisableBoost || action == A::EnableBoost ? Boost : Ammo;
+        if (!(fit.fitted & bit)) return R::MissingExtra;
+        if (action >= A::SelectPulseI)
+            fit.pulse = std::uint8_t(unsigned(action) - unsigned(A::SelectPulseI));
+        else if (action == A::EnableAmmo || action == A::EnableBoost) fit.enabled |= bit;
+        else fit.enabled &= ~bit;
+        return R::Ok;
+    }
+    const auto index = (unsigned(action) - unsigned(A::BuyUtility)) % Catalog.size();
+    if (action < A::FitUtility)
+    {
+        if (p.credits < Catalog[index].price) return R::InsufficientCredits;
+        p.credits -= Catalog[index].price;
+        ++p.utilities.owned[index];
+        return R::Ok;
+    }
+    if (!service) return R::OutOfService;
+    const auto bit = 1u << index;
+    if (action < A::StoreUtility)
+    {
+        if (fit.fitted & bit) return R::ExtraFitted;
+        if (!storedExtra(p, 3 + unsigned(index))) return R::MissingExtra;
+        return fit.install(bit, ShipCatalog[hull].extras, p.kit.model, p.kit.controller) ? R::Ok : R::SlotOccupied;
+    }
+    if (!(fit.fitted & bit)) return R::MissingExtra;
+    const auto removed = bit | (bit == Junction ? fit.expanded : 0u);
+    if (removed & Hold)
+    {
+        const auto limit = shipHold(hull, p.skills);
+        if (cargoUnits(p.cargo) > limit) return R::HoldFull;
+        if (p.yard.recipient == hull && cargoUnits(p.shipment.manifest) > limit) return R::InTransit;
+    }
+    if (removed & Robot) p.kit.model = 0;
+    if (removed & Watchdog) p.kit.controller = 0;
+    fit.remove(removed);
+    return R::Ok;
+}
 
 inline std::uint32_t repairCost(double hull, std::uint32_t balance, double maximum = 116000.)
 {
@@ -158,13 +253,48 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
 {
     using Result = StationResult;
     if (!profile.valid() || sequence == 0 || !validOrderSize(action, batches)) return Result::Invalid;
-    if ((action >= StationAction::BuyShip || acceptHunt(action) || abandonHunt(action)) && manifest != Cargo{}) return Result::Invalid;
+    if (engineeringOrder(action))
+    {
+        if (!Engineering::validOrder(manifest, action == StationAction::FitCopy)) return Result::Invalid;
+    }
+    else if ((action >= StationAction::BuyShip || acceptHunt(action) || abandonHunt(action)) && manifest != Cargo{}) return Result::Invalid;
     const auto rounds = abandonHunt(action) ? 0u : batches * PulseBatch;
     if (sequence <= profile.revision) return Result::Duplicate;
     if (sequence != profile.revision + 1 || sequence > ProfileLimit) return Result::OutOfSequence;
     if (!visit.alive) return Result::Dead;
     switch (action)
     {
+    case StationAction::FitCopy:
+    {
+        if (!visit.canService(ship)) return Result::OutOfService;
+        const auto item = Engineering::Item::read(manifest);
+        if (!item.owned(profile)) return Result::CopyChanged;
+        const bool weapon = Engineering::laser(item.model);
+        const auto outcome = ShipyardDetail::changeSlot(profile, weapon, manifest[5],
+            weapon ? item.model : Engineering::generator(item.model), item.grade);
+        if (outcome != ShipyardResult::Ok) return yardResult(outcome, weapon);
+        break;
+    }
+    case StationAction::Engineer:
+    {
+        const auto item = Engineering::Item::read(manifest);
+        Engineering::Bill bill;
+        using E = Engineering::Result;
+        switch (Engineering::review(profile, item, manifest[5], bill))
+        {
+        case E::Changed: return Result::CopyChanged;
+        case E::Locked: return Result::PathLocked;
+        case E::Maximum: return Result::GradeMax;
+        case E::Survey: return Result::NeedSurveys;
+        case E::Credits: return Result::InsufficientCredits;
+        case E::Stock: return Result::NeedStock;
+        case E::Ok: break;
+        }
+        profile.credits -= bill.credits;
+        for (unsigned i = 0; i < bill.stock.size(); ++i) profile.foundry.stock[i] -= bill.stock[i];
+        item.replace(profile, manifest[5]);
+        break;
+    }
     case StationAction::DeliverStory:
     case StationAction::SkipFoothold:
     case StationAction::SkipGroundwork:
@@ -305,8 +435,10 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
             (action == StationAction::FitMenderI ? 1u : 2u);
         if (model == profile.kit.model) return model ? Result::ExtraFitted : Result::MissingExtra;
         if (model && !storedExtra(profile, model - 1)) return Result::MissingExtra;
-        if (model && (profile.kit.model || profile.kit.controller >= ShipCatalog[profile.yard.active].extras))
-            return Result::SlotOccupied;
+        auto& fit = profile.utilities.hulls[profile.yard.active];
+        if (model && !fit.install(Utilities::Robot, ShipCatalog[profile.yard.active].extras,
+            profile.kit.model, profile.kit.controller)) return Result::SlotOccupied;
+        if (!model) fit.remove(Utilities::Robot);
         profile.kit.model = model;
         break;
     }
@@ -318,7 +450,10 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         if (!profile.kit.owned[2]) return Result::MissingExtra;
         if (fit == bool(profile.kit.controller)) return fit ? Result::ExtraFitted : Result::MissingExtra;
         if (fit && !storedExtra(profile, 2)) return Result::MissingExtra;
-        if (fit && profile.kit.model && ShipCatalog[profile.yard.active].extras == 1) return Result::SlotOccupied;
+        auto& utilities = profile.utilities.hulls[profile.yard.active];
+        if (fit && !utilities.install(Utilities::Watchdog, ShipCatalog[profile.yard.active].extras,
+            profile.kit.model, profile.kit.controller)) return Result::SlotOccupied;
+        if (!fit) utilities.remove(Utilities::Watchdog);
         profile.kit.controller = fit;
         break;
     }
@@ -359,6 +494,12 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         break;
     default:
     {
+        if (utilityOrder(action))
+        {
+            const auto outcome = utilityTransaction(profile, action, visit.canService(ship));
+            if (outcome != Result::Ok) return outcome;
+            break;
+        }
         if (acceptHunt(action) || abandonHunt(action))
         {
             switch (Hunts::transact(profile, action, sequence, batches))
@@ -445,10 +586,12 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
                 profile.credits >= profile.skills.price())
             {
                 if (!canResetCargo(profile)) return Result::HoldFull;
-                if (cargoUnits(profile.shipment.manifest) > ShipCatalog[profile.yard.recipient].cargo) return Result::InTransit;
+                if (cargoUnits(profile.shipment.manifest) > shipHold(profile.yard.recipient, Research{},
+                    profile.utilities.hulls[profile.yard.recipient].fitted & Utilities::Hold)) return Result::InTransit;
             }
             const auto outcome = action == StationAction::ResetSkills ?
-                profile.skills.reset(profile.points, profile.credits, profile.cargo, ShipCatalog[profile.yard.active].cargo) :
+                profile.skills.reset(profile.points, profile.credits, profile.cargo,
+                    shipHold(profile.yard.active, Research{}, profile.utilities.hulls[profile.yard.active].fitted & Utilities::Hold)) :
                 profile.skills.learn(std::uint32_t(action) - std::uint32_t(StationAction::Learn),
                     profile.points, profile.foundry.stock);
             switch (outcome)
@@ -522,7 +665,7 @@ inline std::uint32_t digestBytes(const unsigned char* bytes, size_t count)
 
 struct Record
 {
-    std::uint32_t magic = 0x50524244, version = 18; // DBRP
+    std::uint32_t magic = 0x50524244, version = 20; // DBRP
     ProfileKind kind;
     StationProfile profile;
     std::uint32_t checksum = 0;
@@ -533,7 +676,7 @@ struct Record
         return digestBytes(bytes, sizeof(Record) - sizeof(checksum));
     }
 };
-static_assert(sizeof(StationProfile) == 3540 && sizeof(Record) == 3556);
+static_assert(sizeof(StationProfile) == 5484 && sizeof(Record) == 5500);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, hunt) == 64);
 
 using Result = StationResult;
@@ -552,7 +695,9 @@ static_assert(offsetof(Record, profile) + offsetof(StationProfile, jobs) == 3404
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, gates) == 3412);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, hunts) == 3448);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, expedition) == 3500);
-static_assert(offsetof(Record, checksum) == 3552);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, engineering) == 3552);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, utilities) == 5432);
+static_assert(offsetof(Record, checksum) == 5496);
 // Verify old records at their exact length before extending them in memory.
 // V1 ended at cargo, v2 at research points and v3 at the armory. V4 added industry, v5 research and v6 repair gear.
 inline Result decode(const unsigned char* data, size_t count, Record& record)
@@ -562,7 +707,7 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
         std::memcpy(&record, data, count);
         return Result::Ok;
     }
-    constexpr std::size_t lengths[] = {0, 56, 80, 128, 288, 300, 324, 404, 436, 492, 672, 720, 3404, 3408, 3416, 3452, 3504, 3552};
+    constexpr std::size_t lengths[] = {0, 56, 80, 128, 288, 300, 324, 404, 436, 492, 672, 720, 3404, 3408, 3416, 3452, 3504, 3552, 3556, 5436};
     if (count < lengths[1] || count >= sizeof(Record)) return Result::Corrupt;
     std::uint32_t checksum;
     const auto payload = count - sizeof(checksum);
@@ -577,7 +722,7 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
         count != lengths[record.version]) return Result::Corrupt;
     if (record.version >= 10)
     {
-        // Versions 10 through 17 are unchanged prefixes. New fields keep their defaults.
+        // Versions 10 through 19 are unchanged prefixes. New fields keep their defaults.
         std::memcpy(dest, data, payload);
         record.version = Record{}.version;
         record.checksum = record.digest();
@@ -774,7 +919,17 @@ struct ProfileFile
                 if (current.shipment.arrival > next.foundry.lastUtc || next.shipment.sequence ||
                     !deliverShipment(expected) || next.cargo != expected.cargo) return Result::Invalid;
             }
-            if (std::memcmp(&expected.yard, &next.yard, sizeof(Shipyard))) return Result::Invalid;
+            // Recompute automatic supplies, including every debit. Pulse IV
+            // comes from gate victories and is never bought by a controller.
+            if (!next.boosts.spentFrom(current.boosts) || next.ammo > current.ammo ||
+                next.arms.pulse[0] > current.arms.pulse[0] || next.arms.pulse[1] > current.arms.pulse[1])
+            {
+                expected.foundry = next.foundry;
+                if (!Utilities::supply(expected) || std::memcmp(&expected, &next, sizeof(next))) return Result::Invalid;
+            }
+            if (std::memcmp(&expected.yard, &next.yard, sizeof(Shipyard)) ||
+                std::memcmp(&expected.utilities, &next.utilities, sizeof(Utilities::State)) ||
+                std::memcmp(&expected.engineering, &next.engineering, sizeof(Engineering::State))) return Result::Invalid;
         }
         for (int i = 0; i < RollCall::Count; ++i)
             if (next.jobs.steps[i] < current.jobs.steps[i] ||
@@ -783,7 +938,7 @@ struct ProfileFile
                 return Result::Invalid;
         if (next.revision < current.revision || next.revision > current.revision + 1 ||
             (next.revision == current.revision &&
-                (!next.boosts.spentFrom(current.boosts) || next.owned != current.owned || next.fitted != current.fitted ||
+                (next.owned != current.owned || next.fitted != current.fitted ||
                  next.arms.fitted != current.arms.fitted || next.arms.owned != current.arms.owned ||
                  next.skills.levels != current.skills.levels || next.skills.resets != current.skills.resets ||
                  std::memcmp(&next.kit, &current.kit, sizeof(RepairKit)) != 0 ||

@@ -208,8 +208,20 @@ void fan(unsigned map, int width, double amount)
     auto& enemy = b.fight.enemies[3];
     enemy.lanceCooldown = 0.;
     b.tick(1 + 66 + 24);
-    REQUIRE(observe(b.fight, 0).contacts[3].incoming == 7);
-    for (int i = 0; i < 5; ++i) REQUIRE((enemy.bolts[i].remaining > 0.) == (i < width));
+    const auto view = observe(b.fight, 0);
+    REQUIRE(validRoster(view, map));
+    REQUIRE(view.contacts[3].incoming == (1u << width) - 1);
+    for (int i = 0; i < 5; ++i)
+    {
+        const auto& bolt = enemy.bolts[i];
+        REQUIRE((bolt.remaining > 0.) == (i < width));
+        const auto& marker = view.contacts[3].bolts[i];
+        REQUIRE(marker.x == float(bolt.position.x) && marker.y == float(bolt.position.y) &&
+            marker.z == float(bolt.position.z));
+    }
+    auto invalid = view;
+    invalid.contacts[3].incoming = 32;
+    REQUIRE(!validRoster(invalid, map));
     for (int i = 1; i < width; ++i)
     {
         b.join(i, 3);

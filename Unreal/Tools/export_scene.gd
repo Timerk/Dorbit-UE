@@ -5,12 +5,6 @@ extends SceneTree
 const OUTPUT := "res://build/ue59/scene/"
 const MAGIC := 0x44524232
 const STRIDE := 14
-const HULLS := {
-	"Waymark": "res://assets/ships/liberator.glb",
-	"Sentinel": "res://assets/aliens/sentinel.glb",
-	"Scout": "res://assets/aliens/scout.glb",
-	"Heavy": "res://assets/aliens/heavy.glb",
-}
 
 var materials := {}
 var groups := {}
@@ -85,9 +79,22 @@ func _initialize() -> void:
 	if DirAccess.make_dir_recursive_absolute(OUTPUT) != OK:
 		push_error("Cannot create " + OUTPUT)
 		return
-	for stem: String in HULLS:
-		var surfaces := hull_materials(stem, HULLS[stem])
-		if surfaces.is_empty() or not export_model(stem, HULLS[stem], surfaces):
+	var exhausts := {}
+	for id: String in ShipCatalog.MODELS:
+		var ship := ShipCatalog.info(id)
+		exhausts[ship.name] = ship.exhausts
+		var path := ShipCatalog.model_path(id)
+		if not export_model(ship.name, path, hull_materials(ship.name, path), id):
+			return
+	# Keep every enemy at its authored size. The client applies the encounter
+	# scale once, including the two assault roles that reuse existing hulls.
+	for stem: String in Alien.VISUAL_DIAMETERS:
+		if Alien.OrchardModel.PETALS.has(stem):
+			if not export_orchard(stem):
+				return
+			continue
+		var path := "res://assets/aliens/%s.glb" % stem.to_lower()
+		if not export_model(stem, path, hull_materials(stem, path)):
 			return
 	for shape: String in DestructionVfx.CHIP_SHAPES:
 		var shard := DestructionVfx.hull_fragment(shape)
@@ -104,7 +111,7 @@ func _initialize() -> void:
 	if not write_json("materials.json", materials):
 		return
 	if not write_json("map1.json", {"groups": groups.values(), "boxes": boxes, "spheres": spheres,
-			"clouds": clouds()}):
+			"clouds": clouds(), "exhausts": exhausts}):
 		return
 	quit(0)
 
@@ -187,7 +194,7 @@ func mesh_once(stem: String, mesh: Mesh, surface: Dictionary, paint := Color.WHI
 	return write_mesh(stem, [section])
 
 
-# Read the embedded PNGs byte-for-byte, before GPU compression or normal-map
+# Read the embedded PNGs and Sylith JPEGs byte-for-byte, before GPU compression or normal-map
 # channel packing. Match by material name so surface reordering is harmless.
 func hull_materials(stem: String, path: String) -> Dictionary:
 	var source := FileAccess.open(path, FileAccess.READ)
@@ -202,13 +209,18 @@ func hull_materials(stem: String, path: String) -> Dictionary:
 	var images := []
 	for image: Dictionary in doc.images:
 		var view: Dictionary = doc.bufferViews[image.bufferView]
-		var filename := "%s-%s.png" % [stem, image.name]
+		var extension: String = {"image/png": "png", "image/jpeg": "jpg"}.get(image.mimeType, "")
+		var filename := "%s-%s.%s" % [stem, image.name, extension]
 		source.seek(binary + int(view.get("byteOffset", 0)))
 		var bytes := source.get_buffer(view.byteLength)
-		if image.mimeType != "image/png" or bytes.size() != view.byteLength or not write_png(filename, bytes):
+		if extension.is_empty() or bytes.size() != view.byteLength or not write_image(filename, bytes):
 			push_error("Cannot export " + filename)
 			return {}
 		images.append(filename)
+	var detailed := Alien.VISUAL_DIAMETERS.has(stem) and not Alien.MUZZLES.has(stem)
+	if detailed and DirAccess.copy_absolute(path.get_basename() + "-surface.png", OUTPUT + stem + "-surface.png") != OK:
+		push_error("Missing surface map for " + stem)
+		return {}
 	var result := {}
 	for item: Dictionary in doc.materials:
 		var pbr: Dictionary = item.pbrMetallicRoughness
@@ -223,11 +235,8 @@ func hull_materials(stem: String, path: String) -> Dictionary:
 			var coat := Color("abcfff").srgb_to_linear()
 			surface.color = [coat.r, coat.g, coat.b]
 			surface.rough *= 0.95
-		elif AlienFinish.PAINT.has(stem):
-			var paint: Dictionary = AlienFinish.PAINT[stem]
-			var tint: Color = paint.get("tint", Color.WHITE) if item.name.ends_with("coated armor") else Color.WHITE
-			tint = tint.srgb_to_linear() * float(paint.gain)
-			surface.color = [tint.r, tint.g, tint.b]
+		elif detailed:
+			alien_finish(surface, item.name, stem)
 		elif stem == "TransitGate":
 			surface.style = "plain"
 		var maps := {
@@ -241,26 +250,86 @@ func hull_materials(stem: String, path: String) -> Dictionary:
 	return result
 
 
-func write_png(filename: String, bytes: PackedByteArray) -> bool:
+func write_image(filename: String, bytes: PackedByteArray) -> bool:
 	var file := FileAccess.open(OUTPUT + filename, FileAccess.WRITE)
 	return file != null and file.store_buffer(bytes)
 
 
-func export_model(stem: String, path: String, surfaces: Dictionary) -> bool:
+# AlienFinish uses a second UV unwrap for occlusion, exposed metal,
+# raised panel edges and the light shining through Vashar crystal.
+func alien_finish(surface: Dictionary, label: String, kind: String) -> void:
+	if surface.glow.max() > 0.0:
+		if kind in ["Husk", "Bulwark", "Siegebreaker"]:
+			var furnace := Color("ff6508").srgb_to_linear() * 0.4
+			surface.glow = [furnace.r, furnace.g, furnace.b]
+		else:
+			var energy := 1.1 if kind in ["Shardling", "Spireguard", "Mothership"] else 2.0
+			var factor: float = energy / surface.glow.max()
+			for i in 3:
+				surface.glow[i] *= factor
+		return
+	var settings: Dictionary = AlienFinish.ROLES["Dark mechanical structure"]
+	for ending: String in AlienFinish.ROLES:
+		if label.ends_with(ending):
+			settings = AlienFinish.ROLES[ending]
+	var paint: Dictionary = AlienFinish.PAINT.get(kind, {}) if label.ends_with("coated armor") else {}
+	var tint: Color = paint.get("tint", Color.WHITE)
+	tint = tint.srgb_to_linear() * float(paint.get("gain", settings.gain))
+	surface.color = [tint.r, tint.g, tint.b]
+	surface.metal = settings.metal
+	surface.rough = settings.rough
+	surface.finish = kind + "-surface.png"
+	surface.wear = settings.get("wear", 1.0)
+	surface.relief = settings.get("relief", 0.03)
+	surface.crystal = label.ends_with("crystal")
+	var hue := AlienFinish.type_color(kind).srgb_to_linear()
+	surface.hue = [hue.r, hue.g, hue.b]
+	surface.recall = settings.get("recall", 0.5)
+	surface.diameter = Alien.VISUAL_DIAMETERS[kind] * Alien.VISUAL_SCALE[kind]
+
+
+func export_model(stem: String, path: String, surfaces: Dictionary, ship_id := "") -> bool:
+	if surfaces.is_empty():
+		return false
 	var scene := (load(path) as PackedScene).instantiate() as Node3D
+	# Waymark has a dedicated UE panel and paint treatment. On the other
+	# hulls read the game's per-surface overrides without changing its atlases.
+	if not ship_id.is_empty() and stem != "Waymark":
+		ShipFinish.apply_to(scene, ship_id)
 	var sections: Array[Section] = []
 	for part: MeshInstance3D in scene.get_children():
 		for i in part.mesh.get_surface_count():
-			var label := part.get_active_material(i).resource_name
+			var label := part.mesh.surface_get_material(i).resource_name
 			if not surfaces.has(label):
 				push_error("Missing material for %s / %s" % [stem, label])
 				scene.free()
 				return false
-			var section := Section.new(surfaces[label])
+			var surface: Dictionary = surfaces[label]
+			if part.get_surface_override_material(i) or label == "Nacre ceramic":
+				var coat := part.get_active_material(i) as BaseMaterial3D
+				var tint := coat.albedo_color.srgb_to_linear()
+				surface.color = [tint.r, tint.g, tint.b]
+				surface.metal = coat.metallic
+				surface.rough = coat.roughness
+				surface.specular = coat.metallic_specular
+			var section := Section.new(surface)
 			section.append(part.mesh.surface_get_arrays(i), scene.transform * part.transform)
 			sections.append(section)
 	scene.free()
 	return write_mesh(stem, sections)
+
+
+func export_orchard(stem: String) -> bool:
+	# The procedural model centres and resizes its axle, then parents every
+	# cutter to that axle. Preserve both transforms in the rest pose.
+	var machine := Alien.OrchardModel.new(stem, Alien.VISUAL_DIAMETERS[stem])
+	var axle := machine.get_child(0) as MeshInstance3D
+	var section := Section.new({"style": "orchard"})
+	section.append(axle.mesh.surface_get_arrays(0), axle.transform)
+	for arm: MeshInstance3D in axle.get_children():
+		section.append(arm.mesh.surface_get_arrays(0), axle.transform * arm.transform)
+	machine.free()
+	return write_mesh(stem, [section])
 
 
 func export_docks() -> bool:

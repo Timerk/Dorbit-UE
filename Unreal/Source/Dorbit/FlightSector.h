@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "InputCoreTypes.h"
 #include "GameFramework/GameModeBase.h"
+#include "FlightJetBatch.h"
 #include "FlightSector.generated.h"
 
 class UMaterialInstanceDynamic;
@@ -14,6 +15,7 @@ class AFlightPilot;
 enum class EFlightImpact;
 class USphereComponent;
 class UInstancedStaticMeshComponent;
+namespace DorbitFlight { struct EncounterView; struct ContactView; }
 namespace DorbitFlight::Expedition { struct View; }
 
 UCLASS()
@@ -36,14 +38,26 @@ public:
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaSeconds) override;
     FVector TargetPosition(uint32 Id) const;
-    void MoveTarget(uint32 Id, const FVector& Position, const FVector& Facing, bool bVisible);
+    void MoveTarget(const DorbitFlight::ContactView& Target, const FVector& Position, const FVector& Facing);
     void ResetTargets();
     void FireLaser(uint32 Id, const FVector& Start, const FVector& End, EFlightImpact Impact, bool bLocalShot);
     void TrackLaser(const FVector& Start, const FVector& HullRight);
-    void SetDrive(const FTransform& HullTransform, float Power, bool bBoost);
+    void SetDrive(const UStaticMeshComponent& Hull, uint32 HullIndex, float Power, bool bBoost);
+    struct FNozzle
+    {
+        FVector Origin;
+        double Radius;
+    };
+    TConstArrayView<FNozzle> GetExhausts(uint32 HullIndex) const
+    {
+        if (!Exhausts.IsValidIndex(HullIndex)) return {};
+        return Exhausts[HullIndex];
+    }
+    UInstancedStaticMeshComponent* NewRemoteJets(AActor& PilotActor) const;
     static FVector MapPoint(const FVector& GodotMetres);
     void ShowSector(uint32 MapId);
     void ShowRift(uint32 MapId);
+    void ShowAssault(const DorbitFlight::EncounterView& View, bool bRefresh);
     void ShowMemory(const FVector& Centre, bool bVisible);
     void UpdateConstruction(const DorbitFlight::Expedition::View& Log, bool bLit);
     void Visit(AFlightPilot* Pilot, int32 Stop);
@@ -70,10 +84,15 @@ private:
     void ScatterShield(float Age);
     void ClearCombatFX();
     void RunSmokeTest();
+    void CheckLaunchMenu();
     void CheckUpgrade();
     void CheckRoutes();
     void CheckArena(class AFlightPilot* Pilot, APlayerController* PC);
     void CheckCrew();
+#if !UE_BUILD_SHIPPING
+    void CheckOutpost(AFlightPilot& Pilot, APlayerController* PC, TFunctionRef<void(FKey)> Press,
+        TFunctionRef<void(const TCHAR*)> Capture);
+#endif
     bool bCrew = false, bCrewReturn = false;
     FKey CrewKey;
     bool bCheckRoutes = false;
@@ -86,6 +105,8 @@ private:
     uint32 VisibleSector = 0, VisibleRift = 0;
     TMap<uint32, TArray<UActorComponent*>> Rifts;
     void RefreshContactModels();
+    void BeginContactFrame(const DorbitFlight::EncounterView& View);
+    void UpdateContactDrive(const DorbitFlight::ContactView& Target, const FVector& Position, const FVector& Facing);
     TMap<uint32, TArray<UActorComponent*>> Scenery;
     // Replace just the non-colliding fixtures on a sector or stage change.
     uint32 ConstructionKey = MAX_uint32;
@@ -129,8 +150,13 @@ private:
     TArray<TObjectPtr<UStaticMeshComponent>> Contacts;
     UPROPERTY()
     TArray<TObjectPtr<UStaticMeshComponent>> MemoryFragments;
+    UPROPERTY()
+    TArray<TObjectPtr<UStaticMeshComponent>> Emitters;
     uint32 ImpactTarget = 1;
-    double ImpactScale = 1.;
+    double ImpactScale = 1., ShieldReach = 465., HullReach = 260.;
+    FVector ShieldAxes = FVector(465.);
+    FVector ShieldHit = FVector::ForwardVector;
+    FVector LocalImpact = FVector::ForwardVector;
     UPROPERTY()
     TObjectPtr<UStaticMeshComponent> Sky;
     UPROPERTY()
@@ -155,6 +181,22 @@ private:
     TObjectPtr<UPointLightComponent> ExhaustLight;
     UPROPERTY()
     TArray<TObjectPtr<UStaticMeshComponent>> Jets;
+    TArray<TArray<FNozzle>> Exhausts;
+    TArray<uint32> ContactModels;
+    struct FContactMotion
+    {
+        uint32 Life = 0;
+        double Speed = 0., Throttle = .12, Bank = 0., Slip = 0.;
+        bool bActive = false, bReturning = false;
+        uint32 Incoming = 0;
+        TArray<FVector> Bolts;
+    };
+    TArray<FContactMotion> Motion;
+    UPROPERTY()
+    TObjectPtr<UInstancedStaticMeshComponent> ContactJets;
+    FFlightJetBatch ContactDrives;
+    uint32 LastContactId = 0;
+    bool bReduceMotion = false, bGallery = false;
     UPROPERTY()
     TObjectPtr<UInstancedStaticMeshComponent> Tracers;
     UPROPERTY()
@@ -184,7 +226,11 @@ private:
     float FlashPower = 0.f;
     float Throttle = 0.f;
     int32 SmokeStep = 0;
+    int64 MotionRun = 0;
+    int32 MotionTick = 0;
     int32 MenuStep = 0;
     bool bTest = false;
+    bool bMenuCheck = false;
+    double PausedX = 0.;
     bool bAssetsReady = true;
 };

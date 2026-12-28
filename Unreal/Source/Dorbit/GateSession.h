@@ -30,6 +30,7 @@ inline StationResult stationResult(Result result)
 struct Session
 {
     Run run;
+    bool defending = false, relayJammed = false;
     std::array<Key, Capacity> keys{};
 
     void bind(int slot, Key key)

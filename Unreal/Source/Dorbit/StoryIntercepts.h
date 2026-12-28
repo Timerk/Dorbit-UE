@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Encounter.h"
+#include "PatrolHomes.h"
 #include <map>
 
 namespace DorbitFlight
@@ -14,44 +14,6 @@ class StoryIntercepts
     std::array<int, 2> mission{-1, -1};
     Key scoutPilot{};
     int delay = 0;
-
-    static bool clear(const SentinelRules& fight, const Ship* ships, Field field,
-        const SentinelState& unit, Vector point)
-    {
-        const auto& stats = unit.stats();
-        const auto within = [point](Vector center, double radius)
-        {
-            return (point - center).squared() < radius * radius;
-        };
-        if (!within(MapOneOrigin, MapOneRadius - stats.leash - 3500.)) return false;
-        const double gateRange = stats.detection + GateRadius + 3500.;
-        if (!fight.sector)
-        {
-            if (within(Outpost01, stats.detection + OutpostRadius + 1500.)) return false;
-            for (const auto& gate : GalaxyGates::Catalog)
-                if (within(gate.portal, gateRange)) return false;
-        }
-        if (SectorRoutes::nearby(fight.sector, point, gateRange)) return false;
-        for (int i = 0; i < Capacity; ++i)
-            if (ships[i].id && within(ships[i].position(), 4000.)) return false;
-        for (const auto& other : fight.enemies)
-            if ((other.id <= ContactCount || !other.respawn) && within(other.home().position, 18000.)) return false;
-        for (int i = 0; i < field.count; ++i)
-        {
-            const auto& shape = field.shapes[i];
-            if (shape.radius > 0.)
-            {
-                if (within(shape.position, shape.radius + 3500.)) return false;
-            }
-            else
-            {
-                const auto d = point - shape.position;
-                if (std::abs(d.x) < shape.extent.x + 3500. && std::abs(d.y) < shape.extent.y + 3500. &&
-                    std::abs(d.z) < shape.extent.z + 3500.) return false;
-            }
-        }
-        return true;
-    }
 
     static void deploy(SentinelRules& fight, SentinelState& unit, const Ship& ship, Vector point, int grace)
     {
@@ -91,7 +53,7 @@ class StoryIntercepts
         for (const auto heading : headings)
         {
             const auto point = ship.position() + heading * (19500. / std::sqrt(heading.squared()));
-            if (!clear(fight, ships, field, scout, point) || !clearSegment(field, ship.position(), point)) continue;
+            if (!clearPatrolHome(fight, ships, field, scout, point) || !clearSegment(field, ship.position(), point)) continue;
             deploy(fight, scout, ship, point, 240);
             scoutPilot = key;
             mission[0] = fight.pilots[slot].campaign.step;
@@ -127,7 +89,7 @@ class StoryIntercepts
                 const auto distance = (point - ships[slot].position()).squared();
                 const auto range = unit.stats().detection - 1000.;
                 if (distance < 7500. * 7500. || distance > range * range ||
-                    !clear(fight, ships, field, unit, point)) continue;
+                    !clearPatrolHome(fight, ships, field, unit, point)) continue;
                 deploy(fight, unit, ships[slot], point, 90 + sent * 60);
                 mission[j] = step;
                 ++sent;

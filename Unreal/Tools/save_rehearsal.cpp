@@ -8,7 +8,7 @@
 namespace Rehearsal
 {
 using namespace DorbitFlight;
-static_assert(StationStorage::Record{}.version == 18);
+static_assert(StationStorage::Record{}.version == 20);
 
 struct Reader
 {
@@ -96,38 +96,68 @@ bool slotIndex(std::string_view slot, std::string_view prefix, unsigned limit, u
 // after all ships are fitted, so installed gear stays in the global totals.
 bool item(Reader& in, StationProfile& p, std::array<unsigned, ShipCatalog.size()>& extras)
 {
-    std::string id, location, slot;
-    unsigned enabled;
+    std::string id, location, slot, path;
+    unsigned enabled, level, pulse;
     if (!in.tag("item") || !(in.source >> id >> location >> slot) ||
-        !in.number(enabled) || enabled > 1 || (!enabled && id != "repair-auto")) return false;
+        !in.number(enabled) || enabled > 1 ||
+        !in.number(level) || level > Engineering::MaxLevel || !(in.source >> path) ||
+        (level == 0) != (path == "-") || !in.number(pulse) || pulse > 2 ||
+        (pulse && id != "ammo-cpu")) return false;
     const auto model = shipModel(location);
     const bool stored = location == "-";
-    if (stored ? slot != "-" || !enabled : !p.yard.owns(model)) return false;
+    const bool spending = id == "ammo-cpu" || id == "generator-cpu";
+    if (!enabled && !spending && id != "repair-auto") return false;
+    if (stored)
+    {
+        const bool defaultEnabled = !spending;
+        if (slot != "-" || bool(enabled) != defaultEnabled || pulse) return false;
+    }
+    else if (!p.yard.owns(model)) return false;
     const auto ship = stored ? Waymark : model;
     const auto& spec = ShipCatalog[ship];
     auto& fit = p.yard.parked[ship];
-    unsigned index;
+    unsigned index = 0;
+    const auto gradeCopy = [&](bool weapon, unsigned itemId)
+    {
+        if (!level) return true;
+        const auto code = Engineering::modelId(weapon, itemId);
+        const bool alternate = path == Engineering::path(code, true);
+        if (!alternate && path != Engineering::path(code, false)) return false;
+        const auto grade = level + (alternate ? Engineering::MaxLevel : 0);
+        if (stored) ++p.engineering.stored[code - 1][grade - 1];
+        else
+        {
+            auto& grades = p.engineering.fitted[ship];
+            (weapon ? grades.lasers : grades.generators)[index] = std::uint8_t(grade);
+        }
+        return true;
+    };
     static constexpr std::string_view lasers[]{"laser", "mp-1", "lf-2", "lf-3", "lf-4"};
     static_assert(std::size(lasers) == LaserCatalog.size());
     for (unsigned i = 0; i < std::size(lasers); ++i)
     {
         if (id != lasers[i]) continue;
         ++(i ? p.bay.owned[i - 1] : p.owned);
-        if (stored) return true;
-        if (!slotIndex(slot, "laser", spec.lasers, index) || fit.lasers[index]) return false;
-        fit.lasers[index] = i + 1;
-        return true;
+        if (!stored)
+        {
+            if (!slotIndex(slot, "laser", spec.lasers, index) || fit.lasers[index]) return false;
+            fit.lasers[index] = i + 1;
+        }
+        return gradeCopy(true, i + 1);
     }
     for (unsigned i = 0; i < GeneratorCatalog.size(); ++i)
     {
         if (id != GeneratorCatalog[i].id) continue;
         ++p.generators.owned[i];
-        if (stored) return true;
-        if (!slotIndex(slot, "generator", spec.generators, index) ||
-            fit.generators[index] != Generators::Empty) return false;
-        fit.generators[index] = i;
-        return true;
+        if (!stored)
+        {
+            if (!slotIndex(slot, "generator", spec.generators, index) ||
+                fit.generators[index] != Generators::Empty) return false;
+            fit.generators[index] = i;
+        }
+        return gradeCopy(false, i);
     }
+    if (level) return false;
     if (id == "hst-1" || id == "hst-2")
     {
         const unsigned rack = id == "hst-1" ? 1 : 2;
@@ -137,23 +167,36 @@ bool item(Reader& in, StationProfile& p, std::array<unsigned, ShipCatalog.size()
         fit.rack = rack;
         return true;
     }
-    if (id != "rep-1" && id != "rep-2" && id != "repair-auto") return false;
-    const unsigned extra = id == "rep-1" ? 0 : id == "rep-2" ? 1 : 2;
-    ++p.kit.owned[extra];
+    static constexpr std::string_view models[]{
+        "rep-1", "rep-2", "repair-auto", "cargo-expander", "slot-cpu-1", "ammo-cpu", "generator-cpu"};
+    static_assert(std::size(models) == 3 + Utilities::Catalog.size());
+    const auto found = std::find(std::begin(models), std::end(models), id);
+    if (found == std::end(models)) return false;
+    const auto extra = unsigned(found - std::begin(models));
+    if (extra < 3) ++p.kit.owned[extra];
+    else ++p.utilities.owned[extra - 3];
     if (stored) return true;
-    if (!slotIndex(slot, "extra", spec.extras, index) || (extras[ship] & (1u << index))) return false;
+    // Godot saves explicit slots, including holes. Junction can appear
+    // after either occupant in the ledger. Validate capacity after all items.
+    if (!slotIndex(slot, "extra", spec.extras + 2, index) || (extras[ship] & (1u << index))) return false;
     extras[ship] |= 1u << index;
-    if (extra == 2)
+    auto& utilities = p.utilities.hulls[ship];
+    const unsigned bit = extra < 2 ? unsigned(Utilities::Robot) :
+        extra == 2 ? unsigned(Utilities::Watchdog) : 1u << (extra - 3);
+    if (utilities.occupied(fit.robot, fit.controller) & bit) return false;
+    if (index >= spec.extras) utilities.expanded |= std::uint8_t(bit);
+    if (extra >= 3)
     {
-        if (fit.controller) return false;
+        utilities.fitted |= std::uint8_t(bit);
+        if (spending && enabled) utilities.enabled |= std::uint8_t(bit);
+        if (bit == Utilities::Ammo) utilities.pulse = std::uint8_t(pulse);
+    }
+    else if (extra == 2)
+    {
         fit.controller = 1;
         fit.enabled = enabled;
     }
-    else
-    {
-        if (fit.robot) return false;
-        fit.robot = extra + 1;
-    }
+    else fit.robot = extra + 1;
     return true;
 }
 
@@ -186,7 +229,7 @@ const char* convert(std::istream& source, ProfileKind& kind, StationProfile& p)
     Reader in{source};
     p = {};
     std::string mode;
-    if (!in.tag("rehearsal-v18") || !(source >> mode) || (mode != "guest" && mode != "server") ||
+    if (!in.tag("rehearsal-v20") || !(source >> mode) || (mode != "guest" && mode != "server") ||
         !in.number(p.credits) || !in.number(p.revision)) return "pilot";
     kind = mode == "guest" ? ProfileKind::Offline : ProfileKind::Server;
     if (!in.tag("ammo") || !in.number(p.ammo) || !in.array(p.arms.pulse) ||
@@ -235,14 +278,14 @@ const char* convert(std::istream& source, ProfileKind& kind, StationProfile& p)
     }
     if (!yard.owns(Waymark) || !yard.owns(yard.active) || !yard.owns(yard.recipient))
         return "missing Waymark, active hull or shipment recipient";
-    if (!p.shipment.valid(p.revision, shipHold(yard.recipient, p.skills), p.foundry.lastUtc))
-        return "shipment timing, capacity or sequence";
     p.owned = 0;
     p.generators.owned.fill(0);
     std::array<unsigned, ShipCatalog.size()> extras{};
     if (!in.tag("items") || !in.number(count)) return "inventory";
     for (unsigned i = 0; i < count; ++i)
-        if (!item(in, p, extras)) return "item model, location or conflicting slot";
+        if (!item(in, p, extras)) return "item model, specialization, location or conflicting slot";
+    if (!p.shipment.valid(p.revision, shipHold(p, yard.recipient), p.foundry.lastUtc))
+        return "shipment timing, capacity or sequence";
     ShipyardDetail::install(p, yard.parked[yard.active]);
     yard.parked[yard.active] = {};
     // Check the original revision budget before allocating local hunt IDs.

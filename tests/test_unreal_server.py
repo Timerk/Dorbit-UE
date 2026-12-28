@@ -26,6 +26,8 @@ class FlightPackageTest(unittest.TestCase):
                 self.assertNotIn("-nullrhi", player)
                 self.assertIn(trial.PAIR_GRAPHICS, player)
                 self.assertNotIn(trial.PAIR_GRAPHICS, wingman)
+                self.assertIn(trial.PAIR_LIMIT + "60", player)
+                self.assertIn(trial.PAIR_LIMIT + "30", wingman)
                 self.assertIn("-ResX=1920", player)
                 self.assertIn("-ResY=1080", player)
                 self.assertEqual("-RenderOffscreen" in player, testing)
@@ -82,14 +84,21 @@ class FlightPackageTest(unittest.TestCase):
                 patch.object(trial, "checked_log") as log, patch("builtins.print"):
             crew = "DORBIT_CREW_OK returning=0 step=1 tracked=0 hunts=3 credits=18300 revision=4"
             returning = crew.replace("returning=0", "returning=1") + "\nDORBIT_INTERCEPT_OK memory=1 contacts=6"
-            log.side_effect = ["", first, route, crew, returning]
+            menu = "DORBIT_MENU_OK invalid_port=1 guest=1 resumed=1 preflight=1 cockpit=1 chart=1"
+            outpost = "DORBIT_OUTPOST_OK hunter=1 quartermaster=1 credits=17750 revision=4 wave=1 scouts=3 lane=2"
+            log.side_effect = ["", first, route, crew, returning, menu, outpost]
             trial.check_package()
             self.assertEqual([call.args[0].name for call in capture.call_args_list], [
                 "Forecast.png", "Collectors.png", "Cargo.png", "Boosts.png", "Shipyard.png",
                 "Sector2.png", "Sector3.png", "Sector4.png", "Sector5.png",
                 "Arena.png", "LongspanLasers.png", "LongspanGenerators.png", "HuntBoard.png", "HuntsDocked.png",
                 "HuntsFlight.png", "Journal.png", "RollCall.png",
-                "CrewJump.png", "CrewReturn.png", "LostMemory.png", "FirstLight.png"])
+                "CrewJump.png", "CrewReturn.png", "LostMemory.png", "FirstLight.png",
+                "MainMenu.png", "Connection.png", "Preflight.png", "FirstFlight.png", "Cockpit.png",
+                "SectorChart.png", "NetworkChart.png", "Radar.png", "Engineering.png", "Utilities.png", "Assault.png"])
+            log.side_effect = ["", first, route, crew, returning, menu, outpost.replace("scouts=3", "scouts=2")]
+            with self.assertRaisesRegex(SystemExit, "Outpost"):
+                trial.check_package()
             for bad in (returning.replace("memory=1", "memory=0"), returning.replace("step=1", "step=0"), returning.replace("tracked=0", "tracked=-1"),
                         returning.replace("credits=18300", "credits=18600"), returning.replace("hunts=3", "hunts=2"),
                         returning.replace("revision=4", "revision=5")):
@@ -148,7 +157,7 @@ class FlightServerTest(unittest.TestCase):
 
     def read(self, peer):
         (owner, self.ack, ships, view, self.contacts, self.targets, yard,
-         self.story, self.jobs, self.gate, self.hunts, _, self.field) = flight_wire.snapshot(peer)
+         self.story, self.jobs, self.gate, self.hunts, _, self.field, self.assault) = flight_wire.snapshot(peer)
         # Per collector: two queues, twelve activation times, count and kind mask.
         self.collectors = [view[i:i + 16] for i in (125, 141, 157)]
         self.terns, self.active, self.owned, self.recipient = yard[:4]
@@ -162,7 +171,13 @@ class FlightServerTest(unittest.TestCase):
         self.assertEqual(ships[owner][22], self.active)
         sector = ships[owner][20]
         self.assertEqual({ship[20] for ship in ships.values()}, {sector})
-        self.assertEqual([unit[8:10] for unit in self.contacts], list(enumerate(rosters[sector], 1)))
+        roster = rosters[sector]
+        self.assertEqual([unit[8:10] for unit in self.contacts[:len(roster)]], list(enumerate(roster, 1)))
+        if len(self.contacts) != len(roster):
+            self.assertEqual((sector, len(self.contacts)), (0, 19))
+            for index, unit in enumerate(self.contacts[7:], 8):
+                self.assertEqual(unit[8], index)
+                self.assertIn(unit[9], (0, 1, 2, 21, 22))
         return owner, ships
 
     def test_private_gate_operations_survive_reconnect(self):
@@ -269,7 +284,7 @@ class FlightServerTest(unittest.TestCase):
         good = self.connect()
         good.sendall(self.command(good, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
         owner, _ = self.read(good)
-        for bad in ((0, 0, 0, 0, 0, 0, 0), (0x18425244, 0, 0, 0, 0, 0, 0),
+        for bad in ((0, 0, 0, 0, 0, 0, 0), (0x1C425244, 0, 0, 0, 0, 0, 0),
                     (VERSION, 2, 0, 0, 0, 0, 0),
                     (VERSION, 0, 0, 0, 1, float("nan"), 0)):
             with self.connect() as peer:
@@ -307,8 +322,11 @@ class FlightServerTest(unittest.TestCase):
                          dict(action=540, request=1, transaction=1, batches=2),
                          dict(action=563, request=1, transaction=1, batches=0),
                          dict(action=564, request=1, transaction=1),
+                         dict(action=570, request=1, transaction=1, manifest=(1, 1, 0, 0, 1, 21, 0, 0)),
+                         dict(action=571, request=1, transaction=1, manifest=(1, 12, 0, 0, 1, 15, 0, 0)),
+                         dict(action=572, request=1, transaction=1),
                          dict(action=599, request=1, transaction=1),
-                         dict(action=603, request=1, transaction=1, batches=2),
+                         dict(action=603, request=1, transaction=1, batches=4097),
                          dict(action=606, request=1, transaction=1),
                          dict(weapon=1, press=1, action=10, request=1, transaction=1)):
                 with self.connect() as peer:
@@ -819,7 +837,8 @@ class FlightServerTest(unittest.TestCase):
             scout, other = self.contacts[1:3]
             self.assertGreater(scout[11], 0)
             self.assertEqual((scout[7], scout[15], other[11], other[15]), (0, 150, 0, 0))
-            self.assertIn(scout[30], range(9, 17))
+            self.assertIn(scout[36], range(9, 17))
+            self.assertEqual((scout[37], other[37]), (0, 0))
             self.assertGreater(other[7], 0)
         self.assertEqual(total, 9)  # Eight hits on Scout 02 and one on Scout 03.
 

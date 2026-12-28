@@ -1,4 +1,5 @@
 #include "FlightMenu.h"
+#include "FlightLaunch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/App.h"
@@ -27,7 +28,7 @@ bool FFlightMenuTest::RunTest(const FString& Parameters)
     Menu.Adjust(1);
     Menu.Move(1);
     Menu.Adjust(-1);
-    for (int32 I = FFlightMenu::Mute; I <= FFlightMenu::Performance; ++I)
+    for (int32 I = FFlightMenu::Ambience; I <= FFlightMenu::Performance; ++I)
     {
         Menu.Move(1);
         Menu.Adjust(1);
@@ -38,7 +39,8 @@ bool FFlightMenuTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Sensitivity scales both axes, invert changes only pitch"),
         Reloaded.Look(2, 1).Equals(FVector2D(1.1 * Baseline.X, -1.1 * Baseline.Y)));
     TestTrue(TEXT("Mute preserves volume"), Reloaded.bMuted && Reloaded.EffectsPercent == 60);
-    TestTrue(TEXT("HUD and motion survive reload"), Reloaded.bReducedMotion && Reloaded.bPerformance);
+    TestTrue(TEXT("Engine mix survives reload"), Reloaded.AmbiencePercent == 50 && Reloaded.bNight);
+    TestTrue(TEXT("HUD and motion survive reload"), Reloaded.bReducedMotion && Reloaded.bPerformance && Reloaded.bSolidText);
 
     TestTrue(TEXT("Write malformed settings fixture"), FFileHelper::SaveStringToFile(
         TEXT("[Flight]\nSensitivity=0\nEffects=5x\nInvertY=True\n"), *File));
@@ -61,6 +63,45 @@ bool FFlightMenuTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("In-memory edits leave the device alone"), FPaths::FileExists(File));
     for (int32 I = 0; I <= 30; ++I) Menu.SampleFrames(1. + I / 60.);
     TestEqual(TEXT("Frame rate over wall time"), Menu.FPS, 60);
+
+    using Page = FFlightLaunch::EPage;
+    FFlightLaunch Launch;
+    Launch.Load(File);
+    TestTrue(TEXT("No automatic connection"), Launch.Page == Page::Home && Launch.Endpoint() == TEXT("127.0.0.1:7777"));
+    for (const TCHAR* Host : {TEXT(" "), TEXT("127..0.1"), TEXT("127.1"), TEXT("1.2.3.256"), TEXT("1.2.3.04"),
+        TEXT("1.2.3.4:5"), TEXT("pilot@1.2.3.4"), TEXT("1.2.3.4/"), TEXT("0.0.0.0")})
+    {
+        Launch.Host = Host;
+        TestTrue(TEXT("Reject malformed address locally"), !Launch.Validate() && Launch.Row == 0 && Launch.Page == Page::Address);
+    }
+    Launch.Host = TEXT(" 10.1.0.20 ");
+    for (const TCHAR* Port : {TEXT("0"), TEXT(""), TEXT("65536"), TEXT("1e3"), TEXT("-7"), TEXT("+2")})
+    {
+        Launch.Port = Port;
+        TestTrue(TEXT("Reject malformed port locally"), !Launch.Validate() && Launch.Row == 1);
+    }
+    Launch.Port = TEXT(" 65535 ");
+    TestTrue(TEXT("Normalize the private endpoint"), Launch.Validate() && Launch.Endpoint() == TEXT("10.1.0.20:65535"));
+    Launch.Open(Page::Connecting);
+    TestFalse(TEXT("Attempt does not persist the address"), FPaths::FileExists(File));
+    Launch.Joined();
+    FString Stored;
+    TestTrue(TEXT("Only the accepted endpoint is stored"),
+        FFileHelper::LoadFileToString(Stored, *File) && Stored == Launch.Endpoint());
+    Launch.Host = TEXT("127.0.0.1");
+    Launch.Open(Page::Connecting);
+    Launch.Open(Page::Address, 2, TEXT("Cancelled"));
+    FFlightLaunch Restart;
+    Restart.Load(File);
+    TestTrue(TEXT("Cancelled attempt leaves the previous address and waits for input"),
+        Restart.Page == Page::Home && Restart.Endpoint() == Stored);
+    TestTrue(TEXT("Corrupt preferences fixture"), FFileHelper::SaveStringToFile(TEXT("1.2.3.4:99999"), *File));
+    Restart.Load(File);
+    TestEqual(TEXT("Corrupt address resets both fields"), Restart.Endpoint(), FString(TEXT("127.0.0.1:7777")));
+    TestTrue(TEXT("Remove connection fixture"), IFileManager::Get().Delete(*File));
+    Restart.Load({});
+    Restart.Joined();
+    TestFalse(TEXT("Probe cannot overwrite preferences"), FPaths::FileExists(File));
     return true;
 }
 #endif
