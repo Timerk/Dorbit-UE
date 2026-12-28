@@ -5,6 +5,7 @@
 #include "GameFramework/Pawn.h"
 #include "Encounter.h"
 #include "FlightAutopilot.h"
+#include "FoundryForecast.h"
 #include "FlightPilot.generated.h"
 
 namespace DorbitFlight { struct PilotAccount; }
@@ -114,6 +115,8 @@ private:
     bool bSaveError = false, bTrial = false;
     bool bStation = false;
     EServicePanel Panel = EServicePanel::Services;
+    bool bForecast = false;
+    uint32 ForecastOre = 0, ForecastHour = DorbitFlight::FoundryForecast::Hours;
     uint32 ModuleIndex = 0, SkillIndex = 0, GeneratorIndex = 0, SlotIndex = 2;
     DorbitFlight::Cargo Manifest{};
     uint32 ResourceIndex = 0;
@@ -163,4 +166,8 @@ private:
     TObjectPtr<UFont> KeyFont;
     UPROPERTY(Transient)
     TObjectPtr<UFont> SpeedFont;
+
+    DorbitFlight::Foundry ForecastSource;
+    DorbitFlight::FoundryForecast Forecast;
+    bool bForecastReady = false;
 };

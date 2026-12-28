@@ -832,8 +832,14 @@ void AFlightSector::CheckUpgrade()
     if (bReturning) return;
     if (Waiting)
     {
+        if (Waiting == 7 && SmokeStep == 20 && Pilot->bForecast &&
+            Pilot->ForecastOre == DorbitFlight::FoundryBalance::Sunsteel && Pilot->ForecastHour == 24)
+        {
+            const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Forecast.png"));
+            FScreenshotRequest::RequestScreenshot(File, false, false);
+        }
         if (Waiting == 14)
-            for (const FKey& Name : {EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four,
+            for (const FKey& Name : {EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Six, EKeys::Left,
                 EKeys::Five, EKeys::Tab, EKeys::SpaceBar, EKeys::W, EKeys::R, EKeys::P, EKeys::N, EKeys::B,
                 EKeys::T, EKeys::F, EKeys::G, EKeys::O, EKeys::K, EKeys::U, EKeys::Up, EKeys::Down, EKeys::Right})
                 Key(Name, false);
@@ -974,10 +980,28 @@ void AFlightSector::CheckUpgrade()
         if (View.revision == 8) { Key(EKeys::Down); Next(EKeys::Tab); }
         break;
     case 19:
-        if (Pilot->Panel == EServicePanel::Foundry && Pilot->ModuleIndex == 1) Next(EKeys::Four);
+        if (Pilot->Panel == EServicePanel::Foundry && Pilot->ModuleIndex == 1) Next(EKeys::Six);
         break;
     case 20:
-        if (View.revision == 9) Next(EKeys::Tab);
+        if (Pilot->bForecast && Pilot->ForecastOre == DorbitFlight::FoundryBalance::Sunsteel)
+        {
+            Key(EKeys::Down);
+            Key(EKeys::Left);
+            Key(EKeys::Four); // A power command in the forecast must do nothing.
+            Waiting = 14;
+        }
+        else if (Pilot->bForecast && Pilot->ForecastOre == DorbitFlight::FoundryBalance::Violetite &&
+            Pilot->ForecastHour == 23 && View.revision == 8 && View.foundry.enabled[1])
+        {
+            Key(EKeys::Six);
+            Waiting = 14;
+        }
+        else if (!Pilot->bForecast && View.revision == 8)
+        {
+            Key(EKeys::Four);
+            Waiting = 14;
+        }
+        else if (!Pilot->bForecast && View.revision == 9) Next(EKeys::Tab);
         break;
     case 21:
         if (Pilot->Panel == EServicePanel::Research) Next(EKeys::One);
