@@ -299,7 +299,7 @@ struct Encounter
     // The guest and the server call this once per physics tick. Replay is
     // movement-only: ammunition, kills and cargo cannot be applied twice.
     void advance(Ship (&ships)[Capacity], const Input (&commands)[Capacity], Field field,
-        const GalaxyGates::Run* run = nullptr)
+        const GalaxyGates::Run* run = nullptr, SentinelPilot* home = nullptr)
     {
         sectorSet = true;
         if (!map && !fight.enemies[0].respawn)
@@ -324,7 +324,7 @@ struct Encounter
                     (run && run->protects(ship.map, ship.position()))), input.pulse, input.weapon, input.press,
                 ship.velocity(), ship.boost != 0, input.target, input.rocketTarget, input.rocketLife};
         }
-        fight.step(actions, [field](Vector a, Vector b) { return clearSegment(field, a, b); }, field, gallery);
+        fight.step(actions, [field](Vector a, Vector b) { return clearSegment(field, a, b); }, field, gallery, home);
         for (int i = 0; i < Capacity; ++i)
         {
             auto& ship = ships[i];

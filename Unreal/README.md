@@ -438,7 +438,8 @@ You can buy hulls while away. Return to M1 for switching, fitting and repair.
 Ships, enemies and drops are local to each sector. Pilots elsewhere keep
 flying and their sectors keep running. Rescue, reconnect and a new solo
 session start you back at M1 with saved inventory. The unsaved tour stays
-on M1. Gate arenas and their rewards are still pending.
+on M1. Assemble a [Galaxy Gate](#galaxy-gates) to open a shared arena
+near Outpost 01.
 
 | Sector | Direct gates | Contacts |
 | --- | --- | --- |
@@ -696,10 +697,12 @@ The first wave starts after 12 seconds. The exit opens for eight seconds
 between waves. Press **P** to approach it and **J** to return. There is no
 safe zone inside. The offline wingman waits on M1 until you return.
 Radiation starts at 1,200 m. Each pilot has three lives.
-Death or leaving the server during combat costs one. Rejoin using the
-same key to keep your remaining lives. Clear the last wave, including
-enemy escorts, to pay every connected entrant. The arena closes 90 seconds
-later and returns remaining ships to M1.
+Death or leaving the server during combat costs one. If a wingmate keeps
+fighting an enemy you damaged, you still share its bounty and kill credit
+during and after rescue on M1. Docking, jumping or disconnecting ends
+that claim. Rejoin using the same key to keep your remaining lives.
+Clear the last wave, including enemy escorts, to pay every connected
+entrant. The arena closes 90 seconds later and returns remaining ships to M1.
 
 The trial reuses cooked patrol hulls and sector art for the nine arena
 enemy types and three backdrops. Run state and loose loot stay in memory.

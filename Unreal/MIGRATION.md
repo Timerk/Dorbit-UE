@@ -183,7 +183,7 @@ journey. The packaged guest test places the ship at the gates and checks
 multi-leg selections after a save reload. The [portable tests](../tests/sector_routes.cpp)
 fly the outer legs and check all route pairs, arrival slots, isolation and
 rescue, including a boosted Pinhole and cargo on a parked Waymark. The two-pilot wire test flies from M1 to M2 and rejoins at M1.
-Saved sector re-entry, gate arenas, dedicated art and gate travel for
+Saved sector re-entry, dedicated art and gate travel for
 the multiplayer test wingman remain open.
 
 ### Map One armory
@@ -270,8 +270,7 @@ Mixed Tern I through IV volleys, partial ammunition rejection and the
 reward-only Tern V have portable tests. A headless comparison against
 `equipment.gd` and `resource_boosts.gd` at 8f50b76e covered all 1,296
 four-slot arrangements at each of six Xeno Targeting levels. All 7,776
-unboosted alien damage totals matched. Gate payouts and engineering
-are still pending.
+unboosted alien damage totals matched. Engineering is still pending.
 
 ### Foundry shipments
 
@@ -484,6 +483,31 @@ the M2 job through a gate and reconnect and verifies that the dedicated
 authority has no AI wingman. [The HUD](Source/Dorbit/RollCallHUD.h) uses
 projected markers, a flashing receiver and text logs. Recorded voices,
 audio cues and detailed 3D props are outside this source-only pass.
+
+### Galaxy Gates
+
+The [three gates](README.md#galaxy-gates) share one temporary arena in
+[SectorWorld](Source/Dorbit/SectorWorld.h). Vashar, Korrath and Sylith use
+map IDs 4, 5 and 6. The [run director](Source/Dorbit/GateRun.h) tracks
+entrants and lives across reconnects, scales waves at spawn and pays
+connected entrants once on victory. Closing the session ends the run.
+
+Profile v15 adds 36 bytes after Roll Call. Each gate uses 12 bytes for
+part count, operation state and progress. Profiles v1 through v14 start with empty
+stocks and all three operations available. Station actions 530–532 accept
+operations and 533–535 assemble gates, each in the order above. Action
+270 still handles entry and exit. Protocol v21 keeps 128-byte inputs
+and expands snapshots to 7,136 bytes for up to 20 contacts and a 72-byte
+gate view. Update both endpoints together.
+
+On Linux, run `python3 -m unittest discover -s tests -p test_rules.py -k galaxy_gates`.
+The [rule tests](../tests/galaxy_gates.cpp) cover parts, waves, escorts,
+abandonment and rewards. The [flight tests](../tests/gate_play.cpp) cover
+v14 migration, shared kill credit through rescue, re-entry and all three
+victories. The Python reader checks final-wave snapshots from the arena
+and M1. The optional [server test](../tests/test_unreal_server.py)
+`test_private_gate_operations_survive_reconnect` checks private operation
+state, rejected assemblies and reconnects.
 
 ### First comparison cases
 

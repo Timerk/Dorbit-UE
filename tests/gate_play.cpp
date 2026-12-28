@@ -82,26 +82,41 @@ struct Trial
         REQUIRE((ships[slot].position() - G::Exit).squared() < 3500. * 3500.);
     }
 
-    // Accelerate the fight by placing a test pilot at each live contact
-    // and increasing fitted damage. Use normal movement, locks and awards.
-    void destroy(unsigned index)
+    // Place a test pilot at a live contact. Use normal movement, locks and awards.
+    void shoot(int slot, unsigned index)
     {
-        auto& p = world.pilot(0);
-        auto& unit = world.fight(0).enemies[index];
-        const auto kills = p.kills;
-        auto& ship = ships[0];
+        auto& p = world.pilot(slot);
+        auto& unit = world.fight(slot).enemies[index];
+        auto& ship = ships[slot];
         SectorRoutes::place(ship, unit.position - Vector{500.,0.,0.});
         ship.yaw = ship.pitch = 0;
         p.reload = 0;
-        p.fittedDamage = 2000000.;
-        auto& cmd = commands[0];
+        auto& cmd = commands[slot];
         cmd.life = ship.life;
         cmd.target = index + 1;
         cmd.encounter = unit.life;
         cmd.fire = 1;
         REQUIRE(cmd.valid(rosterSize(ship.map)));
         tick();
-        REQUIRE(p.volley == Volley::Fired && p.kills == kills + 1 && unit.respawn);
+        REQUIRE(p.volley == Volley::Fired);
+    }
+
+    void destroy(unsigned index, int slot = 0)
+    {
+        auto& p = world.pilot(slot);
+        const auto kills = p.kills;
+        p.fittedDamage = 2000000.;
+        shoot(slot, index);
+        REQUIRE(p.kills == kills + 1 && world.fight(slot).enemies[index].respawn);
+    }
+
+    void die(int slot)
+    {
+        SectorRoutes::place(ships[slot], {130000,0,0});
+        world.pilot(slot).shield = 0;
+        world.pilot(slot).hull = 1;
+        tick();
+        REQUIRE(ships[slot].rescue && !ships[slot].map);
     }
 };
 
@@ -264,6 +279,7 @@ void completedRun(const G::Definition& gate, std::ofstream& snapshots)
     REQUIRE(!G::departure(observer, 0));
     REQUIRE(G::departure(observer, gate.map)->destination == gate.map);
     const auto offset = gate.map - G::Vashar;
+    REQUIRE(offset < t.world.pilot(0).gates.gates.size());
     t.world.pilot(0).gates.gates[offset] = {gate.cost, G::SignalState::Done, 0};
     t.tick();
     t.order(0, 533 + offset, S::Ok);
@@ -362,6 +378,50 @@ void completedRun(const G::Definition& gate, std::ofstream& snapshots)
     REQUIRE(!std::remove(file));
 }
 
+void sharedRescue(bool disconnect)
+{
+    Trial t;
+    t.join(0, 1);
+    t.join(1, 2);
+    const auto& gate = G::Catalog[0];
+    t.world.pilot(0).gates.gates[0].parts = gate.cost;
+    t.tick();
+    t.order(0, 533, S::Ok);
+    t.enter(0, gate);
+    t.enter(1, gate);
+    t.tick(t.view().gate.ticks);
+    for (unsigned i = 0; i < 3; ++i) t.shoot(1, i);
+    REQUIRE(t.world.pilot(1).contributed == 7);
+    t.die(1);
+    REQUIRE(t.view(1).gate.lives == 2 && t.view().gate.pilots == 1);
+    REQUIRE(!t.world.pilot(1).contributed);
+    t.destroy(0);
+    REQUIRE(t.ships[1].rescue && t.view(1).kills == 1 && t.view(1).credits == 18000 - 10 + 750);
+    REQUIRE(t.world.pilot(1).arenaContributed == 6);
+    REQUIRE(t.view().credits == 18750 && t.view().contacts[0].share == 750);
+    REQUIRE(!t.view(1).share && !t.view(1).contacts[0].share);
+    if (disconnect)
+    {
+        t.ships[1] = {};
+        t.tick();
+        t.join(1, 9); // Same key and slot, fresh combat identity.
+        t.destroy(1);
+        REQUIRE(!t.view(1).kills && t.view(1).credits == 18000 && t.view().contacts[1].share == 1500);
+        return;
+    }
+    t.tick(180);
+    REQUIRE(!t.ships[1].rescue);
+    t.shoot(1, 1); // The M1 Scout and arena Shardling have the same roster index.
+    t.destroy(1);
+    REQUIRE(t.world.pilot(1).contributed == 2 && !t.view(1).contacts[1].share);
+    REQUIRE(t.view(1).kills == 2 && t.accounts[1].profile.credits == 18000 - 10 + 1500);
+    SectorRoutes::place(t.ships[1], Outpost01);
+    t.tick(360);
+    t.order(1, Dock, S::Ok);
+    t.destroy(2);
+    REQUIRE(t.view(1).kills == 2 && t.view().contacts[2].share == 1500);
+}
+
 void retreatAndRescue()
 {
     Trial t;
@@ -378,14 +438,20 @@ void retreatAndRescue()
     REQUIRE(t.view(1).gate.lives == 2);
     t.enter(1, gate);
     auto& ship = t.ships[1];
-    SectorRoutes::place(ship, {130000,0,0});
-    t.world.pilot(1).shield = 0;
-    t.world.pilot(1).hull = 1;
-    t.tick();
-    REQUIRE(ship.rescue && !ship.map && t.view(1).gate.lives == 1);
+    t.shoot(1, 0);
+    const auto life = t.view(1).contacts[0].life;
+    t.die(1);
+    REQUIRE(t.view(1).gate.lives == 1 && !t.view(1).gate.pilots);
     t.tick(180);
     REQUIRE(!ship.rescue && t.view(1).gate.lives == 1);
+    REQUIRE(!t.world.pilot(1).arenaContributed);
     t.enter(1, gate);
+    REQUIRE(t.view(1).contacts[0].life == life && !t.view(1).contacts[0].respawn);
+    for (unsigned i = 0; i < gate.counts(1, 1).runners; ++i) t.destroy(i, 1);
+    REQUIRE(t.view(1).gate.phase == G::Phase::Interval && !t.world.gates.run.life(0));
+    t.tick(G::WaveDelay);
+    REQUIRE(t.view(1).gate.wave == 2 && t.view(1).contacts[0].life != life);
+    REQUIRE(!t.world.pilot(1).contributed && !t.view(1).contacts[0].share);
     t.ships[1] = {};
     t.tick();
     REQUIRE(!t.world.gates.run.openMap());
@@ -408,6 +474,8 @@ int main(int argc, char** argv)
         blockedFlagship(gate);
         completedRun(gate, snapshots);
     }
+    sharedRescue(false);
+    sharedRescue(true);
     retreatAndRescue();
     std::puts("Gate arena authority passed");
 }

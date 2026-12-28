@@ -119,6 +119,7 @@ struct SentinelPilot
     std::uint32_t defeatedCount = 0, combatMap = 0, salvaged = 0;
     std::uint32_t points = 0;
     std::uint32_t contributed = 0; // One bit per active contact life, cleared on rebind or dock.
+    std::uint32_t arenaContributed = 0; // Unresolved arena kills after rescue to M1.
     std::array<int, MaxContacts> shares{};
     std::uint32_t shotTarget = 0, hitTarget = 0;
     std::array<std::uint32_t, 3> pulse{};
@@ -195,10 +196,22 @@ public:
         pilots[slot].multiplier = multiplier;
     }
 
+    // Both disengagement and a director spawning a new life retire old claims.
+    void clearCredit(const SentinelState& enemy, SentinelPilot* home)
+    {
+        for (int i = 0; i < Capacity; ++i)
+        {
+            pilots[i].contributed &= ~enemy.mask();
+            pilots[i].shares[enemy.id - 1] = 0;
+            if (home) home[i].arenaContributed &= ~enemy.mask();
+        }
+    }
+
     // Advance even with no pilots. The caller handles movement, input expiry
     // and returning rescued pilots to their berth when pilot.life increments.
     template<class Clear>
-    void step(const SentinelInput (&sampled)[Capacity], Clear&& clear, Field field = {}, bool gallery = false)
+    void step(const SentinelInput (&sampled)[Capacity], Clear&& clear, Field field = {}, bool gallery = false,
+        SentinelPilot* home = nullptr)
     {
         SentinelInput inputs[Capacity];
         std::copy_n(sampled, Capacity, inputs);
@@ -259,10 +272,10 @@ public:
             if (enemy.reload) --enemy.reload;
             recover(enemy.shield, enemy.stats().shield, enemy.shieldDelay);
             if (enemy.memory) --enemy.memory;
-            if (enemy.target && nearest(enemy, inputs, gallery) < 0) reset(enemy, false);
+            if (enemy.target && nearest(enemy, inputs, gallery) < 0) reset(enemy, false, home);
         }
         for (int i = 0; i < Capacity; ++i)
-            if (pilots[i].id) tickRockets(pilots[i], inputs[i]);
+            if (pilots[i].id) tickRockets(pilots[i], inputs[i], home);
         for (int i = 0; i < Capacity; ++i)
         {
             if (!inputs[i].id || !inputs[i].fire) continue;
@@ -280,7 +293,7 @@ public:
             const double damage = reserve.remaining ? LaserBay::damage(pilot.laserSlots, pilot.skills.bonus(Skill::Targeting), pilot.boosts) :
                 pilot.fittedDamage > 0. ? pilot.fittedDamage : double(TernDamage) * pilot.lasers;
             reserve.consume(pilot.lasers);
-            strike(*locked, pilot, damage * (type ? int(type + 1) : pilot.multiplier));
+            strike(*locked, pilot, damage * (type ? int(type + 1) : pilot.multiplier), home);
         }
         for (auto& enemy : enemies)
         {
@@ -482,7 +495,7 @@ private:
         return chosen >= 0 ? chosen : fallback;
     }
 
-    void reset(SentinelState& enemy, bool respawn)
+    void reset(SentinelState& enemy, bool respawn, SentinelPilot* home = nullptr)
     {
         const auto old = enemy;
         enemy = SentinelState(old.id, old.home());
@@ -498,24 +511,20 @@ private:
             enemy.reload = old.reload;
             enemy.rest = old.rest;
         }
-        for (auto& pilot : pilots)
-        {
-            pilot.contributed &= ~enemy.mask();
-            pilot.shares[enemy.id - 1] = 0;
-        }
+        clearCredit(enemy, home);
     }
 
-    void strike(SentinelState& enemy, SentinelPilot& pilot, double amount)
+    void strike(SentinelState& enemy, SentinelPilot& pilot, double amount, SentinelPilot* home)
     {
         if (pilot.escort) enemy.escortAttacker = pilot.id;
         else pilot.contributed |= enemy.mask();
         enemy.lastAttacker = pilot.id;
         enemy.memory = 300;
         damage(enemy.shield, enemy.hull, enemy.shieldDelay, amount, .8);
-        if (enemy.hull == 0) award(enemy);
+        if (enemy.hull == 0) award(enemy, home);
     }
 
-    void tickRockets(SentinelPilot& pilot, const SentinelInput& input)
+    void tickRockets(SentinelPilot& pilot, const SentinelInput& input, SentinelPilot* home)
     {
         RocketFrame frame;
         frame.position = input.position;
@@ -538,7 +547,7 @@ private:
             {
                 ++pilot.hits;
                 pilot.hitTarget = event.target;
-                strike(*contact(event.target), pilot, event.damage);
+                strike(*contact(event.target), pilot, event.damage, home);
             }
             else ++pilot.missed;
         });
@@ -575,7 +584,7 @@ private:
         if (pilot.launched) reserve.consume(reserve.remaining - rack.boosted);
     }
 
-    void award(SentinelState& enemy)
+    void award(SentinelState& enemy, SentinelPilot* home)
     {
         enemy.respawn = enemy.stats().respawn;
         enemy.phase = LancePhase::Idle;
@@ -583,31 +592,39 @@ private:
         enemy.travel = 0;
         enemy.target = 0;
         enemy.bolts = {};
-        // An escort can land the last shot. Only a pilot's own damage unlocks a drop.
-        if (std::any_of(std::begin(pilots), std::end(pilots),
-            [&](const SentinelPilot& p) { return p.contributed & enemy.mask(); }))
-            dropBox(enemy);
+        // Only the arena can also pay pilots back on M1. Never interpret
+        // their local contact IDs as arena contributions or vice versa.
+        std::array<SentinelPilot*, Capacity> contributors{};
+        int count = 0;
+        for (int i = 0; i < Capacity; ++i)
+        {
+            if (pilots[i].contributed & enemy.mask()) contributors[count++] = &pilots[i];
+            else if (home && (home[i].arenaContributed & enemy.mask())) contributors[count++] = &home[i];
+        }
+        if (!count) return; // An unaided escort earns no drop.
+        dropBox(enemy);
         // All connected contributors, including those awaiting rescue. Rank
         // by peer ID, independent of slot order or which shot was lethal.
-        for (auto& pilot : pilots)
+        for (int i = 0; i < count; ++i)
         {
-            if (!(pilot.contributed & enemy.mask())) continue;
-            int count = 0, rank = 0;
-            for (const auto& other : pilots)
-            {
-                if (!(other.contributed & enemy.mask())) continue;
-                ++count;
-                if (other.id < pilot.id) ++rank;
-            }
+            auto& pilot = *contributors[i];
+            int rank = 0;
+            for (int j = 0; j < count; ++j)
+                if (contributors[j]->id < pilot.id) ++rank;
             const int pool = enemy.stats().reward;
-            pilot.share = pool / count + (rank < pool % count);
-            pilot.share += int(std::uint32_t(pilot.share) * pilot.skills.bonus(Skill::Bounty) / 100);
-            pilot.shares[enemy.id - 1] = pilot.share;
-            const auto share = static_cast<std::uint32_t>(pilot.share);
+            auto share = std::uint32_t(pool / count + (rank < pool % count));
+            share += share * pilot.skills.bonus(Skill::Bounty) / 100;
             pilot.credits = pilot.credits > ProfileLimit - share ? ProfileLimit : pilot.credits + share;
             ++pilot.kills;
-            pilot.defeated[pilot.defeatedCount++] = enemy.home().species;
-            if (enemy.home().species == Species::Sentinel && pilot.hunt.progress < pilot.hunt.required) ++pilot.hunt.progress;
+            // M1 has its own shares and campaign events for this tick.
+            if (home && (pilot.arenaContributed & enemy.mask()))
+                pilot.arenaContributed &= ~enemy.mask();
+            else
+            {
+                pilot.share = pilot.shares[enemy.id - 1] = int(share);
+                pilot.defeated[pilot.defeatedCount++] = enemy.home().species;
+                if (enemy.home().species == Species::Sentinel && pilot.hunt.progress < pilot.hunt.required) ++pilot.hunt.progress;
+            }
             pilot.hunt.settle(pilot.credits, pilot.points);
         }
         for (auto& pilot : pilots) pilot.contributed &= ~enemy.mask();

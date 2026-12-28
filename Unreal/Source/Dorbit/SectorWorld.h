@@ -24,6 +24,7 @@ class SectorWorld
         auto& arriving = sectors[next].fight.pilots[slot];
         arriving = current.pilots[slot];
         arriving.contributed = 0;
+        arriving.arenaContributed = 0;
         arriving.shares = {};
         arriving.share = 0;
         // Event counters and their last target IDs stay together. The
@@ -59,9 +60,11 @@ class SectorWorld
             if (membership[i] == ArenaIndex && ships[i].rescue)
             {
                 gates.run.depart(gates.keys[i], true);
-                // Rescue continues at home even if this death closes the run.
+                // Only forced rescue preserves claims on still-engaged enemies.
+                const auto pending = pilot(i).contributed;
                 arrive(ships[i], pilot(i), i, {0, arena.map, GalaxyGates::find(arena.map)->portal});
                 move(i, 0);
+                pilot(i).arenaContributed = pending;
             }
             peers[i] = {gates.keys[i], ships[i].position()};
         }
@@ -85,7 +88,7 @@ class SectorWorld
             unit = SentinelState(spawn.slot + 1, {unit.home().species, spawn.point});
             unit.life = spawn.life;
             unit.reload = int(spawn.grace);
-            for (auto& p : arena.fight.pilots) p.shares[spawn.slot] = 0;
+            arena.fight.clearCredit(unit, sectors.front().fight.pilots);
         }
         for (unsigned n = 0; n < step.winners; ++n)
             for (int i = 0; i < Capacity; ++i)
@@ -101,6 +104,7 @@ class SectorWorld
                 arrive(ships[i], pilot(i), i, {0, step.map, GalaxyGates::find(step.map)->portal});
                 move(i, 0);
             }
+        for (auto& p : sectors.front().fight.pilots) p.arenaContributed = 0;
         arena.fight.boxes = {};
         arena.map = 0;
     }
@@ -168,6 +172,7 @@ public:
                 continue;
             }
             locate(i, ships[i].map);
+            if (ships[i].docked) pilot(i).arenaContributed = 0;
         }
         if (!sectors.back().map && gates.run.openMap()) prepareArena(gates.run.openMap());
         for (std::size_t s = 0; s < ArenaIndex + (sectors.back().map != 0); ++s)
@@ -175,7 +180,8 @@ public:
             Ship local[Capacity]{};
             for (int i = 0; i < Capacity; ++i)
                 if (membership[i] == s) local[i] = ships[i];
-            sectors[s].advance(local, commands, sectorField(sectors[s].map, mapOne), &gates.run);
+            sectors[s].advance(local, commands, sectorField(sectors[s].map, mapOne), &gates.run,
+                s == ArenaIndex ? sectors.front().fight.pilots : nullptr);
             for (int i = 0; i < Capacity; ++i)
                 if (membership[i] == s) ships[i] = local[i];
         }

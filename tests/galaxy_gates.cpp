@@ -2,6 +2,7 @@
 #include "../Unreal/Source/Dorbit/GateRun.h"
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <limits>
 
 namespace
@@ -12,7 +13,12 @@ using namespace DorbitFlight::GalaxyGates;
 
 constexpr Key Alice{1}, Bob{2}, Builder{3}, Left{4};
 constexpr Jump home(Id map) { return {map, 0, Exit, true, false, 0}; }
-constexpr Jump enter(Id map) { return {0, map, find(map)->portal, true, false, 0}; }
+Jump enter(Id map)
+{
+    const auto* gate = find(map);
+    REQUIRE(gate);
+    return {0, map, gate->portal, true, false, 0};
+}
 constexpr bool catalogValid()
 {
     unsigned id = Vashar;
@@ -126,11 +132,12 @@ void progressAndBoxes()
 
 void signals()
 {
-    for (const auto& gate : Catalog)
+    for (unsigned i = 0; i < std::size(Catalog); ++i)
     {
+        const auto& gate = Catalog[i];
         Run run;
         Collector pilot{7,gate.signal.map,{}};
-        auto& stock = pilot.saved.gates[gate.map - Vashar];
+        auto& stock = pilot.saved.gates[i];
         std::uint32_t revision = 0, credits = ProfileLimit - 1, points = 999999;
         auto ask = [&](Action action, unsigned seq) {
             return run.request(action,gate.map,7,true,seq,revision,pilot.saved);
@@ -139,13 +146,13 @@ void signals()
         REQUIRE(ask(Action::Accept,1) == Result::Ok);
         REQUIRE(ask(Action::Accept,1) == Result::Stale && ask(Action::Accept,2) == Result::AlreadyActive);
         REQUIRE(pilot.saved.guarantees(pilot.map) && revision == 1);
-        pilot.pending[gate.map - Vashar] = gate.signal.required - 1;
+        pilot.pending[i] = gate.signal.required - 1;
         REQUIRE(settle(pilot,credits,points) && stock.progress == gate.signal.required - 1);
-        pilot.pending[gate.map - Vashar] = 2;
+        pilot.pending[i] = 2;
         REQUIRE(settle(pilot,credits,points) && stock.signal == SignalState::Done);
         REQUIRE(stock.parts == gate.signal.required + 1 + gate.signal.cache && !stock.progress);
         REQUIRE(credits == ProfileLimit && points == 1000000 && ask(Action::Accept,2) == Result::AlreadyDone);
-        pilot.pending[gate.map - Vashar] = gate.cost + 2 - stock.parts;
+        pilot.pending[i] = gate.cost + 2 - stock.parts;
         REQUIRE(settle(pilot,credits,points) && ask(Action::Assemble,2) == Result::Ok);
         REQUIRE(stock.parts == 2 && stock.signal == SignalState::Available);
         REQUIRE(ask(Action::Accept,3) == Result::Ok && stock.signal == SignalState::Active);
@@ -164,9 +171,13 @@ struct World
 
     void build(Id map)
     {
-        progress.gates[map - Vashar] = {find(map)->cost + 1,SignalState::Active,3};
+        const auto* gate = find(map);
+        REQUIRE(gate);
+        const auto index = map - Vashar;
+        REQUIRE(index < progress.gates.size());
+        auto& stock = progress.gates[index];
+        stock = {gate->cost + 1,SignalState::Active,3};
         REQUIRE(run.request(Action::Assemble,map,8,true,revision+1,revision,progress) == Result::Ok);
-        const auto& stock = progress.gates[map - Vashar];
         REQUIRE(stock.parts == 1 && stock.progress == 3 && stock.signal == SignalState::Active);
         REQUIRE(run.openMap() == map && run.status(Builder).builder == 8 && !run.status(Builder).entered);
     }
