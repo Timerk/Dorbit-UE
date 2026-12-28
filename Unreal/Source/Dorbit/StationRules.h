@@ -86,7 +86,7 @@ enum class StationResult
     CatchingUp, FixedModule, Building, MaxLevel, NeedBasic, NeedOre, NoJob, Unbuilt,
     SkillMax, SkillLocked, ResearchCap, NeedPoint, NeedStock, NoSkills, HoldFull,
     MissingExtra, ExtraFitted, RobotStarted, RobotStopped, Repaired, CombatLock, UnavailableGenerator, SlotOccupied, NoGenerator, EmptySlot, RewardLaser,
-    InTransit, NoShipment, NoTransport, NoManifest, NoSpace
+    InTransit, NoShipment, NoTransport, NoManifest, NoSpace, QueueFull
 };
 
 inline std::uint32_t repairCost(double hull, std::uint32_t balance, double maximum = 116000.)
@@ -102,7 +102,7 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
     std::uint32_t utc = 0, const Cargo& manifest = {})
 {
     using Result = StationResult;
-    if (!profile.valid() || sequence == 0 || !batches || batches > 10000) return Result::Invalid;
+    if (!profile.valid() || sequence == 0 || !validOrderSize(action, batches)) return Result::Invalid;
     const auto rounds = batches * PulseBatch;
     if (sequence <= profile.revision) return Result::Duplicate;
     if (sequence != profile.revision + 1 || sequence > ProfileLimit) return Result::OutOfSequence;
@@ -351,14 +351,27 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
             }
             break;
         }
-        if (action < StationAction::Build || action > StationAction::LastModule || !utc)
-            return Result::Invalid;
-        constexpr FoundryAction actions[] = {FoundryAction::Upgrade, FoundryAction::Instant,
-            FoundryAction::Rush, FoundryAction::Cancel, FoundryAction::Enable, FoundryAction::Disable};
-        const auto offset = std::uint32_t(action) - std::uint32_t(StationAction::Build);
-        switch (profile.foundry.command(actions[offset / 12], offset % 12, profile.credits, utc))
+        if (!utc) return Result::Invalid;
+        FoundryResult outcome;
+        if (collectorOrder(action))
+        {
+            const auto offset = std::uint32_t(action) - std::uint32_t(StationAction::BuyCreditRobot);
+            const auto kind = offset < 3 ? RobotKind::Credit : RobotKind::Advanced;
+            outcome = profile.foundry.buyRobots(FoundryBalance::CinderCollector + offset % 3,
+                kind, batches, profile.credits, utc);
+        }
+        else
+        {
+            if (action < StationAction::Build || action > StationAction::LastModule) return Result::Invalid;
+            constexpr FoundryAction actions[] = {FoundryAction::Upgrade, FoundryAction::Instant,
+                FoundryAction::Rush, FoundryAction::Cancel, FoundryAction::Enable, FoundryAction::Disable};
+            const auto offset = std::uint32_t(action) - std::uint32_t(StationAction::Build);
+            outcome = profile.foundry.command(actions[offset / 12], offset % 12, profile.credits, utc);
+        }
+        switch (outcome)
         {
         case FoundryResult::Ok: break;
+        case FoundryResult::QueueFull: return Result::QueueFull;
         case FoundryResult::CatchingUp: return Result::CatchingUp;
         case FoundryResult::Fixed: return Result::FixedModule;
         case FoundryResult::Busy: return Result::Building;
@@ -393,7 +406,7 @@ inline std::uint32_t digestBytes(const unsigned char* bytes, size_t count)
 
 struct Record
 {
-    std::uint32_t magic = 0x50524244, version = 9; // DBRP
+    std::uint32_t magic = 0x50524244, version = 10; // DBRP
     ProfileKind kind;
     StationProfile profile;
     std::uint32_t checksum = 0;
@@ -404,17 +417,18 @@ struct Record
         return digestBytes(bytes, sizeof(Record) - sizeof(checksum));
     }
 };
-static_assert(sizeof(StationProfile) == 476 && sizeof(Record) == 492);
+static_assert(sizeof(StationProfile) == 656 && sizeof(Record) == 672);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, hunt) == 64);
 
 using Result = StationResult;
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, arms) == 88);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, foundry) == 136);
-static_assert(offsetof(Record, profile) + offsetof(StationProfile, skills) == 296);
-static_assert(offsetof(Record, profile) + offsetof(StationProfile, kit) == 308);
-static_assert(offsetof(Record, profile) + offsetof(StationProfile, generators) == 332);
-static_assert(offsetof(Record, profile) + offsetof(StationProfile, bay) == 412);
-static_assert(offsetof(Record, profile) + offsetof(StationProfile, shipment) == 444);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, foundry) + offsetof(Foundry, robots) == 296);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, skills) == 476);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, kit) == 488);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, generators) == 512);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, bay) == 592);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, shipment) == 624);
 // Verify old records at their exact length before extending them in memory.
 // V1 ended at cargo, v2 at research points and v3 at the armory. V4 added industry, v5 research and v6 repair gear.
 inline Result decode(const unsigned char* data, size_t count, Record& record)
@@ -424,28 +438,32 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
         std::memcpy(&record, data, count);
         return Result::Ok;
     }
-    constexpr std::size_t lengths[] = {0, 56, 80, 128, 288, 300, 324, 404, 436};
+    constexpr std::size_t lengths[] = {0, 56, 80, 128, 288, 300, 324, 404, 436, 492};
     if (count < lengths[1] || count >= sizeof(Record)) return Result::Corrupt;
     std::uint32_t checksum;
     const auto payload = count - sizeof(checksum);
     std::memcpy(&checksum, data + payload, sizeof(checksum));
     if (checksum != digestBytes(data, payload)) return Result::Corrupt;
     record = {};
-    // v1 through v8 stored five resources. Insert the three new empty
-    // counters before the contract without shifting any later legacy fields.
+    // v1 through v8 stored five resources. v9 added three more and a
+    // shipment. Leave the v10 collector slots empty for all older pilots.
     auto* dest = reinterpret_cast<unsigned char*>(&record);
     std::memcpy(dest, data, 52);
     if (!record.version || record.version >= sizeof(lengths) / sizeof(lengths[0]) ||
         count != lengths[record.version]) return Result::Corrupt;
-    std::memcpy(dest + 64, data + 52, payload - 52);
+    const std::size_t cargoEnd = record.version < 9 ? 52 : 64;
+    if (cargoEnd == 64) std::memcpy(dest + 52, data + 52, 12);
+    const std::size_t afterLab = cargoEnd + (296 - 64);
+    std::memcpy(dest + 64, data + cargoEnd, (std::min)(afterLab, payload) - cargoEnd);
+    if (payload > afterLab) std::memcpy(dest + 476, data + afterLab, payload - afterLab);
     auto& p = record.profile;
-    if (cargoUnits(p.cargo) > p.skills.hold()) return Result::Corrupt;
+    if (record.version < 9 && cargoUnits(p.cargo) > p.skills.hold()) return Result::Corrupt;
     if (record.version < 8)
     {
         if (!p.fitted || p.fitted > WaymarkSlots) return Result::Corrupt;
         for (std::size_t i = 0; i < p.bay.slots.size(); ++i) p.bay.slots[i] = i < p.fitted ? 1u : 0u;
     }
-    record.version = 9;
+    record.version = Record{}.version;
     record.checksum = record.digest();
     return Result::Ok;
 }
@@ -566,7 +584,7 @@ struct ProfileFile
         StationStorage::Record record{};
         const auto result = StationStorage::readRecord(path, record);
         if (result != Result::Ok) return result;
-        if (record.magic != StationStorage::Record{}.magic || record.version != 9 ||
+        if (record.magic != StationStorage::Record{}.magic || record.version != StationStorage::Record{}.version ||
             record.checksum != record.digest() || !record.profile.valid() ||
             (record.kind != ProfileKind::Offline && record.kind != ProfileKind::Server))
             return Result::Corrupt;

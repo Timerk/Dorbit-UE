@@ -137,7 +137,7 @@ struct Snapshot
     Ship ships[Capacity]{};
     EncounterView encounter{};
 };
-static_assert(sizeof(Input) == 116 && sizeof(Ship) == 84 && sizeof(EncounterView) == 656 && sizeof(Snapshot) == 1508);
+static_assert(sizeof(Input) == 116 && sizeof(Ship) == 84 && sizeof(EncounterView) == 836 && sizeof(Snapshot) == 1688);
 
 struct Encounter
 {

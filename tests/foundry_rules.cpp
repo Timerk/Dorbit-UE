@@ -10,6 +10,8 @@ using namespace DorbitFlight;
 using namespace DorbitFlight::FoundryBalance;
 using Action = FoundryAction;
 using Result = FoundryResult;
+using Kind = RobotKind;
+constexpr auto Lifetime = CollectorRobots::Lifetime;
 
 void require(bool passed, const char* expression, int line)
 {
@@ -81,14 +83,19 @@ void referenceCases()
 void offline()
 {
     Foundry whole;
-    std::uint32_t wallet = 10000;
+    std::uint32_t wallet = 19000;
+    REQUIRE(whole.buyRobots(FrostCollector, Kind::Credit, 36, wallet, 17) == Result::Ok);
     REQUIRE(whole.command(Action::Instant, Basic, wallet, 17) == Result::Ok);
     REQUIRE(whole.command(Action::Upgrade, Storage, wallet, 17) == Result::Ok);
     REQUIRE(whole.command(Action::Upgrade, LimeCollector, wallet, 28) == Result::Ok);
     Foundry split = whole, bounded = whole;
     REQUIRE(whole.advance(400000, 10000));
+    REQUIRE(whole.robots[Frostspar].started[0] == 17 + 2 * Lifetime);
     for (std::uint32_t at = 31; at < 400000; at += 137) REQUIRE(split.advance(at));
     REQUIRE(split.advance(400000) && same(split, whole));
+    auto buying = bounded;
+    REQUIRE(buying.buyRobots(FrostCollector, Kind::Advanced, 1, wallet, 400000) == Result::CatchingUp);
+    REQUIRE(buying.lastUtc < 400000 && !buying.robots[Frostspar].advanced && wallet == 8000);
     REQUIRE(bounded.command(Action::Disable, Solar, wallet, 400000) == Result::CatchingUp);
     REQUIRE(bounded.lastUtc < 400000 && bounded.enabled[Solar] && wallet == 8000);
     while (bounded.lastUtc < 400000)
@@ -123,6 +130,144 @@ void offline()
     REQUIRE(f.command(Action::Upgrade, CinderCollector, wallet, epoch) == Result::Ok);
     REQUIRE(f.advance(epoch + 480 + 43, 4));
     REQUIRE(f.level[CinderCollector] == 5 && f.stock[Cinderite] == 71);
+}
+
+void robotOrders()
+{
+    auto f = isolated();
+    auto& group = f.robots[Cinderite];
+    std::uint32_t wallet = 66000;
+    // skylab_test.gd: advanced robots wait behind active credit robots.
+    REQUIRE(f.buyRobots(CinderCollector, Kind::Credit, 24, wallet, 0) == Result::Ok);
+    REQUIRE(f.buyRobots(CinderCollector, Kind::Advanced, 12, wallet, 0) == Result::Ok);
+    REQUIRE(!wallet && group.count == 12 && group.credit == 12 && group.advanced == 12);
+    REQUIRE(group.bonusPercent() == 12 && !f.rates()[CinderCollector]);
+    REQUIRE(f.advance(Lifetime - 1, 2) && group.expires(0) == Lifetime);
+    REQUIRE(f.advance(Lifetime, 1) && group.started[0] == Lifetime);
+    REQUIRE(group.credit == 12 && !group.advanced && group.bonusPercent() == 48);
+    REQUIRE(f.advance(2 * Lifetime, 1) && group.started[11] == 2 * Lifetime);
+    REQUIRE(!group.credit && group.bonusPercent() == 12);
+    REQUIRE(f.advance(3 * Lifetime, 1) && !group.count && !group.bonusPercent());
+    REQUIRE(f.valid() && f.stock == FoundryStock{});
+
+    f = isolated();
+    f.enabled[CinderCollector] = 1;
+    wallet = 5000;
+    REQUIRE(f.buyRobots(CinderCollector, Kind::Advanced, 1, wallet, 0) == Result::Ok);
+    REQUIRE(!wallet && group.bonusPercent() == 4 && f.rates()[CinderCollector] == 18720);
+    const auto before = f;
+    wallet = 4999;
+    REQUIRE(f.buyRobots(CinderCollector, Kind::Advanced, 1, wallet, 0) == Result::NeedCredits);
+    REQUIRE(f.buyRobots(CinderCollector, Kind::Credit, 0, wallet, 0) == Result::Invalid);
+    REQUIRE(f.buyRobots(CinderCollector, Kind::Credit, 1000001, wallet, 0) == Result::Invalid);
+    REQUIRE(f.buyRobots(CinderCollector, Kind(7), 1, wallet, 0) == Result::Invalid);
+    REQUIRE(f.buyRobots(Transport, Kind::Credit, 1, wallet, 0) == Result::Invalid);
+    REQUIRE(f.buyRobots(EmberRefinery, Kind::Credit, 1, wallet, 0) == Result::Invalid);
+    REQUIRE(wallet == 4999 && same(before, f));
+    wallet = 2000000000;
+    REQUIRE(f.buyRobots(CinderCollector, Kind::Advanced, 1000000, wallet, 0) == Result::NeedCredits);
+    REQUIRE(wallet == 2000000000 && same(before, f)); // Five billion must not wrap.
+    REQUIRE(f.buyRobots(CinderCollector, Kind::Credit, 1000000, wallet, 0) == Result::Ok);
+    REQUIRE(wallet == 1750000000 && group.credit == 999989 && group.bonusPercent() == 15);
+    group.credit = CollectorRobots::QueueLimit - 1;
+    REQUIRE(f.buyRobots(CinderCollector, Kind::Credit, 1, wallet, 0) == Result::Ok);
+    REQUIRE(f.buyRobots(CinderCollector, Kind::Credit, 1, wallet, 0) == Result::QueueFull);
+    REQUIRE(group.credit == 2000000000 && wallet == 1749999750);
+    REQUIRE(f.buyRobots(CinderCollector, Kind::Advanced, 1, wallet, 0) == Result::Ok);
+    REQUIRE(group.advanced == 1 && group.credit == 2000000000 && f.valid());
+    f.level[FrostCollector] = 0;
+    REQUIRE(f.buyRobots(FrostCollector, Kind::Credit, 1, wallet, 0) == Result::Unbuilt);
+
+    // At a fixed point, skip idle minutes but spend budget on every refill.
+    REQUIRE(f.command(Action::Disable, CinderCollector, wallet, 0) == Result::Ok);
+    REQUIRE(!f.advance(65 * Lifetime, 64) && f.lastUtc == 64 * Lifetime);
+    REQUIRE(group.started[0] == f.lastUtc && !group.advanced && group.credit == 2000000000 - (64 * 12 - 1));
+    REQUIRE(f.advance(65 * Lifetime, 1) && group.credit == 2000000000 - (65 * 12 - 1) && f.valid());
+}
+
+void robotTiming()
+{
+    auto f = isolated();
+    auto& group = f.robots[Cinderite];
+    std::uint32_t wallet = 1000000;
+    REQUIRE(f.buyRobots(CinderCollector, Kind::Advanced, 12, wallet, 17) == Result::Ok);
+    REQUIRE(f.buyRobots(CinderCollector, Kind::Credit, 1, wallet, 9) == Result::Ok);
+    REQUIRE(f.advance(Lifetime, 2));
+    REQUIRE(f.command(Action::Enable, CinderCollector, wallet, Lifetime) == Result::Ok);
+    REQUIRE(!f.advance(Lifetime + 60, 1));
+    REQUIRE(f.lastUtc == Lifetime + 17 && group.count == 1 && group.started[0] == f.lastUtc);
+    REQUIRE(f.valid() && f.carry[CinderCollector] == 17 * 26640);
+    REQUIRE(f.advance(Lifetime + 60, 1));
+    const auto earned = 17 * 26640 + 43 * 18180;
+    REQUIRE(f.stock[Cinderite] == earned / Unit && f.carry[CinderCollector] == earned % Unit);
+
+    // Power returns for the final minute. Its entire output still earns
+    // the bonus when expiry falls exactly on the settlement boundary.
+    f = isolated();
+    f.enabled[CinderCollector] = 1;
+    f.enabled[Solar] = 0;
+    REQUIRE(f.buyRobots(CinderCollector, Kind::Advanced, 12, wallet, 0) == Result::Ok);
+    REQUIRE(!f.rates()[CinderCollector]);
+    REQUIRE(f.command(Action::Enable, Solar, wallet, Lifetime - 60) == Result::Ok);
+    Foundry::Minute minute;
+    REQUIRE(f.advance(Lifetime, 1, &minute) && minute.rates[CinderCollector] == 26640);
+    REQUIRE(f.stock[Cinderite] == 44 && !group.count && f.rates()[CinderCollector] == 18000);
+
+    f = isolated();
+    f.level[Basic] = 2;
+    f.stock = {40, 40, 40};
+    f.enabled[CinderCollector] = 1;
+    REQUIRE(f.command(Action::Upgrade, CinderCollector, wallet, 0) == Result::Ok);
+    REQUIRE(f.buyRobots(CinderCollector, Kind::Credit, 2, wallet, 17) == Result::Ok);
+    REQUIRE(f.buyRobots(CinderCollector, Kind::Advanced, 2, wallet, 49) == Result::Ok);
+    REQUIRE(f.buyRobots(CinderCollector, Kind::Credit, 10, wallet, 48) == Result::Ok);
+    REQUIRE(!f.rates()[CinderCollector] && group.started[11] == 49);
+    REQUIRE(f.advance(120) && !f.stock[Cinderite] && f.rates()[CinderCollector] == 28320);
+    REQUIRE(f.advance(Lifetime + 17) && group.advancedMask == 3 && !group.credit);
+    REQUIRE(group.started[0] == 49 && group.started[10] == Lifetime + 17);
+    REQUIRE(f.advance(Lifetime + 49) && group.count == 2 && !group.advancedMask);
+    REQUIRE(f.valid() && group.started[0] == Lifetime + 17 && !group.started[2]);
+
+    // Neither expiry nor the next activation may wrap into the past.
+    f = isolated();
+    REQUIRE(f.buyRobots(LimeCollector, Kind::Advanced, 13, wallet, UINT32_MAX - Lifetime) == Result::Ok);
+    REQUIRE(f.advance(UINT32_MAX) && f.valid());
+    REQUIRE(f.robots[Limespar].count == 1 && f.robots[Limespar].expires(0) > UINT32_MAX);
+}
+
+void robotValidation()
+{
+    Foundry f;
+    auto& group = f.robots[Cinderite];
+    group.count = 1;
+    REQUIRE(!f.valid());
+    f = isolated();
+    group.credit = 1;
+    REQUIRE(!f.valid());
+    group.count = 13;
+    REQUIRE(!f.valid());
+    group.count = 12;
+    group.credit = CollectorRobots::QueueLimit + 1;
+    REQUIRE(!f.valid());
+    group = {};
+    group.started[2] = 1;
+    REQUIRE(!f.valid());
+    group.count = 3;
+    REQUIRE(!f.valid());
+    f.lastUtc = 1;
+    REQUIRE(f.valid());
+    group.started[0] = 1;
+    REQUIRE(!f.valid());
+    group.started[0] = 0;
+    group.advancedMask = 8;
+    REQUIRE(!f.valid());
+    group.advancedMask = 7;
+    REQUIRE(f.valid());
+    f.level[CinderCollector] = 0;
+    REQUIRE(!f.valid());
+    f.level[CinderCollector] = 1;
+    f.lastUtc = Lifetime;
+    REQUIRE(!f.valid() && !f.advance(Lifetime + 1));
 }
 
 void powerAndStorage()
@@ -300,6 +445,9 @@ int main()
     bootstrap();
     referenceCases();
     offline();
+    robotOrders();
+    robotTiming();
+    robotValidation();
     powerAndStorage();
     recipes();
     construction();

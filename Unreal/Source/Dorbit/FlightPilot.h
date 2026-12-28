@@ -115,7 +115,8 @@ private:
     bool bSaveError = false, bTrial = false;
     bool bStation = false;
     EServicePanel Panel = EServicePanel::Services;
-    bool bForecast = false;
+    bool bForecast = false, bCollectors = false;
+    uint32 CollectorIndex = 0, RobotCount = 1;
     uint32 ForecastOre = 0, ForecastHour = DorbitFlight::FoundryForecast::Hours;
     uint32 ModuleIndex = 0, SkillIndex = 0, GeneratorIndex = 0, SlotIndex = 2;
     DorbitFlight::Cargo Manifest{};

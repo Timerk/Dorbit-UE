@@ -38,8 +38,51 @@ FoundryForecast forecast(const Foundry& lab)
     return plan;
 }
 
+void robotForecast()
+{
+    constexpr auto start = CollectorRobots::Lifetime;
+    Foundry lab;
+    std::uint32_t wallet = 1000000;
+    REQUIRE(lab.advance(start));
+    // skylab_test.gd: the first two minutes use twelve credit robots,
+    // then one second later a single advanced replacement starts.
+    lab.level[Basic] = 2;
+    REQUIRE(lab.command(FoundryAction::Upgrade, Storage, wallet, start) == FoundryResult::Ok);
+    REQUIRE(lab.command(FoundryAction::Upgrade, LimeCollector, wallet, start) == FoundryResult::Ok);
+    REQUIRE(lab.buyRobots(CinderCollector, RobotKind::Credit, 12, wallet, start) == FoundryResult::Ok);
+    REQUIRE(lab.buyRobots(CinderCollector, RobotKind::Advanced, 1, wallet, start) == FoundryResult::Ok);
+    lab.robots[Cinderite].started.fill(121);
+    auto plan = forecast(lab);
+    REQUIRE(plan.rows[Cinderite].hourly[1] == 1120 + 1876 - 1200);
+    REQUIRE(plan.rows[Limespar].hourly.back() > 10000);
+
+    // Godot 4.7.2 at 8f50b76e, with an expiry every second for 36 seconds.
+    // The forecast must survive even when a minute needs over 16 intervals.
+    lab = {};
+    REQUIRE(lab.advance(start));
+    for (unsigned c = 0; c < lab.robots.size(); ++c)
+    {
+        const auto id = CinderCollector + c;
+        REQUIRE(lab.buyRobots(id, RobotKind::Credit, 7 + c, wallet, start) == FoundryResult::Ok);
+        REQUIRE(lab.buyRobots(id, RobotKind::Advanced, 9 + c, wallet, start) == FoundryResult::Ok);
+        REQUIRE(lab.buyRobots(id, RobotKind::Credit, 6, wallet, start) == FoundryResult::Ok);
+        for (unsigned i = 0; i < CollectorRobots::Slots; ++i)
+            lab.robots[c].started[i] = 1 + c * CollectorRobots::Slots + i;
+    }
+    plan = forecast(lab);
+    REQUIRE(plan.rows[Cinderite].hourly[1] == 2196 && plan.rows[Cinderite].full == 31740);
+    REQUIRE(plan.rows[Frostspar].hourly[1] == 2339 && plan.rows[Frostspar].full == 27780);
+    REQUIRE(plan.rows[Limespar].hourly[1] == 2446 && plan.rows[Limespar].full == 25380);
+    REQUIRE(plan.rows[Cinderite].made == 37580 && plan.rows[Cinderite].used == 28800);
+    REQUIRE(!lab.advance(start + 60, 16) && lab.valid() && lab.lastUtc == start + 16);
+    REQUIRE(lab.advance(start + 60, 21));
+    REQUIRE((lab.stock == FoundryStock{1217, 1218, 1218, 1, 1}));
+    REQUIRE(lab.carry[CinderCollector] == 11340 && lab.carry[FrostCollector] == 34380);
+}
+
 int main()
 {
+    robotForecast();
     Foundry lab;
     FoundryForecast plan;
     REQUIRE(!plan.calculate(lab));

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CollectorRobots.h"
 #include "FoundryBalance.h"
 #include <algorithm>
 #include <type_traits>
@@ -9,7 +10,7 @@ namespace DorbitFlight
 enum class FoundryAction { Upgrade, Instant, Rush, Cancel, Enable, Disable };
 enum class FoundryResult
 {
-    Ok, Invalid, CatchingUp, Fixed, Busy, MaxLevel, NeedBasic, NeedOre, NeedCredits, NoJob, Unbuilt
+    Ok, Invalid, CatchingUp, Fixed, Busy, MaxLevel, NeedBasic, NeedOre, NeedCredits, NoJob, Unbuilt, QueueFull
 };
 
 struct FoundryPower
@@ -39,6 +40,7 @@ struct Foundry
     Modules finish{}, carry{};
     Flags level{}, enabled{};
     std::uint32_t fairTurn = 0;
+    std::array<CollectorRobots, 3> robots{};
 
     bool started() const { return level[FoundryBalance::Basic] != 0; }
 
@@ -67,6 +69,8 @@ struct Foundry
     bool valid() const
     {
         using namespace FoundryBalance;
+        for (std::size_t i = 0; i < robots.size(); ++i)
+            if (!robots[i].valid(lastUtc, level[CinderCollector + i] != 0)) return false;
         if (!started())
             return !lastUtc && !fairTurn && stock == FoundryStock{} && level == Flags{} &&
                 enabled == Flags{} && finish == Modules{} && carry == Modules{};
@@ -86,8 +90,11 @@ struct Foundry
                     return false;
             }
             if (!carry[i]) continue;
-            const auto nominal = rate(i, level[i]);
+            auto nominal = rate(i, level[i]);
             if (!nominal || !enabled[i] || finish[i]) return false;
+            // A bonus may have expired after earning part of this minute.
+            if (i >= CinderCollector && i <= LimeCollector)
+                nominal += nominal / 100 * CollectorRobots::AdvancedBonus * CollectorRobots::Slots;
             const auto limit = (i == Catalyst ? 2u : 1u) * Unit + nominal * (lastUtc % 60);
             if (carry[i] >= limit) return false;
         }
@@ -122,6 +129,12 @@ struct Foundry
         Modules result{};
         for (std::size_t i = 0; i < level.size(); ++i)
             if (grid.admitted[i] && !finish[i]) result[i] = FoundryBalance::rate(i, level[i]);
+        for (std::size_t i = 0; i < robots.size(); ++i)
+        {
+            auto& gross = result[FoundryBalance::CinderCollector + i];
+            // V1 collector rates are multiples of 300 tenths/hour.
+            gross += gross / 100 * robots[i].bonusPercent();
+        }
         return result;
     }
 
@@ -144,6 +157,8 @@ struct Foundry
             auto stop = utc;
             for (auto end : finish)
                 if (end && end < stop) stop = end;
+            for (const auto& group : robots)
+                if (group.count && group.expires(0) < stop) stop = std::uint32_t(group.expires(0));
             const auto gross = rates();
             const auto caps = capacities();
             while (lastUtc < stop)
@@ -163,15 +178,38 @@ struct Foundry
                 if (span == 60 && oldStock == stock && oldCarry == carry && oldTurn == fairTurn)
                     lastUtc = stop - stop % 60;
             }
-            // A job ending exactly on a boundary takes effect after settlement.
+            // Events exactly on a boundary take effect after settlement.
             for (std::size_t i = 0; i < finish.size(); ++i)
                 if (finish[i] == lastUtc)
                 {
                     ++level[i];
                     finish[i] = 0;
                 }
+            for (auto& group : robots) group.refill(lastUtc);
         }
         return true;
+    }
+
+    FoundryResult buyRobots(std::size_t id, RobotKind kind, std::uint32_t amount,
+        std::uint32_t& wallet, std::uint32_t utc)
+    {
+        using namespace FoundryBalance;
+        using Result = FoundryResult;
+        if (id < CinderCollector || id > LimeCollector || !amount || amount > CollectorRobots::OrderLimit ||
+            (kind != RobotKind::Credit && kind != RobotKind::Advanced)) return Result::Invalid;
+        if (!advance(utc)) return valid() ? Result::CatchingUp : Result::Invalid;
+        if (!level[id]) return Result::Unbuilt;
+        auto& group = robots[id - CinderCollector];
+        const bool advanced = kind == RobotKind::Advanced;
+        auto& queue = advanced ? group.advanced : group.credit;
+        if (queue > CollectorRobots::QueueLimit - amount) return Result::QueueFull;
+        const auto price = advanced ? CollectorRobots::AdvancedPrice : CollectorRobots::CreditPrice;
+        const auto total = std::uint64_t(amount) * price;
+        if (wallet < total) return Result::NeedCredits;
+        wallet -= std::uint32_t(total);
+        queue += amount;
+        group.refill(lastUtc);
+        return Result::Ok;
     }
 
     // The caller handles request sequencing and commits wallet and state
@@ -314,7 +352,7 @@ private:
     }
 };
 
-static_assert(sizeof(Foundry) == 160 && alignof(Foundry) == 4 &&
+static_assert(sizeof(Foundry) == 340 && offsetof(Foundry, robots) == 160 && alignof(Foundry) == 4 &&
     std::is_standard_layout<Foundry>::value && std::is_trivially_copyable<Foundry>::value,
     "Foundry persistence layout changed");
 }

@@ -211,7 +211,7 @@ void migrate(const ProfileFile& file)
     REQUIRE(!profile.points && !profile.hunt.run && profile.fitted == 2 && cargoUnits(profile.cargo) == 26);
     REQUIRE(fs::file_size(file.path) == 56);
     REQUIRE(file.transact(profile, {}, {}, Action::AcceptHunt, 3) == Result::Ok);
-    REQUIRE(fs::file_size(file.path) == 492);
+    REQUIRE(fs::file_size(file.path) == 672);
     REQUIRE(profile.arms.rockets == StarterRockets);
     REQUIRE(file.load(profile) == Result::Ok && profile.hunt.run == 3 && profile.hunt.required == 2);
     ++fields[5];
@@ -238,9 +238,12 @@ void migrate(const ProfileFile& file)
     const auto* bytes = reinterpret_cast<const unsigned char*>(&earlier);
     auto writeEarlier = [&](size_t payload)
     {
-        unsigned char legacyBytes[432]{};
-        std::memcpy(legacyBytes, bytes, 52);
-        std::memcpy(legacyBytes + 52, bytes + 64, payload - 52);
+        unsigned char legacyBytes[488]{};
+        const size_t end = earlier.version < 9 ? 52 : 64;
+        std::memcpy(legacyBytes, bytes, end);
+        std::memcpy(legacyBytes + end, bytes + 64, (std::min)(payload - end, size_t(232)));
+        if (payload > end + 232)
+            std::memcpy(legacyBytes + end + 232, bytes + 476, payload - end - 232);
         const auto checksum = StationStorage::digestBytes(legacyBytes, payload);
         out.open(fs::u8path(file.path), std::ios::binary);
         out.write(reinterpret_cast<const char*>(legacyBytes), std::streamsize(payload));
@@ -294,6 +297,21 @@ void migrate(const ProfileFile& file)
     REQUIRE(!profile.shipment.sequence && profile.bay.slots[3] == 3 && profile.cargo[4] == 2);
     REQUIRE(!profile.cargo[5] && !profile.cargo[6] && !profile.cargo[7] && profile.kit.model == 1);
     REQUIRE(profile.generators.stats().speed == 43 && profile.hunt.progress == 1);
+
+    // v9 can legitimately contain a pending shipment or an overfull hold.
+    earlier.version = 9;
+    earlier.profile = profile;
+    earlier.profile.cargo[7] = 4;
+    earlier.profile.shipment = {{0, 0, 0, 0, 0, 2}, 6, 800, 860};
+    writeEarlier(488);
+    REQUIRE(profile.shipment.manifest[5] == 2 && profile.shipment.arrival == 860);
+    REQUIRE(profile.cargo[7] == 4 && !profile.foundry.robots[0].count && profile.bay.slots[3] == 3);
+    earlier.profile.shipment = {};
+    earlier.profile.cargo[6] = profile.skills.hold();
+    writeEarlier(488);
+    REQUIRE(profile.cargo[6] == profile.skills.hold() && profile.kit.model == 1);
+    REQUIRE(file.transact(profile, {}, {}, Action::SellAll, 7) == Result::Ok);
+    REQUIRE(fs::file_size(file.path) == sizeof(StationStorage::Record));
 }
 
 void productionOrders()
@@ -341,6 +359,63 @@ void contracts()
     REQUIRE(apply(Action::BuyPulse) == Result::Ok && profile.credits == ProfileLimit - 5520);
 }
 
+void collectorOrders(const ProfileFile& file)
+{
+    PilotAccount account;
+    REQUIRE(account.open(file.path, file.kind));
+    SentinelPilot pilot;
+    account.equip(pilot);
+    Ship ship{1};
+    Input buy;
+    buy.request = buy.transaction = 1;
+    buy.action = std::uint32_t(Action::BuyAdvancedRobot) + 1;
+    buy.batches = 1000001;
+    REQUIRE(!buy.valid());
+    --buy.batches;
+    REQUIRE(buy.valid());
+    REQUIRE(account.request(buy, ship, pilot, 0, 1000));
+    REQUIRE(account.result == Result::InsufficientCredits && !account.profile.revision);
+    buy.action = std::uint32_t(Action::BuyCreditRobot) + 1;
+    buy.batches = 14;
+    account.wait = 0;
+    ++buy.request;
+    REQUIRE(account.request(buy, ship, pilot, 0, 1000) && account.result == Result::Ok);
+    REQUIRE(pilot.credits == 14500 && account.profile.foundry.robots[1].credit == 2);
+    buy.action = std::uint32_t(Action::BuyAdvancedRobot) + 1;
+    buy.batches = 1;
+    account.wait = 0;
+    ++buy.request;
+    ++buy.transaction;
+    REQUIRE(account.request(buy, ship, pilot, 0, 1001) && account.result == Result::Ok);
+    REQUIRE(pilot.credits == 9500);
+
+    // Load through a new authority after all twelve active robots expired.
+    // A replay during catch-up must neither debit credits nor start a new job.
+    PilotAccount returned;
+    REQUIRE(returned.open(file.path, file.kind));
+    returned.equip(pilot);
+    constexpr auto later = 1000 + CollectorRobots::Lifetime + 10;
+    REQUIRE(returned.request(buy, ship, pilot, 0, later));
+    REQUIRE(returned.result == Result::CatchingUp);
+    for (int i = 0; i < 50 && returned.production.lastUtc < later; ++i)
+        REQUIRE(returned.request({}, ship, pilot, 0, later));
+    REQUIRE(returned.production.lastUtc == later);
+    ++buy.request;
+    REQUIRE(returned.request(buy, ship, pilot, 0, later) && returned.result == Result::Duplicate);
+    EncounterView view{};
+    returned.describe(view);
+    const auto& robots = view.foundry.robots[1];
+    REQUIRE(view.revision == 2 && pilot.credits == 9500 && robots.count == 3);
+    REQUIRE(robots.advancedMask == 1 && robots.started[0] == later - 10);
+    REQUIRE(!robots.credit && !robots.advanced && robots.bonusPercent() == 6);
+    --pilot.rounds;
+    REQUIRE(returned.settle(pilot, true));
+    StationProfile saved;
+    REQUIRE(file.load(saved) == Result::Ok && saved.foundry.robots[1].count == 3);
+    REQUIRE(saved.ammo == 9999 && saved.credits == 9500 && saved.revision == 2);
+    REQUIRE(fs::remove(file.path));
+}
+
 void corruption(const ProfileFile& file)
 {
     StationStorage::Record data{};
@@ -383,6 +458,9 @@ int main()
     const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
     const auto dir = "station-test-" + std::to_string(unique);
     REQUIRE(fs::create_directory(dir));
+    const auto robots = dir + "/collectors.profile";
+    collectorOrders({robots.c_str(), ProfileKind::Offline});
+    collectorOrders({robots.c_str(), ProfileKind::Server});
     const auto offline = dir + "/guest-\xc3\xa9.profile", server = dir + "/server.profile";
     journey({offline.c_str(), ProfileKind::Offline});
     journey({server.c_str(), ProfileKind::Server});

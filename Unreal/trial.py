@@ -258,12 +258,13 @@ def check_package():
                             f"-abslog={log}"], cwd=root, check=True, timeout=600)
             receipt = re.search(rf"DORBIT_UPGRADE_OK returning={returning} credits=(\d+) rounds=(\d+) revision=(\d+)",
                                 checked_log(log))
-            if not receipt or receipt[3] != "9" or int(receipt[2]) not in range(9906, 9923, 2):
+            if not receipt or receipt[3] != "10" or int(receipt[2]) not in range(9906, 9923, 2):
                 sys.exit(f"Upgrade did not complete. See {log}")
             if not returning:
-                forecast = root / "Dorbit/Saved/Forecast.png"
-                check_capture(forecast, started)
-                shutil.copyfile(forecast, SAVED / forecast.name)
+                for name in ("Forecast.png", "Collectors.png"):
+                    capture = root / "Dorbit/Saved" / name
+                    check_capture(capture, started)
+                    shutil.copyfile(capture, SAVED / name)
             if saved is not None and saved != receipt.groups():
                 sys.exit(f"Guest balance, ammo or loadout changed across restart. See {log}")
             saved = receipt.groups()

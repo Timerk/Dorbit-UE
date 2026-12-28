@@ -68,10 +68,10 @@ class FlightPackageTest(unittest.TestCase):
             trial.require_package()
 
 
-VERSION = 0x0E425244
+VERSION = 0x0F425244
 INPUT = struct.Struct("<IIbbbBffII")
 SHIP = struct.Struct("<I10f10I")
-ENCOUNTER = struct.Struct("<13f51I3f33I24BI12B54I")
+ENCOUNTER = struct.Struct("<13f51I3f33I24BI" + "14I2H" * 3 + "12B54I")
 
 
 ENDPOINT = os.getenv("DORBIT_TEST_ENDPOINT")
@@ -104,7 +104,10 @@ class FlightServerTest(unittest.TestCase):
         version, owner, self.ack = struct.unpack_from("<III", packet)
         self.assertEqual(version, VERSION)
         ships = {record[0]: record[1:] for record in SHIP.iter_unpack(packet[12:-ENCOUNTER.size]) if record[0]}
-        self.fight = ENCOUNTER.unpack_from(packet, 12 + SHIP.size * 10)
+        view = ENCOUNTER.unpack_from(packet, 12 + SHIP.size * 10)
+        # Per collector: two queues, twelve activation times, count and kind mask.
+        self.collectors = [view[i:i + 16] for i in (125, 141, 157)]
+        self.fight = view[:125] + view[173:]
         self.assertIn(owner, ships)
         return owner, ships
 
@@ -124,6 +127,7 @@ class FlightServerTest(unittest.TestCase):
             control.sendall(self.command(control, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
             pilot, _ = self.read(control)
             for args in (dict(manifest=(1,) * 8), dict(pulse=4), dict(weapon=10, press=1), dict(batches=0), dict(batches=10001), dict(weapon=1),
+                         dict(action=253, request=1, transaction=1, batches=1000001),
                          dict(weapon=1, press=1, action=10, request=1, transaction=1)):
                 with self.connect() as peer:
                     peer.sendall(self.command(peer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0, **args))
@@ -449,6 +453,38 @@ class FlightServerTest(unittest.TestCase):
             self.assertEqual(self.fight[172:183], ore + (1, start, end))
             self.assertEqual(self.fight[183:], (0,) * 8)
             self.assertEqual(self.fight[32], 1)
+
+    def test_collector_orders_are_private_and_durable(self):
+        key = os.urandom(16)
+        with self.connect(key) as peer, self.connect() as observer:
+            # Fill Cinderite, queue both kinds and run two advanced Limespar robots.
+            orders = [(253, 13, 1, 0, 14750), (256, 1, 2, 0, 9750),
+                      (256, 1, 2, 1, 9750), (258, 2, 3, 8, 9750), (258, 1, 3, 0, 4750)]
+            for i, (action, amount, order, result, balance) in enumerate(orders, 1):
+                peer.sendall(self.command(peer, VERSION, i, 0, 0, 0, 0, 0, 0, 0, 0,
+                                          action=action, request=i, transaction=order, batches=amount))
+                for _ in range(5):
+                    self.read(peer)
+                self.assertEqual((self.fight[17], self.fight[34]), (balance, result))
+            stored = self.collectors
+            self.assertEqual(stored[0][:2], (1, 1))
+            self.assertEqual(stored[0][14:], (12, 0))
+            self.assertTrue(all(0 < t <= self.fight[67] for t in stored[0][2:14]))
+            self.assertEqual(stored[1], (0,) * 16)
+            self.assertEqual(stored[2][14:], (1, 1))
+            observer.sendall(self.command(observer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
+            _, ships = self.read(observer)
+            self.assertEqual(len(ships), 2)
+            self.assertEqual(self.collectors, [(0,) * 16] * 3)
+            peer.shutdown(socket.SHUT_WR)
+            while peer.recv(4096):
+                pass
+        with self.connect(key) as peer:
+            peer.sendall(self.command(peer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+                                      action=258, request=1, transaction=3))
+            self.read(peer)
+            self.assertEqual(self.collectors, stored)
+            self.assertEqual((self.fight[17], self.fight[32], self.fight[34]), (4750, 3, 1))
 
     def test_foundry_transactions_survive_reconnect(self):
         key = os.urandom(16)
