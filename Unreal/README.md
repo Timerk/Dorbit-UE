@@ -37,10 +37,12 @@ verify that the standalone build works outside the checkout.
 
 The packaged check also runs a second guest through Comms Check, the
 journal and Roll Call with an escort. For this part alone in the editor,
-run `py -3.12 Unreal/trial.py check --crew`. The test flies to the first
-mission on autopilot, tracks a job, places the ship at the M2 gate, jumps
-and restarts. It checks the earned credits, mission and tracked job across
-both launches. Inspect `Journal.png`, `RollCall.png`, `CrewJump.png` and
+run `py -3.12 Unreal/trial.py check --crew`. The guest docks, accepts
+three hunts and launches. It flies to the first mission on autopilot,
+tracks a job, jumps from the M2 gate and restarts. Both launches check
+the three hunt targets, earned credits, mission, tracked job and revision.
+Inspect `HuntBoard.png`, `HuntsDocked.png` and `HuntsFlight.png` for the
+contracts. The remaining captures are `Journal.png`, `RollCall.png`, `CrewJump.png` and
 `CrewReturn.png` in `Unreal/Saved/`. Its profile and wingman setting
 are isolated from your game.
 

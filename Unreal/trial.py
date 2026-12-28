@@ -275,14 +275,15 @@ def check_crew(launch, captures):
     for returning, mode in enumerate(("DorbitCrew", "DorbitCrewReturn")):
         started = time.time()
         content = launch(mode)
-        receipt = re.search(rf"DORBIT_CREW_OK returning={returning} step=1 tracked=0 credits=(\d+) revision=(\d+)\b",
+        receipt = re.search(rf"DORBIT_CREW_OK returning={returning} step=1 tracked=0 hunts=3 credits=(\d+) revision=(\d+)\b",
                             content)
-        if not receipt or int(receipt[1]) != 18300 or not int(receipt[2]):
+        if not receipt or int(receipt[1]) != 18300 or int(receipt[2]) < 4:
             sys.exit(f"Campaign flight did not complete. See the {mode} log.")
         if returning and receipt.groups() != saved:
             sys.exit("Campaign reward or revision changed across restart.")
         saved = receipt.groups()
-        names = ("CrewReturn.png",) if returning else ("Journal.png", "RollCall.png", "CrewJump.png")
+        names = ("CrewReturn.png",) if returning else (
+            "HuntBoard.png", "HuntsDocked.png", "HuntsFlight.png", "Journal.png", "RollCall.png", "CrewJump.png")
         check_images(captures, names, started)
 
 
@@ -439,7 +440,7 @@ def main():
     parser.add_argument("--small", action="store_true", help="Play at 1152 x 648")
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--journey", action="store_true", help="Check guest restart and gate travel in the editor")
-    checks.add_argument("--crew", action="store_true", help="Check campaign, Roll Call and escort in the editor")
+    checks.add_argument("--crew", action="store_true", help="Check hunts, campaign, Roll Call and escort in the editor")
     args = parser.parse_args()
     task = args.task
     if (args.journey or args.crew) and task != "check":

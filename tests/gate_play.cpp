@@ -406,7 +406,7 @@ void sharedRescue(AfterRescue next)
     t.join(1, 2);
     if (next == AfterRescue::SimultaneousKills)
     {
-        t.world.pilot(1).campaign = {Campaign::index("first_contact")};
+        t.world.pilot(1).campaign = {std::uint8_t(Campaign::index("first_contact"))};
         for (auto action : {541u, 542u, 540u}) t.order(1, action, S::Ok);
     }
     const auto& gate = G::Catalog[0];

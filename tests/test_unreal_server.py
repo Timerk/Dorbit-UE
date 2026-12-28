@@ -76,17 +76,19 @@ class FlightPackageTest(unittest.TestCase):
                 patch.object(trial.subprocess, "run"), patch.object(trial, "check_flight"), \
                 patch.object(trial.shutil, "copyfile"), patch.object(trial, "check_capture") as capture, \
                 patch.object(trial, "checked_log") as log, patch("builtins.print"):
-            crew = "DORBIT_CREW_OK returning=0 step=1 tracked=0 credits=18300 revision=1"
+            crew = "DORBIT_CREW_OK returning=0 step=1 tracked=0 hunts=3 credits=18300 revision=4"
             returning = crew.replace("returning=0", "returning=1")
             log.side_effect = ["", first, route, crew, returning]
             trial.check_package()
             self.assertEqual([call.args[0].name for call in capture.call_args_list], [
                 "Forecast.png", "Collectors.png", "Cargo.png", "Boosts.png", "Shipyard.png",
                 "Sector2.png", "Sector3.png", "Sector4.png", "Sector5.png",
-                "Arena.png", "LongspanLasers.png", "LongspanGenerators.png", "Journal.png", "RollCall.png",
+                "Arena.png", "LongspanLasers.png", "LongspanGenerators.png", "HuntBoard.png", "HuntsDocked.png",
+                "HuntsFlight.png", "Journal.png", "RollCall.png",
                 "CrewJump.png", "CrewReturn.png"])
             for bad in (returning.replace("step=1", "step=0"), returning.replace("tracked=0", "tracked=-1"),
-                        returning.replace("credits=18300", "credits=18600"), returning.replace("revision=1", "revision=2")):
+                        returning.replace("credits=18300", "credits=18600"), returning.replace("hunts=3", "hunts=2"),
+                        returning.replace("revision=4", "revision=5")):
                 log.side_effect = ["", first, route, crew, bad]
                 with self.subTest(receipt=bad), self.assertRaisesRegex(SystemExit, "Campaign"):
                     trial.check_package()

@@ -2335,8 +2335,9 @@ void AFlightHUD::DrawHUD()
             else if (!GateRun.pilots) Stage = TEXT("Paused    /    Enter on M1");
             else if (bFighting) Stage = FString::Printf(TEXT("Wave %u / %u"), GateRun.wave, ActiveGate->waves);
             else Stage = FString::Printf(TEXT("Wave %u / %u in %u s"), GateRun.wave + 1, ActiveGate->waves, Seconds);
-            Label(FString::Printf(TEXT("%s    /    %s    /    %u pilots    /    %u lives"),
-                UTF8_TO_TCHAR(ActiveGate->name), *Stage, GateRun.pilots, GateRun.lives), W * .5f, 104, Ice, KeyFont, .5f);
+            Label(FString::Printf(TEXT("%s    /    %s    /    %u %s    /    %u %s"),
+                UTF8_TO_TCHAR(ActiveGate->name), *Stage, GateRun.pilots, GateRun.pilots == 1 ? TEXT("pilot") : TEXT("pilots"),
+                GateRun.lives, GateRun.lives == 1 ? TEXT("life") : TEXT("lives")), W * .5f, 104, Ice, KeyFont, .5f);
             if (Arena && bFighting && GateRun.bossPhase && !Fight.contacts[Arena->size() - 1].respawn)
             {
                 Galaxy::Boss Boss;
