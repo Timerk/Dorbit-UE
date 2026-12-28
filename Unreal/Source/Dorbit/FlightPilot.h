@@ -240,6 +240,9 @@ private:
     bool bSteering = false;
     bool bHideHUD = false;
     bool bInspect = false;
+#if !UE_BUILD_SHIPPING
+    bool bClearanceView = false;
+#endif
     bool bTrackPulse = false;
     float OrbitYaw = 0.f;
 

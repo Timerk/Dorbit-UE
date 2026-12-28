@@ -1,5 +1,8 @@
 # Dorbit migration to Unreal Engine 5.9
 
+Both passes remain open. See the [acceptance record](ACCEPTANCE.md) for
+tested revisions, the limits of each check and outstanding work.
+
 The full port is agreed. This is the proposed order of work. The
 [game plan](https://github.com/Timerk/Dorbit/blob/63c4bf1a23cbf1573df11f3d0f3beb84cd9bbbc6/GAME_PLAN.md) defines the game. The [Map One trial](README.md)
 sets the starting point for the in-flight visuals at 1920 × 1080.
