@@ -85,6 +85,7 @@ void FFlightGamepad::Sample(APlayerController& PC, float Seconds, bool bFlight)
     {
         Device = INPUTDEVICEID_NONE;
         bActive = false;
+        ResetPointer();
         Update(0, 0, FVector2D::ZeroVector, FVector2D::ZeroVector, Seconds, false);
         bRelease = true;
         return;
@@ -101,6 +102,11 @@ void FFlightGamepad::Sample(APlayerController& PC, float Seconds, bool bFlight)
         if (bDown) State |= 1u << I;
         if (bAxis ? bDown && !Down(I) : PC.WasInputKeyJustPressed(Key)) Edges |= 1u << I;
     }
+    // GameAndUI releases mouse capture. Raw MouseX/Y are then zero even
+    // though the viewport cursor is moving. Seed on the pad activation frame.
+    FVector2D Pointer;
+    const bool bPointer = PC.GetMousePosition(Pointer.X, Pointer.Y);
+    if (!bActive || !bPointer) ResetPointer();
     if (bActive)
     {
         static const TArray<FKey> Keys = []
@@ -113,15 +119,16 @@ void FFlightGamepad::Sample(APlayerController& PC, float Seconds, bool bFlight)
         }();
         MouseTime += Seconds;
         if (MouseTime > .4f) { MouseTime = 0; Travel = 0.; }
-        Travel += FVector2D(Raw(EKeys::MouseX), Raw(EKeys::MouseY)).Size();
+        if (bPointer && LastPointer.IsSet()) Travel += FVector2D::Distance(Pointer, LastPointer.GetValue());
         if (Travel >= 12. || (PC.WasInputKeyJustPressed(EKeys::AnyKey) &&
             Keys.ContainsByPredicate([&](const FKey& K) { return PC.WasInputKeyJustPressed(K); })))
         {
             bActive = false;
-            Travel = 0.;
+            ResetPointer();
         }
     }
     Update(State, Edges, LS, RS, Seconds, bFlight);
+    if (bActive && bPointer) LastPointer = Pointer;
     if (bActive)
         if (auto* Devices = UInputDeviceSubsystem::Get())
             Device = Devices->GetMostRecentlyUsedInputDeviceId(PC.GetPlatformUserId(), EHardwareDevicePrimaryType::Gamepad);

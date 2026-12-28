@@ -1047,6 +1047,7 @@ void AFlightSector::CheckLaunchMenu()
     case 0:
         bAssetsReady &= Menu.Page == Page::Home && !Pilot->Guest && !Pilot->Link && Pilot->Menu.Path.IsEmpty();
         Capture(TEXT("MainMenu.png"));
+        PC->SetMouseLocation(960, 540);
         Key(EKeys::W);
         Key(EKeys::N);
         break;
@@ -1064,8 +1065,15 @@ void AFlightSector::CheckLaunchMenu()
         bAssetsReady &= Pilot->Menu.Pad.bActive && !PC->bShowMouseCursor;
         Key(EKeys::Gamepad_FaceButton_Bottom, false);
         Capture(TEXT("Connection.png"));
+        PC->SetMouseLocation(1010, 540);
         break;
-    case 4: Key(EKeys::Up); break;
+    case 4:
+        // No pressed key or button between this mouse move and the assertion.
+        bAssetsReady &= !Pilot->Menu.Pad.bActive && PC->bShowMouseCursor;
+        UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_POINTER pad=%d cursor=%d"),
+            int32(Pilot->Menu.Pad.bActive), int32(PC->bShowMouseCursor));
+        Key(EKeys::Up);
+        break;
     case 5: Key(EKeys::Up, false); Key(EKeys::Zero); break;
     case 6: Key(EKeys::Zero, false); Key(EKeys::Down); break;
     case 7: Key(EKeys::Down, false); Key(EKeys::Enter); break;

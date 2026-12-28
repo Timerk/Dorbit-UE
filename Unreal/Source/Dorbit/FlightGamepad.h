@@ -26,6 +26,7 @@ struct FFlightGamepad
     void Load(const FString& MenuPath);
     void Save();
     void Sample(APlayerController& PC, float Seconds, bool bFlight);
+    void ResetPointer() { LastPointer.Reset(); Travel = MouseTime = 0.f; }
     void Update(uint32 Down, uint32 Edges, FVector2D LS, FVector2D RS, float Seconds, bool bFlight);
     bool AnyHeld() const { return bActive && (Held || !Move.IsNearlyZero() || !Look.IsNearlyZero()); }
     bool Tap(int32 Button) const { return (Pressed & (1u << Button)) != 0; }
@@ -43,5 +44,6 @@ private:
     int32 LastDirection = 0, LastScroll = 0;
     float Repeat = 0, ScrollRepeat = 0, MouseTime = 0;
     double Travel = 0.;
+    TOptional<FVector2D> LastPointer;
     bool bAwake = false, bRelease = false;
 };

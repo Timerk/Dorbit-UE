@@ -348,7 +348,7 @@ void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
             TEXT(" / ") + Key(EKeys::Q) + TEXT(" ") + Key(EKeys::E), TEXT("Move   /   Descend, climb"));
         Help(TEXT("Hold right mouse"), TEXT("Steer"));
         Help(TEXT("Shift / ") + Key(EKeys::V) + TEXT(" / ") + Key(EKeys::X), TEXT("Boost   /   Cruise   /   Evade"));
-        Help(TEXT("Click / Tab / ") + Key(EKeys::Y), TEXT("Lock   /   Cycle   /   Browse"));
+        Help(TEXT("Click / Tab / ") + Key(EKeys::Y), TEXT("Lock   /   Nearest   /   Browse"));
         Help(Key(EKeys::SpaceBar) + TEXT(" / ") + Key(EKeys::T), TEXT("Auto fire   /   Cycle Pulse"));
         Help(Pilot.bTrial ? TEXT("N   /   P") : TEXT("Alt+N   /   P"), TEXT("Marker   /   Autopilot on or off"));
         Help(Key(EKeys::H) + TEXT(" / ") + Key(EKeys::C), TEXT("HUD   /   Inspect ship"));

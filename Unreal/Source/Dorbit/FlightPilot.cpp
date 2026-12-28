@@ -1095,7 +1095,7 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
     // editor to finish consuming input before returning it to services.
     const bool bEditing = !bTrial && (!bStation || Deck.bOpen || Deck.bReleasing) &&
         !FirstFlight.InConsole() && !Trade.open && !Chart.bOpen && !Chart.bRelease &&
-        !MainMenu.Visible() && !MainMenu.bReleasing && !Menu.bOpen && Deck.Poll(PC, Pad);
+        !MainMenu.Visible() && !MainMenu.bReleasing && !Menu.bOpen && Deck.Poll(PC, Pad, Seconds);
     const bool bLaunching = !bEditing && MainMenu.bEnabled && PollLaunch(PC, Seconds);
     // Keep draining a withdrawal even when a pending invite is acknowledged
     // after the main menu opens. Only the menu may consume input then.
@@ -1132,6 +1132,7 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
             if (!Cursor.IsZero())
             {
                 PC.SetMouseLocation(FMath::RoundToInt(Cursor.X), FMath::RoundToInt(Cursor.Y));
+                Pad.ResetPointer();
             }
         }
     }
@@ -1263,7 +1264,7 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
             if (!Pick && bCyclePad) { Pick = Fallback; Pad.Visited.Reset(); }
             if (bCyclePad && Pick) Pad.Visited.Add(Pick);
             if (Pick) SelectTarget(Pick);
-            else if (bClick && !bTab && !bReticle)
+            else if ((bClick || bReticle) && !bTab && !bCyclePad)
             {
                 if (Chart.Selection.Key.kind == DorbitFlight::Navigation::Kind::Hostile) ClearTracking();
                 Combat.Selected = 0;
@@ -4031,7 +4032,7 @@ void AFlightHUD::DrawHUD()
     if (Focus.returning)
     {
         Label(ContactName + TEXT("   /   RETURNING"), TargetRight, TargetBase - 29, Muted, KeyFont, 1.f);
-        Label(TEXT("Unavailable    /    Tab for next"), TargetRight, TargetBase, White, LabelFont, 1.f);
+        Label(TEXT("Unavailable    /    Tab to target"), TargetRight, TargetBase, White, LabelFont, 1.f);
         return;
     }
     if (Focus.respawn && Arena)
@@ -4046,12 +4047,12 @@ void AFlightHUD::DrawHUD()
             if (FPlatformTime::Seconds() < Combat.InterceptReceiptUntil)
                 Label(FString::Printf(TEXT("%s DESTROYED    +%u CR"), *ContactName, Focus.share),
                     TargetRight, TargetBase - 29, Amber, KeyFont, 1.f);
-            Label(TEXT("Target down    /    Tab for next"), TargetRight, TargetBase, White, LabelFont, 1.f);
+            Label(TEXT("Target down    /    Tab to target"), TargetRight, TargetBase, White, LabelFont, 1.f);
             return;
         }
         Label(ContactName + TEXT(" DESTROYED") + (Focus.share ? FString::Printf(TEXT("   +%u CR"), Focus.share) : FString()),
             TargetRight, TargetBase - 29, Amber, KeyFont, 1.f);
-        Label(FString::Printf(TEXT("Respawn %u s    Kills %u    /    Tab for next"), (Focus.respawn + 59) / 60,
+        Label(FString::Printf(TEXT("Respawn %u s    Kills %u    /    Tab to target"), (Focus.respawn + 59) / 60,
             Fight.kills), TargetRight, TargetBase, White, LabelFont, 1.f);
         return;
     }

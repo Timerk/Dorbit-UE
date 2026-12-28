@@ -475,7 +475,7 @@ bool FFlightDeck::Pointer(FVector2D Mouse, double W, double H, bool bPressed, bo
     return true;
 }
 
-bool FFlightDeck::Poll(APlayerController& PC, const FFlightGamepad& Pad)
+bool FFlightDeck::Poll(APlayerController& PC, const FFlightGamepad& Pad, float Seconds)
 {
     using G = DorbitFlight::Gamepad;
     const auto Tap = [&](FKey K){ return PC.WasInputKeyJustPressed(K) || (bOpen && Pad.Navigate(K)); };
@@ -545,8 +545,9 @@ bool FFlightDeck::Poll(APlayerController& PC, const FFlightGamepad& Pad)
     {
         if (Pad.Tap(G::Up) || Pad.Tap(G::Down))
             Row = (Row + InstrumentCount + (Pad.Tap(G::Up) ? -1 : 1)) % InstrumentCount;
-        Offset[Row].X = FMath::Clamp(Offset[Row].X + Pad.Move.X * 8., -1920., 1920.);
-        Offset[Row].Y = FMath::Clamp(Offset[Row].Y - Pad.Move.Y * 8., -1080., 1080.);
+        const double Step = 480. * FMath::Min(Seconds, .1f);
+        Offset[Row].X = FMath::Clamp(Offset[Row].X + Pad.Move.X * Step, -1920., 1920.);
+        Offset[Row].Y = FMath::Clamp(Offset[Row].Y - Pad.Move.Y * Step, -1080., 1080.);
         if (Pad.Tap(G::A)) Hidden[Row] = !Hidden[Row];
         return true;
     }
