@@ -1613,6 +1613,8 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
     // The existing effect pool displays one strike. Give the local shot
     // priority and keep its beam on the actual victim across lock changes.
     const bool bPulse = View.shots > Old.shots;
+    if (bNew || View.life != Old.life || Drive.Ship.docked || View.rescue)
+        Combat.DamageUntil = Combat.CargoUntil = 0.;
     if (!bNew && View.life == Old.life)
     {
         // A generator swap or expiring boost can clamp a full shield to
@@ -1620,9 +1622,18 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
         const bool bShieldHit = View.pilotShield < Old.pilotShield && View.pilotShield <
             float(View.boosts.stats(DorbitFlight::shipStats(DorbitFlight::ownerProfile(View)).generators).shield);
         if (!Drive.Ship.docked && (View.pilotHull < Old.pilotHull || bShieldHit))
+        {
+            Combat.bHullHit = View.pilotHull < Old.pilotHull;
+            Combat.DamageUntil = FPlatformTime::Seconds() + 1.2;
             Menu.Play(this, FFlightMenu::ECue::Damage);
+        }
         else if (View.inFlight > Old.inFlight) Menu.Play(this, FFlightMenu::ECue::Rocket);
         else if (bPulse) Menu.Play(this, FFlightMenu::ECue::Pulse);
+        if (!Drive.Ship.docked && !View.rescue && View.cargo > Old.cargo && View.yard.active == Old.yard.active)
+        {
+            Combat.CargoGain = View.cargo - Old.cargo;
+            Combat.CargoUntil = FPlatformTime::Seconds() + 2.;
+        }
         if (!Drive.Ship.docked && !View.rescue && !MainMenu.Visible())
             Menu.EngineNoise(this, Drive.Ship.boost || Drive.Ship.cruising);
     }
@@ -2239,13 +2250,27 @@ void AFlightHUD::DrawHUD()
     const FSentinelCombat& Combat = Pilot->Combat;
     const auto& Fight = Combat.View;
     const auto MaximumHull = Fight.skills.hull(ActiveHull.hull);
-    Label(FString::Printf(TEXT("%s     Hull %.0f / %.0f     Shield %.0f     Rounds %d"),
+    const float StatusWidth = Label(FString::Printf(TEXT("%s     Hull %.0f / %.0f     Shield %.0f     Rounds %d"),
         UTF8_TO_TCHAR(ActiveHull.name), Fight.pilotHull, MaximumHull,
         Fight.pilotShield, Pilot->Pulse ? int32(Fight.pulse[Pilot->Pulse - 1]) : Fight.rounds), Left, 44, White, KeyFont);
+    const float CueX = Left + StatusWidth + 18.f;
+    const double Now = FPlatformTime::Seconds();
+    if (Now < Combat.DamageUntil)
+    {
+        const FLinearColor Hit = Combat.bHullHit ? FLinearColor(1.f,.17f,.06f) : Ice;
+        FlightPanel(CueX, 30, 130, 28);
+        DrawRect(Hit, CueX * Scale, 30 * Scale, 4 * Scale, 28 * Scale);
+        Label(Combat.bHullHit ? TEXT("HULL HIT") : TEXT("SHIELD HIT"), CueX + 13, 44, Hit, KeyFont);
+    }
     Label(FString::Printf(TEXT("%u CR     Cargo %d / %u     Lasers %d"), Fight.credits, Fight.cargo,
         DorbitFlight::shipHold(Fight), Fight.lasers), Left, 72, Ice, LabelFont);
     if (Fight.cargo > int32(DorbitFlight::shipHold(Fight)))
         Label(TEXT("Over capacity    /    Sell cargo to resume pickups"), Left + 470, 72, Amber, KeyFont);
+    else if (Now < Combat.CargoUntil)
+    {
+        FlightPanel(CueX, 60, 130, 26);
+        Label(FString::Printf(TEXT("+%d cargo"), Combat.CargoGain), CueX + 13, 73, Ice, KeyFont);
+    }
     if (Pilot->bSaveError)
     {
         Label(TEXT("Guest save unavailable   /   Flight paused"), W * .5f, 130, Amber, KeyFont, .5f);
@@ -3350,6 +3375,16 @@ void AFlightHUD::DrawHUD()
         }
         const auto At = Pixel / Scale;
         // Keep the drop readable through the explosion and the rocket clear of its exhaust.
+        if (!bRocket && Clear(At, {10., 10.}))
+        {
+            for (int32 X : {-8, 8})
+                for (int32 Y : {-8, 8})
+                {
+                    Stroke(At + FVector2D(X, 0), At + FVector2D(0, Y), Ink, 4.f);
+                    Stroke(At + FVector2D(X, 0), At + FVector2D(0, Y), Color, 2.f);
+                }
+            Labels.Emplace(At - FVector2D(10.), At + FVector2D(10.));
+        }
         float Width = 0.f, Height = 0.f;
         Canvas->TextSize(KeyFont, Text, Width, Height);
         const FVector2D Half(Width * .5 + 8., Height * .5 + 5.);

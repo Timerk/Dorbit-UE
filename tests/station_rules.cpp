@@ -362,7 +362,8 @@ void contracts()
 void collectorOrders(const ProfileFile& file)
 {
     PilotAccount account;
-    REQUIRE(account.open(file.path, file.kind));
+    REQUIRE(account.open(file.path, file.kind, PilotStart::Automation));
+    REQUIRE(account.profile.credits == 18000);
     SentinelPilot pilot;
     account.equip(pilot);
     Ship ship{1};

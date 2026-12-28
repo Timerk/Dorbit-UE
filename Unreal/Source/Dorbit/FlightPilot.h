@@ -82,6 +82,9 @@ struct FSentinelCombat
     DorbitFlight::EncounterView View;
     uint32 Selected = 0, Focus = 1;
     double InterceptReceiptUntil = 0.;
+    double DamageUntil = 0., CargoUntil = 0.;
+    int32 CargoGain = 0;
+    bool bHullHit = false;
     bool bAuto = false, bAnchored = false;
     bool CanLock(uint32 Map, uint32 Id) const
     {
