@@ -85,6 +85,8 @@ struct FSentinelCombat
     uint32 Selected = 0, Focus = 1;
     double InterceptReceiptUntil = 0.;
     double DamageUntil = 0., CargoUntil = 0.;
+    double RocketReportUntil = 0.;
+    uint32 RocketHits = 0, RocketLosses = 0;
     int32 CargoGain = 0;
     bool bHullHit = false;
     bool bAuto = false, bAnchored = false;

@@ -69,6 +69,8 @@ gallery pass with overlapping Kite I and Rook S launches against two Scouts.
 The private desktop writes 120 Full HD frames to `Unreal/Saved/Salvo-*/`.
 Play them at 30 FPS to check launch separation, convergence and wake decay.
 The check also verifies ammunition, four outcomes and smoke expiry.
+Repeat with `check --salvo-side` to look down on the same Scouts from
+above the patrol. Each run creates a separate capture directory.
 
 Run `py -3.12 Unreal/trial.py check --fleet-motion` to compare all twelve
 player hulls on the same departure. The private editor flight uses the
@@ -911,7 +913,9 @@ the fleet. Only damage that removes shield or hull earns wave credit.
    and press **Enter** to launch. If nobody launches within another minute,
    the fleet passes by. Docking, repair and the protected berth stay open.
 2. **Alt+N** cycles Alpha, Bravo and Charlie. **P** flies to the selected
-   emitter. The HUD marks threatened lanes with **>**. Use **Y** to browse
+   emitter. The HUD marks threatened lanes with **>**. On M1 the defense
+   temporarily takes the campaign objective panel unless you're tracking a
+   Roll Call job. **L** still opens the campaign and radio log. Use **Y** to browse
    bearings, **Tab** or a click to lock, **Space** to toggle lasers and
    **F** or **G** for rockets. Stop the bombardment before all three fail.
    Each surviving emitter regains 25% of full integrity between waves.
@@ -1201,6 +1205,8 @@ snapshots, reject an immediate return and reconnect at home.
 Fresh pilots also carry 100 Kite I rockets. Select a contact and press F.
 Kites home on the current target life and have a two-second cooldown.
 Their accuracy and damage vary by type. The newest rocket has a HUD marker.
+Recent results group hits and rounds missed or lost, including rockets
+still approaching a target when another shot destroys it.
 The flight view draws each active round, including overlapping Kite
 and Rook launches at different contacts, online and offline.
 A hit can earn kill credit even without firing the lasers.

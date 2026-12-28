@@ -984,7 +984,8 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
         const TCHAR* Services = Preview == ArenaCard ? TEXT(". The only way out leads back to Outpost 01.") :
             Preview ? TEXT(". No station.") : TEXT(". Repairs, fitting and quest deliveries.");
         Description(78.,FString(Status)+TEXT("   /   ")+Code(Preview),CardName(Preview),Enemies+Services,Tints[Preview],1360.);
-        Figure(TEXT("HOSTILES"),Number(Preview == ArenaCard ? Arena->size() : DorbitFlight::ContactCount),1528.,108.);
+        Figure(Preview == ArenaCard ? TEXT("ROSTER") : TEXT("HOSTILES"),
+            Number(Preview == ArenaCard ? Arena->size() : DorbitFlight::ContactCount),1528.,108.);
         if (Preview) Figure(TEXT("THREAT"),Tier(Preview),1650.,112.,Coral);
         if (Route.Num()>1)
         {

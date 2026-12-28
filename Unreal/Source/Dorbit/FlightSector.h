@@ -38,6 +38,10 @@ public:
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaSeconds) override;
     FVector TargetPosition(uint32 Id) const;
+    bool ShowingKillFlash(uint32 Id) const
+    {
+        return bDetonating && ImpactTarget == Id && PulseAge < KillFlashSeconds;
+    }
     void MoveTarget(const DorbitFlight::ContactView& Target, const FVector& Position, const FVector& Facing);
     void ResetTargets();
     void FireLaser(uint32 Id, const FVector& Start, const FVector& End, EFlightImpact Impact, bool bLocalShot);
@@ -259,6 +263,7 @@ private:
     bool bShowBeams = false;
     bool bShieldStrike = false;
     bool bShieldBreak = false;
+    static constexpr float KillFlashSeconds = .59f;
     bool bDetonating = false;
     float FlashPower = 0.f;
     float Throttle = 0.f;

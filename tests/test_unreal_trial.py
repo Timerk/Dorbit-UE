@@ -41,6 +41,10 @@ class ScenePreparationTest(unittest.TestCase):
             self.assertEqual([call.args[0] for call in capture.call_args_list],
                              [Path(work) / "Salvo-42" / f"Frame-{i:03d}.png" for i in range(120)])
             trial.time.time_ns.return_value = 43
+            trial.check_motion(Path("Engine"), salvo=True, side=True)
+            self.assertIn("-DorbitSalvoSide", editor.call_args.args)
+            self.assertIn("-DorbitSalvoMotion=43", editor.call_args.args)
+            trial.time.time_ns.return_value = 44
             editor.return_value = "DORBIT_TRIAL_SMOKE_OK"
             with self.assertRaisesRegex(SystemExit, "did not complete"):
                 trial.check_motion(Path("Engine"), salvo=True)

@@ -914,7 +914,7 @@ void AFlightSector::UpdateCombatFX(float Age)
     const FQuat View = FRotationMatrix::MakeFromZX(Eye - Contact, Right).ToQuat();
     const float Span = float(ImpactScale) * (bDetonating ? 12.f + 45.f * FMath::Sqrt(Age) : (bAtShield ? 6.f : 8.f));
     Strike->SetWorldTransform(FTransform(View, Contact, FVector(Span, Span, 1.)));
-    SetAge(Strike, FlashAge / (bDetonating ? .59f : (bSecondFlash ? .18f : .24f)));
+    SetAge(Strike, FlashAge / (bDetonating ? KillFlashSeconds : (bSecondFlash ? .18f : .24f)));
 
     const bool bNewTracers = Tracers->GetInstanceCount() == 0;
     bool bTracersRemaining = false;
@@ -1314,7 +1314,9 @@ void AFlightSector::CheckSalvoMotion()
     {
         // Put the disposable gallery pilot in range of both real Map One Scouts.
         Pilot->ResetFlight();
-        Pilot->TourPose(FVector(46500., 9050., 5000.), FRotator(6., 11., 0.));
+        if (FParse::Param(FCommandLine::Get(), TEXT("DorbitSalvoSide")))
+            Pilot->TourPose(FVector(64900., 2100., 29200.), FRotator(-68., 28., 0.));
+        else Pilot->TourPose(FVector(46500., 9050., 5000.), FRotator(6., 11., 0.));
         Pilot->Solo->seed(5489u);
         auto& Rack = Pilot->Solo->pilot(0).rockets;
         Rack.capacity = Rack.loaded = 3;
@@ -1417,6 +1419,13 @@ void AFlightSector::CheckFleetMotion()
         if (!Mesh || Mesh->GetName() != Name || !Pilot->HullMesh->IsVisible() ||
             Pilot->Combat.View.yard.active != Index || Pilot->Drive.Ship.model != Index ||
             Pilot->SpeedMetres() < 1.f) return Fail(TEXT("expected moving hull"));
+        if (Tick == 20)
+        {
+            const auto& View = Pilot->Combat.View;
+            const auto ShieldCapacity = shipStats(ownerProfile(View)).generators.shield;
+            if (ShieldCapacity <= 0. || ShieldCapacity != Pilot->Solo->pilot(0).generators.shield ||
+                View.pilotShield != ShieldCapacity) return Fail(TEXT("incorrect starting shield gauge"));
+        }
         const int32 Ports = GetExhausts(Index).Num();
         if (!Ports || Ports > Jets.Num()) return Fail(TEXT("invalid exhaust count"));
         for (int32 I = 0; I < Jets.Num(); ++I)

@@ -14,8 +14,8 @@ uint32 Tools(const DorbitFlight::EncounterView& View)
 
 FVector Spread(const FQuat& Facing, uint32 Index, uint32 Total, float Age, double Remaining)
 {
-    // Godot bends the aim point by 18 m, then brings it back over 2/3 s.
-    // The rounds still have lateral separation when that aim offset ends.
+    // Double the reference's 18 m visual fan at range. Viewed end-on,
+    // the original lanes merged into a single plume against bright wrecks.
     // Reconstruct the transverse motion from age and the latest range so
     // a dropped snapshot or a compacted rack needs no per-slot integrator.
     if (Total <= 1 || Age <= 0.f || Remaining <= 0.) return FVector::ZeroVector;
@@ -27,7 +27,7 @@ FVector Spread(const FQuat& Facing, uint32 Index, uint32 Total, float Age, doubl
     double Width = 0.;
     for (int32 I = 0; I < Steps; ++I)
     {
-        const double Aim = 1800. * (1. - 1.5 * (I + .5) * Dt);
+        const double Aim = 3600. * (1. - 1.5 * (I + .5) * Dt);
         Width += (Aim - Width) * (Speed * Dt / (Range - Speed * I * Dt));
     }
     // After that opening, home straight in. Limit steep angles on short shots.
@@ -122,7 +122,8 @@ void FFlightEquipmentFX::Rocket(FVector Position, FVector End, uint32 Index, uin
     Part(Facing, Position + 93.*Axis, FVector(74,38,38), .57f);
     const double Length = bReduceMotion ? 440. : 440. + 60.*FMath::Sin(Age * 50.);
     Glows.Append(Position - Axis * 75., -Axis, 25., Length, FLinearColor(2.6f,.63f,.12f));
-    Glows.Append(Position - Axis * 90., FVector::ZeroVector, 31., 0., FLinearColor(3.2f,1.3f,.32f));
+    const double Core = FMath::Clamp(FVector::Dist(Glows.Camera, Position) * .0028, 31., 74.);
+    Glows.Append(Position - Axis * 90., FVector::ZeroVector, Core, 0., FLinearColor(4.5f,1.35f,.17f));
 }
 
 void FFlightEquipmentFX::Emit(const FTrail& Tip)
@@ -175,9 +176,9 @@ void FFlightEquipmentFX::DrawWake(AActor& Pilot, FVector Eye)
         const FQuat Facing = FQuat(Normal, Puff.Spin + T) * FRotationMatrix::MakeFromZ(Normal).ToQuat();
         // Keep the three hot cores visible through the wake at chase distance.
         // A tight fresh trail expands only as it loses opacity.
-        const double Width = .78 + 2.85*T;
+        const double Width = .65 + 2.2*T;
         Clouds.Emplace(Facing, Puff.Origin, FVector(Width, Width, 1.));
-        Opacity.Add(.34f * (1.f - T) * (1.f - T));
+        Opacity.Add(.28f * (1.f - T) * (1.f - T));
     }
     const int32 Count = Clouds.Num();
     if (Batch->GetInstanceCount() != Count)
@@ -392,7 +393,7 @@ bool FFlightEquipmentFXTest::RunTest(const FString& Parameters)
     const auto Mid = Spread(FQuat::Identity,0,3,.8f,14400.);
     const auto OtherLane = Spread(FQuat::Identity,1,3,.8f,14400.);
     TestTrue(TEXT("A 280 m launch still has distinct lanes after the initial bend"),
-        FVector::Dist(Mid, OtherLane) > 400. && Mid.X == 0.);
+        FVector::Dist(Mid, OtherLane) > 800. && Mid.X == 0.);
     TestTrue(TEXT("Closing range narrows the fan"), Spread(FQuat::Identity,0,3,1.5f,2500.).Size() < Mid.Size());
     TestTrue(TEXT("Short shot stays inside approach cone"), Spread(FQuat::Identity,0,3,.1f,100.).Size() <= 12.01);
     FFlightEquipmentFX FX;

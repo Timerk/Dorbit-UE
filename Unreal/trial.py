@@ -172,7 +172,7 @@ def check(engine):
     check_flight(log, SAVED, started)
 
 
-def check_motion(engine, salvo=False):
+def check_motion(engine, salvo=False, side=False):
     require_assets()
     build(engine)
     run_id = time.time_ns()
@@ -181,7 +181,8 @@ def check_motion(engine, salvo=False):
     frames = SAVED / f"{folder}-{run_id}"
     frames.mkdir(parents=True)
     started = time.time()
-    log = editor_job(engine, option, "-game", "-DorbitSmoke", f"-Dorbit{option}={run_id}",
+    extra = ("-DorbitSalvoSide",) if side else ()
+    log = editor_job(engine, option, "-game", "-DorbitSmoke", f"-Dorbit{option}={run_id}", *extra,
                      "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60")
     if receipt not in log:
         sys.exit("Motion flight did not complete")
@@ -738,6 +739,7 @@ def main():
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--motion", action="store_true", help="Capture ten seconds of the 1080p hunt at 30 Hz")
     checks.add_argument("--salvo-motion", action="store_true", help="Capture two overlapping launches in the gallery")
+    checks.add_argument("--salvo-side", action="store_true", help="Repeat the two launches above the Scout patrol")
     checks.add_argument("--fleet-motion", action="store_true", help="Capture a 1080p flight clip of each player hull")
     checks.add_argument("--journey", action="store_true", help="Check guest restart and gate travel in the editor")
     checks.add_argument("--route-motion", action="store_true", help="Run the journey with five 30 Hz arrival clips")
@@ -755,8 +757,8 @@ def main():
     if args.issued and task not in ("check", "check-package"):
         parser.error("--issued is only available for check or check-package")
     if task != "check" and (args.journey or args.route_motion or args.outpost or args.crew or args.menu or
-                            args.session or args.motion or args.fleet_motion or args.salvo_motion):
-        parser.error("--journey, --route-motion, --outpost, --crew, --menu, --motion, --salvo-motion, --fleet-motion and --session "
+                            args.session or args.motion or args.fleet_motion or args.salvo_motion or args.salvo_side):
+        parser.error("--journey, --route-motion, --outpost, --crew, --menu, --motion, --salvo-motion, --salvo-side, --fleet-motion and --session "
                      "are only available for check")
     if args.pilots is not None and task != "check-pair":
         parser.error("--pilots is only available for check-pair")
@@ -785,8 +787,8 @@ def main():
     if args.fleet_motion:
         check_fleet_motion(engine)
         return
-    if args.motion or args.salvo_motion:
-        check_motion(engine, args.salvo_motion)
+    if args.motion or args.salvo_motion or args.salvo_side:
+        check_motion(engine, args.salvo_motion or args.salvo_side, args.salvo_side)
         return
     if args.menu:
         check_menu(engine)

@@ -1364,6 +1364,8 @@ void AFlightPilot::Fly(DorbitFlight::Input Command, float Seconds)
     {
         // The gallery has no guest profile to describe its hull or Roll Call sites.
         View.yard.active = Drive.Ship.model;
+        // shipStats ignores unowned hulls, including their fitted shield.
+        View.yard.owned |= 1u << View.yard.active;
         View.jobs.state = Solo->pilot(0).jobs;
     }
     PresentCombat(View);
@@ -1646,7 +1648,17 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
     // priority and keep its beam on the actual victim across lock changes.
     const bool bPulse = View.shots > Old.shots;
     if (bNew || View.life != Old.life || Drive.Ship.docked || View.rescue)
-        Combat.DamageUntil = Combat.CargoUntil = 0.;
+        Combat.DamageUntil = Combat.CargoUntil = Combat.RocketReportUntil = 0.;
+    else if (View.hits > Old.hits || View.missed > Old.missed)
+    {
+        // The authority reports totals, including rounds lost after a kill.
+        // Group closely spaced arrivals without assigning misses to a lock.
+        const double Now = GetWorld()->GetTimeSeconds();
+        if (Now >= Combat.RocketReportUntil) Combat.RocketHits = Combat.RocketLosses = 0;
+        if (View.hits > Old.hits) Combat.RocketHits += View.hits - Old.hits;
+        if (View.missed > Old.missed) Combat.RocketLosses += View.missed - Old.missed;
+        Combat.RocketReportUntil = Now + 1.4;
+    }
     if (!bNew && View.life == Old.life)
     {
         // A generator swap or expiring boost can clamp a full shield to
@@ -2182,7 +2194,10 @@ void AFlightHUD::DrawHUD()
         FString Text;
     };
     TArray<FMark, TInlineAllocator<6>> Marks;
-    const bool bNavigating = Pilot->Waypoint != INDEX_NONE;
+    // Keep the exit selected for the next interval without sending players
+    // back to a sealed gate. Other waypoints remain useful during a wave.
+    const bool bExitSealed = Arena && GateRun.phase == Galaxy::Phase::Fighting;
+    const bool bNavigating = Pilot->Waypoint != INDEX_NONE && !(bExitSealed && Pilot->Waypoint == RiftWaypoint);
     if (!Pilot->bStation && !Pilot->bTrial && Outside <= 0.)
     {
         using namespace DorbitFlight::SectorRoutes;
@@ -2192,7 +2207,7 @@ void AFlightHUD::DrawHUD()
         Label(Route, W * .5f, 46, Ice, KeyFont, .5f);
         if (const auto* Gate = Galaxy::departure(Drive.Ship, GateRun.openMap()))
         {
-            const FString Prompt = Arena && GateRun.phase == Galaxy::Phase::Fighting ? FString(TEXT("Exit sealed until wave clear")) :
+            const FString Prompt = bExitSealed ? FString(TEXT("Clear the wave to unlock the exit")) :
                 Drive.Ship.jumpCooldown ?
                 FString::Printf(TEXT("Gate stabilizing   %.1f s"), Drive.Ship.jumpCooldown * DorbitFlight::TickSeconds) :
                 FString::Printf(TEXT("J   /   Jump to %s"), UTF8_TO_TCHAR(Galaxy::locationName(Gate->destination)));
@@ -2424,7 +2439,13 @@ void AFlightHUD::DrawHUD()
                 DorbitFlight::repairCost(Fight.pilotHull, Fight.credits, MaximumHull)), InfoX,
                 Pilot->bStation ? 102.f : Base - 166, Pilot->bStation ? White : Amber, KeyFont, AlignInfo);
         const auto& Assault = Fight.assault;
-        if (Assault.visible(Fight.campaign.state.step))
+        // A live M1 defense takes the objective slot until the fighting ends.
+        // Keep explicit Roll Call tracking, service screens and remote alerts intact.
+        const bool bDefenseObjective = Pilot->bCampaign && !Pilot->bStation && !Drive.Ship.map &&
+            Fight.jobs.state.tracked < 0 && Assault.visible(Fight.campaign.state.step) &&
+            Assault.phase >= DorbitFlight::Assault::Phase::Warning &&
+            Assault.phase <= DorbitFlight::Assault::Phase::Interval;
+        if (!bDefenseObjective && Assault.visible(Fight.campaign.state.step))
         {
             Label(DorbitFlight::Assault::headline(Assault), InfoX, Pilot->bStation ? 130.f : 444.f, Amber, KeyFont, AlignInfo);
             if (!Pilot->bStation && !Drive.Ship.map && Assault.phase <= DorbitFlight::Assault::Phase::Interval)
@@ -3285,10 +3306,17 @@ void AFlightHUD::DrawHUD()
                 Stroke({X+22,68}, {X+453,68}, Rim, 1.f);
                 Stroke({X+453,68}, {X+466,60}, Rim, 1.f);
                 Label(TEXT("PgUp    /    Roll Call"), X+466, 50, Side::Tint, KeyFont, 1.f);
-                Label(Current ? FString::Printf(TEXT("L    /    %02d of 64    /    %s"), int32(State.step) + 1,
+                if (bDefenseObjective)
+                {
+                    Label(DorbitFlight::Assault::headline(Assault), X, 99, Gold, KeyFont);
+                    Label(DorbitFlight::Assault::strengths(Assault), X, 130, White, LabelFont);
+                    Label(TEXT("> Attack lane    /    Alt+N emitter    P approach    Tab lock"), X, 160, Ice, LabelFont);
+                    Label(TEXT("L    /    Campaign and radio log"), X, 204, Muted, LabelFont);
+                }
+                else Label(Current ? FString::Printf(TEXT("L    /    %02d of 64    /    %s"), int32(State.step) + 1,
                     UTF8_TO_TCHAR(Current->title)) : FString(TEXT("L    /    Campaign complete    /    Radio log")),
                     X, 103, Gold, KeyFont);
-                if (Current)
+                if (Current && !bDefenseObjective)
                 {
                     float Row = Lines(UTF8_TO_TCHAR(Objective.c_str()), X, 132, 472, White);
                     Row = Lines(UTF8_TO_TCHAR(Guide.c_str()), X, Row + 4, 472, Muted);
@@ -3353,7 +3381,7 @@ void AFlightHUD::DrawHUD()
                     const auto* Warning = Alert.site.intercept ? Alert.site.warning : "Scout inbound. Follow the gold bearing.";
                     Lines(UTF8_TO_TCHAR(Warning), Left, 464, 564, White);
                 }
-                else if (FPlatformTime::Seconds() < Pilot->RadioUntil && !Pilot->Transmission.IsEmpty())
+                else if (!bDefenseObjective && FPlatformTime::Seconds() < Pilot->RadioUntil && !Pilot->Transmission.IsEmpty())
                 {
                     const auto& Rows = Wrap(Pilot->Transmission, 564.f);
                     // A single snapshot can settle several missions. Keep the
@@ -3763,32 +3791,41 @@ void AFlightHUD::DrawHUD()
     {
         FVector2D At;
         if (ContactPixel(Pilot->EquipmentFX->CaptionPosition.GetValue(), At))
-            ContactCaption(At, FString::Printf(TEXT("ROCKET  /  %02u"), Fight.projectileTarget), 8.);
+            ContactCaption(At, FString::Printf(TEXT("ROCKET  /  %02u"), Fight.projectileTarget), 64.);
+    }
+    if (GetWorld()->GetTimeSeconds() < Combat.RocketReportUntil)
+    {
+        const FString Result = FString::Printf(TEXT("ROCKETS    /    %u HIT    %u MISSED OR LOST"),
+            Combat.RocketHits, Combat.RocketLosses);
+        ContactCaption({W * .5, H - 318.}, Result, 12.);
     }
 
     // Reserve ships, incoming fire and identification cards before salvage.
     // Mark all drops before adding text so one card cannot hide a nearby box.
-    struct FDrop { FVector2D At; double Distance; uint32 Amount; };
+    struct FDrop { FVector2D At; double Distance; uint32 Amount; bool bFlashing; };
     TArray<FDrop, TInlineAllocator<8>> Drops;
     for (const auto& Unit : Fight.contacts)
     {
         FVector2D At;
         if (!Unit.id || !Unit.loot || !ContactPixel({Unit.drop.x, Unit.drop.y, Unit.drop.z}, At)) continue;
         const FVector Point(Unit.drop.x, Unit.drop.y, Unit.drop.z);
-        Drops.Add(FDrop{At, FVector::Distance(Origin, Point), Unit.loot});
+        Drops.Add(FDrop{At, FVector::Distance(Origin, Point), Unit.loot, Pilot->Sector->ShowingKillFlash(Unit.id)});
     }
     Drops.Sort([](const FDrop& A, const FDrop& B) { return A.Distance < B.Distance; });
     for (const auto& Drop : Drops)
     {
         const auto At = Drop.At;
         if (!Clear(At, {10., 10.})) continue;
+        // The entire explosion can be smaller than the diamond. Keep the
+        // range caption immediately, but let the flash show through first.
+        Labels.Emplace(At - FVector2D(10.), At + FVector2D(10.));
+        if (Drop.bFlashing) continue;
         for (int32 X : {-8, 8})
             for (int32 Y : {-8, 8})
             {
                 Stroke(At + FVector2D(X, 0), At + FVector2D(0, Y), Ink, 4.f);
                 Stroke(At + FVector2D(X, 0), At + FVector2D(0, Y), Ice, 2.f);
             }
-        Labels.Emplace(At - FVector2D(10.), At + FVector2D(10.));
     }
     bool bPickupHint = false;
     for (const auto& Drop : Drops)
@@ -3834,7 +3871,10 @@ void AFlightHUD::DrawHUD()
     if (!bVisible && !bObscured) Bearing(Target, Amber, bNavigating ? 36.f : 0.f);
     const float ContactX = TargetRight - 310;
     const float Heading = TargetBase - (Combat.Selected ? 82 : 29);
-    Label(Combat.Selected ? ContactName + TEXT("   /   LOCK") : ContactName, ContactX, Heading, Amber, KeyFont);
+    // Keep the contact prompt readable when a wide engine bank crosses it.
+    DrawRect(Ink.CopyWithNewOpacity(.71f), TargetPanel.X * Scale, (Heading-17)*Scale,
+        368*Scale, (TargetBase-Heading+31)*Scale);
+    Label(ContactName + (Combat.Selected ? TEXT("   /   LOCK") : TEXT("   /   BROWSE")), ContactX, Heading, Amber, KeyFont);
     Label(FlightRange(FVector::Distance(Target, Origin)), TargetRight, Heading, White, KeyFont, 1.f);
     if (!Combat.Selected)
     {
