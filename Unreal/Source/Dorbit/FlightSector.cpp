@@ -1053,15 +1053,16 @@ void AFlightSector::CheckLaunchMenu()
     case 1:
         Key(EKeys::W, false);
         Key(EKeys::N, false);
-        Key(EKeys::Down);
+        Key(EKeys::Gamepad_DPad_Down);
         break;
     case 2:
-        Key(EKeys::Down, false);
-        Key(EKeys::Enter);
+        Key(EKeys::Gamepad_DPad_Down, false);
+        Key(EKeys::Gamepad_FaceButton_Bottom);
         break;
     case 3:
         bAssetsReady &= Menu.Page == Page::Address && Menu.Row == 2 && !Pilot->HasWaypoint();
-        Key(EKeys::Enter, false);
+        bAssetsReady &= Pilot->Menu.Pad.bActive && !PC->bShowMouseCursor;
+        Key(EKeys::Gamepad_FaceButton_Bottom, false);
         Capture(TEXT("Connection.png"));
         break;
     case 4: Key(EKeys::Up); break;
@@ -1092,8 +1093,8 @@ void AFlightSector::CheckLaunchMenu()
         bAssetsReady &= !Pilot->bStation && Pilot->FirstFlight.InConsole();
         Key(EKeys::Escape, false);
         break;
-    case 16: Key(EKeys::Enter); break;
-    case 17: Key(EKeys::Enter, false); break;
+    case 16: Key(EKeys::Gamepad_FaceButton_Bottom); break;
+    case 17: Key(EKeys::Gamepad_FaceButton_Bottom, false); break;
     case 18:
         bAssetsReady &= !Pilot->FirstFlight.InConsole() && !Pilot->Drive.Ship.docked && Pilot->FirstFlight.Showing;
         Capture(TEXT("FirstFlight.png"));
@@ -1128,33 +1129,33 @@ void AFlightSector::CheckLaunchMenu()
         Key(EKeys::F5, false);
         Capture(TEXT("Cockpit.png"));
         break;
-    case 27: Key(EKeys::Tab); break;
+    case 27: Key(EKeys::Gamepad_RightShoulder); break;
     case 28:
         bAssetsReady &= Pilot->Deck.Page == FFlightDeck::Shortcuts;
-        Key(EKeys::Tab, false);
+        Key(EKeys::Gamepad_RightShoulder, false);
         Capture(TEXT("Quickslots.png"));
-        Key(EKeys::Right);
+        Key(EKeys::Gamepad_DPad_Right);
         break;
     case 29:
         bAssetsReady &= Pilot->Deck.Slots[0] == FFlightDeck::Pulse2;
-        Key(EKeys::Right, false);
-        Key(EKeys::Home);
+        Key(EKeys::Gamepad_DPad_Right, false);
+        Key(EKeys::Gamepad_FaceButton_Top);
         break;
-    case 30: Key(EKeys::Home, false); Key(EKeys::Escape); break;
+    case 30: Key(EKeys::Gamepad_FaceButton_Top, false); Key(EKeys::Escape); break;
     case 31: Key(EKeys::Escape, false); break;
     case 32:
         bAssetsReady &= !Pilot->Deck.bOpen && Pilot->Deck.Slots[0] == FFlightDeck::Pulse1;
-        Key(EKeys::M);
+        Key(EKeys::Gamepad_Special_Left);
         break;
     case 33:
         bAssetsReady &= Pilot->Chart.bOpen && !Pilot->Chart.bNetwork;
-        Key(EKeys::M, false);
+        Key(EKeys::Gamepad_Special_Left, false);
         Capture(TEXT("SectorChart.png"));
         break;
-    case 34: Key(EKeys::Tab); break;
+    case 34: Key(EKeys::Gamepad_RightShoulder); break;
     case 35:
         bAssetsReady &= Pilot->Chart.bOpen && Pilot->Chart.bNetwork;
-        Key(EKeys::Tab, false);
+        Key(EKeys::Gamepad_RightShoulder, false);
         Capture(TEXT("NetworkChart.png"));
         break;
     case 36: case 38: case 40: Key(EKeys::Right); break;
@@ -1181,6 +1182,7 @@ void AFlightSector::CheckLaunchMenu()
     case 49:
         Key(EKeys::F4, false);
         bAssetsReady &= Pilot->Chart.bOpen && !Pilot->Chart.bJournal && !Pilot->Chart.bNetwork;
+        bAssetsReady &= !Pilot->Menu.Pad.bActive && PC->bShowMouseCursor;
         PC->SetMouseLocation(1100, 500);
         Key(EKeys::MouseScrollUp);
         break;
@@ -1211,10 +1213,34 @@ void AFlightSector::CheckLaunchMenu()
         break;
     case 55: Key(EKeys::M, false); break;
     case 56:
+    {
+        FVector2D Pixel;
+        float Radius;
+        if (Pilot->ProjectContact(*PC, 1, Pixel, Radius))
+            PC->SetMouseLocation(FMath::RoundToInt(Pixel.X), FMath::RoundToInt(Pixel.Y));
+        else bAssetsReady = false;
+        Key(EKeys::Tab);
+        break;
+    }
+    case 57:
+        bAssetsReady &= Pilot->Combat.Selected == 1;
+        Key(EKeys::Tab, false);
+        Key(EKeys::SpaceBar);
+        break;
+    case 58: Key(EKeys::SpaceBar, false); Key(EKeys::Tab); break;
+    case 59:
+        bAssetsReady &= Pilot->Combat.Selected == 1 && Pilot->Combat.bAuto;
+        Key(EKeys::Tab, false);
+        PC->SetMouseLocation(45, 490);
+        Key(EKeys::LeftMouseButton);
+        break;
+    case 60:
+        Key(EKeys::LeftMouseButton, false);
+        bAssetsReady &= !Pilot->Combat.Selected && !Pilot->Combat.bAuto && Pilot->DestinationIndex == 3;
         if (bAssetsReady && !Pilot->Chart.bOpen && Pilot->Chart.bRevealed && !Menu.Visible() &&
             !Pilot->Link && !Pilot->bSaveError)
         {
-            UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_MENU_OK invalid_port=1 guest=1 resumed=1 preflight=1 cockpit=1 chart=1"));
+            UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_MENU_OK invalid_port=1 guest=1 resumed=1 preflight=1 cockpit=1 chart=1 pad=1 retarget=1"));
         }
         else
         {
@@ -1556,6 +1582,7 @@ void AFlightSector::RunSmokeTest()
             UE_LOG(LogFlightTrial, Error, TEXT("Navigation did not select Outpost 01"));
             bAssetsReady = false;
         }
+        PC->SetMouseLocation(960, 540);
         PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::Tab, IE_Pressed, 1.f));
         PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::SpaceBar, IE_Pressed, 1.f));
         SmokeStep = 2;
@@ -1829,7 +1856,12 @@ void AFlightSector::CheckUpgrade()
         if (Ship.x > 15300) { Key(EKeys::W, false); ++SmokeStep; }
         break;
     case 6:
-        if (Pilot->SpeedMetres() < 1.f) { Key(EKeys::Tab); Next(EKeys::SpaceBar); }
+        if (Pilot->SpeedMetres() < 1.f)
+        {
+            PC->SetMouseLocation(960, 540);
+            Key(EKeys::Tab);
+            Next(EKeys::SpaceBar);
+        }
         break;
     case 7:
         if (!View.handledPress && Pilot->HasTarget())

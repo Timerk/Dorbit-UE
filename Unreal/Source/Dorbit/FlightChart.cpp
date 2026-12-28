@@ -6,6 +6,7 @@
 #include "GateNavigation.h"
 #include "CanvasItem.h"
 #include "Engine/Canvas.h"
+#include "Engine/World.h"
 #include "Engine/Font.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
@@ -301,17 +302,22 @@ bool AFlightPilot::PollChart(APlayerController& PC)
     if (FirstFlight.InConsole() || Deck.bOpen || bStation || bTrial || bHideHUD || Drive.Ship.docked || Drive.Ship.rescue ||
         !Sector.IsValid() || (Link && !Link->Ready())) return false;
 
-    const auto Tap = [&](const FKey& Button) { return PC.WasInputKeyJustPressed(Button); };
+    using G = DorbitFlight::Gamepad;
+    const auto& Pad = Menu.Pad;
+    const auto Tap = [&](const FKey& Button)
+    {
+        return PC.WasInputKeyJustPressed(Button) || (Chart.bOpen && Pad.Navigate(Button));
+    };
     int32 Width, Height;
     PC.GetViewportSize(Width, Height);
     const double Unit = FMath::Min(Width / 1920., Height / 1080.);
     FVector2D Pixel;
-    const bool bMouse = Unit > 0. && PC.GetMousePosition(Pixel.X, Pixel.Y);
+    const bool bMouse = !Pad.bActive && Unit > 0. && PC.GetMousePosition(Pixel.X, Pixel.Y);
     const FVector2D Mouse = bMouse ? Pixel / Unit : FVector2D(-1., -1.);
     const bool bLeft = Tap(EKeys::LeftMouseButton);
     const bool bAlt = PC.IsInputKeyDown(EKeys::LeftAlt) || PC.IsInputKeyDown(EKeys::RightAlt);
-    const bool bMap = Tap(EKeys::F4) || (!bAlt && Tap(EKeys::M));
-    const bool bJournal = !bAlt && Tap(EKeys::N) && bCampaign;
+    const bool bMap = Pad.Hit(G::Map) || Tap(EKeys::F4) || (!bAlt && Tap(EKeys::M));
+    const bool bJournal = (Pad.Hit(G::Discoveries) || (!bAlt && Tap(EKeys::N))) && bCampaign;
     if (!Chart.bOpen)
     {
         const bool bRadar = ShowRadar();
@@ -360,6 +366,11 @@ bool AFlightPilot::PollChart(APlayerController& PC)
         return true;
     }
     int32 Page = bJournal ? 2 : Tap(EKeys::Tab) ? (Chart.bNetwork || Chart.bJournal ? 0 : 1) : INDEX_NONE;
+    if (Pad.Tap(G::LB) || Pad.Tap(G::RB))
+    {
+        const int32 Count = bCampaign ? 3 : 2;
+        Page = ((Chart.bJournal ? 2 : Chart.bNetwork ? 1 : 0) + Count + (Pad.Tap(G::LB) ? -1 : 1)) % Count;
+    }
     if (bLeft)
         for (int32 I = 0; I < (bCampaign ? 3 : 2); ++I)
             if (Tabs[I].IsInside(CursorPos)) Page = I;
@@ -417,7 +428,15 @@ bool AFlightPilot::PollChart(APlayerController& PC)
         }
         return true;
     }
-    if (!Chart.bNetwork && (Tap(EKeys::Home) || (bLeft && ResetButton.IsInside(CursorPos)))) ResetView(Chart);
+    if (Pad.bActive && !Chart.bNetwork)
+    {
+        const double Dt = GetWorld()->GetDeltaSeconds();
+        Chart.Yaw += Pad.Look.X * 2. * Dt;
+        Chart.Tilt = FMath::Clamp(Chart.Tilt - Pad.Look.Y * 2. * Dt, -1.4, 1.4);
+        const int32 Zoom = int32(Pad.Down(G::RT)) - int32(Pad.Down(G::LT));
+        if (Zoom) Chart.Zoom = FMath::Clamp(Chart.Zoom * FMath::Exp(Zoom * Dt * 1.5), .6 / Chart.FrameZoom, 3.);
+    }
+    if (!Chart.bNetwork && (Pad.Tap(G::R3) || Tap(EKeys::Home) || (bLeft && ResetButton.IsInside(CursorPos)))) ResetView(Chart);
     const bool bPlot = Plot.IsInside(CursorPos) && !Chart.bNetwork;
     if (bPlot && Wheel)
     {
@@ -781,8 +800,10 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
         Text(Chart.bJournal ? FString::Printf(TEXT("%d / 20"),int32(FMath::CountBits(State.archive))) :
             Chart.bNetwork ? Code(Current) : Distance(FMath::Abs(Remaining)),{GaugeX,98.},Remaining < 0 && !Page ? Coral : White,320.,26.,1.);
     }
-    if (!Page) Button(ResetButton,TEXT("RESET VIEW"));
-    Button(Back,TEXT("BACK TO FLIGHT      M    ESC"));
+    const bool bPad = Pilot.Menu.Pad.bActive;
+    if (!Page) Button(ResetButton,bPad ? TEXT("R3    RESET VIEW") : TEXT("RESET VIEW"));
+    Button(Back,bPad ? TEXT("B    BACK TO FLIGHT") : TEXT("BACK TO FLIGHT      M    ESC"));
+    if (bPad) Hint(1520.,88.,TEXT("LB / RB"),TEXT("Change view"));
     Line({54.,133.},{1866.,133.},Grid);
     Fill({54.,132.},{86.,4.},Amber);
     Line({54.,192.},{724.,192.},Grid);
@@ -857,8 +878,8 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
         Button(Navigate,Current == ArenaCard ? FString(TEXT("Return from the gate arena first")) :
             bMemory && bRecovered ? FString(TEXT("Memory recovered")) :
             Current != Index ? TEXT("Plot course to ")+Code(Index) : FString(TEXT("Set waypoint")));
-        Hint(54.,88.,TEXT("ARROWS"),TEXT("Choose a sector or record"));
-        Hint(405.,68.,TEXT("ENTER"),TEXT("Plot"));
+        Hint(54.,88.,bPad ? TEXT("D-PAD") : TEXT("ARROWS"),TEXT("Choose a sector or record"));
+        Hint(405.,68.,bPad ? TEXT("A") : TEXT("ENTER"),TEXT("Plot"));
         return;
     }
     if (Chart.bNetwork)
@@ -992,9 +1013,9 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
             Figure(TEXT("NEXT GATE"),Code(Route[1]),1765.,96.,Amber);
             Figure(TEXT("JUMPS"),Number(Route.Num()-1),1842.,70.);
         }
-        Hint(54.,56.,TEXT("CLICK"),TEXT("Plot the next gate"));
-        Hint(282.,78.,TEXT("ARROWS"),TEXT("Choose a sector"));
-        Hint(516.,58.,TEXT("ENTER"),TEXT("Plot"));
+        Hint(54.,56.,bPad ? TEXT("A") : TEXT("CLICK"),TEXT("Plot the next gate"));
+        Hint(282.,78.,bPad ? TEXT("D-PAD") : TEXT("ARROWS"),TEXT("Choose a sector"));
+        Hint(516.,58.,bPad ? TEXT("A") : TEXT("ENTER"),TEXT("Plot"));
         const bool bSealed = Current == ArenaCard && Run.phase == Rifts::Phase::Fighting;
         Text(bSealed ? TEXT("Exit sealed until the wave ends") : TEXT("Fly within 50 m of a gate to jump"),
             {1865.,1012.},bSealed ? Amber : Silver,470.,16.,1.);
@@ -1304,7 +1325,7 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
         Description(490.,(Selected(Pin) ? TEXT("WAYPOINT   /   ") : TEXT(""))+Category,Pin.Label,Info,TintFor(Pin),Right-22.);
         Mark({522.,944.},Pin,12.);
     }
-    Hint(54.,56.,TEXT("CLICK"),TEXT("Set waypoint"));
-    Hint(247.,54.,TEXT("DRAG"),TEXT("Rotate"));
-    Hint(390.,65.,TEXT("WHEEL"),TEXT("Zoom"));
+    Hint(54.,56.,bPad ? TEXT("A") : TEXT("CLICK"),TEXT("Set waypoint"));
+    Hint(247.,54.,bPad ? TEXT("RS") : TEXT("DRAG"),TEXT("Rotate"));
+    Hint(390.,65.,bPad ? TEXT("LT / RT") : TEXT("WHEEL"),TEXT("Zoom"));
 }

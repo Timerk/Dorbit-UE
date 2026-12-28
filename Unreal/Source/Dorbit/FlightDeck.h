@@ -42,7 +42,7 @@ struct FFlightDeck
     FString Caption(FKey Default) const;
     FKey SlotKey(int32 Index) const;
     bool Bind(int32 Index, FKey NewKey);
-    bool Poll(APlayerController& PC);
+    bool Poll(APlayerController& PC, const struct FFlightGamepad& Pad);
     bool Pointer(FVector2D Mouse, double W, double H, bool bPressed, bool bDown, bool bReleased);
     void ApplyVideo() const;
     FSlots VisibleSlots(const DorbitFlight::EncounterView& View, uint32 Pulse, uint32 Kite, bool bCampaign) const;

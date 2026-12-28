@@ -12,6 +12,7 @@ void AFlightPilot::ResetSessionControls()
 {
     Radio.Clear();
     Menu.bOpen = Menu.bReleasing = false;
+    Menu.Pad.bSettings = Menu.Pad.bCapture = false;
     Trade = {};
     TradePayload = Manifest = {};
     Action = Request = Transaction = Weapon = Press = AimTarget = AimLife = 0;
@@ -100,7 +101,7 @@ bool AFlightPilot::PollLaunch(APlayerController& PC, float Seconds)
         return true;
     }
 
-    const Choice Selected = MainMenu.Poll(PC, Link.IsValid(), Link.IsValid() || Solo.IsValid());
+    const Choice Selected = MainMenu.Poll(PC, Menu.Pad, Link.IsValid(), Link.IsValid() || Solo.IsValid());
     if (Selected != Choice::None) Menu.Play(&PC, FFlightMenu::ECue::Click);
     switch (Selected)
     {

@@ -37,6 +37,7 @@ struct FWaymarkDrive
     FVector StepDelta = FVector::ZeroVector;
     DorbitFlight::FlightAutopilot Navigator;
     float GuidedPower = 0.f;
+    DorbitFlight::Vector Stick{};
     void CancelRoute()
     {
         Navigator.cancel();
@@ -49,7 +50,11 @@ struct FWaymarkDrive
     // step. Reconciliation replays the concrete samples, never the planner.
     void Guide(DorbitFlight::Input& Command, const DorbitFlight::Ship& Source, DorbitFlight::Field Field)
     {
-        if (!Navigator.enabled()) return;
+        if (!Navigator.enabled())
+        {
+            if (Stick.squared() > 0.) DorbitFlight::Gamepad::steer(Command, Source, Stick);
+            return;
+        }
         const auto Step = Navigator.command(Source, Field, Destination, Target, Command.fire != 0);
         Command.forward = Step.forward;
         Command.right = Step.right;

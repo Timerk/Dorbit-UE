@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "FlightGamepad.h"
 
 class APlayerController;
 namespace DorbitFlight { struct Ship; namespace RollCall { struct View; } }
@@ -29,6 +30,7 @@ struct FFlightMenu
     int32 Row = Sensitivity;
     bool bOpen = false, bReleasing = false, bSaveFailed = false;
     FString Path;
+    FFlightGamepad Pad;
 
     static FString SettingsPath();
     void Load(const FString& SettingsPath);

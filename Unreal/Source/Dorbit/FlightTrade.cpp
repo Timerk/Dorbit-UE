@@ -84,8 +84,10 @@ bool AFlightPilot::TradeInput(APlayerController& PC, bool bMainMenu)
     using namespace DorbitFlight;
     using A = TradeAction;
     const auto& View = Combat.View.trade;
-    const bool bToggle = !bMainMenu && PC.WasInputKeyJustPressed(EKeys::F8);
-    const bool bClose = Trade.open && (bMainMenu || bToggle || PC.WasInputKeyJustPressed(EKeys::Escape));
+    using G = Gamepad;
+    const auto& Pad = Menu.Pad;
+    const bool bToggle = !bMainMenu && (Pad.bTrade || PC.WasInputKeyJustPressed(EKeys::F8));
+    const bool bClose = Trade.open && (bMainMenu || bToggle || Pad.Navigate(EKeys::Escape) || PC.WasInputKeyJustPressed(EKeys::Escape));
     if (bClose)
     {
         Trade.close(View, Action == uint32(A::Invite) ? Request : 0);
@@ -108,9 +110,9 @@ bool AFlightPilot::TradeInput(APlayerController& PC, bool bMainMenu)
     }
     if (!Trade.open) return bClose; // Consume Esc without also closing the underlying services.
     if (Combat.View.rescue) return true;
-    const bool bUp = PC.WasInputKeyJustPressed(EKeys::Up);
-    const bool bDown = PC.WasInputKeyJustPressed(EKeys::Down);
-    const bool bSend = PC.WasInputKeyJustPressed(EKeys::One);
+    const bool bUp = Pad.Vertical < 0 || PC.WasInputKeyJustPressed(EKeys::Up);
+    const bool bDown = Pad.Vertical > 0 || PC.WasInputKeyJustPressed(EKeys::Down);
+    const bool bSend = Pad.Tap(G::A) || PC.WasInputKeyJustPressed(EKeys::One);
     if (!View.partner)
     {
         const auto& List = View.candidates;
@@ -135,19 +137,19 @@ bool AFlightPilot::TradeInput(APlayerController& PC, bool bMainMenu)
         const auto Row = FMath::Max(0, Rows.IndexOfByKey(Trade.model));
         Trade.model = Rows[(Row + (bDown ? 1 : Rows.Num() - 1)) % Rows.Num()];
     }
-    const bool bLess = PC.WasInputKeyJustPressed(EKeys::Left);
-    const bool bMore = PC.WasInputKeyJustPressed(EKeys::Right);
-    if (PC.WasInputKeyJustPressed(EKeys::Home)) Trade.offer = {};
-    if (PC.WasInputKeyJustPressed(EKeys::Three)) Trade.offer = View.own;
+    const bool bLess = Pad.Horizontal < 0 || PC.WasInputKeyJustPressed(EKeys::Left);
+    const bool bMore = Pad.Horizontal > 0 || PC.WasInputKeyJustPressed(EKeys::Right);
+    if (Pad.Tap(G::LT) || PC.WasInputKeyJustPressed(EKeys::Home)) Trade.offer = {};
+    if (Pad.Tap(G::X) || PC.WasInputKeyJustPressed(EKeys::Three)) Trade.offer = View.own;
     if (!Trade.model)
     {
         auto& Amount = Trade.offer.credits;
-        const bool bShift = PC.IsInputKeyDown(EKeys::LeftShift) || PC.IsInputKeyDown(EKeys::RightShift);
-        const bool bCtrl = PC.IsInputKeyDown(EKeys::LeftControl) || PC.IsInputKeyDown(EKeys::RightControl);
+        const bool bShift = Pad.Down(G::LB) || PC.IsInputKeyDown(EKeys::LeftShift) || PC.IsInputKeyDown(EKeys::RightShift);
+        const bool bCtrl = Pad.Down(G::RB) || PC.IsInputKeyDown(EKeys::LeftControl) || PC.IsInputKeyDown(EKeys::RightControl);
         const uint32 Step = bCtrl ? 100000u : bShift ? 100u : 1u;
         if (bLess) Amount -= FMath::Min(Amount, Step);
         if (bMore) Amount = FMath::Min(Amount + Step, Combat.View.credits);
-        if (PC.WasInputKeyJustPressed(EKeys::End)) Amount = Combat.View.credits;
+        if (Pad.Tap(G::RT) || PC.WasInputKeyJustPressed(EKeys::End)) Amount = Combat.View.credits;
     }
     else if (bLess || bMore)
     {
@@ -156,7 +158,7 @@ bool AFlightPilot::TradeInput(APlayerController& PC, bool bMainMenu)
         Trade.adjust(bMore, tradeAvailable(Stock, Combat.View.engineering, Trade.model));
     }
     if (bSend) SendTrade(A::Offer);
-    else if (PC.WasInputKeyJustPressed(EKeys::Two) && Trade.canConfirm(View)) SendTrade(A::Confirm);
+    else if ((Pad.Tap(G::Y) || PC.WasInputKeyJustPressed(EKeys::Two)) && Trade.canConfirm(View)) SendTrade(A::Confirm);
     return true;
 }
 
@@ -179,7 +181,8 @@ void AFlightHUD::DrawTrade(AFlightPilot& Pilot, float Scale)
     DrawRect(Ice, X, Y, 1330 * Scale, 3 * Scale);
     Line(FString::Printf(TEXT("PILOT TRADE    /    Pilot %u    /    Wallet   %u CR"),
         Pilot.Link->Snapshot().owner, Pilot.Combat.View.credits), 40, 30, Ice, true);
-    Line(TEXT("Esc    Request cancel / close"), 1030, 30, White);
+    const bool bPad = Pilot.Menu.Pad.bActive;
+    Line(bPad ? TEXT("B    Request cancel / close") : TEXT("Esc    Request cancel / close"), 1030, 30, White);
     Line(Pilot.Action ? TEXT("Waiting for server...") : TradeMessage(View.result), 40, 744, Amber, true);
     if (!View.partner)
     {
@@ -193,7 +196,7 @@ void AFlightHUD::DrawTrade(AFlightPilot& Pilot, float Scale)
                 40, 168.f + Index++ * 46.f, bSelected ? Amber : White, bSelected);
         }
         if (!Index) Line(TEXT("Waiting for another available pilot."), 40, 168, Muted);
-        Line(TEXT("Up / Down    Select pilot            1    Invite"), 40, 645, Ice, true);
+        Line(bPad ? TEXT("D-pad    Select pilot       A    Invite") : TEXT("Up / Down    Select pilot            1    Invite"), 40, 645, Ice, true);
         Line(TEXT("Trade up to 12 stored items and credits each. Either pilot can give a gift."), 40, 690, Muted);
         return;
     }
@@ -202,7 +205,7 @@ void AFlightHUD::DrawTrade(AFlightPilot& Pilot, float Scale)
     if (!View.joined)
     {
         Line(View.invitation ? TEXT("Invitation sent. Waiting for your partner.") :
-            TEXT("1    Accept this invitation to start negotiating"), 40, 182, Amber, true);
+            bPad ? TEXT("A    Accept this invitation to start negotiating") : TEXT("1    Accept this invitation to start negotiating"), 40, 182, Amber, true);
         Line(TEXT("No exchange until both pilots confirm the same offers."), 40, 244, Muted);
         return;
     }
@@ -237,9 +240,12 @@ void AFlightHUD::DrawTrade(AFlightPilot& Pilot, float Scale)
         Line(TEXT("Your offer is locked. Waiting for your partner. Esc requests cancellation."), 40, 650, Amber, true);
     else
     {
-        Line(TEXT("Left / Right    Adjust     |     Credits    Shift 100   Ctrl 100,000   End all     |     Home clear    3 revert"),
+        Line(bPad ? TEXT("D-pad    Adjust     |     LB 100   RB 100,000   RT all     |     LT clear    X revert") : TEXT("Left / Right    Adjust     |     Credits    Shift 100   Ctrl 100,000   End all     |     Home clear    3 revert"),
             40, 634, Muted);
-        Line(Draft.canConfirm(View) ? TEXT("1    Send offer           2    Confirm both offers and trade when your partner confirms") :
+        if (bPad)
+            Line(Draft.canConfirm(View) ? TEXT("A    Send offer           Y    Confirm both offers and trade when your partner confirms") :
+                TEXT("A    Send offer           Review both saved offers before confirming"), 40, 687, Ice, true);
+        else Line(Draft.canConfirm(View) ? TEXT("1    Send offer           2    Confirm both offers and trade when your partner confirms") :
             TEXT("1    Send offer           Review both saved offers before confirming"), 40, 687, Ice, true);
     }
 }

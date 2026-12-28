@@ -20,7 +20,7 @@ struct FFlightLaunch
     bool Validate();
     void Load(const FString& File);
     void Joined();
-    EAction Poll(APlayerController& PC, bool bOnline, bool bCanResume);
+    EAction Poll(APlayerController& PC, const struct FFlightGamepad& Pad, bool bOnline, bool bCanResume);
 
 private:
     FString Path;
