@@ -286,7 +286,10 @@ void FFlightLink::CaptureFormation(AFlightPilot& Pilot, const UStaticMeshCompone
     if (FormationFrames == 20)
     {
         FImage Frame;
-        if (FImageUtils::LoadImage(*Probe, Frame) && IsFormationFrame(Frame, PlayerPixel, WingmanPixel) &&
+        TArray64<uint8> Encoded;
+        if (FFileHelper::LoadFileToArray(Encoded, *Probe) && !Encoded.IsEmpty() &&
+            FImageUtils::DecompressImage(Encoded.GetData(), Encoded.Num(), Frame) &&
+            IsFormationFrame(Frame, PlayerPixel, WingmanPixel) &&
             IFileManager::Get().Move(*Capture, *Probe))
         {
             bCaptured = true;
