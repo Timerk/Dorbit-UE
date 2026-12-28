@@ -191,6 +191,7 @@ class TrialLauncherTest(unittest.TestCase):
 
     def test_pair_without_a_wingman_log_fails_before_player_or_traffic(self):
         with tempfile.TemporaryDirectory() as folder, \
+                patch.object(trial.time, "time_ns", side_effect=[1, 2]), \
                 patch.object(trial, "SAVED", Path(folder)), patch.object(trial, "require_package"), \
                 patch.object(trial, "diagnose_startup") as diagnose, patch.object(trial.subprocess, "Popen") as start:
             start.return_value.poll.return_value = 1
