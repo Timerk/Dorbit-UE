@@ -254,20 +254,25 @@ void AFlightSector::CheckServices()
         return;
     }
     if (!Event.X) return;
+    // The sector can tick before the controller processes the simulated
+    // press. Leave the pointer at the source for a full input tick before
+    // dragging and at the destination for a full tick before release.
+    constexpr int32 MoveFrame = 4;
+    const int32 ReleaseFrame = Event.DropX ? 6 : 4;
     if (Event.X > 0)
     {
-        const bool bDrop = Event.DropX && Frame >= 3;
+        const bool bDrop = Event.DropX && Frame >= MoveFrame;
         const int32 X = FMath::RoundToInt((bDrop ? Event.DropX : Event.X) * W / 1920.);
         const int32 Y = FMath::RoundToInt((bDrop ? Event.DropY : Event.Y) * H / 1080.);
-        if (Frame == 1 || (Frame == 3 && bDrop)) PC->SetMouseLocation(X,Y);
-        if (Frame == 2 || Frame == 4)
+        if (Frame == 1 || (Frame == MoveFrame && bDrop)) PC->SetMouseLocation(X,Y);
+        if (Frame == 2 || Frame == ReleaseFrame)
         {
             FVector2D Cursor;
             if (!PC->GetMousePosition(Cursor.X,Cursor.Y) || FMath::Abs(Cursor.X-X) > 3. || FMath::Abs(Cursor.Y-Y) > 3.)
                 return Fail(TEXT("cursor"));
         }
     }
-    if (Frame == 2 || Frame == 4)
+    if (Frame == 2 || Frame == ReleaseFrame)
         PC->InputKey(FInputKeyEventArgs::CreateSimulated(Event.X < 0 ? EKeys::F5 : EKeys::LeftMouseButton,
             Frame == 2 ? IE_Pressed : IE_Released, Frame == 2 ? 1.f : 0.f));
 }
