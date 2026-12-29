@@ -1,7 +1,13 @@
 # Dorbit migration to Unreal Engine 5.9
 
-Both passes remain open. See the [acceptance record](ACCEPTANCE.md) for
-tested revisions, the limits of each check and outstanding work.
+Pass 1 is in verification on the v33 Windows client and Linux server.
+See the [acceptance record](ACCEPTANCE.md#phase-1-candidate) for the
+tested revision, outstanding checks and review decision. Pass 2 remains open.
+
+Use the [flight guide](README.md) for current commands and wire sizes.
+Earlier protocol and profile sizes below belong to individual milestones.
+The current profile is v22. Back up the entire store and finish pending
+trades on the old build before updating both ends together.
 
 The full port is agreed. This is the proposed order of work. The
 [game plan](https://github.com/Timerk/Dorbit/blob/63c4bf1a23cbf1573df11f3d0f3beb84cd9bbbc6/GAME_PLAN.md) defines the game. The [Map One trial](README.md)

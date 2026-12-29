@@ -1,6 +1,7 @@
 # Migration acceptance record
 
-Both phases are **open**. The baseline is [PR 33](https://github.com/Timerk/Dorbit-UE/pull/33)
+Phase 1 is [in verification](#phase-1-candidate). Phase 2 remains open.
+The baseline is [PR 33](https://github.com/Timerk/Dorbit-UE/pull/33)
 at `1c381bc`. It reproduced the tree of `f2f0d8a`. Its independent visual
 decision covered supervised testing of selected views. The 16 m pose
 demonstrated an arrival label only. Earlier completion claims are withdrawn.
@@ -28,6 +29,53 @@ a player can reach it through the ordinary interface.
 | Offline, multiplayer, settings and audio | Guest saves and wingman, issued sessions on earlier builds, one rendered client in pair runs | PR 40 below covers saved preferences, mixer levels and delayed sockets. Verify remote reconnection and audible clarity. |
 | Install, update, rollback, migration and restoration | Synthetic baseline migration and restoration. At 07513dd all 41 files verified after update, rollback and reinstall on Windows. The reinstalled package passed all seven launches. Two v30 Linux builds with identical hashes passed issued pilot trade and restore. The import and rollback suites also passed in the emulated Linux guest with extra compiler time | Repeat with the next protocol and changed server. Keep the original profiles with their matching server for rollback |
 | Acceptance | PR-level reviews only | Independent full-phase decision on the tested candidate |
+
+### Phase 1 candidate
+
+The Windows and Linux source revision is `f3bc0fa`. It includes the
+[station services work](https://github.com/Timerk/Dorbit-UE/pull/41)
+at `7e3cc00`. The table above records the earlier baseline. The checks
+below supersede it where they cover the same scenario.
+
+Use matched v33 binaries. A snapshot grew from 10,428 to 12,616 bytes
+including the combat cues and stored controller settings. At 20 Hz the
+increase is 43,760 bytes/s per pilot before transport overhead. Commands
+are still 128 bytes. A v22 profile takes 5,532 bytes. Keep the matching
+pre-update stores and binaries for rollback.
+
+- The [Godot comparison](MIGRATION.md) reproduced 508 samples. All 420
+  movement samples agreed on discrete states. The maximum forward position
+  difference was 1.321 mm. Of the other 88 samples, 86 agreed. The lifeboat
+  hold completed one tick earlier in C++ and a synthetic single-tick
+  teleport between bells advanced one tick later.
+- MSVC ran both campaign choices to mission 64, including a restart
+  after 46. Separate two-pilot tests cleared Vashar, Korrath and Sylith
+  on ticks 56,176, 72,480 and 77,225 with seed 701. All six veteran
+  profiles survived restart. These runs exercise simulated pilots.
+- With continuous steering, a 30-tick input stall drained to two queued
+  commands by tick 456 and a 90-tick stall by tick 1,056. The latter took
+  about 15 seconds after delivery resumed. The worst correction while
+  draining across the three stall tests was 1.187 m. A backlog beyond
+  the 120-command replay history can disconnect that pilot.
+- All 53 Linux build inputs matched the revision byte for byte. The
+  emulated Linux server (`edac4c6daa34` SHA-256 prefix) passed seven
+  checks covering lost replies and restarts, exact Quartermaster refit,
+  ordered bursts, sender-only overflow, an M2 purchase and reconnect,
+  private trade and an issued upgrade from v31 (`1ef90b0`). The upgrade
+  traded an engineered launcher, restarted on v33 and restored the
+  original profiles with the v31 binary. A separate Linux journal test
+  exercised all 1,023 nonempty subsets of stored controller settings.
+- The [synthetic rehearsal](SAVE_REHEARSAL.md) imported one guest and
+  two server profiles, replayed two combat records and restored and
+  repeated the import without duplicate grants. The Windows build used
+  the existing local trial packages from `7e3cc00` with the same importer
+  and identical 201 radio files. No generated content went into Git.
+- All 17 Dorbit editor automation tests, flight, menu, crew and journey
+  passed on Windows. The crew used simulated LB+Y to follow a job,
+  cancelled it and selected the story route after jumping. The guest
+  saved the upgrade and returned with 177 credits, 9,906 rounds and
+  revision 20. Seven jumps completed. V and the simulated left stick
+  click both left cruise off in Vashar with three active enemies.
 
 ### Combined controller and campaign test build
 
