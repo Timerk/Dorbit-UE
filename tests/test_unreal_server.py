@@ -76,13 +76,13 @@ class FlightPackageTest(unittest.TestCase):
 
         first = "DORBIT_UPGRADE_OK returning=0 credits=135 rounds=9910 revision=20"
         resumed = first.replace("returning=0", "returning=1")
-        route = resumed + "\nDORBIT_ROUTES_OK jumps=7 map=0\nDORBIT_ARENA_OK map=4 wave=1 active=3"
+        route = resumed + "\nDORBIT_ROUTES_OK jumps=7 map=0\nDORBIT_ARENA_OK map=4 wave=1 active=3 cruise_blocked=keyboard,pad"
         with tempfile.TemporaryDirectory() as root, patch.object(trial, "WINDOWS", Path(root)), \
                 patch.object(trial, "SAVED", Path(root) / "Saved"), patch.object(trial, "require_package"), \
                 patch.object(trial.subprocess, "run", side_effect=launch), patch.object(trial, "check_flight"), \
                 patch.object(trial.shutil, "copyfile"), patch.object(trial, "check_capture") as capture, \
                 patch.object(trial, "checked_log") as log, patch("builtins.print"):
-            crew = "DORBIT_CREW_OK returning=0 step=1 tracked=0 hunts=3 credits=18300 revision=4"
+            crew = "DORBIT_GUIDANCE_OK pad_job=1 cancel=1 story_gate=1\nDORBIT_CREW_OK returning=0 step=1 tracked=0 hunts=3 credits=18300 revision=4"
             returning = crew.replace("returning=0", "returning=1") + "\nDORBIT_INTERCEPT_OK memory=1 contacts=6\nDORBIT_ARCHIVE_OK map=7 slot=0 speech=0"
             menu = "DORBIT_POINTER pad=0 cursor=1\nDORBIT_CHART_INPUT\nDORBIT_RESET_OK escape=1 expiry=1 confirmed=1 docked=1\nDORBIT_MENU_OK invalid_port=1 guest=1 resumed=1 preflight=1 cockpit=1 chart=1 pad=1 retarget=1"
             outpost = ("DORBIT_OUTPOST_OK hunter=1 quartermaster=1 credits=17750 revision=4 wave=1 scouts=3 lane=2\n"
@@ -269,7 +269,8 @@ class FlightServerTest(unittest.TestCase):
             _, at_home = self.read(witness)
             self.read(traveller)
         self.assertEqual(tuple(at_home), (other,))
-        traveller.sendall(self.command(traveller, VERSION, seq + 1, 0, 0, 0, 0, 0, 0, 0, 0,
+        seq += 1
+        traveller.sendall(self.command(traveller, VERSION, seq, 0, 0, 0, 0, 0, 0, 0, 0,
                                        action=270, request=4, batches=1, life=1))
         for _ in range(12):
             _, ships = self.read(traveller)
@@ -277,14 +278,38 @@ class FlightServerTest(unittest.TestCase):
                 break
         self.assertEqual((ships[owner][20], self.fight[33]), (1, 4))
         self.assertNotEqual(self.fight[34], 0)
-        traveller.shutdown(socket.SHUT_WR)
-        while traveller.recv(8192):
-            pass
+        # A Tern can be bought in M2 but fitting it needs Outpost 01.
+        # The rejection must leave revision 4 available after reconnect.
+        for request, action, revision, result in ((5, 2, 3, 0), (6, 3, 4, 5)):
+            for _ in range(3):
+                self.read(traveller)
+            seq += 1
+            traveller.sendall(self.command(traveller, VERSION, seq, 0, 0, 0, 0, 0, 0, 0, 0,
+                                           action=action, request=request, transaction=revision, life=1))
+            for _ in range(12):
+                _, ships = self.read(traveller)
+                if self.fight[33] == request:
+                    break
+            self.assertEqual((ships[owner][20], self.fight[32:35]), (1, (3, request, result)))
+            self.assertEqual((self.fight[17], self.terns, self.fight[29:31]), (7990, 2, (1, 1)))
+        self.disconnect(traveller)
         resumed = self.connect(key)
-        resumed.sendall(self.command(resumed, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
+        resumed.sendall(self.command(resumed, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+                                     action=2, request=1, transaction=3))
         back, ships = self.read(resumed)
         self.assertEqual(set(ships), {other, back})
-        self.assertEqual((ships[back][20], self.fight[21], self.fight[32], self.jobs[0]), (0, 10100, 2, 1))
+        self.assertEqual((ships[back][20], self.fight[21], self.fight[32:35], self.jobs[0]), (0, 10100, (3, 1, 1), 1))
+        self.assertEqual((self.fight[17], self.terns, self.fight[29:31]), (7990, 2, (1, 1)))
+        for _ in range(3):
+            self.read(resumed)
+        resumed.sendall(self.command(resumed, VERSION, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+                                     action=3, request=2, transaction=4))
+        for _ in range(12):
+            self.read(resumed)
+            if self.fight[33] == 2:
+                break
+        self.assertEqual(self.fight[32:35], (4, 2, 0))
+        self.assertEqual((self.fight[17], self.terns, self.fight[29:31]), (7990, 2, (2, 0)))
 
 
     def test_bad_commands_close_only_the_sender(self):
@@ -337,6 +362,8 @@ class FlightServerTest(unittest.TestCase):
                          dict(action=599, request=1, transaction=1),
                          dict(action=603, request=1, transaction=1, batches=4097),
                          dict(action=606, request=1, transaction=1),
+                         dict(action=610, request=1, transaction=1, batches=2),
+                         dict(action=620, request=1, transaction=1),
                          dict(weapon=1, press=1, action=10, request=1, transaction=1)):
                 with self.connect() as peer:
                     peer.sendall(self.command(peer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0, **args))
@@ -393,11 +420,42 @@ class FlightServerTest(unittest.TestCase):
 
     def test_batched_inputs_are_consumed_at_most_once_per_tick(self):
         peer = self.connect()
-        peer.sendall(b"".join(self.command(peer, VERSION, i, 1, 0, 0, 1, 0, 0, 0, 0) for i in range(1, 13)))
-        for _ in range(4):
+        # Exceed the 12-command buffer. The single Pulse order in the middle
+        # must execute even when a whole burst arrives before the first tick.
+        peer.sendall(b"".join(self.command(peer, VERSION, i, 1, 0, 0, 1, 0, 0, 0, 0,
+                                          action=4 if i == 6 else 0, request=1, transaction=1)
+                              for i in range(1, 19)))
+        previous = 0
+        for _ in range(7):
             pilot, ships = self.read(peer)
+            self.assertIn(self.ack - previous, range(1, 4))
+            purchased = self.ack >= 6
+            self.assertEqual((self.fight[17], self.fight[21], self.fight[32]),
+                             (17990, 10100, 1) if purchased else (18000, 10000, 0))
+            if self.ack == 18:
+                break  # Thrust may continue for up to two ticks before this snapshot.
             self.assertAlmostEqual(ships[pilot][5], self.ack * 4000 / 60, places=2)
-        self.assertGreaterEqual(self.ack, 10)
+            previous = self.ack
+        self.assertEqual(self.ack, 18)
+
+    def test_unreconcilable_backlog_closes_only_the_sender(self):
+        observer, peer = self.connect(), self.connect()
+        observer.sendall(self.command(observer, VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
+        pilot, _ = self.read(observer)
+        # A burst well beyond the client's 120-command prediction history.
+        peer.sendall(b"".join(self.command(peer, VERSION, i, 0, 0, 0, 0, 0, 0, 0, 0)
+                              for i in range(1, 181)))
+        try:
+            for _ in range(12):
+                if not peer.recv(flight_wire.SNAPSHOT_SIZE):
+                    break
+            else:
+                self.fail("Server kept accepting an unreconcilable input backlog")
+        except ConnectionResetError:
+            pass  # The socket may still contain unread commands on close.
+        for _ in range(6):
+            owner, ships = self.read(observer)
+        self.assertEqual((owner, tuple(ships)), (pilot, (pilot,)))
 
     def test_cruise_into_launch_corridor_station_box(self):
         peer = self.connect()

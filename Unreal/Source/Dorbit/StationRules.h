@@ -67,6 +67,7 @@ struct StationProfile
     Engineering::State engineering{};
     Utilities::State utilities{};
     std::uint32_t premium = 0;
+    Utilities::StoredControllers controllers{};
 
     Campaign::Ledger ledger() { return {campaign, credits, points, cargo, foundry}; }
 
@@ -154,6 +155,49 @@ enum class StationResult
     RelayOffline, RelayJammed, RelayRange, CopyChanged, PathLocked, GradeMax, NeedSurveys
 };
 
+inline StationResult fitController(StationProfile& p, unsigned extra, unsigned selection = Utilities::NoCopy)
+{
+    using namespace Utilities;
+    using R = StationResult;
+    const auto hull = p.yard.active;
+    auto& fit = p.utilities.hulls[hull];
+    if (extra != 2 && extra != 5 && extra != 6) return R::Invalid;
+    if (extra == 2 ? p.kit.controller != 0 : (fit.fitted & (1u << (extra - 3))) != 0) return R::ExtraFitted;
+    ShipStock stock;
+    if (!stock.load(p)) return R::Invalid;
+    if (selection == NoCopy) selection = stock.selectController(extra);
+    if (selection >= NoCopy || Controllers[selection].extra != extra || !stock.controllers[selection])
+        return R::MissingExtra;
+    const auto& c = Controllers[selection];
+    if (!fit.install(c.bit, ShipCatalog[hull].extras, p.kit.model, p.kit.controller)) return R::SlotOccupied;
+    if (selection >= Defaults) --p.controllers[selection - Defaults];
+    if (c.bit == Watchdog)
+    {
+        p.kit.controller = 1;
+        p.kit.enabled = c.enabled;
+    }
+    else
+    {
+        if (c.enabled) fit.enabled |= std::uint8_t(c.bit);
+        if (c.bit == Ammo) fit.pulse = std::uint8_t(c.pulse);
+    }
+    return R::Ok;
+}
+
+inline void storeControllers(StationProfile& p, unsigned removed)
+{
+    using namespace Utilities;
+    const auto& fit = p.utilities.hulls[p.yard.active];
+    if (removed & Ammo) store(p.controllers, 5, bool(fit.enabled & Ammo), fit.pulse);
+    if (removed & Boost) store(p.controllers, 6, bool(fit.enabled & Boost));
+    if (removed & Watchdog)
+    {
+        store(p.controllers, 2, p.kit.enabled);
+        p.kit.controller = 0;
+        p.kit.enabled = 1;
+    }
+}
+
 inline StationResult utilityTransaction(StationProfile& p, StationAction action, bool service)
 {
     using namespace Utilities;
@@ -161,6 +205,12 @@ inline StationResult utilityTransaction(StationProfile& p, StationAction action,
     using R = StationResult;
     const auto hull = p.yard.active;
     auto& fit = p.utilities.hulls[hull];
+    if (action >= A::FitController)
+    {
+        const auto selection = unsigned(action) - unsigned(A::FitController);
+        if (selection >= NoCopy) return R::Invalid;
+        return service ? fitController(p, Controllers[selection].extra, selection) : R::OutOfService;
+    }
     if (action >= A::DisableAmmo)
     {
         const auto bit = action == A::DisableBoost || action == A::EnableBoost ? Boost : Ammo;
@@ -183,6 +233,7 @@ inline StationResult utilityTransaction(StationProfile& p, StationAction action,
     const auto bit = 1u << index;
     if (action < A::StoreUtility)
     {
+        if (bit == Ammo || bit == Boost) return fitController(p, 3 + unsigned(index));
         if (fit.fitted & bit) return R::ExtraFitted;
         if (!storedExtra(p, 3 + unsigned(index))) return R::MissingExtra;
         return fit.install(bit, ShipCatalog[hull].extras, p.kit.model, p.kit.controller) ? R::Ok : R::SlotOccupied;
@@ -196,7 +247,7 @@ inline StationResult utilityTransaction(StationProfile& p, StationAction action,
         if (p.yard.recipient == hull && cargoUnits(p.shipment.manifest) > limit) return R::InTransit;
     }
     if (removed & Robot) p.kit.model = 0;
-    if (removed & Watchdog) p.kit.controller = 0;
+    storeControllers(p, removed);
     fit.remove(removed);
     return R::Ok;
 }
@@ -443,15 +494,17 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
     case StationAction::StoreWatchdog:
     {
         if (!visit.canService(ship)) return Result::OutOfService;
-        const auto fit = action == StationAction::FitWatchdog;
-        if (!profile.kit.owned[2]) return Result::MissingExtra;
-        if (fit == bool(profile.kit.controller)) return fit ? Result::ExtraFitted : Result::MissingExtra;
-        if (fit && !storedExtra(profile, 2)) return Result::MissingExtra;
-        auto& utilities = profile.utilities.hulls[profile.yard.active];
-        if (fit && !utilities.install(Utilities::Watchdog, ShipCatalog[profile.yard.active].extras,
-            profile.kit.model, profile.kit.controller)) return Result::SlotOccupied;
-        if (!fit) utilities.remove(Utilities::Watchdog);
-        profile.kit.controller = fit;
+        if (action == StationAction::FitWatchdog)
+        {
+            const auto result = fitController(profile, 2);
+            if (result != Result::Ok) return result;
+        }
+        else
+        {
+            if (!profile.kit.controller) return Result::MissingExtra;
+            storeControllers(profile, Utilities::Watchdog);
+            profile.utilities.hulls[profile.yard.active].remove(Utilities::Watchdog);
+        }
         break;
     }
     case StationAction::EnableWatchdog:
@@ -665,7 +718,7 @@ inline std::uint32_t digestBytes(const unsigned char* bytes, size_t count)
 
 struct Record
 {
-    std::uint32_t magic = 0x50524244, version = 21; // DBRP
+    std::uint32_t magic = 0x50524244, version = 22; // DBRP
     ProfileKind kind;
     StationProfile profile;
     std::uint32_t checksum = 0;
@@ -676,7 +729,7 @@ struct Record
         return digestBytes(bytes, sizeof(Record) - sizeof(checksum));
     }
 };
-static_assert(sizeof(StationProfile) == 5488 && sizeof(Record) == 5504);
+static_assert(sizeof(StationProfile) == 5516 && sizeof(Record) == 5532);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, hunt) == 64);
 
 using Result = StationResult;
@@ -698,7 +751,8 @@ static_assert(offsetof(Record, profile) + offsetof(StationProfile, expedition) =
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, engineering) == 3552);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, utilities) == 5432);
 static_assert(offsetof(Record, profile) + offsetof(StationProfile, premium) == 5496);
-static_assert(offsetof(Record, checksum) == 5500);
+static_assert(offsetof(Record, profile) + offsetof(StationProfile, controllers) == 5500);
+static_assert(offsetof(Record, checksum) == 5528);
 // Verify old records at their exact length before extending them in memory.
 // V1 ended at cargo, v2 at research points and v3 at the armory. V4 added industry, v5 research and v6 repair gear.
 inline Result decode(const unsigned char* data, size_t count, Record& record)
@@ -708,7 +762,7 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
         std::memcpy(&record, data, count);
         return Result::Ok;
     }
-    constexpr std::size_t lengths[] = {0, 56, 80, 128, 288, 300, 324, 404, 436, 492, 672, 720, 3404, 3408, 3416, 3452, 3504, 3552, 3556, 5436, 5500};
+    constexpr std::size_t lengths[] = {0, 56, 80, 128, 288, 300, 324, 404, 436, 492, 672, 720, 3404, 3408, 3416, 3452, 3504, 3552, 3556, 5436, 5500, 5504};
     if (count < lengths[1] || count >= sizeof(Record)) return Result::Corrupt;
     std::uint32_t checksum;
     const auto payload = count - sizeof(checksum);
@@ -725,7 +779,7 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
     {
         // Before v21 only full-length trips could be on disk.
         const auto& job = record.profile.shipment;
-        if (job.sequence && job.arrival - job.departure != Shipment::duration(std::uint32_t(cargoUnits(job.manifest))))
+        if (record.version < 21 && job.sequence && job.arrival - job.departure != Shipment::duration(std::uint32_t(cargoUnits(job.manifest))))
             return Result::Corrupt;
         record.version = Record{}.version;
         record.checksum = record.digest();
@@ -733,7 +787,7 @@ inline Result decode(const unsigned char* data, size_t count, Record& record)
     };
     if (record.version >= 10)
     {
-        // Versions 10 through 20 are unchanged prefixes. New fields keep their defaults.
+        // Versions 10 through 21 are unchanged prefixes. Fittings survive and spares default to purchase settings.
         std::memcpy(dest, data, payload);
         return upgrade();
     }
@@ -949,7 +1003,8 @@ struct ProfileFile
                 expected.foundry = next.foundry;
                 if (!Utilities::supply(expected) || std::memcmp(&expected, &next, sizeof(next))) return Result::Invalid;
             }
-            if (std::memcmp(&expected.yard, &next.yard, sizeof(Shipyard)) ||
+            if (expected.controllers != next.controllers || std::memcmp(&expected.kit, &next.kit, sizeof(RepairKit)) ||
+                std::memcmp(&expected.yard, &next.yard, sizeof(Shipyard)) ||
                 std::memcmp(&expected.utilities, &next.utilities, sizeof(Utilities::State)) ||
                 std::memcmp(&expected.engineering, &next.engineering, sizeof(Engineering::State))) return Result::Invalid;
         }

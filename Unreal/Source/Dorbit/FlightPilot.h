@@ -139,6 +139,8 @@ private:
     friend class AFlightSector;
 #if !UE_BUILD_SHIPPING
     friend class FIssuedFlightCheck;
+    friend class FCampaignCockpitCheck;
+    TSharedPtr<class FCampaignCockpitCheck> CockpitCheck;
     TSharedPtr<class FIssuedFlightCheck> IssuedCheck;
 #endif
 #if WITH_EDITOR
@@ -171,6 +173,7 @@ private:
     FRotator ParkedFacing = FRotator::ZeroRotator;
     TUniquePtr<DorbitFlight::OfflineWingman> ParkedEscort;
     bool IsMenuCheck() const;
+    bool IsCockpitCheck() const;
     void OpenGuest();
     bool CanResetGuest() const;
     FString GuestWarning;
@@ -201,7 +204,7 @@ private:
     uint32 CollectorIndex = 0, RobotCount = 1;
     uint32 ForecastOre = 0, ForecastHour = DorbitFlight::FoundryForecast::Hours;
     bool bUtilities = false;
-    uint32 UtilityIndex = 0;
+    uint32 UtilityIndex = 0, StoredController = 0;
     uint32 ModuleIndex = 0, SkillIndex = 0, GeneratorIndex = 0, SlotIndex = 2;
     DorbitFlight::Cargo Manifest{};
     uint32 ResourceIndex = 0;
@@ -250,11 +253,13 @@ private:
     FVector2D Cursor = FVector2D::ZeroVector;
     float VerticalFov = 65.f;
     FBayDeparture DepartureShot;
+    bool bSuggestedWaypoint = false;
     int32 Waypoint = INDEX_NONE;
     int32 DestinationIndex = INDEX_NONE;
     uint32 DisplayedMap = 0;
     float ArrivalSeconds = 0.f;
     void ChooseGate();
+    void SuggestWaypoint();
     FVector WaypointPosition(int32 Id) const;
     FVector WaypointPosition() const { return WaypointPosition(Waypoint); }
     FString WaypointName(int32 Id) const;

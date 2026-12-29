@@ -17,15 +17,32 @@ class GameRulesTest(unittest.TestCase):
                             "-fno-exceptions", "-fno-rtti", source, "-o", exe],
                            cwd=work, check=True, timeout=90)
             args = [exe]
-            if name in ("flight_autopilot", "map_one_contacts", "patrol_homes", "campaign_play", "campaign_journey",
+            if name in ("flight_autopilot", "map_one_contacts", "patrol_homes", "campaign_play", "campaign_journey", "campaign_cockpit",
                         "roll_call", "expedition", "story_intercepts", "station_assault", "gate_crew"):
                 args.append(source.parents[1] / "Unreal/Server/map1.colliders")
             if snapshots:
                 packets = Path(work) / "snapshots.bin"
                 args.append(packets)
-            subprocess.run(args, cwd=work, check=True, timeout=120 if name == "campaign_journey" else 30)
+            subprocess.run(args, cwd=work, check=True, timeout=120 if name in ("campaign_journey", "campaign_cockpit", "gate_crew") else 30)
             if snapshots:
                 return packets.read_bytes()
+
+    def test_combat_signals(self):
+        from Unreal import flight_wire as wire
+
+        data = self.run_rules("combat_signals", snapshots=True)
+        self.assertEqual(len(data), wire.SNAPSHOT_SIZE)
+        sender, reader = socket.socketpair()
+        with sender, reader:
+            reader.settimeout(2)
+            sender.sendall(data)
+            _, active = wire.snapshot(reader, signals=True)[-1]
+        self.assertEqual(active[1][1][0][4], 0)
+        self.assertEqual(active[2][1][0][4], 3)
+        self.assertEqual(active[2][1][2][4:7], (4, 5, 31))
+
+    def test_campaign_cockpit(self):
+        self.run_rules("campaign_cockpit")
 
     def test_station_comparison(self):
         self.run_rules("station_comparison")
@@ -49,7 +66,7 @@ class GameRulesTest(unittest.TestCase):
         from Unreal import flight_wire as wire
 
         data = self.run_rules("gate_crew", snapshots=True)
-        self.assertEqual(len(data), 21 * wire.SNAPSHOT_SIZE)
+        self.assertEqual(len(data), 69 * wire.SNAPSHOT_SIZE)
         sender, reader = socket.socketpair()
         with sender, reader:
             reader.settimeout(2)
@@ -60,37 +77,45 @@ class GameRulesTest(unittest.TestCase):
                 data = data[wire.SNAPSHOT_SIZE:]
                 owner, _, ships, view, contacts, _, _, _, _, gate, *_, drops = wire.snapshot(reader, drops=True)
                 self.assertEqual(owner, pilot)
-                self.assertEqual(list(ships), [1] if sector == 1 else [1, 2])
+                self.assertEqual(list(ships), [1] if sector in (1, 2, 3) else [1, 2])
                 self.assertTrue(all(ship[20] == sector for ship in ships.values()))
                 return view, contacts, gate, drops
 
-            _, _, signal, drops = read(1, 1)
-            self.assertEqual(signal[:3], (0, 1, 0))
-            self.assertTrue(any(mask & 1 for mask in drops[:-1]))
-            _, _, stock, _ = read(1, 1)
-            self.assertEqual(stock[1:3], (2, 0))
-            self.assertGreaterEqual(stock[0], 20)
-            _, _, portal, _ = read(1, 0)
-            self.assertEqual(portal[:3], (stock[0] - 20, 0, 0))
-            self.assertEqual(portal[9:], (4, 1, 1, 0, 0, 720, 3, 0, 0))
-            for wave, count in enumerate((4, 7, 7, 10, 11, 11, 10), 1):
+            # Patrol map, assembly cost, operation RP, victory RP, Pulse IV and two-pilot wave sizes.
+            for patrol, cost, bonus, points, ammo, waves in (
+                    (1, 20, 2, 6, 15000, (4, 7, 7, 10, 11, 11, 10)),
+                    (2, 24, 3, 10, 25000, (6, 9, 7, 12, 4, 13, 13, 10)),
+                    (3, 28, 4, 15, 40000, (7, 12, 8, 15, 4, 15, 16, 17, 13))):
+                arena = patrol + 3
+                index = patrol - 1
+                slot = slice(3 * index, 3 * index + 3)
+                _, _, signal, drops = read(1, patrol)
+                self.assertEqual(signal[slot], (0, 1, 0))
+                self.assertTrue(any(mask & (1 << index) for mask in drops[:-1]))
+                _, _, stock, _ = read(1, patrol)
+                parts, state, progress = stock[slot]
+                self.assertEqual((state, progress), (2, 0))
+                self.assertGreaterEqual(parts, cost)
+                _, _, portal, _ = read(1, 0)
+                self.assertEqual(portal[slot], (parts - cost, 0, 0))
+                self.assertEqual(portal[9:], (arena, 1, 1, 0, 0, 720, 3, 0, 0))
+                for wave, count in enumerate(waves, 1):
+                    for pilot in (1, 2):
+                        _, contacts, gate, _ = read(pilot, arena)
+                        self.assertEqual(gate[9:], (arena, 2, 1, 2, wave, 0, 3, 1, 0))
+                        self.assertEqual(sum(not unit[11] for unit in contacts), count)
+
+                awards = {}
                 for pilot in (1, 2):
-                    _, contacts, gate, _ = read(pilot, 4)
-                    self.assertEqual(gate[9:], (4, 2, 1, 2, wave, 0, 3, 1, 0))
-                    self.assertEqual(sum(not unit[11] for unit in contacts), count)
-
-            awards = {}
-            for pilot in (1, 2):
-                view, contacts, gate, _ = read(pilot, 4)
-                self.assertEqual(gate[9:17], (4, 4, 1, 2, 7, 5400, 3, 1))
-                self.assertTrue(all(unit[11] for unit in contacts))
-                self.assertEqual((view[41], view[44]), (8 if pilot == 1 else 6, 15000))
-                awards[pilot] = view[17], view[41:45], gate[:9]
-            for pilot in (1, 2):
-                view, _, gate, _ = read(pilot, 0)
-                self.assertEqual(gate[9:], (0,) * 9)
-                self.assertEqual((view[17], view[41:45], gate[:9]), awards[pilot])
-
+                    view, contacts, gate, _ = read(pilot, arena)
+                    self.assertEqual(gate[9:17], (arena, 4, 1, 2, len(waves), 5400, 3, 1))
+                    self.assertTrue(all(unit[11] for unit in contacts))
+                    self.assertEqual((view[41], view[44]), (points + (bonus if pilot == 1 else 0), ammo))
+                    awards[pilot] = view[17], view[41:45], gate[:9]
+                for pilot in (1, 2):
+                    view, _, gate, _ = read(pilot, 0)
+                    self.assertEqual(gate[9:], (0,) * 9)
+                    self.assertEqual((view[17], view[41:45], gate[:9]), awards[pilot])
 
     def test_galaxy_gates(self):
         self.run_rules("galaxy_gates")

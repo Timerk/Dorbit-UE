@@ -1,7 +1,7 @@
 # Offline pilot import rehearsal
 
 This tool converts **synthetic copies** of Godot `pilots.json` into separate
-disposable UE v21 test stores. It reads no account files and makes no service
+disposable UE v22 test stores. It reads no account files and makes no service
 calls. It cannot authorize a login, merge stores or switch live players.
 
 Run the complete rehearsal on Linux x86-64 with Python 3.10+ and a C++17
@@ -13,7 +13,7 @@ python3 -m unittest discover -s tests -p test_save_rehearsal.py -v
 
 The [tests](../tests/test_save_rehearsal.py) generate all copies in temporary
 directories. Linux also compiles both C++ programs, imports both kinds and
-checks the 5,504-byte records through the [native reader](../tests/save_rehearsal.cpp).
+checks the 5,532-byte records through the [native reader](../tests/save_rehearsal.cpp).
 This includes all twelve hunt targets, a two-pilot trade already reflected
 in a checkpoint, both campaign endings, an unfinished mission, Roll Call,
 gate operations, surveys, relay reconstruction, all six engineering paths,
@@ -60,7 +60,8 @@ done
 ```
 
 Rebuild the helper and use the Python reader from the same checkout.
-Both use the private `rehearsal-v21` format.
+Both use the private `rehearsal-v22` format. The helper also accepts
+`rehearsal-v21` inputs and writes v22 profiles.
 Only run it through the front end, which supplies a private staging directory.
 
 Each run validates the entire copy. A refusal reports the first error and,
@@ -121,7 +122,7 @@ Use a fresh destination after investigating the failure.
   parked ships. Junction (`slot-cpu-1`) must occupy a base extra slot.
   Both added slots retain their occupants, including a Mender or Watchdog,
   even if a base slot is empty. Item order in the ledger does not matter.
-* Fitted Quartermaster (`ammo-cpu`) and Regulator (`generator-cpu`) keep
+* Fitted and stored Quartermaster (`ammo-cpu`) and Regulator (`generator-cpu`) keep
   their boolean `enabled` flags, which default to off. Watchdog defaults
   to on. Only Quartermaster accepts `ammo_type`, one of `x1` (default),
   `x2` or `x3`, including when disabled. Conversion never buys ammunition
@@ -180,9 +181,7 @@ keeps its original timestamps after a flag change. The trip must match
 either the normal or the half-duration rate for its manifest.
 
 Unsupported progress stops the run, including joining state and invalid
-engineering data. UE stores spares by count. The
-converter refuses a stored Watchdog switched off, a stored spending
-controller switched on or a stored Quartermaster set to `x2` or `x3`.
+engineering data. UE groups stored controllers by model and settings.
 Duplicate hull models, missing Waymark, impossible slots, excess cargo, inconsistent
 job durations, timestamps outside UE's range, insufficient revision budgets
 and unknown fields also fail. Some legitimate Godot trades or bulk purchases

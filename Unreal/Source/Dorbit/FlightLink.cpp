@@ -264,6 +264,35 @@ bool FFlightLink::AcceptSnapshot(const DorbitFlight::Snapshot& Incoming, double 
         MapId = Ship.map;
     }
     if (!DorbitFlight::validRoster(Fight, MapId) || !Fight.trade.valid(Incoming.owner)) return false;
+    for (const auto& Unit : Fight.contacts)
+    {
+        if (!Unit.warning) continue;
+        if (!Unit.available() || Unit.target != Incoming.owner ||
+            (Unit.phase != DorbitFlight::LancePhase::WindUp && Unit.phase != DorbitFlight::LancePhase::Locked))
+            return false;
+        const auto Attack = DorbitFlight::ContactCatalog[uint32(Unit.species)].attack;
+        if (Attack == DorbitFlight::AttackKind::Laser) return false;
+        if (Unit.phase == DorbitFlight::LancePhase::Locked &&
+            (Unit.warning > 24 || (Attack != DorbitFlight::AttackKind::Burst && Fight.signals.locked != Unit.id)))
+            return false;
+    }
+    for (int32 I = 0; I < DorbitFlight::Capacity; ++I)
+    {
+        const auto& Source = Fight.signals.weapons[I];
+        const auto& Ship = Incoming.ships[I];
+        if (!Source.shooter) continue;
+        if (Source.shooter != Ship.id || Source.life != Ship.life || Ship.rescue || Ship.docked) return false;
+        const auto& Pulse = Source.events[0];
+        if (Pulse.target && Ship.id != Incoming.owner && Fight.signals.tick - Pulse.tick > 10) return false;
+        // A hit can retire a target in the firing tick. Keep the flash,
+        // but an active trajectory must still be tracking a live contact.
+        for (const auto& Event : Source.events)
+            if (Event.target)
+            {
+                const auto& Target = Fight.contacts[Event.target - 1];
+                if (Target.returning || (Event.active && !Target.available())) return false;
+            }
+    }
     if (Fight.repairing > 1 || !DorbitFlight::finitePoint(Fight.projectile) || Fight.inFlight > 20 || Fight.loaded > Fight.capacity || Fight.capacity > 5 ||
         !DorbitFlight::finitePoint(Fight.target) || !DorbitFlight::finitePoint(Fight.bolt) || !DorbitFlight::finitePoint(Fight.drop) ||
         !FMath::IsFinite(Fight.hull) || !FMath::IsFinite(Fight.shield) ||
@@ -302,6 +331,12 @@ bool FFlightLink::AcceptSnapshot(const DorbitFlight::Snapshot& Incoming, double 
         // Empty authority, wingman first. The player reconnects in slot one
         // before the launcher adds any traffic. Never substitute another ship.
         if (Self != &Incoming.ships[IsWingman() ? 0 : 1]) return false;
+        const auto& Partner = Fight.signals.weapons[IsWingman() ? 1 : 0];
+        if (Partner.shooter)
+        {
+            bSawPartnerPulse |= Partner.events[0].target == 1;
+            bSawPartnerRocket |= Partner.events[1].target == 1 && Partner.events[1].active;
+        }
         if (PairPassed && !IsWingman())
         {
             for (int32 I = 0; I < ExpectedPilots; ++I)
@@ -541,8 +576,8 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
                 Drive.Target = DorbitFlight::Outpost01;
                 Drive.Navigator.start(Owner.ship, 0, true);
             }
-            UE_LOG(LogFlightLink, Display, TEXT("DORBIT_HUNT_OK pilot=%u share=%d shots=%u rounds=%d pilots=%d"),
-                World.owner, Fight.share, Fight.shots, Fight.rounds, Pilots);
+            UE_LOG(LogFlightLink, Display, TEXT("DORBIT_HUNT_OK pilot=%u share=%d shots=%u rounds=%d pilots=%d remote_pulse=%d remote_rocket=%d"),
+                World.owner, Fight.share, Fight.shots, Fight.rounds, Pilots, int32(bSawPartnerPulse), int32(bSawPartnerRocket));
         }
     }
     if (bIssued) FMemory::Memzero(Command.profile);

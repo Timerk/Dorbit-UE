@@ -3,6 +3,7 @@
 #if WITH_EDITOR
 #include "CoreMinimal.h"
 #include "InputCoreTypes.h"
+#include "PilotAccess.h"
 
 class AFlightPilot;
 class APlayerController;
@@ -19,6 +20,8 @@ private:
     enum class EStep
     {
         Launch, Guest, Thrust, Park, Private, Address, Port, Connect, Joining, Entered, Launching, Online,
+        Armory, Ammunition, Buy, Inventory, Plot, Guide, Approach, Arrive, Target, Lock, AwayCapture,
+        Held, Released, HomeCapture, FreshThrust,
         Partner, Invite, Pending, Withdraw, Reopen, Join, Draft, Offer, Confirm, Locked, Photograph, Cancel, ReturnFlight,
         FlightMenu, ResumeRow, ReturnRow, ReturnConfirm, Berth,
         TradeRow, TradeOpened, TradeClosed, TradeKey, TradeBack,
@@ -27,12 +30,16 @@ private:
         OnlineMenu,
         Disconnect, Recovery, Back, Resume, Resumed, Done
     };
+    bool PatrolVisible(const AFlightPilot& Pilot, uint32 Map) const;
     void Finish(const TCHAR* Error = nullptr);
 
     EStep Step = EStep::Launch;
     FKey Release;
     FString Port;
-    FString TradeCapture;
+    FString TradeCapture, RejoinDir;
+    uint32 PreviousOwner = 0;
+    DorbitFlight::PilotAccess::Digest PreviousNonce{};
+    bool bRejoin = false, bHolding = false;
     int32 Digit = 0;
     bool bRejected = false, bLost = false, bTrade = false;
     double Deadline = 0.;

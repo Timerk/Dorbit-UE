@@ -362,7 +362,7 @@ void migrateCommerce(ProfileKind kind, unsigned version)
     assert(account.save(next));
     StationStorage::Record saved{};
     assert(StationStorage::readRecord(file, saved) == Result::Ok);
-    assert(saved.version == 21 && saved.digest() == saved.checksum);
+    assert(saved.version == 22 && saved.digest() == saved.checksum);
     assert(!std::memcmp(&saved.profile, &next, sizeof(next)));
     assert(!std::remove(file));
 }

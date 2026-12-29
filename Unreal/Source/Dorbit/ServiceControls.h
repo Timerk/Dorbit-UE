@@ -183,6 +183,7 @@ struct Layout
                 command("Buy utility",Key::One,true,true); command("Fit utility",Key::Two); command("Store utility",Key::Three);
                 if (d.utility >= 2 && d.active) command(d.enabled ? "Turn off" : "Turn on",Key::Four,false,!d.enabled);
                 if (d.utility == 2 && d.active) command("Change Pulse tier",Key::Five);
+                if (d.utility >= 2) command("Next stored copy",Key::Home);
             }
             else
             {
@@ -192,6 +193,7 @@ struct Layout
                 command("Fit Mender I",Key::Four); command("Fit Mender II",Key::Five); command("Fit Watchdog",Key::Six);
                 command("Store Mender",Key::Seven); command("Store Watchdog",Key::Eight);
                 command("Toggle Watchdog",Key::Nine);
+                command("Next Watchdog",Key::Home);
             }
             break;
         case Panel::Armory:

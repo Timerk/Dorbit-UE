@@ -165,6 +165,23 @@ struct ShipStock
     std::array<std::uint32_t, 2> racks{};
     std::array<std::uint32_t, 3 + Utilities::Catalog.size()> extras{};
 
+    std::array<std::uint32_t, Utilities::NoCopy> controllers{};
+
+    // Cycle over available settings, skipping every fitted or traded unit.
+    unsigned selectController(unsigned extra, unsigned selected = 0, bool next = false) const
+    {
+        selected = selected < controllers.size() ? selected : 0;
+        if (Utilities::Controllers[selected].extra != extra || !controllers[selected])
+            selected = 0;
+        else if (next) ++selected;
+        for (unsigned offset = 0; offset < controllers.size(); ++offset)
+        {
+            const unsigned i = (selected + offset) % Utilities::NoCopy;
+            if (Utilities::Controllers[i].extra == extra && controllers[i]) return i;
+        }
+        return Utilities::NoCopy;
+    }
+
     template<std::size_t N>
     static bool take(std::array<std::uint32_t, N>& counts, std::uint32_t model)
     {
@@ -199,6 +216,21 @@ struct ShipStock
         std::copy(p.utilities.owned.begin(), p.utilities.owned.end(), extras.begin() + 3);
         for (std::uint32_t i = 0; i < ShipCatalog.size(); ++i)
             if (p.yard.owns(i) && !reserve(shipLoadout(p, i), ShipCatalog[i], p.utilities.hulls[i])) return false;
+        // Subtract before accepting each count to avoid overflow on corrupt saves.
+        for (unsigned i = 0; i < Utilities::Defaults; ++i)
+            controllers[i] = extras[Utilities::Controllers[i].extra];
+        for (unsigned i = Utilities::Defaults; i < controllers.size(); ++i)
+        {
+            const auto quantity = p.controllers[i - Utilities::Defaults];
+            const unsigned extra = Utilities::Controllers[i].extra;
+            for (unsigned j = 0; j < Utilities::Defaults; ++j)
+                if (Utilities::Controllers[j].extra == extra)
+                {
+                    if (quantity > controllers[j]) return false;
+                    controllers[j] -= quantity;
+                }
+            controllers[i] = quantity;
+        }
         return true;
     }
 };

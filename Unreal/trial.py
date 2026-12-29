@@ -454,7 +454,7 @@ def check_journey(launch, captures, output=None):
                 sys.exit("Guest balance, ammo or loadout changed across restart.")
             if not re.search(r"DORBIT_ROUTES_OK jumps=7 map=0\b", content):
                 sys.exit("Sector route did not complete. See the DorbitReturn log.")
-            if not re.search(r"DORBIT_ARENA_OK map=4 wave=1 active=3\b", content):
+            if not re.search(r"DORBIT_ARENA_OK map=4 wave=1 active=3 cruise_blocked=keyboard,pad\b", content):
                 sys.exit("Gate arena did not complete. See the DorbitReturn log.")
             names = [f"Sector{sector}.png" for sector in range(2, 6)]
             names.extend(["Arena.png", "ArenaLocal.png", "ArenaNetwork.png", "LongspanLasers.png", "LongspanGenerators.png"])
@@ -473,6 +473,8 @@ def check_crew(launch, captures, output=None):
                             content)
         if not receipt or int(receipt[1]) != 18300 or int(receipt[2]) < 4:
             sys.exit(f"Campaign flight did not complete. See the {mode} log.")
+        if not returning and "DORBIT_GUIDANCE_OK pad_job=1 cancel=1 story_gate=1" not in content:
+            sys.exit("Missing controller job or campaign gate approach.")
         if returning and receipt.groups() != saved:
             sys.exit("Campaign reward or revision changed across restart.")
         saved = receipt.groups()
@@ -569,6 +571,73 @@ def check_services():
                         sys.exit(f"Invalid PNG header: {source}")
                 shutil.copyfile(source, output / source.name)
             print("Station pointer captures in", output)
+
+
+def cockpit_missions():
+    catalog = (PROJECT / "Source/Dorbit/CampaignCatalog.h").read_text("utf-8")
+    ids = re.findall(r'^\s*"(\w+)", "[^"]+", Contacts\[\d+\], Type::', catalog, re.M)
+    if len(set(ids)) != 64 or len(ids) != 64 or ids[46] != "night_shift" or ids[-1] != "open_channel":
+        sys.exit("Unexpected campaign catalogue.")
+    return ids
+
+
+def check_cockpit_log(log, channel, part, missions, balance):
+    rows = iter(re.findall(r"DORBIT_COCKPIT_([^\r\n]*)", log))
+    start, stop = ((0, 46), (46, 64), (64, 64))[part]
+
+    def expect(pattern):
+        row = next(rows, "")
+        match = re.fullmatch(pattern, row)
+        if not match:
+            sys.exit(f"Campaign {channel} part {part} expected {pattern}, got {row!r}")
+        return tuple(map(int, match.groups()))
+
+    def saved():
+        return f"revision={balance[0]} credits={balance[1]}"
+
+    expect(f"OPEN {channel} part={part} step={start} {saved()}")
+    tick = 0
+    for index in range(start, stop):
+        expect(f"PAGE {channel} {index+1} {missions[index]} {saved()}")
+        if index == 63:
+            expect(f"CHOICE {channel}")
+        at, revision, credits = expect(rf"EARNED {channel} {index+1} tick=(\d+) revision=(\d+) credits=(\d+)")
+        if not tick < at <= 360000 or revision < balance[0]:
+            sys.exit(f"Campaign {channel} invalid tick or revision at stage {index+1}.")
+        tick, balance = at, (revision, credits)
+    expect(f"OK {channel} part={part} step={stop} {saved()}")
+    if next(rows, None) is not None:
+        sys.exit(f"Extra campaign receipts for {channel}.")
+    names = [f"Stage-{i+1:03d}.png" for i in range(start, stop)]
+    extras = (("Opening", "Flight-034"),
+              ("Resume", "History", "Flight-064", "Choice", "EndingFlight", "Ending"),
+              ("ReopenedFlight", "Reopened", "ReopenedHistory"))
+    return balance, names + [name + ".png" for name in extras[part]]
+
+
+def check_campaign_cockpit():
+    """Earn and display every campaign step, then reopen each saved ending."""
+    require_package()
+    missions = cockpit_missions()
+    run_id = time.time_ns()
+    folder = SAVED / f"CampaignCockpit-{run_id}"
+    with tempfile.TemporaryDirectory(prefix="DorbitCockpit-") as directory:
+        root = Path(directory) / "Windows"
+        shutil.copytree(WINDOWS, root, ignore=shutil.ignore_patterns("*.pdb", "Saved"))
+        for channel in ("Public", "Private"):
+            profile = Path(directory) / channel
+            profile.mkdir()
+            balance = (0, 0)
+            for part in range(3):
+                output = folder / channel / str(part)
+                output.mkdir(parents=True)
+                started = time.time()
+                log = package_job(root, output, "Cockpit", "-DorbitCrew", f"-DorbitCockpit={channel}",
+                                  f"-DorbitCampaignPart={part}", f"-DorbitJourneyId={run_id}", f"-UserDir={profile}",
+                                  "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60")
+                balance, names = check_cockpit_log(log, channel, part, missions, balance)
+                check_images(profile / "Saved", names, started, output)
+    print("Campaign HUD and journal captures in", folder)
 
 
 def check_campaign():
@@ -785,7 +854,7 @@ def check_session(engine, endpoint, mode):
     require_assets()
     build(engine)
     with tempfile.TemporaryDirectory(prefix="dorbit-session-") as profile:
-        resolution = FULL_HD if mode == "trade" else ("-ResX=960", "-ResY=540")
+        resolution = FULL_HD if mode in ("trade", "rejoin") else ("-ResX=960", "-ResY=540")
         started = time.time()
         log = editor_job(engine, f"Session-{mode}", "-game", f"-DorbitSession={mode}", f"-DorbitSessionPort={port}",
                          f"-DorbitJourneyId={time.time_ns()}", f"-UserDir={profile}",
@@ -793,10 +862,13 @@ def check_session(engine, endpoint, mode):
         check_session_receipts(log, mode)
         if mode == "trade":
             check_images(Path(profile), ("Trade.png", "TradePreflight.png"), started, SAVED)
+        elif mode == "rejoin":
+            check_images(Path(profile), ("RejoinM2.png", "RejoinM1.png"), started, SAVED)
 
 
 def check_session_receipts(log, mode):
     outcome = {"accepted": ["ACCEPTED", "DISCONNECTED"], "rejected": ["REJECTED"], "lost": ["LOST_JOINED", "LOST"],
+               "rejoin": ["PURCHASED", "M2_LOCK", "DISCONNECTED", "M1_HELD", "M1_FLYING", "DISCONNECTED"],
                "trade": ["INVITE_CANCELLED", "OFFER_CANCELLED", "BERTH_JOINED", "BERTH_RECONFIRMED",
                          "BERTH_CANCELLED", "BERTH_ACCEPTED", "BERTH_PARTNER_LEFT", "DISCONNECTED"]}
     receipts = re.findall(r"LogMenuSession: Display: DORBIT_SESSION_(\S+)", log)
@@ -1018,7 +1090,7 @@ def check_pair_logs(session, started, pilots, traffic, network=None):
         result = re.search(rf"DORBIT_PAIR_OK pilot=(\d+) pilots={pilots}\b", content)
         if not result:
             raise RuntimeError(f"No {pilots}-pilot movement confirmation in {log}")
-        if not re.search(rf"DORBIT_HUNT_OK pilot={result[1]} share=750 shots=\d+ rounds=\d+ pilots={pilots}\b", content):
+        if not re.search(rf"DORBIT_HUNT_OK pilot={result[1]} share=750 shots=\d+ rounds=\d+ pilots={pilots} remote_pulse=1 remote_rocket=1\b", content):
             raise RuntimeError(f"No cooperative kill confirmation in {log}")
         if network:
             check_network_log(content, result[1], role, network)
@@ -1065,12 +1137,13 @@ def main():
     checks.add_argument("--approach-motion", action="store_true", help="Record two autopilot approaches with check-package")
     checks.add_argument("--preferences", action="store_true", help="Verify packaged settings and remapped flight after restart")
     checks.add_argument("--services", action="store_true", help="Check cooked service pointer controls at 1080p and 720p")
+    checks.add_argument("--campaign-cockpit", action="store_true", help="Check campaign HUD, journal and saved endings")
     checks.add_argument("--campaign", action="store_true", help="Run both 64-mission campaign paths with check-package")
     checks.add_argument("--crew", action="store_true", help="Check hunts, campaign, Roll Call and escort in the editor")
     checks.add_argument("--menu", action="store_true", help="Check launch, connection settings and guest resume")
     checks.add_argument("--issued", choices=("accepted", "rejected"),
                         help="Check a disposable loopback issued pilot with check or check-package")
-    checks.add_argument("--session", choices=("accepted", "rejected", "lost", "trade"),
+    checks.add_argument("--session", choices=("accepted", "rejected", "lost", "trade", "rejoin"),
                         help="Check guest resume through the native menu with a disposable loopback issued pilot")
     args = parser.parse_args()
     task = args.task
@@ -1078,6 +1151,11 @@ def main():
         if task != "check-package" or args.installed is not None or args.pilots is not None or args.network:
             parser.error("Use check-package --preferences without --installed, --network or --pilots")
         check_preferences()
+        return
+    if args.campaign_cockpit:
+        if task != "check-package" or args.installed is not None or args.pilots is not None or args.network:
+            parser.error("Use check-package --campaign-cockpit without --installed, --network or --pilots")
+        check_campaign_cockpit()
         return
     if args.services:
         if task != "check-package" or args.installed is not None or args.pilots is not None or args.network:

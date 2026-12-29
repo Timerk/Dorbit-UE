@@ -70,6 +70,16 @@ void FFlightGamepad::Save()
         !FFileHelper::SaveStringToFile(Data, *Path);
 }
 
+void FFlightGamepad::Suspend()
+{
+    bActive = bCapture = false;
+    ResetPointer();
+    bAwaitNeutral = false;
+    Update(0, 0, FVector2D::ZeroVector, FVector2D::ZeroVector, 0.f, false);
+    bAwaitNeutral = true;
+    bAwaitReconnect |= bDisconnected;
+}
+
 void FFlightGamepad::Sample(APlayerController& PC, float Seconds, bool bFlight)
 {
     static const FKey Buttons[] = {EKeys::Gamepad_FaceButton_Bottom, EKeys::Gamepad_FaceButton_Right,
@@ -83,13 +93,12 @@ void FFlightGamepad::Sample(APlayerController& PC, float Seconds, bool bFlight)
         UInputDeviceLibrary::GetInputDeviceConnectionState(Device) == EInputDeviceConnectionState::Disconnected;
     if (!PC.PlayerInput || (!FApp::HasFocus() && !FApp::IsUnattended()) || bDisconnected)
     {
-        Device = INPUTDEVICEID_NONE;
-        bActive = false;
-        ResetPointer();
-        Update(0, 0, FVector2D::ZeroVector, FVector2D::ZeroVector, Seconds, false);
-        bRelease = true;
+        Suspend();
         return;
     }
+    if (bAwaitReconnect && Device.IsValid() &&
+        UInputDeviceLibrary::GetInputDeviceConnectionState(Device) == EInputDeviceConnectionState::Connected)
+        bAwaitReconnect = false;
     const auto Raw = [&](const FKey& Key) { return PC.PlayerInput->GetRawKeyValue(Key); };
     const FVector2D LS(Raw(EKeys::Gamepad_LeftX), Raw(EKeys::Gamepad_LeftY));
     const FVector2D RS(Raw(EKeys::Gamepad_RightX), Raw(EKeys::Gamepad_RightY));
@@ -136,6 +145,16 @@ void FFlightGamepad::Sample(APlayerController& PC, float Seconds, bool bFlight)
 
 void FFlightGamepad::Update(uint32 State, uint32 Edges, FVector2D LS, FVector2D RS, float Seconds, bool bFlight)
 {
+    // Missing devices also report zeroes. Wait for a reconnect or activity
+    // from a replacement pad, then a neutral sample before accepting input.
+    // This guard covers menus too, including purchases and confirmations.
+    if (bAwaitNeutral)
+    {
+        const double Dead = Settings.deadZone * .01;
+        if (State || Edges || LS.Size() > Dead || RS.Size() > Dead) bAwaitReconnect = false;
+        else if (!bAwaitReconnect) bAwaitNeutral = false;
+        return;
+    }
     const bool bMoved = LS.Size() >= .45 || RS.Size() >= .45;
     if (Edges || (bMoved && !bAwake)) bActive = true;
     bAwake = bMoved;

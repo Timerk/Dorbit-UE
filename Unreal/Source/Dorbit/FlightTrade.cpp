@@ -13,6 +13,8 @@ FString TradeName(uint32 Model)
 {
     using namespace DorbitFlight;
     if (!Model) return TEXT("Credits");
+    const auto Controller = tradeController(Model);
+    if (Controller != Utilities::NoCopy) return UTF8_TO_TCHAR(Utilities::Controllers[Controller].name);
     if (const auto Grade = tradeGrade(Model))
     {
         const auto Id = tradeModel(Model);
@@ -34,6 +36,8 @@ TArray<uint32> TradeRows(const DorbitFlight::EncounterView& View, const DorbitFl
     for (unsigned Code = 0; Code <= TradeModels; ++Code) Rows.Add(Code);
     for (unsigned Code = FirstUpgrade; Code < EndUpgrade; ++Code)
         if (View.engineering.stored[tradeModel(Code) - 1][tradeGrade(Code) - 1] || Draft.count(Code)) Rows.Add(Code);
+    for (unsigned Code = EndUpgrade; Code < EndTrade; ++Code)
+        if (View.controllers[Code - EndUpgrade] || Draft.count(Code)) Rows.Add(Code);
     return Rows;
 }
 }
@@ -229,7 +233,7 @@ void AFlightHUD::DrawTrade(AFlightPilot& Pilot, float Scale)
             bConfirmed ? TEXT("CONFIRMED") : TEXT("REVIEW")), Left, 150, bUnsent ? Amber : Ice, true);
         Line(FString::Printf(TEXT("%u CR    +    %u / 12 items"), Offer.credits, Offer.size()), Left, 202, White, true);
         int32 Row = 0;
-        for (unsigned Model = 1; Model < EndUpgrade; ++Model)
+        for (unsigned Model = 1; Model < EndTrade; ++Model)
             if (const auto Count = Offer.count(Model))
                 Line(FString::Printf(TEXT("%u   x   %s"), Count, *TradeName(Model)), Left, 246.f + Row++ * 29.f, White);
     };

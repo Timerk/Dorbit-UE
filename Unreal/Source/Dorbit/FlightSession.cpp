@@ -25,7 +25,7 @@ void AFlightPilot::ResetSessionControls()
     Pulse = Kite = ShipIndex = GateIndex = 0;
     Rook = 4;
     Batches = OrderedBatches = EquipmentQuantity = RobotCount = CargoAmount = BoostAmount = 1;
-    UtilityIndex = CollectorIndex = ModuleIndex = SkillIndex = GeneratorIndex = 0;
+    StoredController = UtilityIndex = CollectorIndex = ModuleIndex = SkillIndex = GeneratorIndex = 0;
     ResourceIndex = CargoIndex = BoostIndex = LaserIndex = ForecastOre = 0;
     SlotIndex = 2;
     LaserSlot = 1;

@@ -337,8 +337,8 @@ class InstalledPackageTest(unittest.TestCase):
         player.write_bytes(b"player")
         before = {p: p.read_bytes() for p in self.installed.rglob("*") if p.is_file()}
         upgrade = "DORBIT_UPGRADE_OK returning={} credits=135 rounds=9910 revision=20"
-        crew = "DORBIT_CREW_OK returning={} step=1 tracked=0 hunts=3 credits=18300 revision=4"
-        route = upgrade.format(1) + "\nDORBIT_ROUTES_OK jumps=7 map=0\nDORBIT_ARENA_OK map=4 wave=1 active=3"
+        crew = "DORBIT_GUIDANCE_OK pad_job=1 cancel=1 story_gate=1\nDORBIT_CREW_OK returning={} step=1 tracked=0 hunts=3 credits=18300 revision=4"
+        route = upgrade.format(1) + "\nDORBIT_ROUTES_OK jumps=7 map=0\nDORBIT_ARENA_OK map=4 wave=1 active=3 cruise_blocked=keyboard,pad"
         stages = [
             ("DorbitSmoke", "DORBIT_TRIAL_SMOKE_OK", trial.CAPTURES),
             ("DorbitJourney", upgrade.format(0), ("Forecast", "Collectors", "Cargo", "Boosts", "Shipyard")),
@@ -490,7 +490,7 @@ class TrialLauncherTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work, patch.object(trial, "SAVED", Path(work)), \
                 patch.object(trial, "require_assets"), patch.object(trial, "build"), \
                 patch.object(trial, "engine_dir", return_value=Path("Engine")), \
-                patch.object(trial.time, "time_ns", side_effect=range(100, 108)), \
+                patch.object(trial.time, "time_ns", side_effect=range(100, 110)), \
                 patch.object(trial.time, "time", return_value=42):
             file = Path(work) / "synthetic.pilot.json"
             file.write_text('{"id":"testpilot","token":"dummysecret"}')
@@ -511,10 +511,11 @@ class TrialLauncherTest(unittest.TestCase):
                 self.assertTrue(profile.is_dir())
                 profiles.add(profile)
                 guest = next(arg for arg in args if str(arg).startswith("-DorbitJourneyId="))
-                if mode == "trade":
+                if mode in ("trade", "rejoin"):
                     for flag in trial.FULL_HD:
                         self.assertIn(flag, args)
-                    for shot in ("Trade.png", "TradePreflight.png"):
+                    shots = ("Trade.png", "TradePreflight.png") if mode == "trade" else ("RejoinM2.png", "RejoinM1.png")
+                    for shot in shots:
                         (profile / shot).write_bytes(bytes(16) + struct.pack(">II", 1920, 1080) + bytes(4096))
                 self.assertRegex(guest, r"^-DorbitJourneyId=[1-9][0-9]*$")
                 guests.add(guest)
@@ -527,16 +528,50 @@ class TrialLauncherTest(unittest.TestCase):
             with patch.dict(trial.os.environ, pilots), patch.object(trial, "run", side_effect=launch):
                 for mode, outcome in [("accepted", ["ACCEPTED", "DISCONNECTED"]), ("rejected", ["REJECTED"]),
                                       ("lost", ["LOST_JOINED", "LOST"]),
+                                      ("rejoin", ["PURCHASED", "M2_LOCK", "DISCONNECTED", "M1_HELD",
+                                                  "M1_FLYING", "DISCONNECTED"]),
                                       ("trade", ["INVITE_CANCELLED", "OFFER_CANCELLED", "BERTH_JOINED",
                                                  "BERTH_RECONFIRMED", "BERTH_CANCELLED", "BERTH_ACCEPTED",
                                                  "BERTH_PARTNER_LEFT", "DISCONNECTED"])]:
                     with patch.object(trial.sys, "argv", ["trial.py", "check", "--session", mode, "--endpoint", "127.0.0.1:8118"]):
                         trial.main()
                     self.assertFalse(any(profile.exists() for profile in profiles))
-            self.assertEqual(len(profiles), 4)
-            self.assertEqual(len(guests), 4)
+            self.assertEqual(len(profiles), 5)
+            self.assertEqual(len(guests), 5)
+            self.assertTrue((Path(work) / "RejoinM2.png").is_file())
+            self.assertTrue((Path(work) / "RejoinM1.png").is_file())
             self.assertTrue((Path(work) / "Trade.png").is_file())
             self.assertTrue((Path(work) / "TradePreflight.png").is_file())
+
+    def test_rejoin_session_requires_both_flights_in_order_and_fresh_captures(self):
+        receipts = "PARKED PURCHASED M2_LOCK DISCONNECTED M1_HELD M1_FLYING DISCONNECTED RESUMED_OK".split()
+
+        def log(events):
+            return "".join(f"LogMenuSession: Display: DORBIT_SESSION_{event}\n" for event in events)
+
+        for i in range(len(receipts)):
+            without = receipts[:i] + receipts[i + 1:]
+            repeated = receipts[:i] + [receipts[i]] + receipts[i:]
+            for change in (without, repeated):
+                with self.assertRaisesRegex(SystemExit, "receipts"):
+                    trial.check_session_receipts(log(change), "rejoin")
+        swapped = receipts.copy()
+        swapped[4], swapped[5] = swapped[5], swapped[4]
+        with self.assertRaisesRegex(SystemExit, "receipts"):
+            trial.check_session_receipts(log(swapped), "rejoin")
+
+        def launch(*args, **kwargs):
+            profile = Path(next(arg[9:] for arg in args if str(arg).startswith("-UserDir=")))
+            (profile / "RejoinM2.png").write_bytes(bytes(16) + struct.pack(">II", 1920, 1080) + bytes(4096))
+            return log(receipts)
+
+        with tempfile.TemporaryDirectory() as work, patch.object(trial, "SAVED", Path(work)), \
+                patch.dict(trial.os.environ, {"DORBIT_PILOT_FILE": str(Path(__file__).resolve())}, clear=True), \
+                patch.object(trial, "require_assets"), patch.object(trial, "build"), \
+                patch.object(trial, "editor_job", side_effect=launch):
+            (Path(work) / "RejoinM1.png").write_bytes(bytes(16) + struct.pack(">II", 1920, 1080) + bytes(4096))
+            with self.assertRaisesRegex(SystemExit, "Missing or stale image.*RejoinM1"):
+                trial.check_session(Path("Engine"), "127.0.0.1:7777", "rejoin")
 
     def test_trade_session_requires_distinct_files_and_both_cancellations(self):
         primary = str(Path(__file__).resolve())
@@ -692,7 +727,7 @@ class TrialLauncherTest(unittest.TestCase):
     def test_journey_rejects_bad_restart_receipts(self):
         first = "DORBIT_UPGRADE_OK returning=0 credits=177 rounds=9906 revision=20"
         resumed = first.replace("returning=0", "returning=1")
-        route = resumed + "\nDORBIT_ROUTES_OK jumps=7 map=0\nDORBIT_ARENA_OK map=4 wave=1 active=3"
+        route = resumed + "\nDORBIT_ROUTES_OK jumps=7 map=0\nDORBIT_ARENA_OK map=4 wave=1 active=3 cruise_blocked=keyboard,pad"
         with patch.object(trial, "check_capture") as capture:
             trial.check_journey(lambda mode: first if mode == "DorbitJourney" else route, trial.SAVED)
             self.assertEqual(capture.call_count, 14)

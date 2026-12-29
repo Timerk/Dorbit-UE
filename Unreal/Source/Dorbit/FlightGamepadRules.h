@@ -69,12 +69,13 @@ struct Gamepad
 
     static bool trigger(double value, bool held) { return value >= (held ? .35 : .5); }
 
-    // The v31 authority accepts only -1, 0, +1 per axis. At each physics tick
+    // The authority accepts only -1, 0, +1 per axis. At each physics tick
     // choose the legal thrust sample that best tracks the requested velocity.
     // Never edit velocity or replay the stick when correcting network prediction.
     static void steer(Input& command, const Ship& source, Vector axes)
     {
         const auto sign = [](double n) { return std::int8_t((n > 0.) - (n < 0.)); };
+        if (!allowsCruise(source.map)) command.cruise = 0;
         command.forward = sign(axes.x);
         command.right = sign(axes.y);
         command.up = sign(axes.z);

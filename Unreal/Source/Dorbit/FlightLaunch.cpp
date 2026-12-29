@@ -30,6 +30,7 @@ void FFlightLaunch::Open(EPage Next, int32 Focus, FString Message)
 {
     Page = Next;
     Row = Focus;
+    AddressDigit = 0;
     bReplace = true;
     Notice = MoveTemp(Message);
     bReleasing = Next == EPage::Closed;
@@ -79,6 +80,23 @@ void FFlightLaunch::Joined()
         FFileHelper::SaveStringToFile(Endpoint(), *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM));
     Open(EPage::Home, 0, bSaved ? TEXT("Connected. Choose Enter flight when ready.") :
         TEXT("Connected. Could not remember this address."));
+}
+
+void FFlightLaunch::EditAddress(const FFlightGamepad& Pad, TCHAR Add, bool bClear, bool bErase)
+{
+    using G = DorbitFlight::Gamepad;
+    if (Page != EPage::Address || (Row != 0 && Row != 1)) return;
+    AddressDigit = (AddressDigit + 10 + Pad.Horizontal) % 10;
+    if (Pad.Tap(G::X)) Add = TCHAR('0' + AddressDigit);
+    if (!Row && Pad.Tap(G::RB)) Add = '.';
+    bErase |= Pad.Tap(G::Y);
+    if (!Add && !bClear && !bErase) return;
+    FString& Field = Row == 0 ? Host : Port;
+    if (bClear || (Add && bReplace)) Field.Reset();
+    if (bErase && !Field.IsEmpty()) Field.LeftChopInline(1);
+    if (Add && Field.Len() < (Row ? 5 : 15)) Field.AppendChar(Add);
+    bReplace = false;
+    Notice.Reset();
 }
 
 FFlightLaunch::EAction FFlightLaunch::Poll(APlayerController& PC, const FFlightGamepad& Pad, bool bOnline, bool bCanResume, bool bCanReset)
@@ -145,7 +163,6 @@ FFlightLaunch::EAction FFlightLaunch::Poll(APlayerController& PC, const FFlightG
     }
     if (Page == EPage::Address && Row < 2)
     {
-        FString& Field = Row == 0 ? Host : Port;
         if (Pressed(EKeys::Enter))
         {
             ++Row;
@@ -160,14 +177,7 @@ FFlightLaunch::EAction FFlightLaunch::Poll(APlayerController& PC, const FFlightG
         for (int32 I = 0; I < 10; ++I)
             if (Pressed(Numbers[I]) || Pressed(Keypad[I])) Add = TCHAR('0' + I);
         if (!Row && (Pressed(EKeys::Period) || Pressed(EKeys::Decimal))) Add = '.';
-        if (Add || Pressed(EKeys::Delete) || Pressed(EKeys::BackSpace))
-        {
-            if (Pressed(EKeys::Delete) || (Add && bReplace)) Field.Reset();
-            if (Pressed(EKeys::BackSpace) && !Field.IsEmpty()) Field.LeftChopInline(1);
-            if (Add && Field.Len() < (Row ? 5 : 15)) Field.AppendChar(Add);
-            bReplace = false;
-            Notice.Reset();
-        }
+        EditAddress(Pad, Add, Pressed(EKeys::Delete), Pressed(EKeys::BackSpace));
         return EAction::None;
     }
     if (!bClick && !Pressed(EKeys::Enter)) return EAction::None;
@@ -341,7 +351,17 @@ void AFlightHUD::DrawLaunch(const AFlightPilot& Pilot)
     else Text(Menu.Notice, 52, bFiveRows ? 438 : 426, 328, Amber);
     Box(52, 459, 328, 1, Tile);
     if (Pilot.Menu.Pad.bActive)
-        Footer = Menu.Page == Page::Address ? TEXT("Type with keyboard     A Select     B Back") :
-            TEXT("D-pad    Select       A    Open       B    Back");
+    {
+        Footer = TEXT("D-pad    Select       A    Open       B    Back");
+        if (Menu.Page == Page::Address && Menu.Row < 2)
+        {
+            Text(FString::Printf(TEXT("Left / Right    Digit    < %d >      X    Enter digit"), Menu.AddressDigit),
+                52, 476, 328, Ice);
+            Footer = Menu.Row == 0 ? TEXT("RB    Dot      Y    Erase      A    Next      B    Back") :
+                TEXT("Y    Erase      A    Next      B    Back");
+            Text(Footer, 52, 500, 328, Soft);
+            return;
+        }
+    }
     Text(Footer, 52, 485, 328, Soft);
 }

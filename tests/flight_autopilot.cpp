@@ -1,6 +1,7 @@
 // Standalone C++17 tests. Pass an optional absolute path to map1.colliders.
 #include "../Unreal/Source/Dorbit/FlightAutopilot.h"
 #include "../Unreal/Source/Dorbit/FlightTracking.h"
+#include "../Unreal/Source/Dorbit/FlightGamepadRules.h"
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -151,6 +152,33 @@ void lifecycle()
     REQUIRE(!assist.enabled());
     ship = at({});
     assist.start(ship, 1);
+    for (unsigned map = 0; map <= 7; ++map)
+    {
+        Ship pilot = at({});
+        pilot.map = map;
+        FlightAutopilot route;
+        route.start(pilot, 1);
+        const bool allowed = !GalaxyGates::find(map);
+        Input manual = route.command(pilot, {}, 1, {100000., 0., 0.});
+        REQUIRE(manual.forward && bool(manual.cruise) == allowed);
+        manual.cruise = 1;
+        Input pad = manual;
+        Gamepad::steer(pad, pilot, {.5, 0., 0.});
+        REQUIRE(bool(pad.cruise) == allowed);
+        for (int tick = 0; tick < 120; ++tick) simulate(pilot, manual, {});
+        REQUIRE(bool(pilot.cruising) == allowed && pilot.vx > 0.);
+        if (!allowed)
+        {
+            REQUIRE(pilot.vx <= pilot.speed);
+            manual.boost = 1;
+            simulate(pilot, manual, {});
+            REQUIRE(pilot.boost && pilot.vx > pilot.speed);
+            pilot.map = 0;
+            manual.boost = 0;
+            simulate(pilot, manual, {});
+            REQUIRE(pilot.cruising);
+        }
+    }
     const Vector farGoal{300000., 0., 0.};
     REQUIRE(assist.command(ship, {}, 1, farGoal).cruise);
     REQUIRE(!assist.command(ship, {}, 1, farGoal, true).cruise);

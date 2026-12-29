@@ -278,12 +278,13 @@ class FlightAutopilot
 public:
     enum class Status { Off, Planning, Flying, Detour, Arrived, Blocked, TargetLost };
 
-    void start(const Ship& ship, int waypoint, bool station = false, double approachRange = 2000.)
+    void start(const Ship& ship, int waypoint, bool station = false, double approachRange = 2000., bool intercept = false)
     {
         cancel();
         if (waypoint < 0 || ship.rescue || ship.docked) return;
         selected = waypoint;
         returning = station;
+        moving = intercept;
         arrival = std::fmax(0., approachRange);
         life = ship.life;
         pilot = ship.id;
@@ -330,7 +331,14 @@ public:
         const double boundary = GalaxyGates::find(ship.map) ? GalaxyGates::ArenaRadius : MapOneRadius;
         const bool outside = radial.squared() > boundary * boundary;
         if (outside) target = MapOneOrigin + unit(radial) * (boundary - 10000.);
-        const double range = outside ? 0. : (returning ? StationRange : arrival);
+        // A drifting field moves faster than the stationary arrival threshold.
+        // Steer for its centre and hand control back inside the field.
+        if (moving && !outside && length(target - here) <= arrival)
+        {
+            stop(Status::Arrived);
+            return input;
+        }
+        const double range = outside || moving ? 0. : (returning ? StationRange : arrival);
         if (length(target - here) <= range + 100.)
         {
             if (ship.velocity().squared() < 100. * 100.) stop(Status::Arrived);
@@ -384,14 +392,14 @@ public:
             return input;
         }
         state = legs.size() > 1 ? Status::Detour : Status::Flying;
-        steer(input, ship, legs.front() - here, autoFire);
+        steer(input, ship, legs.front() - here, autoFire, moving && !outside && legs.size() == 1);
         return input;
     }
 
 private:
     int selected = -1;
     double arrival = 2000.;
-    bool returning = false, reentry = false;
+    bool returning = false, reentry = false, moving = false;
     std::uint32_t pilot = 0, life = 0;
     Status state = Status::Off;
     Field field{};
@@ -413,7 +421,7 @@ private:
         plan.begin(field, here, endpoint);
     }
 
-    static void steer(Input& input, const Ship& ship, Vector offset, bool autoFire)
+    static void steer(Input& input, const Ship& ship, Vector offset, bool autoFire, bool intercept)
     {
         using namespace FlightPath;
         const double distance = length(offset);
@@ -432,13 +440,16 @@ private:
         const double dy = std::remainder(yaw - ship.yaw, 360.), dp = pitch - ship.pitch;
         input.yaw = float(std::remainder(ship.yaw + clamp(dy, turn), 360.));
         input.pitch = float(clamp(ship.pitch + clamp(dp, turn), PitchLimit));
-        if (std::abs(dy) > turn || std::abs(dp) > turn || along < -1. || lateral.squared() > 100. * 100.) return;
+        // A rotating site continuously changes bearing. Let the pilot turn
+        // under thrust on the clear final leg instead of braking every tick.
+        const double sideLimit = intercept ? ship.speed : 100.;
+        if (std::abs(dy) > turn || std::abs(dp) > turn || along < -1. || lateral.squared() > sideLimit * sideLimit) return;
 
         // Reserve drive braking, 250 ms of delayed input and an ordinary approach
         // at every corner. The extra start distance avoids repeated short bursts.
         const double normal = ship.speed, top = normal + 24000., braking = 6000. * ship.thrustMultiplier();
         const double cutoff = top * top / 60000. + top * .25 + normal * normal / (2. * braking) + 2000.;
-        input.cruise = !autoFire && !ship.locked && distance > cutoff + (ship.cruising ? 0. : 15000.);
+        input.cruise = allowsCruise(ship.map) && !autoFire && !ship.locked && distance > cutoff + (ship.cruising ? 0. : 15000.);
         const double speed = std::fmin(normal, std::fmin(std::sqrt(2. * braking * distance) * .65, distance * 2.));
         if (input.cruise || speed == normal || along < speed)
         {

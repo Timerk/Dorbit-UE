@@ -2,10 +2,12 @@
 
 Use the [flight guide](README.md#rehearse-a-release-and-rollback) to build
 and check both releases. Record each source revision, wire version, profile
-version and package digest. Use a previous v30 server and a candidate
-v31 server with v21 profiles. The test speaks each binary's own protocol.
-Rollback restores the checkpoint taken before any v31 orders. Older readers
-may reject large equipment orders recorded by the candidate. Keep all packages, logs and synthetic stores outside Git.
+version and package digest. Use a v30, v31 or v32 server with v21 profiles as
+the baseline and a v33 candidate with v22 profiles. The test defaults to v30.
+For v31 or v32 set `DORBIT_TEST_PREVIOUS_PROTOCOL` to `31` or `32`.
+Recover pending trades or gate awards with the matching build before upgrading.
+Rollback restores the checkpoint taken before any candidate orders. Older
+readers reject v22 profiles and journals. Keep all packages, logs and synthetic stores outside Git.
 Use no player data, installed game or running service.
 
 ## Windows package

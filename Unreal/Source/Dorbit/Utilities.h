@@ -59,6 +59,37 @@ struct Fitting
     }
 };
 
+// Purchase defaults come first. Only the remaining seven stored counts
+// need disk space. Active and parked copies keep their settings on the hull.
+struct Configuration
+{
+    unsigned extra, bit, enabled, pulse;
+    const char* name;
+};
+inline constexpr std::array<Configuration, 10> Controllers{{
+    {2, Watchdog, 1, 0, "Watchdog ON"},
+    {5, Ammo, 0, 0, "Quartermaster I OFF"},
+    {6, Boost, 0, 0, "Regulator OFF"},
+    {2, Watchdog, 0, 0, "Watchdog OFF"},
+    {5, Ammo, 1, 0, "Quartermaster I ON"},
+    {5, Ammo, 0, 1, "Quartermaster II OFF"},
+    {5, Ammo, 1, 1, "Quartermaster II ON"},
+    {5, Ammo, 0, 2, "Quartermaster III OFF"},
+    {5, Ammo, 1, 2, "Quartermaster III ON"},
+    {6, Boost, 1, 0, "Regulator ON"}
+}};
+constexpr unsigned Defaults = 3, NoCopy = unsigned(Controllers.size());
+using StoredControllers = std::array<std::uint32_t, NoCopy - Defaults>;
+
+inline void store(StoredControllers& counts, unsigned extra, unsigned enabled, unsigned pulse = 0)
+{
+    for (unsigned i = Defaults; i < NoCopy; ++i)
+    {
+        const auto& c = Controllers[i];
+        if (extra == c.extra && enabled == c.enabled && pulse == c.pulse) ++counts[i - Defaults];
+    }
+}
+
 struct State
 {
     std::array<std::uint32_t, Catalog.size()> owned{};

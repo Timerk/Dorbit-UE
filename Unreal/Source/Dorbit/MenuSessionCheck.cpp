@@ -3,6 +3,9 @@
 #if WITH_EDITOR
 #include "FlightLink.h"
 #include "FlightPilot.h"
+#include "FlightSector.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "SectorWorld.h"
 #include "GameFramework/PlayerController.h"
 #include "InputKeyEventArgs.h"
@@ -19,11 +22,12 @@ bool FMenuSessionCheck::Start(const FString& Mode, bool bDirect)
     bRejected = Mode == TEXT("rejected");
     bLost = Mode == TEXT("lost");
     bTrade = Mode == TEXT("trade");
+    bRejoin = Mode == TEXT("rejoin");
     const TCHAR* Args = FCommandLine::Get();
     FString UserDir, OtherCheck;
     uint64 GuestId = 0;
     int32 Number = 0;
-    if ((!bRejected && !bLost && !bTrade && Mode != TEXT("accepted")) || bDirect ||
+    if ((!bRejected && !bLost && !bTrade && !bRejoin && Mode != TEXT("accepted")) || bDirect ||
         !FApp::IsUnattended() || !FApp::CanEverRender() ||
         !FParse::Value(Args, TEXT("UserDir="), UserDir) || UserDir.IsEmpty() ||
         !FParse::Value(Args, TEXT("DorbitJourneyId="), GuestId) || !GuestId ||
@@ -38,7 +42,8 @@ bool FMenuSessionCheck::Start(const FString& Mode, bool bDirect)
         return false;
     }
     if (bTrade) TradeCapture = UserDir / TEXT("Trade.png");
-    Deadline = FPlatformTime::Seconds() + 60.;
+    if (bRejoin) RejoinDir = UserDir;
+    Deadline = FPlatformTime::Seconds() + (bRejoin ? 90. : 60.);
     return true;
 }
 
@@ -54,6 +59,25 @@ void FMenuSessionCheck::Finish(const TCHAR* Error)
     }
     Step = EStep::Done;
     FPlatformMisc::RequestExit(false);
+}
+
+// A valid packet alone does not prove that the rendered ships switched sectors.
+bool FMenuSessionCheck::PatrolVisible(const AFlightPilot& Pilot, uint32 Map) const
+{
+    const auto* Sector = Pilot.Sector.Get();
+    const auto* Roster = DorbitFlight::sectorContacts(Map);
+    if (!Sector || !Roster || Pilot.Drive.Ship.map != Map || Pilot.DisplayedMap != Map ||
+        Sector->VisibleSector != Map || Sector->Contacts.Num() < int32(DorbitFlight::ContactCount)) return false;
+    for (uint32 I = 0; I < DorbitFlight::ContactCount; ++I)
+    {
+        const auto& Home = (*Roster)[I];
+        const auto& Unit = Pilot.Combat.View.contacts[I];
+        const auto* Mesh = Sector->Contacts[I].Get();
+        if (Unit.id != I + 1 || Unit.species != Home.species || Unit.respawn ||
+            !Mesh || !Mesh->IsVisible() || !Mesh->GetStaticMesh() ||
+            Mesh->GetStaticMesh()->GetFName() != FName(UTF8_TO_TCHAR(Home.stats().model))) return false;
+    }
+    return true;
 }
 
 // Observe the normal input path after PollInput. Each simulated press and
@@ -152,6 +176,8 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
     {
         PC.InputKey(FInputKeyEventArgs::CreateSimulated(Name, bDown ? IE_Pressed : IE_Released, bDown ? 1.f : 0.f));
     };
+    if (bHolding && (!PC.IsInputKeyDown(EKeys::W) || !PC.IsInputKeyDown(EKeys::SpaceBar)))
+        return Finish(TEXT("Lost held inputs during reconnect"));
     if (Release.IsValid())
     {
         Key(Release, false);
@@ -175,6 +201,19 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
     const auto DefaultEquipment = [&] {
         return !Pilot.Pulse && !Pilot.Kite && Pilot.Rook == 4 && Pilot.Batches == 1 && !Pilot.ShipIndex;
     };
+    const auto& Fight = Pilot.Combat.View;
+    const auto& Ship = Pilot.Drive.Ship;
+    // An isolated issued server assigns the only pilot to the first slot.
+    const auto* Self = bRejoin && Link && Link->Ready() && Link->Pilots == 1 &&
+        Link->Snapshot().ships[0].id == Link->Snapshot().owner ? &Link->Snapshot().ships[0] : nullptr;
+    const auto Purchased = [&] {
+        return Fight.revision == 1 && Fight.credits == 18000 - DorbitFlight::Armory::BatchPrices[0] &&
+            Fight.rounds == 10000 && Fight.pulse[0] == 100 && !Fight.pulse[1] && !Fight.pulse[2] &&
+            Fight.rockets == DorbitFlight::StarterRockets && !Fight.yard.active;
+    };
+    if (Step >= EStep::Armory && Step <= EStep::FreshThrust &&
+        (!Self || Menu.Visible() || Ship.docked || Ship.rescue || Ship.id != Self->id || Ship.map != Self->map))
+        return Finish(TEXT("Interrupted issued rejoin flight"));
     switch (Step)
     {
     case EStep::Launch:
@@ -202,7 +241,7 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
         GuestTick = Solo->campaignTick();
         Position = Pilot.Drive.Position();
         Velocity = Pilot.Drive.Velocity();
-        SelectEquipment();
+        if (!bRejoin) SelectEquipment();
         UE_LOG(LogMenuSession, Display, TEXT("DORBIT_SESSION_PARKED"));
         Tap(EKeys::Down, EStep::Private);
         break;
@@ -243,9 +282,22 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
         if (!Link || Link != Attempt || !Link->Ready() || !Link->bProofSent || Link->Pilots != 1 ||
             !At(Page::Home, 0) || Pilot.ParkedDrive.Position() != Position || Pilot.ParkedDrive.Velocity() != Velocity)
             return Finish(TEXT("Expected isolated login and parked ship"));
-        if (!bTrade && !Pilot.Drive.Ship.docked) return Finish(TEXT("Expected docked issued pilot"));
+        if (bRejoin)
+        {
+            if (!Self || Ship.docked || Self->map || Ship.id != Self->id)
+                return Finish(TEXT("Expected isolated airborne M1 test pilot"));
+            if (PreviousOwner)
+            {
+                if (Self->id == PreviousOwner || Link->Challenge.nonce == PreviousNonce || !Purchased())
+                    return Finish(TEXT("Expected new issued login with purchased inventory"));
+                Sent = Link->Owner.sequence;
+            }
+            else if (Fight.credits != 18000 || Fight.revision || Fight.pulse[0])
+                return Finish(TEXT("Expected fresh funded test pilot"));
+        }
+        if (!bTrade && !bRejoin && !Pilot.Drive.Ship.docked) return Finish(TEXT("Expected docked issued pilot"));
         Attempt.Reset();
-        Tap(EKeys::Enter, EStep::Entered);
+        Tap(EKeys::Enter, PreviousOwner ? EStep::Held : EStep::Entered);
         break;
     case EStep::Entered:
         if (Menu.Visible() || !Link || !Link->Ready()) return Finish(TEXT("Enter flight failed"));
@@ -257,7 +309,7 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
             Tap(EKeys::Enter, EStep::Launching);
             break;
         }
-        if (!bTrade) return Finish(TEXT("Unexpected automatic launch"));
+        if (!bTrade && !bRejoin) return Finish(TEXT("Unexpected automatic launch"));
         Step = EStep::Launching;
         break;
     case EStep::Launching:
@@ -272,6 +324,11 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
         if (Menu.Visible() || !Link || !Link->Ready() || Link->Pilots != 1)
             return Finish(TEXT("Online flight interrupted"));
         if (Link->Snapshot().ack <= Sent) return;
+        if (bRejoin)
+        {
+            Tap(EKeys::B, EStep::Armory);
+            break;
+        }
         SelectEquipment();
         if (bTrade)
         {
@@ -291,6 +348,117 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
         {
             Tap(EKeys::F6, EStep::FlightMenu);
         }
+        break;
+    case EStep::Armory:
+        if (!Pilot.bStation || Pilot.Panel != EServicePanel::Services) return Finish(TEXT("Services did not open"));
+        Tap(EKeys::Tab, EStep::Ammunition);
+        break;
+    case EStep::Ammunition:
+        if (Pilot.Panel != EServicePanel::Armory) return Finish(TEXT("Missing armory"));
+        Tap(EKeys::T, EStep::Buy);
+        break;
+    case EStep::Buy:
+        if (Pilot.Pulse != 1 || Pilot.Batches != 1) return Finish(TEXT("Expected one Pulse II batch"));
+        Tap(EKeys::One, EStep::Inventory);
+        break;
+    case EStep::Inventory:
+        if (Pilot.Action) return;
+        if (!Purchased() || Fight.result != uint32(DorbitFlight::StationResult::Ok))
+            return Finish(TEXT("Pulse II inventory or debit mismatch"));
+        UE_LOG(LogMenuSession, Display, TEXT("DORBIT_SESSION_PURCHASED"));
+        Tap(EKeys::B, EStep::Plot);
+        break;
+    case EStep::Plot:
+        if (Pilot.bStation || Pilot.HasWaypoint()) return Finish(TEXT("Expected clear route before plotting"));
+        Key(EKeys::LeftAlt, true);
+        Tap(EKeys::M, EStep::Guide);
+        break;
+    case EStep::Guide:
+        Key(EKeys::LeftAlt, false);
+        if (Pilot.DestinationIndex != 1 || !Pilot.HasWaypoint()) return Finish(TEXT("Missing Outer Patrol route"));
+        Tap(EKeys::P, EStep::Approach);
+        break;
+    case EStep::Approach:
+        if (Self->map || (!Pilot.Drive.Navigator.enabled() &&
+            Pilot.Drive.Navigator.status() != DorbitFlight::FlightAutopilot::Status::Arrived))
+            return Finish(TEXT("Autopilot failed on the way to M2"));
+        if (DorbitFlight::SectorRoutes::nearby(0, Self->position()) != DorbitFlight::SectorRoutes::link(0, 1) ||
+            DorbitFlight::SectorRoutes::nearby(0, Ship.position()) != DorbitFlight::SectorRoutes::link(0, 1)) return;
+        Tap(EKeys::J, EStep::Arrive);
+        break;
+    case EStep::Arrive:
+        if (Pilot.Action) return;
+        if (Fight.result != uint32(DorbitFlight::StationResult::Ok) || !Self->jumpCooldown ||
+            DorbitFlight::SectorRoutes::nearby(1, Self->position()) != DorbitFlight::SectorRoutes::link(1, 0) ||
+            Pilot.HasWaypoint() || !PatrolVisible(Pilot, 1) || !Purchased() || Pilot.Pulse != 1)
+            return Finish(TEXT("Expected M2 arrival, patrol and purchased stock"));
+        // Allow the chase camera to follow the new pose before picking a visible contact.
+        Sent = Link->Owner.sequence;
+        Step = EStep::Target;
+        break;
+    case EStep::Target:
+        if (Link->Snapshot().ack <= Sent) return;
+        Tap(EKeys::Tab, EStep::Lock);
+        break;
+    case EStep::Lock:
+    {
+        const auto& Pin = Pilot.Chart.Selection.Key;
+        FVector2D Pixel;
+        float Radius;
+        if (!Pilot.HasTarget() || !Pilot.HasWaypoint() || Pin.kind != DorbitFlight::Navigation::Kind::Hostile ||
+            Pin.map != 1 || Pin.id != Pilot.Combat.Selected || !Pilot.ProjectContact(PC, Pin.id, Pixel, Radius))
+            return Finish(TEXT("Expected a visible M2 lock and matching chart selection"));
+        FScreenshotRequest::RequestScreenshot(RejoinDir / TEXT("RejoinM2.png"), false, false);
+        Step = EStep::AwayCapture;
+        break;
+    }
+    case EStep::AwayCapture:
+        if (FScreenshotRequest::IsScreenshotRequested()) return;
+        if (!Pilot.HasTarget() || !PatrolVisible(Pilot, 1)) return Finish(TEXT("Lost M2 lock before disconnect"));
+        PreviousOwner = Self->id;
+        PreviousNonce = Link->Challenge.nonce;
+        UE_LOG(LogMenuSession, Display, TEXT("DORBIT_SESSION_M2_LOCK"));
+        Key(EKeys::W, true);
+        Key(EKeys::SpaceBar, true);
+        bHolding = true;
+        Tap(EKeys::F7, EStep::OnlineMenu);
+        break;
+    case EStep::Held:
+    case EStep::Released:
+        if (!PatrolVisible(Pilot, 0) || !Purchased() || !DefaultEquipment() || Pilot.Combat.Selected ||
+            Pilot.Combat.Focus != 1 || Pilot.Combat.bAuto || Pilot.HasWaypoint() ||
+            !(Pilot.Chart.Selection.Key == DorbitFlight::Navigation::Key{}) ||
+            Pilot.DestinationIndex != INDEX_NONE || Pilot.Drive.Navigator.enabled() ||
+            Pilot.Action || Pilot.Weapon || Fight.shots || Fight.handled || Fight.handledPress ||
+            Self->position().squared() != 0. || Self->velocity().squared() != 0. ||
+            Ship.position().squared() != 0. || Ship.velocity().squared() != 0.)
+            return Finish(TEXT("Rejoin leaked input or selections, or restored the wrong M1 state"));
+        if (Step == EStep::Held)
+        {
+            if (!Menu.bReleasing) return Finish(TEXT("Held controls bypassed the release guard"));
+            if (Link->Snapshot().ack < Sent + 12) return;
+            UE_LOG(LogMenuSession, Display, TEXT("DORBIT_SESSION_M1_HELD"));
+            Key(EKeys::W, false);
+            Key(EKeys::SpaceBar, false);
+            bHolding = false;
+            Step = EStep::Released;
+            break;
+        }
+        if (Menu.bReleasing) return;
+        FScreenshotRequest::RequestScreenshot(RejoinDir / TEXT("RejoinM1.png"), false, false);
+        Step = EStep::HomeCapture;
+        break;
+    case EStep::HomeCapture:
+        if (FScreenshotRequest::IsScreenshotRequested()) return;
+        if (Self->x != 0.f || Ship.x != 0.f || !Purchased()) return Finish(TEXT("Movement before fresh input"));
+        Key(EKeys::W, true);
+        Step = EStep::FreshThrust;
+        break;
+    case EStep::FreshThrust:
+        if (Self->x <= 100. || Ship.x <= 100.) return;
+        Key(EKeys::W, false);
+        UE_LOG(LogMenuSession, Display, TEXT("DORBIT_SESSION_M1_FLYING"));
+        Tap(EKeys::F7, EStep::OnlineMenu);
         break;
     case EStep::Partner:
         if (!Partner->Ready() || Partner->Pilots != 2 || Link->Pilots != 2) return;
@@ -572,6 +740,12 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
             Attempt.Reset();
             if (!Menu.Notice.StartsWith(TEXT("Disconnected."))) return Finish(TEXT("Missing disconnect notice"));
             UE_LOG(LogMenuSession, Display, TEXT("DORBIT_SESSION_DISCONNECTED"));
+        }
+        if (bRejoin && bHolding)
+        {
+            // Use the same connection form and proof checks on both passes.
+            Step = EStep::Connect;
+            break;
         }
         Tap(EKeys::Escape, EStep::Back);
         break;

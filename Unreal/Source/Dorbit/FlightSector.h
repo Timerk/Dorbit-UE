@@ -44,7 +44,7 @@ public:
     }
     void MoveTarget(const DorbitFlight::ContactView& Target, const FVector& Position, const FVector& Facing);
     void ResetTargets();
-    void FireLaser(uint32 Id, const FVector& Start, const FVector& End, EFlightImpact Impact, bool bLocalShot);
+    void FireLaser(uint32 Id, const FVector& Start, const FVector& End, EFlightImpact Impact, bool bLocalShot, uint32 Ammo);
     void TrackLaser(const FVector& Start, const FVector& HullRight);
     void SetDrive(const UStaticMeshComponent& Hull, uint32 HullIndex, float Power, bool bBoost);
     struct FNozzle
@@ -67,6 +67,9 @@ public:
     void Visit(AFlightPilot* Pilot, int32 Stop);
 
 private:
+#if WITH_EDITOR
+    friend class FMenuSessionCheck;
+#endif
     UStaticMeshComponent* Model(const TCHAR* Name, const FVector& Position, double Scale);
     UStaticMeshComponent* Glow(const TCHAR* Shape, const FLinearColor& Color, const TCHAR* MaterialName = TEXT("M_Pulse"));
     UPointLightComponent* Lamp(const FVector& Position, const FLinearColor& Color, float Radius, float Power);
@@ -123,7 +126,7 @@ private:
     bool bCrew = false, bCrewReturn = false;
     FKey CrewKey;
     bool bCheckRoutes = false;
-    int32 ArenaStep = 0;
+    int32 ArenaStep = 0, ArenaCruiseTick = 0;
     bool bJourney = false, bReturning = false, bEvading = false;
     int32 JourneyTick = 0, Waiting = 0, RouteTest = 0;
     uint32 BeforeCargoSale = 0;
@@ -133,6 +136,7 @@ private:
     TMap<uint32, TArray<UActorComponent*>> Rifts;
     void RefreshContactModels();
     void BeginContactFrame(const DorbitFlight::EncounterView& View);
+    void DrawCombatSignals(const DorbitFlight::EncounterView& View, uint32 LocalId, bool bNetwork);
     void UpdateContactDrive(const DorbitFlight::ContactView& Target, const FVector& Position, const FVector& Facing);
     TMap<uint32, TArray<UActorComponent*>> Scenery;
     // Replace just the non-colliding fixtures on a sector or stage change.

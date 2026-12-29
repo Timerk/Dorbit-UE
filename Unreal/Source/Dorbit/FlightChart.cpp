@@ -206,10 +206,10 @@ void AFlightPilot::RefreshChart()
         const auto& State = View.campaign.state;
         const auto* Mission = State.current();
         // Kill and salvage steps already have individual, life-bound pins.
-        if (Mission && Goal.name && (Goal.plot || Mission->site.speed || Mission->site.drift))
+        if (Mission && Goal.name && Goal.plot)
             Pins.Add(FChartPin{{Kind::Story, Map, uint32(State.step)}, World(Goal.position),
-                FString(TEXT("Story   /   ")) + UTF8_TO_TCHAR(Goal.name), !Goal.plot,
-                Mission->type == DorbitFlight::Campaign::Type::Deliver, FMath::Min(500., Goal.radius * .6)});
+                FString(TEXT("Story   /   ")) + UTF8_TO_TCHAR(Goal.name), false,
+                Mission->type == DorbitFlight::Campaign::Type::Deliver, Goal.approachRange(500.), Goal.moving});
         const auto& Jobs = View.jobs.state;
         const auto Job = DorbitFlight::RollCall::instruments(View.jobs, Ship);
         if (Job.marker && Jobs.tracked >= 0)
@@ -266,6 +266,58 @@ void AFlightPilot::RefreshChart()
     if (Drive.Destination == FFlightChart::Dynamic) Drive.Target = Local(Chart.Selection.Point);
 }
 
+// Called on an explicit approach request only, with no marker selected.
+// A tracked job takes precedence over the campaign, as on the network chart.
+void AFlightPilot::SuggestWaypoint()
+{
+    bSuggestedWaypoint = true;
+    using namespace FlightChart;
+    const auto Map = Drive.Ship.map;
+    if (bCampaign && !Rifts::find(Map))
+    {
+        const int32 Target = Objective(Combat.View);
+        if (Target != INDEX_NONE && Routes::Sectors[Target].id != Map)
+        {
+            DestinationIndex = Target;
+            ChooseGate();
+            return;
+        }
+        RefreshChart();
+        const bool bTracked = Combat.View.jobs.state.tracked >= 0;
+        const auto* Mission = Combat.View.campaign.state.current();
+        const bool bHunt = !bTracked && Mission && Mission->type == DorbitFlight::Campaign::Type::Kill;
+        const auto Wanted = bTracked ? Kind::Job : bHunt ? Kind::Hostile : Kind::Story;
+        const FChartPin* Nearest = nullptr;
+        for (const auto& Pin : Chart.Pins)
+        {
+            if (Pin.Key.kind != Wanted) continue;
+            if (bHunt)
+            {
+                const auto& Unit = Combat.View.contacts[Pin.Key.id - 1];
+                if (std::string_view(Mission->kind) != DorbitFlight::ContactCatalog[uint32(Unit.species)].model) continue;
+            }
+            if (!Nearest || FVector::DistSquared(Pin.Point, Drive.Position()) <
+                FVector::DistSquared(Nearest->Point, Drive.Position())) Nearest = &Pin;
+        }
+        // Implicit guidance must not acquire a combat lock or stop fire.
+        if (Nearest)
+        {
+            Chart.Selection = *Nearest;
+            Waypoint = FFlightChart::Dynamic;
+            return;
+        }
+        // A missing patrol or a manual search (bells, rescue pulses) is
+        // not an instruction to leave the sector.
+        if (bTracked || bHunt) return;
+    }
+    if (Map)
+    {
+        DestinationIndex = 0;
+        ChooseGate();
+    }
+    else Waypoint = 0;
+}
+
 void AFlightPilot::SelectPin(const FChartPin& Pin)
 {
     using namespace FlightChart;
@@ -277,6 +329,7 @@ void AFlightPilot::SelectPin(const FChartPin& Pin)
     if (bPortal && (!Combat.View.gate.lives || Pin.Key.life != Combat.View.gate.openMap())) return;
     Drive.CancelRoute();
     DestinationIndex = INDEX_NONE;
+    bSuggestedWaypoint = false;
     Drive.MarkedGate = bPortal && Drive.Ship.map ? Pin.Key.life : 0;
     Combat.bAuto = false;
     Combat.Selected = 0;

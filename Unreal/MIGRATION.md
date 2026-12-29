@@ -805,14 +805,13 @@ four-byte records in ShipCatalog order, including the active ship.
 | 3 | Quartermaster tier 0 for x1, 1 for x2 or 2 for x3 |
 
 Use zero for absent settings and unowned hulls. Preserve existing repair
-fields. Stored spending controllers have no settings. Recompute the
+fields. In v20 and v21, stored spending controllers have no settings. Recompute the
 checksum at 5,496 over the preceding bytes. Recover any pending trade with
 the original build before upgrading.
 
 The [synthetic rehearsal](SAVE_REHEARSAL.md) maps Godot extra slots before
 checking delivery capacity. It preserves added-slot membership even if a
-base slot is vacant. Stored controllers with non-default settings cannot
-be represented by ownership counts and stop the import.
+base slot is vacant. The v22 converter also preserves settings on stored controllers.
 
 Protocol v28 appended the same 64 bytes after the assault summary at
 offset 9,296 for 9,360 bytes total. Python can request them with
@@ -881,6 +880,27 @@ new equipment purchases. Use the [isolated rehearsal](RELEASE_REHEARSAL.md)
 with a v30 baseline. For rollback restore the pre-update checkpoint with
 the old binary. Do not mix the old reader with a new journal or profiles.
 
+### Controller storage and trade
+
+Profile v22 appends seven little-endian 32-bit counts at offset 5,500.
+The checksum at 5,528 covers the preceding bytes. The counts represent
+Watchdog off, Quartermaster I on, II off, II on, III off, III on and
+Regulator on, in that order. Subtract fitted and parked copies first,
+then these counts. Remaining Watchdogs are on, remaining Quartermasters
+are off at Pulse I and remaining Regulators are off. Legacy saves keep
+fitted settings and start all seven counts at zero. Premium and existing
+shipment timestamps survive v21 conversion.
+
+Protocol v33 appends these same counts to the 12,588-byte v32 snapshot.
+The result is 12,616 bytes. Use `snapshot(peer, controllers=True)` to read
+the owner counts. Exact fit orders 610–612 choose the purchase defaults
+in Watchdog, Quartermaster and Regulator order. Orders 613–619 select
+the seven additional settings above. Trade IDs 24, 27 and 28 designate
+the defaults. IDs 412–418 designate the seven additional settings using
+the existing ninth-bit offer encoding. Recover pending journals under
+the original build before switching versions. Roll back using the
+pre-update checkpoint and its matching binary.
+
 ### First comparison cases
 
 We ran selected Godot 4.7.2 methods at `8f50b76e` and the portable
@@ -931,7 +951,7 @@ possible so balance values have one source during the transition.
 ### Before calling gameplay complete
 
 - Run the [offline import rehearsal](SAVE_REHEARSAL.md) with synthetic
-  server and guest copies in separate v21 stores. Check per-copy grades, utility
+  server and guest copies in separate v22 stores. Check per-copy grades, utility
   settings, expanded slots, shipment capacity, mission
   choices, timed jobs, combat replay and relay reconstruction across pilots.
   Repeat the import to detect duplicate grants. The rehearsal uses anonymous

@@ -105,7 +105,7 @@ DorbitFlight::ServiceControls::Offer AFlightPilot::ServiceOffer() const
     case EServicePanel::Shipyard: Selection = ShipIndex; break;
     case EServicePanel::Galaxy: Selection = GateIndex; break;
     case EServicePanel::Foundry: Selection = ModuleIndex; Option = bForecast + 2 * bCollectors; break;
-    case EServicePanel::Extras: Selection = UtilityIndex; Option = bUtilities; break;
+    case EServicePanel::Extras: Selection = UtilityIndex; Amount = StoredController; Option = bUtilities; break;
     case EServicePanel::Research: Selection = SkillIndex; break;
     case EServicePanel::Hunts: Selection = HuntBoard.selected; break;
     case EServicePanel::Engineering: Selection = Workshop.selected; Amount = Workshop.preview; Option = Workshop.alternate; break;

@@ -13,6 +13,7 @@ struct FFlightRadio
     bool IsBusy() const;
 #if !UE_BUILD_SHIPPING
     static bool CheckVoiceBank(double& LongestLineMs);
+    bool QueuedBriefing(int32 Page) const;
 #endif
     void Clear();
     void Load(bool bSave, bool bMute);

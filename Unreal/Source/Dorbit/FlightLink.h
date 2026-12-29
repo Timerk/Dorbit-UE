@@ -101,5 +101,6 @@ private:
     bool bTestRoute = false;
     bool bConnected = false;
     bool bPairTest = false;
+    bool bSawPartnerPulse = false, bSawPartnerRocket = false;
     int32 Pilots = 0;
 };

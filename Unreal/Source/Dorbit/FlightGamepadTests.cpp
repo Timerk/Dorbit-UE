@@ -1,6 +1,7 @@
 #include "FlightGamepad.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "FlightLaunch.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 
@@ -40,6 +41,49 @@ bool FFlightGamepadTest::RunTest(const FString& Parameters)
     Tick(Bit(G::A));
     TestTrue(TEXT("New press can climb"), Pad.HeldAction(G::Rise));
     Tick(0);
+    Tick(Bit(G::L3) | Bit(G::LT));
+    Pad.bDisconnected = true;
+    Pad.Suspend();
+    Pad.bDisconnected = false;
+    TestTrue(TEXT("Device loss clears boost and cruise"), !Pad.bCruise && !Pad.HeldAction(G::Boost) && !Pad.AnyHeld());
+    Tick(0, false);
+    Tick(Bit(G::A) | Bit(G::Down), false);
+    TestTrue(TEXT("Held controls on reconnect cannot confirm or navigate"),
+        !Pad.Navigate(EKeys::Enter) && !Pad.Navigate(EKeys::Down));
+    Pad.Update(0, 0, FVector2D(0., .9), FVector2D::ZeroVector, .5f, false);
+    TestTrue(TEXT("Wait for a centred stick too"), Pad.Vertical == 0 && Pad.Move.IsZero());
+    Tick(0, false);
+    Tick(Bit(G::A), false);
+    TestTrue(TEXT("A fresh press confirms after reconnect"), Pad.Navigate(EKeys::Enter));
+    Pad.Suspend();
+    Tick(Bit(G::RT));
+    TestFalse(TEXT("Held trigger after focus returns cannot fire"), Pad.Hit(G::Fire));
+    Tick(0);
+    Tick(Bit(G::RT));
+    TestTrue(TEXT("Fresh trigger press after focus returns can fire"), Pad.Hit(G::Fire));
+    Tick(0);
+
+    FFlightLaunch Launch;
+    Launch.Open(FFlightLaunch::EPage::Address);
+    const auto Edit = [&](G::Button Button)
+    {
+        Tick(Bit(Button), false);
+        Launch.EditAddress(Pad);
+        Tick(0, false);
+    };
+    Edit(G::Left);
+    TestTrue(TEXT("Choosing a digit leaves the saved address intact"),
+        Launch.AddressDigit == 9 && Launch.Host == TEXT("127.0.0.1"));
+    for (auto Key : {G::Right, G::Right, G::X, G::Left, G::X, G::RB, G::X, G::RB, G::X, G::RB, G::Right, G::X})
+        Edit(Key);
+    TestEqual(TEXT("Enter IPv4 entirely with the controller"), Launch.Host, FString(TEXT("10.0.0.1")));
+    Launch.Open(FFlightLaunch::EPage::Address, 1);
+    Edit(G::X);
+    TestFalse(TEXT("Reject controller port zero"), Launch.Validate());
+    for (auto Key : {G::Left, G::X, G::Y, G::Left, G::X, G::RB, G::X, G::X, G::X})
+        Edit(Key);
+    TestTrue(TEXT("Correct and validate port with no decimal point"), Launch.Validate() &&
+        Launch.Endpoint() == TEXT("10.0.0.1:8888"));
     Pad.Update(0, 0, FVector2D(.1, .1), FVector2D(.95, 0.), .016f, true);
     TestTrue(TEXT("Radial dead zone and full turn rate"), Pad.Move.IsZero() && FMath::IsNearlyEqual(Pad.Look.X, 1.9));
     Pad.Settings.invert = true;
