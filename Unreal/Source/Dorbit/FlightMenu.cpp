@@ -13,7 +13,7 @@
 
 namespace
 {
-constexpr float RowX = 52.f, RowY = 126.f, RowWidth = 390.f, RowPitch = 31.f;
+constexpr float RowX = 52.f, RowY = 126.f, RowWidth = 390.f;
 constexpr float ValueX = 362.f;
 constexpr float MainX = 316.f, MainY = 32.f, MainWidth = 168.f, MainHeight = 36.f;
 
@@ -61,7 +61,9 @@ void FFlightMenu::Load(const FString& SettingsPath)
 
 void FFlightMenu::Move(int32 Direction)
 {
-    Row = (Row + Count + Direction) % Count;
+    ReturnUntil = 0.;
+    const int32 Current = !bCanReturn && Row == Resume ? Rows() - 1 : Row;
+    Row = Item((Current + Rows() + Direction) % Rows());
 }
 
 void FFlightMenu::Adjust(int32 Direction)
@@ -140,6 +142,8 @@ bool FFlightMenu::ControlsHeld(APlayerController& PC)
 bool FFlightMenu::Poll(APlayerController& PC, bool bEscapeOpens)
 {
     using G = DorbitFlight::Gamepad;
+    if (!bOpen || bReleasing || !bCanReturn || Pad.bSettings) ReturnUntil = 0.;
+    Row = Item(Row);
     if (bOpen && Pad.bSettings) { Pad.Configure(PC); return true; }
     if (bOpen && !bReleasing && (Pad.Tap(G::X) || PC.WasInputKeyJustPressed(EKeys::Tab)))
     {
@@ -160,17 +164,25 @@ bool FFlightMenu::Poll(APlayerController& PC, bool bEscapeOpens)
 
     bool bClose = bToggle || bEscape || bReleasing;
     int32 Direction = 0;
+    const auto Activate = [&]()
+    {
+        if (Row == Resume) bClose = true;
+        else if (Row == ReturnToStation && bCanReturn)
+        {
+            const double Now = FPlatformTime::Seconds();
+            if (Now < ReturnUntil) bRequestReturn = bClose = true;
+            else ReturnUntil = Now + 5.;
+            Play(&PC, ECue::Click);
+        }
+        else Direction = 1;
+    };
     if (!bClose)
     {
         if (Pressed(EKeys::Up)) Move(-1);
         else if (Pressed(EKeys::Down)) Move(1);
         else if (Pressed(EKeys::Left)) Direction = -1;
         else if (Pressed(EKeys::Right)) Direction = 1;
-        else if (Pressed(EKeys::Enter))
-        {
-            if (Row == Resume) bClose = true;
-            else Direction = 1;
-        }
+        else if (Pressed(EKeys::Enter)) Activate();
         else if (Pressed(EKeys::LeftMouseButton))
         {
             int32 W = 0, H = 0;
@@ -180,13 +192,13 @@ bool FFlightMenu::Poll(APlayerController& PC, bool bEscapeOpens)
             if (Layout.Scale > 0 && PC.GetMousePosition(Mouse.X, Mouse.Y))
             {
                 const auto P = (Mouse - Layout.Offset) / Layout.Scale;
-                const int32 Index = FMath::RoundToInt((P.Y - RowY) / RowPitch);
-                if (P.X >= RowX && P.X <= RowX + RowWidth && Index >= 0 && Index < Count &&
-                    FMath::Abs(P.Y - RowY - Index * RowPitch) <= 14.f)
+                const int32 Index = FMath::RoundToInt((P.Y - RowY) / Pitch());
+                if (P.X >= RowX && P.X <= RowX + RowWidth && Index >= 0 && Index < Rows() &&
+                    FMath::Abs(P.Y - RowY - Index * Pitch()) <= 14.f)
                 {
-                    Row = Index;
-                    if (Row == Resume) bClose = true;
-                    else if (Row != Sensitivity && Row != Volume && Row != Ambience) Direction = 1;
+                    if (Row != Item(Index)) ReturnUntil = 0.;
+                    Row = Item(Index);
+                    if (Row != Sensitivity && Row != Volume && Row != Ambience) Activate();
                     else if (P.X >= ValueX - 72) Direction = P.X < ValueX ? -1 : 1;
                 }
             }
@@ -199,7 +211,7 @@ bool FFlightMenu::Poll(APlayerController& PC, bool bEscapeOpens)
         bReleasing = ControlsHeld(PC) || Pad.AnyHeld();
         bOpen = bReleasing;
     }
-    else if (Direction && Row != Resume)
+    else if (Direction && Row < ReturnToStation)
     {
         Adjust(Direction);
         Play(&PC, ECue::Click);
@@ -279,21 +291,24 @@ void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
     const TCHAR* Names[] = {TEXT("Mouse sensitivity"), TEXT("Invert vertical look"), TEXT("Effects volume"),
         TEXT("Engine ambience"), TEXT("Mute all"), TEXT("Night mode"), TEXT("Reduce motion"),
         TEXT("HUD contrast"), TEXT("Show FPS"),
+        FPlatformTime::Seconds() < Menu.ReturnUntil ? TEXT("Confirm station return") : TEXT("Return to station"),
         Pilot.MainMenu.Visible() ? TEXT("Return to menu") : Pilot.bStation ? TEXT("Return to services") : TEXT("Return to flight")};
     const auto OnOff = [](bool bOn) { return bOn ? TEXT("On") : TEXT("Off"); };
     const FString Values[] = {FString::Printf(TEXT("%d%%"), Menu.LookPercent), OnOff(Menu.bInvert),
         FString::Printf(TEXT("%d%%"), Menu.EffectsPercent), FString::Printf(TEXT("%d%%"), Menu.AmbiencePercent),
         OnOff(Menu.bMuted), OnOff(Menu.bNight), OnOff(Menu.bReducedMotion),
-        OnOff(Menu.bSolidText), OnOff(Menu.bPerformance), Pad.bActive ? TEXT("A") : TEXT("Enter")};
+        OnOff(Menu.bSolidText), OnOff(Menu.bPerformance), Pad.bActive ? TEXT("A") : TEXT("Enter"),
+        Pad.bActive ? TEXT("A") : TEXT("Enter")};
     static_assert(UE_ARRAY_COUNT(Names) == FFlightMenu::Count && UE_ARRAY_COUNT(Values) == FFlightMenu::Count);
-    for (int32 I = 0; I < FFlightMenu::Count; ++I)
+    for (int32 J = 0; J < Menu.Rows(); ++J)
     {
-        const float Y = RowY + I * RowPitch;
+        const int32 I = Menu.Item(J);
+        const float Y = RowY + J * Menu.Pitch();
         const bool bFocus = I == Menu.Row;
         Box(RowX, Y - 14, RowWidth, 28, bFocus ? Ice : Tile);
         Text(Names[I], RowX + 16, Y, 211, bFocus ? Navy : White, 0, .62f);
         Text(Values[I], ValueX, Y, 72, bFocus ? Navy : Ice, .5f, .62f);
-        if (I != FFlightMenu::Resume)
+        if (I < FFlightMenu::ReturnToStation)
         {
             Text(TEXT("<"), ValueX - 54, Y, 20, bFocus ? Navy : Soft, .5f);
             Text(TEXT(">"), ValueX + 54, Y, 20, bFocus ? Navy : Soft, .5f);
@@ -304,7 +319,11 @@ void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
         TEXT("Background thrust while flying."), TEXT("Silence the mix without changing volume."),
         TEXT("Soften blasts and damage peaks."), TEXT("No banking, speed zoom or automatic orbit."),
         TEXT("Add dark backgrounds to flight readouts."),
-        TEXT("Show frames per second on the flight HUD."), TEXT("Flight input resumes after release.")};
+        TEXT("Show frames per second on the flight HUD."),
+        DorbitFlight::GalaxyGates::find(Pilot.Drive.Ship.map) ?
+            TEXT("Leaving mid-wave costs one life. Confirm within 5 seconds.") :
+            TEXT("Dock at Outpost 01 with current supplies. Confirm within 5 seconds."),
+        TEXT("Flight input resumes after release.")};
     static_assert(UE_ARRAY_COUNT(Hints) == FFlightMenu::Count);
     Text(Menu.Row == FFlightMenu::Resume && Pilot.MainMenu.Visible() ? TEXT("Back to the main menu.") : Hints[Menu.Row], 52, 432, 392, Soft);
     Text(Menu.bSaveFailed ? TEXT("Save failed. Changes apply for this session.") :

@@ -87,6 +87,61 @@ void separateMaps()
     assert(&world.fight(0) == &home && world.pilot(0).id == 3 && !world.pilot(0).credits);
 }
 
+void remoteBerth()
+{
+    SectorWorld world;
+    Snapshot snapshot{};
+    auto& ship = snapshot.ships[0];
+    ship.id = 1;
+    world.bind(0, ship.id);
+    PilotAccount account{};
+    assert(account.open({}, ProfileKind::Offline, PilotStart::Automation));
+    account.equip(world.pilot(0), true);
+    ship.map = 2;
+    world.locate(0, ship.map);
+    auto& pilot = world.pilot(0);
+    ship.energy = 31.f;
+    ship.locked = 272;
+    ship.jumpCooldown = 78;
+    ship.cooldown = 120;
+    ship.vx = 15000.f;
+    pilot.hull -= 800.;
+    pilot.shield = 0.;
+    pilot.shieldDelay = 321;
+    pilot.reload = 12;
+    pilot.contributed = 3;
+    pilot.rockets.pendingCount = 1;
+    const auto before = pilot;
+    Input order{};
+    order.action = std::uint32_t(StationAction::ReturnToStation);
+    order.request = 1;
+    order.batches = 2;
+    assert(!order.valid());
+    order.batches = 1;
+    order.manifest[0] = 1;
+    assert(!order.valid());
+    order.manifest = {};
+    assert(order.valid() && account.request(order, ship, pilot, 0, 600, &world.gates));
+    assert(account.result == StationResult::Ok && !ship.map && ship.docked && ship.life == 1);
+    assert(!ship.velocity().squared() && ship.energy == 31.f && ship.jumpCooldown == 78);
+    assert(ship.locked == 272 && ship.cooldown == 120);
+    assert(pilot.hull == before.hull && !pilot.shield && pilot.shieldDelay == 321 && pilot.reload == 12);
+    assert(!pilot.rockets.pendingCount && !pilot.contributed && pilot.rockets.ammo == before.rockets.ammo);
+    assert(pilot.credits == before.credits && pilot.cargo == before.cargo && pilot.rounds == before.rounds);
+    Input idle[Capacity]{};
+    world.advance(snapshot.ships, idle, {});
+    auto& home = world.pilot(0);
+    assert(home.id == 1 && home.hull == before.hull && home.cargo == before.cargo);
+    order.action = Launch;
+    order.request = 2;
+    assert(account.request(order, ship, home, 0, 600, &world.gates) && account.handled == 1 && ship.docked);
+    order.life = ship.life;
+    while (account.wait) assert(account.request({}, ship, home, 0, 600, &world.gates));
+    assert(account.request(order, ship, home, 0, 600, &world.gates));
+    assert(!ship.docked && ship.life == 2 && ship.locked && ship.jumpCooldown && ship.energy == 31.f);
+    assert(home.hull == before.hull && !home.shield && home.credits == before.credits && home.rounds == before.rounds);
+}
+
 void fleetTransfer()
 {
     using Action = StationAction;
@@ -220,6 +275,7 @@ void flyNetwork()
 int main()
 {
     separateMaps();
+    remoteBerth();
     fleetTransfer();
     flyNetwork();
     assert(!find(4) && !find(5) && !find(6) && !find(None));

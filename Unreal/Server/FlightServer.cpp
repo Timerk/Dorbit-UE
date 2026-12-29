@@ -259,6 +259,9 @@ bool join(Pilot& pilot, const TradeStore::Key& key)
         if (peer.joined && peer.token == key) return false;
     if (!pilot.account.open(TradeStore::path(directory, key), ProfileKind::Server, opening)) return false;
     pilot.token = key;
+    // The first published state must already be in preflight. Direct token
+    // sessions and funded test pilots retain their airborne automation start.
+    pilot.ship.docked = issued && opening == PilotStart::Standard;
     pilot.account.shared = &construction;
     const auto index = int(&pilot - pilots);
     battle.bind(index, pilot.id, {key[0], key[1], key[2], key[3]});
@@ -340,18 +343,29 @@ int tick(int listener, TradeStore::Store& store)
         }
     }
     battle.assault.awards.clear();
+    TradeStore::GateWinners winners;
     for (int i = 0; i < Capacity; ++i)
     {
         if (!pilots[i].joined) continue;
         pilots[i].account.progress(snapshot.ships[i], battle.pilot(i), battle.campaignTick());
         // Never publish a debit, pickup or reward before it reaches disk.
-        if (!pilots[i].settle(battle.pilot(i)))
+        if (battle.pilot(i).victory)
+            winners.pilots[winners.count++] = {pilots[i].token, &pilots[i].account, &battle.pilot(i)};
+        else if (!pilots[i].settle(battle.pilot(i)))
         {
             std::fprintf(stderr, "Cannot commit pilot %u, stopping before snapshot publication\n", pilots[i].id);
             std::exit(1);
         }
         pilots[i].ship = snapshot.ships[i];
         trades.bind(i, pilots[i].ship, pilots[i].token, pilots[i].account, battle.pilot(i));
+    }
+    if (winners.count && !winners.settle([&](TradeStore::GateJournal& journal)
+    {
+        return store.commit(journal) == TradeStore::Outcome::Saved;
+    }))
+    {
+        std::fprintf(stderr, "Cannot commit gate victory, stopping for profile recovery\n");
+        std::exit(1);
     }
     // Process both sides only after disconnects, changes of life and all
     // other balance changes this tick. Never flush over a pending journal.
@@ -474,8 +488,8 @@ int main(int argc, char** argv)
     if (!(maintenance ? store.lockForMaintenance() : store.openAndRecover()))
     {
         std::fprintf(stderr, "%s\n", maintenance ?
-            "Stop the authority and recover any pending trade before changing Premium" :
-            "Cannot lock server profiles or recover pending trade");
+            "Stop the authority and recover any pending transaction before changing Premium" :
+            "Cannot lock server profiles or recover pending transaction");
         return 1;
     }
     if (!registry.open(directory, issued))

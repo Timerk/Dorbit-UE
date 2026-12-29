@@ -143,7 +143,8 @@ slice. Guests and connected pilots have separate typed profiles. Credits,
 fitted and stored Tern I lasers, Pulse I ammo, five cargo quantities and the
 last accepted station transaction survive a restart. Combat state and unclaimed
 loot are temporary. Each profile is replaced atomically. A crash between
-writes to different pilots can leave a partial group payout. A transactional
+writes to different pilots can still split some group rewards, including
+Outpost defense. Trades and shared gate victories use a durable journal. A transactional
 multi-pilot ledger and account recovery are still required before live use.
 
 Fresh guests and server pilots start at zero credits, matching Godot
@@ -681,6 +682,11 @@ The [three gates](README.md#galaxy-gates) share one temporary arena in
 map IDs 4, 5 and 6. The [run director](Source/Dorbit/GateRun.h) tracks
 entrants and lives across reconnects, scales waves at spawn and pays
 connected entrants once on victory. Closing the session ends the run.
+The [gate journal](Server/GateRewards.h) keeps before, final combat and
+awarded profiles with the original item rolls under the same directory
+lock as a trade. [Recovery tests](../tests/gate_rewards.cpp) interrupt
+installation and reopen synthetic stores. Resolve any pending transaction
+with its original server before changing builds.
 
 Profile v15 adds 36 bytes after Roll Call. Each gate uses 12 bytes for
 part count, operation state and progress. Profiles v1 through v14 start with empty
@@ -848,6 +854,32 @@ checksum to 5,500. Earlier pilots default to normal travel times.
 The [shipping guide](README.md#shipping) explains the offline operator
 command. Recover pending trades with the old build and back up the
 stopped store before upgrading. Rollback requires the matching backup.
+
+### Issued flight and arena settlement
+
+Protocol v31 keeps the 128-byte input. Replace the client and authority
+together. The 10,428-byte private snapshot appends twenty one-byte masks
+at offset 10,404 and a 32-bit closure code at 10,424. The masks identify
+Vashar (1), Korrath (2) and Sylith (4) parts on a visible drop. The client
+distinguishes an abandoned gate (1) from a crew out of lives (2). The
+server still owns collection and reward rolls.
+
+An issued connection starts at the berth. Launch explicitly. The confirmed
+return ends the sortie with current damage, cooldowns and rescue time. A
+withdrawal from an active gate wave spends a life unless rescue has already
+charged it. The anonymous flight probes still start in space.
+
+Laser and generator orders can buy 1–999 copies at once. The entire quote
+must fit the available balance and inventory. A successful order advances
+one profile revision. A gate victory journals the final combat settlement,
+item rolls and all winning profiles together before publishing rewards.
+Restart a stopped authority with the matching build and store to recover
+a pending settlement. A divergent account blocks replay.
+
+Profile v21 stays the same size, but the prior order-count checks can reject
+new equipment purchases. Use the [isolated rehearsal](RELEASE_REHEARSAL.md)
+with a v30 baseline. For rollback restore the pre-update checkpoint with
+the old binary. Do not mix the old reader with a new journal or profiles.
 
 ### First comparison cases
 

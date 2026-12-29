@@ -204,12 +204,28 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
         if (!Link || Link != Attempt || !Link->Ready() || !Link->bProofSent || Link->Pilots != 1 ||
             !At(Page::Home, 0) || Pilot.ParkedDrive.Position() != Position || Pilot.ParkedDrive.Velocity() != Velocity)
             return Finish(TEXT("Expected isolated login and parked ship"));
+        if (!bTrade && !Pilot.Drive.Ship.docked) return Finish(TEXT("Expected docked issued pilot"));
         Attempt.Reset();
         Tap(EKeys::Enter, EStep::Entered);
         break;
     case EStep::Entered:
         if (Menu.Visible() || !Link || !Link->Ready()) return Finish(TEXT("Enter flight failed"));
         if (Menu.bReleasing) return;
+        if (Pilot.Drive.Ship.docked)
+        {
+            if (Pilot.FirstFlight.Stage != FFirstFlight::EStage::Ready)
+                return Finish(TEXT("Missing preflight console"));
+            Tap(EKeys::Enter, EStep::Launching);
+            break;
+        }
+        if (!bTrade) return Finish(TEXT("Unexpected automatic launch"));
+        Step = EStep::Launching;
+        break;
+    case EStep::Launching:
+        if (Menu.Visible() || !Link || !Link->Ready()) return Finish(TEXT("Launch lost the session"));
+        if (Menu.bReleasing || Pilot.Action) return;
+        if (Pilot.Drive.Ship.docked || Pilot.FirstFlight.InConsole())
+            return Finish(TEXT("Launch did not release the ship"));
         Sent = Link->Owner.sequence;
         Step = EStep::Online;
         break;
@@ -234,8 +250,7 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
         }
         else
         {
-            UE_LOG(LogMenuSession, Display, TEXT("DORBIT_SESSION_ACCEPTED"));
-            Tap(EKeys::F7, EStep::OnlineMenu);
+            Tap(EKeys::F6, EStep::FlightMenu);
         }
         break;
     case EStep::Partner:
@@ -318,6 +333,31 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
     case EStep::Photograph:
         if (FScreenshotRequest::IsScreenshotRequested()) return;
         Tap(EKeys::F7, EStep::Cancel);
+        break;
+    case EStep::FlightMenu:
+        if (!Pilot.Menu.bOpen || !Pilot.Menu.bCanReturn) return Finish(TEXT("No station return option"));
+        Tap(EKeys::Up, EStep::ResumeRow);
+        break;
+    case EStep::ResumeRow:
+        if (Pilot.Menu.Row != FFlightMenu::Resume) return Finish(TEXT("Missing resume action"));
+        Tap(EKeys::Up, EStep::ReturnRow);
+        break;
+    case EStep::ReturnRow:
+        if (Pilot.Menu.Row != FFlightMenu::ReturnToStation) return Finish(TEXT("Missing station action"));
+        Tap(EKeys::Enter, EStep::ReturnConfirm);
+        break;
+    case EStep::ReturnConfirm:
+        if (!Pilot.Menu.bOpen || Pilot.Menu.ReturnUntil <= FPlatformTime::Seconds() ||
+            Pilot.Action || Pilot.Drive.Ship.docked) return Finish(TEXT("Expected return confirmation"));
+        Tap(EKeys::Enter, EStep::Berth);
+        break;
+    case EStep::Berth:
+        if (Menu.bReleasing || Pilot.Action) return;
+        if (!Link || !Link->Ready() || !Pilot.Drive.Ship.docked || Pilot.Drive.Ship.life != 2 ||
+            Pilot.FirstFlight.Stage != FFirstFlight::EStage::Ready)
+            return Finish(TEXT("Station return did not restore preflight"));
+        UE_LOG(LogMenuSession, Display, TEXT("DORBIT_SESSION_ACCEPTED"));
+        Tap(EKeys::F7, EStep::OnlineMenu);
         break;
     case EStep::OnlineMenu:
         if (!At(Page::Home, 0) || !Link || !Link->Ready()) return Finish(TEXT("Online F7 failed"));

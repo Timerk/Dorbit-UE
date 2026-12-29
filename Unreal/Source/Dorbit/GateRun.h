@@ -43,6 +43,11 @@ struct View
     Phase phase = Phase::Closed;
     unsigned builder = 0, pilots = 0, wave = 0, ticks = 0, lives = 0, entered = 0, bossPhase = 0;
     Id openMap() const { return phase != Phase::Victory ? map : 0; }
+    bool canMark(Id location) const
+    {
+        if (find(location)) return map == location && phase != Phase::Fighting;
+        return openMap() && lives;
+    }
 
     bool valid(Id location, bool rescued) const
     {
@@ -64,6 +69,27 @@ struct View
     }
 };
 static_assert(sizeof(View) == 72);
+
+// One mask per displayed box. The run end reason lasts until the next
+// assembly so skipped network snapshots cannot hide a closure.
+struct DropView
+{
+    static constexpr std::uint32_t Abandoned = 1, Exhausted = 2;
+    std::array<std::uint8_t, MaxContacts> parts{};
+    std::uint32_t closed = 0;
+
+    static constexpr std::uint8_t mask(const Parts& stock)
+    {
+        return std::uint8_t((stock[0] ? 1 : 0) | (stock[1] ? 2 : 0) | (stock[2] ? 4 : 0));
+    }
+    static constexpr const char* names(unsigned bits)
+    {
+        constexpr const char* labels[] = {"", "Vashar", "Korrath", "Vashar + Korrath",
+            "Sylith", "Vashar + Sylith", "Korrath + Sylith", "Vashar + Korrath + Sylith"};
+        return bits < 8 ? labels[bits] : "";
+    }
+};
+static_assert(sizeof(DropView) == 24);
 
 struct Spawn
 {

@@ -238,7 +238,10 @@ void AFlightPilot::RefreshChart()
             {
                 const auto& Unit = View.contacts[Id.id - 1];
                 const auto* Model = DorbitFlight::ContactCatalog[uint32(Unit.species)].model;
-                Name = Id.kind == Kind::Salvage ? FString::Printf(TEXT("Cargo   /   %u"), Unit.loot) :
+                const auto Parts = View.drops.parts[Id.id - 1];
+                Name = Id.kind == Kind::Salvage ?
+                    (Parts ? FString::Printf(TEXT("%s parts"), UTF8_TO_TCHAR(Rifts::DropView::names(Parts))) :
+                        FString::Printf(TEXT("Cargo   /   %u"), Unit.loot)) :
                     FString::Printf(TEXT("%s   %02u%s"), UTF8_TO_TCHAR(Model), Id.id,
                         Unit.target == Ship.id ? TEXT("   /   THREAT") : TEXT(""));
             }
@@ -264,9 +267,10 @@ void AFlightPilot::SelectPin(const FChartPin& Pin)
         !Combat.CanLock(Drive.Ship.map, Pin.Key.id) ||
         Combat.View.contacts[Pin.Key.id - 1].life != Pin.Key.life)) return;
     const bool bPortal = Pin.Key.kind == Kind::Sector && Pin.Key.id == ArenaCard;
-    if (bPortal && Pin.Key.life != Combat.View.gate.openMap()) return;
+    if (bPortal && (!Combat.View.gate.lives || Pin.Key.life != Combat.View.gate.openMap())) return;
     Drive.CancelRoute();
     DestinationIndex = INDEX_NONE;
+    Drive.MarkedGate = bPortal && Drive.Ship.map ? Pin.Key.life : 0;
     Combat.bAuto = false;
     Combat.Selected = 0;
     if (bPortal && !Drive.Ship.map)
@@ -616,12 +620,16 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
                 for (double T : {-1.,1.}) Line(C+X*(S*1.45), C+Y*(T*1.45),Coral,1.8f);
         }
     };
-    const auto TintFor = [&Tints](const FChartPin& Pin)
+    const auto HasParts = [&Pilot](const FChartPin& Pin)
+    {
+        return Pin.Key.kind == Kind::Salvage && Pilot.Combat.View.drops.parts[Pin.Key.id - 1];
+    };
+    const auto TintFor = [&Tints, &HasParts](const FChartPin& Pin)
     {
         switch (Pin.Key.kind)
         {
         case Kind::Hostile: return Coral;
-        case Kind::Salvage: return Tints[3];
+        case Kind::Salvage: return HasParts(Pin) ? Amber : Tints[3];
         case Kind::Place: return !Pin.Key.id || IsGate(Pin) ? Mint : Ice;
         case Kind::Pilot: return Ice;
         default: return Amber;
@@ -630,6 +638,7 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
     const auto Mark = [&](FVector2D At, const FChartPin& Pin, double R)
     {
         const auto Tint = TintFor(Pin);
+        if (HasParts(Pin)) R += 2.;
         Circle(At,R+2.,Ink);
         if (Pin.Key.kind == Kind::Hostile)
             Diamond(At,R,Heavy(Pilot.Combat.View.contacts[Pin.Key.id-1].species));
@@ -1328,6 +1337,11 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
             Figure(TEXT("SHIELD"),Number(int32(Model.shield)),1670.,100.);
             Figure(TEXT("HULL"),Number(int32(Model.hull)),1555.,105.);
             Right = 1210.;
+        }
+        else if (HasParts(Pin))
+        {
+            Category = TEXT("GATE PARTS");
+            Info = TEXT("Fly within 12 m. Parts fit even with a full cargo hold.");
         }
         else if (IsGate(Pin))
         {

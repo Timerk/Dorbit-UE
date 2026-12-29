@@ -7,7 +7,7 @@ import struct
 import time
 
 
-VERSION = 0x1E425244
+VERSION = 0x1F425244
 INPUT = struct.Struct("<IIbbbBffII")
 HEADER = struct.Struct("<III")
 SHIP = struct.Struct("<I10f13I")
@@ -47,7 +47,9 @@ UTILITIES = struct.Struct("<4I48B")
 PROJECTILE = struct.Struct("<3fIIHBB")
 PROJECTILE_OFFSET = UTILITIES_OFFSET + UTILITIES.size
 PREMIUM_OFFSET = PROJECTILE_OFFSET + 20 * PROJECTILE.size
-SNAPSHOT_SIZE = PREMIUM_OFFSET + 4
+DROP_OFFSET = PREMIUM_OFFSET + 4
+DROPS = struct.Struct("<20BI")
+SNAPSHOT_SIZE = DROP_OFFSET + DROPS.size
 
 
 def command(key, *args, fire=0, encounter=0, life=0, action=0, request=0, transaction=0,
@@ -59,7 +61,7 @@ def command(key, *args, fire=0, encounter=0, life=0, action=0, request=0, transa
         encounter if rocket_life is None else rocket_life)
 
 
-def snapshot(peer, deadline=None, *, engineering=False, utilities=False, projectiles=False, premium=False):
+def snapshot(peer, deadline=None, *, engineering=False, utilities=False, projectiles=False, premium=False, drops=False):
     packet = bytearray()
     while len(packet) < SNAPSHOT_SIZE:
         if deadline is not None and time.monotonic() >= deadline:
@@ -120,6 +122,16 @@ def snapshot(peer, deadline=None, *, engineering=False, utilities=False, project
     flag, = struct.unpack_from("<I", packet, PREMIUM_OFFSET)
     if flag > 1:
         raise ValueError("Invalid transport flag")
+    # The release rehearsal also reads v30 stores through the old server.
+    if VERSION == 0x1F425244:
+        parts = DROPS.unpack_from(packet, DROP_OFFSET)
+        for i, mask in enumerate(parts[:-1]):
+            if mask and (mask > 7 or ships[owner][20] not in (1, 2, 3) or i >= count or not contacts[i][36]):
+                raise ValueError("Invalid gate part drop")
+        if parts[-1] > 2 or (parts[-1] and gate[9]):
+            raise ValueError("Invalid gate closure")
+    elif drops:
+        raise ValueError("No gate drop record on this protocol")
     result = owner, ack, ships, view, contacts, targets, yard, campaign, jobs, gate, hunts, trade, field, assault
     if engineering:
         result += (grades,)
@@ -129,6 +141,8 @@ def snapshot(peer, deadline=None, *, engineering=False, utilities=False, project
         result += (shots,)
     if premium:
         result += (flag,)
+    if drops:
+        result += (parts,)
     return result
 
 

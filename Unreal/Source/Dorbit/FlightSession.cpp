@@ -13,6 +13,8 @@ void AFlightPilot::ResetSessionControls()
 {
     Radio.Clear();
     Menu.bOpen = Menu.bReleasing = false;
+    Menu.bCanReturn = Menu.bRequestReturn = false;
+    Menu.ReturnUntil = 0.;
     Menu.Pad.bSettings = Menu.Pad.bCapture = false;
     Trade = {};
     TradePayload = Manifest = {};
@@ -22,7 +24,7 @@ void AFlightPilot::ResetSessionControls()
     bForecast = bCollectors = bUtilities = false;
     Pulse = Kite = ShipIndex = GateIndex = 0;
     Rook = 4;
-    Batches = OrderedBatches = RobotCount = CargoAmount = BoostAmount = 1;
+    Batches = OrderedBatches = EquipmentQuantity = RobotCount = CargoAmount = BoostAmount = 1;
     UtilityIndex = CollectorIndex = ModuleIndex = SkillIndex = GeneratorIndex = 0;
     ResourceIndex = CargoIndex = BoostIndex = LaserIndex = ForecastOre = 0;
     SlotIndex = 2;
@@ -146,8 +148,10 @@ bool AFlightPilot::PollLaunch(APlayerController& PC, float Seconds)
             }
             ResetFlight();
         }
-        // The loopback session check drives an already airborne pilot.
-        if ((!IsMenuCheck() || MainMenu.bProbe) && FirstFlight.Stage == FFirstFlight::EStage::Fresh)
+        // Standard issued pilots arrive docked, including the loopback
+        // session check. Its funded trade pilot and moving guest start aloft.
+        if ((!IsMenuCheck() || MainMenu.bProbe || (Link && Drive.Ship.docked)) &&
+            FirstFlight.Stage == FFirstFlight::EStage::Fresh)
         {
             bStation = false;
             if (FirstFlight.Begin(Drive.Ship.docked != 0)) PreflightOrder(DorbitFlight::Dock);

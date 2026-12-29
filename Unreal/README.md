@@ -22,13 +22,20 @@ Choose **Quit to desktop** and confirm to exit.
 Editor PIE, direct `-FlightServer` launches, pairs, tours and scripted
 flights keep their direct startup.
 
-On first entering a guest or connected pilot, **Preflight** requests a berth
-at Outpost 01 and shows your active hull, supplies and current mission.
+Issued pilots on **--pilots** arrive docked at Outpost 01. Other pilots
+see your ship only after launch. A guest requests a berth on first entry.
+**Preflight** shows your active hull, supplies and current mission.
 Use the mouse or arrows and Enter. **B** opens station services, **7** the
 shipyard and **L** the journal. **Esc** returns from those panels.
 **Backspace** toggles the offline wingman. Press **Enter** on Launch to fly.
 If docking is unavailable, choose **Continue flight**. Returning from **F7**
 resumes the same flight without docking again.
+
+To end a sortie anywhere, open **F6** or **Start**, choose **Return to station**
+and confirm within five seconds. This keeps your pilot connected and brings
+you to Outpost 01. Damage, cargo, ammunition and cooldowns carry over. A
+mid-wave retreat costs one gate life. During rescue, wait for the remaining
+timer before launching. Use ordinary **Enter** docking for local service.
 
 In flight, short control prompts highlight the actions you have tried. The
 first survey adds the control strip, First Contact adds the target readout
@@ -42,8 +49,8 @@ to clear. Select **Connect**. Esc cancels an attempt. The game remembers
 only the address and port of the last successful login in `DorbitUE/Server.txt`.
 It waits for you to connect on the next launch.
 
-Select **Enter flight** after login. Online flight continues while the
-menu is open. F7 and **Disconnect** return to the connection form.
+Select **Enter flight** after login, then **Launch** in Preflight. Once
+launched, online flight continues while the menu is open. F7 and **Disconnect** return to the connection form.
 After a lost connection, retry with Enter or go back to fly offline.
 The guest stays paused in memory during multiplayer. Choose **Resume
 guest flight** to return to the same ship. Closing the game ends the
@@ -475,9 +482,9 @@ Remove-Item Env:DORBIT_PILOT_FILE
 
 Each call builds the editor and runs one game on a private desktop with
 a temporary user directory. The game has 45 seconds from pilot startup,
-with a five-minute limit on the editor process. The accepted check joins,
-docks, drops the connection and verifies another dock receipt under a new
-pilot number and challenge. It then plays the menu click, laser, damage,
+with a five-minute limit on the editor process. The accepted check verifies
+a docked arrival, launch and station return. It reconnects and repeats
+all three checks under a new pilot number and challenge. It then plays the menu click, laser, damage,
 bell and first Roll Call briefing through UE's offline mixer. The check
 decodes all 201 lines, interrupts the briefing for nine seconds and
 requires at least seven seconds of speech after release. Look for peak
@@ -721,7 +728,8 @@ through each other. On the first run, graphics pipeline compilation can
 slow startup or delay shutdown. The client predicts its own movement, replays up to two seconds of
 unacknowledged input after correction and smooths the model and camera over
 120 ms. Corrections above 10 m snap. Remote ships ease toward positions projected up to 50 ms ahead. The
-v30 protocol uses 128-byte inputs and 10,404-byte snapshots. Rebuild both
+v31 protocol uses 128-byte inputs and 10,428-byte snapshots. The last 24 bytes identify nearby gate parts and
+the most recent failed gate outcome. Rebuild both
 ends together, including clients using issued pilot files. Back up profiles before upgrading.
 Profile v21 writes 5,504-byte records and reads v1 through v20. Earlier
 profiles start with Premium off. Pre-v20 pilots start without the four utilities. Gear from before v19 starts
@@ -1161,8 +1169,9 @@ radius alone has no effect. Solo guests cannot trade.
 
 Keep the Linux profile directory private, on a local filesystem supporting
 hard links, directory sync and exclusive locks. Back it up as a whole with
-the server stopped. A durable `trade.pending` records both profiles before
-either individual save changes. If saving fails, the server stops. Fix
+the server stopped. The durable `trade.pending` contains both
+sides of a trade or every winner of a gate victory before the first profile
+changes. If saving fails, the server stops. Fix
 storage access or space and restart **the same build** with the same
 directory. It completes pending writes before listening. Reconnect and
 check both inventories before repeating any interrupted request.
@@ -1528,11 +1537,26 @@ Jadesteel in that order. Engines take Sunsteel or Jadesteel. Each unit
 lasts ten minutes of simulation time. Existing boosts run to expiry.
 Disabling Regulator leaves purchased time intact.
 
+## Buying equipment
+
+On Generators or Lasers, use **-** and **+** to adjust the quantity from
+1 to 999. Hold **Shift** to change it by ten. **Home** resets to one.
+**End** selects the largest affordable quantity up to 999, or one when
+funds are short. Review the total and the balance or shortfall before
+pressing **1**. One successful order adds the whole quantity to storage
+as plain copies and charges the total once. Changing the page or model
+or completing the purchase resets the quantity. Fitting and storing
+still move one copy at a time. The Services shortcut buys one Tern I.
+
+Upgrade clients and authority together. Previous builds treat equipment
+requests as single purchases and may reject saves with larger inventories.
+Keep pre-upgrade backups for rollback.
+
 ## Generators
 
 Open B, then press Tab five times. Use Up and Down to select a model
 and Left and Right to select a generator slot on your active hull. Press **1**
-to buy one, **2** to fit a stored unit into an empty slot at Outpost 01,
+to buy the selected quantity, **2** to fit a stored unit into an empty slot at Outpost 01,
 and **3** to return the selected slot to storage. The Ion is starter gear.
 Ward IV drops as a Korrath Gate victory reward.
 
@@ -1544,7 +1568,7 @@ Less capacity discards excess charge.
 ## Lasers
 
 Press B and Tab six times. Use Up and Down for the model, Left and Right
-for a slot on your active hull. **1** buys one laser, **2** fits a stored laser in
+for a slot on your active hull. **1** buys the selected quantity, **2** fits a stored laser in
 an empty slot and **3** moves an installed laser to storage. Services still
 has the Tern I shortcuts. Each shot needs one Pulse round per installed
 laser. With no lasers installed you can still fire rockets.
@@ -1557,8 +1581,11 @@ Tern V drops as a Vashar or Sylith Gate victory reward.
 
 In solo or on the private server, press **B**, then **9**, and use Up and Down to
 choose a gate. Press **1** to accept its operation. Help kill a patrol on
-the indicated map to guarantee one matching part in its loot. Fly within
-12 m to collect it. Active participants on that map get pickup priority.
+the indicated map to guarantee a matching part in its loot. Look for a
+large amber diamond in flight or an amber box on the chart. The label
+names the gate. If one patrol has left several boxes, part boxes appear
+first. Fly within 12 m to pick up parts even with a full hold, up to 999
+per gate. Active participants on that map get pickup priority.
 Parts use no hold space. Additional parts drop by chance in M2 through
 M4, including after the operation pays its one-time cache. Assembling
 resets a completed operation.
@@ -1569,11 +1596,14 @@ resets a completed operation.
 | Korrath | Siege Manifest on M3 | 10 | 5 | 24 | 8 | 300,000 CR, 10 RP, 25,000 Pulse IV, 20% Ward IV |
 | Sylith | Relay Intercept on M4 | 12 | 6 | 28 | 9 | 500,000 CR, 15 RP, 40,000 Pulse IV, 35% Tern V |
 
-Return to M1 before pressing **2** to spend parts. One portal opens near
-Outpost 01 for everyone. Press **3** to mark it on M1, then **P** to
-approach and **J** within 50 m to enter. The countdown pauses while the
-arena is empty. After two empty minutes the run collapses. Ending the
-session also ends the run. Spent parts are lost.
+Press **2** to spend parts and open one portal near Outpost 01 on M1 for
+everyone. Press **3** to mark it and launch if docked. From another sector
+the route marks each gate back to M1, then the portal itself. Press **P**
+to approach each marker and **J** within 50 m to jump. The countdown
+pauses while the arena is empty. The run ends after two empty minutes,
+when all entrants run out of lives or when the session ends. Spent parts
+are lost. The gate panel reports an empty arena or exhausted lives until
+the next assembly.
 
 The first wave starts after 12 seconds. The exit opens for eight seconds
 between waves. Press **P** to approach it and **J** to return. There is no
@@ -1588,8 +1618,13 @@ entrant. The arena closes 90 seconds later and returns remaining ships to M1.
 
 Arena enemies use the imported fleet catalog. The three rift skies
 have distinct landmarks. Run state and loose loot stay in memory.
-The server saves each pilot before publishing a victory. A disk failure
-between profile writes can leave only some winners paid.
+The Linux server journals all winners together before publishing a gate
+victory. It records each final volley, prize and rare item result in the
+same private pending file used for [trade recovery](#recover-a-trade).
+After a storage failure, preserve the full directory and restart the same
+build once storage is healthy. Recovery finishes the original payout before
+login. A failure before journal publication pays no winner. The arena
+itself does not resume.
 
 ## Hunt board
 

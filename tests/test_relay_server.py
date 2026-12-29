@@ -230,6 +230,86 @@ class RelayServerTest(unittest.TestCase):
                 view = send(peer, key)[3]
                 self.assertEqual((view[45], view[49], view[56], view[62]), (99, 97, 0, 0))
 
+    def test_vashar_rejoin_and_exhaustion(self):
+        # A stopped synthetic profile supplies just one assembly. Fly to
+        # the portal and re-enter with normal inputs on each fresh socket.
+        with tempfile.TemporaryDirectory() as work:
+            profiles = Path(work) / "profiles"
+            (profiles / "automation-only").mkdir(parents=True)
+            key = os.urandom(16)
+            with authority(work) as (peer, _):
+                send(peer, key)
+            path, = profiles.glob("*.profile")
+            data = bytearray(path.read_bytes())
+            self.assertEqual((len(data), data[:8]), (5504, b"DBRP\x15\0\0\0"))
+            struct.pack_into("<I", data, 3412, 20)  # v21 Vashar parts
+            digest = 2166136261
+            for byte in data[:-4]:
+                digest = ((digest ^ byte) * 16777619) & 0xffffffff
+            struct.pack_into("<I", data, len(data) - 4, digest)
+            path.write_bytes(data)
+
+            deadline = time.monotonic() + 75
+            portal = (34500, 32000, 4000)
+
+            def fly(peer, lives):
+                order = dict(action=533, request=1, transaction=1) if lives == 3 else {}
+                owner, _, ships, view, _, _, _, _, _, gate, *_ = send(peer, key, **order)
+                ship = ships[owner]
+                self.assertEqual((ship[20], ship[15], ship[21]), (0, 0, 0))
+                self.assertEqual((view[32], gate[:9]), (1, (0,) * 9))
+                self.assertEqual((gate[9], gate[12], gate[15], gate[16]), (4, 0, lives, int(lives < 3)))
+                x, y, z = (p - q for p, q in zip(portal, ship))
+                yaw = math.degrees(math.atan2(y, x))
+                pitch = math.degrees(math.atan2(z, math.hypot(x, y)))
+                sequence = 1
+                for _ in range(480):
+                    home = ship[20] == 0
+                    jumping = home and math.dist(ship[:3], portal) < 4000
+                    jump = dict(action=270, request=2, batches=5) if jumping else {}
+                    peer.sendall(b"".join(wire.command(
+                        key, wire.VERSION, sequence + i, int(home), 0, 0, 0, yaw, pitch, int(home), 0,
+                        life=ship[15], **jump) for i in (1, 2, 3)))
+                    sequence += 3
+                    _, _, ships, view, contacts, _, _, _, _, gate, *_, drops = wire.snapshot(peer, deadline, drops=True)
+                    ship = ships[owner]
+                    if ship[20] == 4 and gate[10] == 2:
+                        self.assertEqual((ship[15], view[32:35]), (1, (1, 2, 0)))
+                        self.assertEqual((gate[12:14], gate[15:17]), ((1, 1), (lives, 1)))
+                        self.assertEqual((len(contacts), drops[-1]), (13, 0))
+                        self.assertTrue(any(unit[7] > 0 for unit in contacts))
+                        break
+                else:
+                    self.fail(f"Vashar combat not reached: ship={ship}, gate={gate}")
+                # Wait for the authority to release this pilot before login.
+                peer.shutdown(socket.SHUT_WR)
+                while peer.recv(8192):
+                    self.assertLess(time.monotonic(), deadline)
+
+            with authority(work) as (peer, endpoint):
+                fly(peer, 3)
+                # Reuse the previous berth with a different pilot. Remaining
+                # lives follow the participant even if the socket slot changes.
+                with socket.create_connection(endpoint, timeout=3) as witness:
+                    other = send(witness, os.urandom(16))[9]
+                    self.assertEqual((other[9:11], other[12], other[15:17]), ((4, 2), 0, (3, 0)))
+                    with socket.create_connection(endpoint, timeout=3) as returning:
+                        fly(returning, 2)
+                with socket.create_connection(endpoint, timeout=3) as returning:
+                    fly(returning, 1)
+                with socket.create_connection(endpoint, timeout=3) as home:
+                    home.sendall(wire.command(key, wire.VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
+                    owner, _, ships, view, _, _, _, _, _, gate, *_, drops = wire.snapshot(home, deadline, drops=True)
+                    self.assertEqual((ships[owner][20], view[32], gate, drops), (0, 1, (0,) * 18, (0,) * 20 + (2,)))
+
+            # The run and closure notice are transient, the spent parts are durable.
+            with authority(work) as (peer, _):
+                peer.sendall(wire.command(key, wire.VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+                                          action=533, request=1, transaction=1))
+                owner, _, ships, view, _, _, _, _, _, gate, *_, drops = wire.snapshot(peer, deadline, drops=True)
+                self.assertEqual((ships[owner][20], view[32:35], gate, drops),
+                                 (0, (1, 1, 1), (0,) * 18, (0,) * 21))
+
     def test_jam_repair_transit_and_restart(self):
         with tempfile.TemporaryDirectory() as work:
             # This route flies a fixed bearing past the old patrols.

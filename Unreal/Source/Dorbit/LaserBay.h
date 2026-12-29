@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Cargo.h"
+#include "EquipmentOrder.h"
 #include "ResourceBoosts.h"
 #include <type_traits>
 
@@ -35,14 +35,16 @@ struct LaserBay
     std::uint32_t installed() const { return WaymarkSlots - count(0); }
     bool valid(std::uint32_t starterTotal, std::uint32_t starterFitted, std::uint32_t revision) const
     {
+        return reserveRevisions(starterTotal, starterFitted, revision);
+    }
+    bool reserveRevisions(std::uint32_t starterTotal, std::uint32_t starterFitted, std::uint32_t& budget) const
+    {
         if (count(1) != starterFitted || starterFitted > starterTotal) return false;
-        // A stored starter may be traded away. Its removal and transfer
-        // each cost a revision, just as acquiring an extra unit does.
-        std::uint64_t required = starterTotal ? starterTotal - 1 : 1;
+        auto required = Equipment::minimumOrders(starterTotal, true, LaserCatalog[0].price);
         for (std::uint32_t i = 0; i < owned.size(); ++i)
         {
             if (count(i + 2) > owned[i]) return false;
-            required += owned[i];
+            required += Equipment::minimumOrders(owned[i], false, LaserCatalog[i + 1].price);
         }
         // Every non-starter slot needed a fit. The first slot originally
         // held the free laser, so replacing it also required removal.
@@ -52,7 +54,9 @@ struct LaserBay
             if (slots[i] > LaserCatalog.size()) return false;
             if (slots[i] && (i || slots[i] != 1)) ++required;
         }
-        return required <= revision;
+        if (required > budget) return false;
+        budget -= std::uint32_t(required);
+        return true;
     }
     template<std::size_t N>
     static double damage(const std::array<std::uint32_t, N>& fitting, std::uint32_t targeting,

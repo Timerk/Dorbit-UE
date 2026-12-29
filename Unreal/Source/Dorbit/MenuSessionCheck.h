@@ -18,9 +18,10 @@ public:
 private:
     enum class EStep
     {
-        Launch, Guest, Thrust, Park, Private, Address, Port, Connect, Joining, Entered, Online,
+        Launch, Guest, Thrust, Park, Private, Address, Port, Connect, Joining, Entered, Launching, Online,
         Partner, Invite, Pending, Withdraw, Reopen, Join, Draft, Offer, Confirm, Locked, Photograph, Cancel,
-        OnlineMenu, Disconnect, Recovery, Back, Resume, Resumed, Done
+        FlightMenu, ResumeRow, ReturnRow, ReturnConfirm, Berth, OnlineMenu,
+        Disconnect, Recovery, Back, Resume, Resumed, Done
     };
     void Finish(const TCHAR* Error = nullptr);
 

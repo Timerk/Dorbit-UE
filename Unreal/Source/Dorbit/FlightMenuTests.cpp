@@ -22,6 +22,13 @@ bool FFlightMenuTest::RunTest(const FString& Parameters)
         FMath::RadiansToDegrees(.006), FMath::RadiansToDegrees(.003))));
     Menu.Move(-1);
     TestEqual(TEXT("Up wraps to Return"), Menu.Row, int32(FFlightMenu::Resume));
+    Menu.bCanReturn = true;
+    Menu.Move(-1);
+    TestEqual(TEXT("Withdrawal is separate from resume"), Menu.Row, int32(FFlightMenu::ReturnToStation));
+    Menu.ReturnUntil = 10.;
+    Menu.Move(1);
+    TestTrue(TEXT("Navigating cancels withdrawal"), !Menu.ReturnUntil && Menu.Row == FFlightMenu::Resume);
+    Menu.bCanReturn = false;
     Menu.Move(1);
     Menu.Adjust(1);
     Menu.Move(1);

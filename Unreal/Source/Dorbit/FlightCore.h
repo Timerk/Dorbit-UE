@@ -43,7 +43,7 @@ constexpr float PitchLimit = float(1.48 / Radians);
 constexpr float TurnLimit = 48.f; // 720 degrees/s plus 50 ms banked allowance.
 
 // Fixed records for the two little-endian x86-64 targets. TCP may split any record.
-constexpr std::uint32_t Version = 0x1e425244;
+constexpr std::uint32_t Version = 0x1f425244;
 constexpr std::uint32_t Dock = 5, Launch = 6, Repair = 7;
 enum class StationAction : std::uint32_t
 {
@@ -74,7 +74,7 @@ enum class StationAction : std::uint32_t
     GateSignal = 530, GateAssemble = 533, LastGate = 535,
     // Catalog order from hunting_contracts.gd. Abandon names the accepted run in batches.
     AcceptOffer = 540, AbandonOffer = 552, LastOffer = 563,
-    Engineer = 570, FitCopy,
+    Engineer = 570, FitCopy, ReturnToStation,
     // Four consecutive models in Utilities::Catalog order, then explicit
     // settings. Replays can never invert a switch or cycle the Pulse tier.
     BuyUtility = 580, FitUtility = 584, StoreUtility = 588,
@@ -129,8 +129,16 @@ constexpr bool engineeringOrder(StationAction action)
     return action == StationAction::Engineer || action == StationAction::FitCopy;
 }
 
+constexpr bool equipmentPurchase(StationAction action)
+{
+    return action == StationAction::BuyTern ||
+        (action >= StationAction::BuyLaser && action < StationAction::FitLaser) ||
+        (action >= StationAction::BuyGenerator && action < StationAction::FitGenerator);
+}
+
 inline bool validOrderSize(StationAction action, std::uint32_t count)
 {
+    if (equipmentPurchase(action)) return Equipment::validQuantity(count);
     if (std::uint32_t(action) == std::uint32_t(TradeAction::Offer)) return count && count <= 4096;
     if (abandonHunt(action)) return count && count <= ProfileLimit;
     if (action == StationAction::AcceptHunt || action >= StationAction::BuyShip) return count == 1;
@@ -186,6 +194,7 @@ struct Input
         return (shipping || cargo || trade || engineering || manifest == Cargo{}) && version == Version &&
             limit <= MaxContacts && target <= limit && rocketTarget <= limit &&
             (action <= std::uint32_t(StationAction::LastShipyard) || story || trade || engineering ||
+             action == std::uint32_t(StationAction::ReturnToStation) ||
              utilityOrder(StationAction(action)) || jobOrder(StationAction(action)) ||
              acceptHunt(StationAction(action)) || abandonHunt(StationAction(action)) ||
              (action >= std::uint32_t(StationAction::GateSignal) && action <= std::uint32_t(StationAction::LastGate))) &&

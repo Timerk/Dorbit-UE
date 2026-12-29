@@ -108,13 +108,17 @@ void FIssuedFlightCheck::Tick(AFlightPilot& Pilot, float Seconds)
     if (!Link.bIssued || !Link.bCredentialReady || Link.Profile.IsValid())
         return Finish(TEXT("Issued pilot file was not loaded"));
 
-    // Docking is a normal station request with a receipt and no purchase.
+    // Each new authenticated session starts in preflight. Exercise both
+    // transitions without a purchase and wait out the station rate limit.
     if (!bRejected && Link.Ready() && !Link.Encounter().handled)
     {
-        Pilot.Action = DorbitFlight::Dock;
-        Pilot.Request = 1;
-        Pilot.Transaction = Link.Encounter().revision + 1;
+        if (!Pilot.Drive.Ship.docked || Pilot.Drive.Ship.life)
+            return Finish(TEXT("Issued pilot arrived outside preflight"));
+        Pilot.PreflightOrder(DorbitFlight::Launch);
     }
+    else if (!bRejected && Link.Ready() && Link.Encounter().handled == 1 && LaunchTime &&
+        FPlatformTime::Seconds() >= LaunchTime + .25)
+        Pilot.PreflightOrder(uint32(DorbitFlight::StationAction::ReturnToStation));
     const double Retry = Link.RetryAt;
     const auto Nonce = Link.Challenge.nonce;
     Pilot.Fly({}, Seconds);
@@ -132,13 +136,22 @@ void FIssuedFlightCheck::Tick(AFlightPilot& Pilot, float Seconds)
         return Finish(TEXT("Unexpected join or non-isolated server"));
     const auto& Fight = Link.Encounter();
     if (!Fight.handled) return;
-    if (Fight.handled != 1 || Fight.result != uint32(DorbitFlight::StationResult::Ok) ||
-        !Link.World.ack || !Link.World.ships[0].docked)
-        return Finish(TEXT("Invalid docking receipt"));
+    if (Fight.handled == 1)
+    {
+        if (Fight.result != uint32(DorbitFlight::StationResult::Ok) || !Link.World.ack ||
+            Link.World.ships[0].docked || Link.World.ships[0].life != 1)
+            return Finish(TEXT("Invalid launch receipt"));
+        if (!LaunchTime) LaunchTime = FPlatformTime::Seconds();
+        return;
+    }
+    if (!LaunchTime || Fight.handled != 2 || Fight.result != uint32(DorbitFlight::StationResult::Ok) ||
+        !Link.World.ack || !Link.World.ships[0].docked || Link.World.ships[0].life != 2)
+        return Finish(TEXT("Invalid station return receipt"));
     if (!FirstOwner)
     {
         UE_LOG(LogIssuedFlight, Display, TEXT("DORBIT_ISSUED_DOCK ack=%u"), Link.World.ack);
         FirstOwner = Link.World.owner;
+        LaunchTime = 0.;
         FirstNonce = Link.Challenge.nonce;
         Link.Disconnect(true);
         Pilot.Drive = {};

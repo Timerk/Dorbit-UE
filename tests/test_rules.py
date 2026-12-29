@@ -135,6 +135,9 @@ class GameRulesTest(unittest.TestCase):
     def test_flight_timing(self):
         self.run_rules("flight_timing")
 
+    def test_equipment_orders(self):
+        self.run_rules("equipment_orders")
+
     def test_lasers(self):
         self.run_rules("laser_bay")
 
@@ -188,6 +191,9 @@ class GameRulesTest(unittest.TestCase):
 
     def test_account(self):
         self.run_rules("pilot_account")
+
+    def test_gate_rewards(self):
+        self.run_rules("gate_rewards")
 
     def test_player_trading(self):
         self.run_rules("player_trading")

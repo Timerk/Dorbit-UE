@@ -1,4 +1,5 @@
 """Rehearse release replacement on disposable stores only. See Unreal/RELEASE_REHEARSAL.md."""
+from contextlib import contextmanager
 import hashlib
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import struct
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 import test_pilot_access as access
 import test_player_trading as trading
@@ -77,10 +79,15 @@ PREVIOUS = os.getenv("DORBIT_TEST_PREVIOUS_SERVER")
 
 @unittest.skipUnless(PREVIOUS, "Set DORBIT_TEST_PREVIOUS_SERVER to the matching previous Linux binary")
 class IssuedRestore(access.PilotAccessTest):
+    @contextmanager
     def release(self, binary, store):
         executable = Path(binary).resolve()
         self.args[:3] = executable, "--map", executable.with_name("map1.colliders")
-        return self.authority(store)
+        previous = binary == PREVIOUS
+        with patch.multiple(wire, VERSION=0x1E425244 if previous else wire.VERSION,
+                            SNAPSHOT_SIZE=10404 if previous else wire.SNAPSHOT_SIZE):
+            with self.authority(store):
+                yield
 
     def balances(self, sender, recipient):
         # Tern I Hunter +1 occupies entry 11 of the first storage row.

@@ -49,7 +49,7 @@ struct Point
 };
 
 // In roster order. Health, posture and incoming fire are shared. Each owner
-// gets their warning, their credit share and the nearest box for each source.
+// gets their warning, credit share and one drop per source, favoring parts.
 struct ContactView
 {
     Point position, facing;
@@ -167,6 +167,7 @@ struct EncounterView
     Utilities::State utilities{};
     std::array<RocketView, std::tuple_size_v<decltype(RocketWeapons::pending)>> projectiles{};
     std::uint32_t premium = 0;
+    GalaxyGates::DropView drops{};
 
     unsigned contactCount(std::uint32_t map) const { return rosterSize(map, contacts[WorldContacts].id != 0); }
 };
@@ -176,7 +177,8 @@ struct EncounterView
 inline bool validRoster(const EncounterView& view, std::uint32_t map)
 {
     const auto count = view.contactCount(map);
-    if (!count || !view.assault.valid()) return false;
+    if (!count || !view.assault.valid() || view.drops.closed > GalaxyGates::DropView::Exhausted ||
+        (view.drops.closed && view.gate.map)) return false;
     unsigned raiders = 0, drones = 0;
     if (view.shotTarget > MaxContacts || view.hitTarget > MaxContacts ||
         (view.shots && !view.shotTarget) || (view.hits && !view.hitTarget) ||
@@ -200,6 +202,8 @@ inline bool validRoster(const EncounterView& view, std::uint32_t map)
     for (std::uint32_t i = 0; i < MaxContacts; ++i)
     {
         const auto& unit = view.contacts[i];
+        const auto parts = view.drops.parts[i];
+        if (parts && (parts > 7 || map < 1 || map > 3 || !unit.loot)) return false;
         if (i >= count)
         {
             if (unit.id || unit.loot || unit.returning || unit.incoming) return false;
@@ -306,8 +310,13 @@ inline EncounterView observe(const SentinelRules& fight, int slot)
         if (!box.ticks) continue;
         auto& source = view.contacts[box.source - 1];
         const double distance = (self.position - box.position).squared();
-        if (!source.loot || distance < nearest[box.source - 1])
+        // A nearer cargo-only box can be impossible to collect with a full
+        // hold. Keep part boxes visible, then use distance to break ties.
+        const auto mask = GalaxyGates::DropView::mask(box.parts);
+        auto& shown = view.drops.parts[box.source - 1];
+        if (!source.loot || (mask && !shown) || (bool(mask) == bool(shown) && distance < nearest[box.source - 1]))
         {
+            shown = mask;
             nearest[box.source - 1] = distance;
             source.drop = box.position;
             source.loot = std::uint32_t(box.units());
@@ -377,7 +386,8 @@ static_assert(offsetof(EncounterView, engineering) == 6984 && offsetof(Encounter
 static_assert(offsetof(EncounterView, utilities) == 8884);
 static_assert(sizeof(RocketView) == 24 && offsetof(EncounterView, projectiles) == 8948);
 static_assert(offsetof(EncounterView, premium) == 9428);
-static_assert(sizeof(EncounterView) == 9432 && sizeof(Snapshot) == 10404);
+static_assert(offsetof(EncounterView, drops) == 9432);
+static_assert(sizeof(EncounterView) == 9456 && sizeof(Snapshot) == 10428);
 
 struct Encounter
 {
@@ -444,7 +454,11 @@ struct Encounter
             pilot.combatMap = map;
             if (ship.life != pilot.life)
             {
+                // Completing rescue cannot launch a pilot who has already
+                // withdrawn to the station. A fresh launch order is required.
+                const auto docked = ship.docked;
                 ship = Ship{ship.id};
+                ship.docked = docked;
                 ship.life = pilot.life;
                 ship.y = i % 2 * 480.f;
                 ship.z = i / 2 * 800.f;

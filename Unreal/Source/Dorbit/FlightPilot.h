@@ -45,6 +45,7 @@ struct FWaymarkDrive
         GuidedPower = 0.f;
     }
     int32 Destination = INDEX_NONE;
+    uint32 MarkedGate = 0; // Portal to mark on arrival at M1.
     DorbitFlight::Vector Target{};
 
     // Both guest and network prediction generate a fresh command per physics
@@ -205,7 +206,7 @@ private:
     DorbitFlight::Engineering::Board Workshop;
     DorbitFlight::Cargo WorkshopOrder{};
     uint32 Pulse = 0, Kite = 0, Rook = 4;
-    uint32 Batches = 1, OrderedBatches = 1;
+    uint32 Batches = 1, OrderedBatches = 1, EquipmentQuantity = 1;
     uint32 Weapon = 0, Press = 0, AimTarget = 0, AimLife = 0;
     double WeaponUntil = 0.;
     double MessageUntil = 0., PayoutUntil = 0.;

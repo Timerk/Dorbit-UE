@@ -2,8 +2,10 @@
 
 Use the [flight guide](README.md#rehearse-a-release-and-rollback) to build
 and check both releases. Record each source revision, wire version, profile
-version and package digest. These tests cover compatible v30 builds with
-v21 profiles. Keep all packages, logs and synthetic stores outside Git.
+version and package digest. Use a previous v30 server and a candidate
+v31 server with v21 profiles. The test speaks each binary's own protocol.
+Rollback restores the checkpoint taken before any v31 orders. Older readers
+may reject large equipment orders recorded by the candidate. Keep all packages, logs and synthetic stores outside Git.
 Use no player data, installed game or running service.
 
 ## Windows package

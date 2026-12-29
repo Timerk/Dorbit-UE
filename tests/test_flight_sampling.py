@@ -33,6 +33,21 @@ class TrafficTest(unittest.TestCase):
         with patch.object(wire.socket, "create_connection", side_effect=peers):
             return wire.fly_traffic("127.0.0.1:7777", player, deadline or time.monotonic() + 10)
 
+    def test_drop_masks_and_closed_gate(self):
+        data = packet(1, 1, 0)
+        location = wire.HEADER.size + 21 * 4
+        struct.pack_into("<I", data, location, 2)
+        struct.pack_into("<I", data, wire.CONTACT_OFFSET + 36 * 4, 1)
+        data[10404] = 5
+        data[10424] = 2
+        self.assertEqual(wire.snapshot(peer_with(data), drops=True)[-1], (5,) + (0,) * 19 + (2,))
+        for offset, value in ((10404, 8), (10405, 2), (10423, 1), (location, 7),
+                              (10424, 3), (wire.GATE_OFFSET + 9 * 4, 4)):
+            invalid = bytearray(data)
+            invalid[offset] = value
+            with self.assertRaisesRegex(ValueError, "Invalid gate"):
+                wire.snapshot(peer_with(invalid))
+
     def test_owner_trajectories_and_transport_flag(self):
         data = packet(1, 1, 0)
         struct.pack_into("<I", data, wire.VIEW_OFFSET + 62 * 4, 2)
@@ -51,10 +66,10 @@ class TrafficTest(unittest.TestCase):
     def test_v30_record_boundaries_and_separate_locks(self):
         command = wire.command(bytes(16), wire.VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
                                encounter=7, target=2, rocket_target=3, rocket_life=9)
-        self.assertEqual((wire.VERSION, len(command)), (0x1E425244, 128))
+        self.assertEqual((wire.VERSION, len(command)), (0x1F425244, 128))
         self.assertEqual(struct.unpack_from("<3I", command, 116), (2, 3, 9))
         data = packet(1, 1, 0)
-        self.assertEqual(len(data), 10404)
+        self.assertEqual(len(data), 10428)
         struct.pack_into("<3I", data, 1844, 4, 599, 59)  # Final engine reserve.
         struct.pack_into("<I", data, 1856 + 4 * 152 + 32, 5)
         struct.pack_into("<3I", data, 1856 + 6 * 152 + 32, 7, 10, 3)
