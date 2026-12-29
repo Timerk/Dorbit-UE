@@ -22,7 +22,10 @@ highlight, **A** selects and **B** goes back. Choose **Fly offline**, then
 
 Click L3 again, stop thrusting or engage automatic fire to cancel cruise.
 Repeated RB presses within three seconds walk outward through visible
-contacts. Both jump buttons use Unreal's existing proximity check. A gate
+contacts. Locking a different contact replaces the plotted destination
+and stops autopilot. Press **LB+Y** to approach within about 20 m.
+Repeating a lock or firing keeps the current destination.
+Both jump buttons use Unreal's existing proximity check. A gate
 takes priority over a relay. The introductory quickslot bar only accepts
 the slots it has unlocked. Editing it reveals the full set.
 
@@ -74,6 +77,10 @@ In Armory, RS left, right, up
 and down cycle Pulse, cycle Kite, change Rook and unload respectively.
 In Journal and Roll Call, RS left and right change radio volume.
 View submits a dock or launch request.
+
+While docked on the connected **Preflight** screen, choose **Player trade**
+or press **LT**. The same row shows incoming invitations. Press **B** to
+return to Preflight without launching.
 
 In **Trade**, A invites, accepts or sends your offer. Review both saved
 offers before pressing **Y** to confirm. D-pad left and right adjust

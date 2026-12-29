@@ -8,7 +8,7 @@ using namespace DorbitFlight::FlightNetwork;
 
 namespace
 {
-struct State { Ship ship; unsigned ack; };
+struct State { Ship ship; unsigned ack; unsigned tick = 0; };
 
 bool apply(Monitor& monitor, Prediction& owner, double now, const State& frame, Field field = {})
 {
@@ -16,7 +16,7 @@ bool apply(Monitor& monitor, Prediction& owner, double now, const State& frame, 
     const auto before = owner.ship.position();
     const auto smoothed = before + owner.offset;
     if (!owner.reconcile(frame.ship, frame.ack, field)) return false;
-    monitor.accept(now, owner, continuous, before, smoothed);
+    monitor.accept(now, owner, continuous, before, smoothed, frame.tick);
     return true;
 }
 
@@ -78,6 +78,7 @@ Monitor run(Options options)
         simulate(authority.ship, buffer.consume(authority.ship), field);
         touched |= authority.ship.x == 2770.f;
         authority.ack = buffer.ack;
+        ++authority.tick;
         if (i < 750 && i % 3 == 2)
             REQUIRE(inbox.push(monitor.down.schedule(now, options), authority));
         State frame;
@@ -92,6 +93,44 @@ Monitor run(Options options)
         options.lag, options.jitter, options.stall, monitor.sumMs / monitor.samples, monitor.worstJitterMs,
         monitor.peakPending, monitor.largest);
     return monitor;
+}
+
+void burst()
+{
+    // One long frame at rest, then twelve catch-up inputs. The server
+    // receives up to eight commands per tick and simulates exactly one.
+    Monitor monitor;
+    Prediction owner;
+    State authority{Ship{1}, 0};
+    InputBuffer buffer;
+    Input commands[300]{};
+    unsigned delivered = 0;
+    REQUIRE(apply(monitor, owner, 0., authority));
+    for (unsigned tick = 1; tick <= 270; ++tick)
+    {
+        const double now = tick * TickSeconds;
+        const int steps = tick <= 21 || tick > 43 ? 1 : tick == 43 ? 12 : 0;
+        for (int step = 0; step < steps; ++step)
+        {
+            Input input;
+            input.forward = tick > 43;
+            const auto sent = owner.predict(input, {});
+            commands[sent.sequence - 1] = sent;
+            monitor.record(now, sent.sequence, {});
+        }
+        for (int n = 0; n < 8 && delivered < owner.sequence; ++n)
+            REQUIRE(buffer.receive(commands[delivered++]));
+        simulate(authority.ship, buffer.consume(authority.ship), {});
+        authority.ack = buffer.ack;
+        authority.tick = tick;
+        if (tick % 3 == 0) REQUIRE(apply(monitor, owner, now, authority));
+    }
+    // The second 120-tick window trims nine inputs at full speed.
+    // The peak must survive later clean snapshots.
+    REQUIRE(!monitor.correction && !monitor.snaps && std::abs(monitor.largest - 6.15) < .001);
+    REQUIRE(monitor.peak.tick == 240 && monitor.peak.tickDelta == 3);
+    REQUIRE(monitor.peak.ack == 228 && monitor.peak.ackDelta == 12);
+    REQUIRE(monitor.peak.pending == 2 && monitor.peak.speed == 41.);
 }
 
 void correction()
@@ -132,6 +171,7 @@ int main()
 {
     bounds();
     correction();
+    burst();
     const auto base = run({});
     const auto delayed = run({120, 30, 37});
     const auto repeated = run({120, 30, 37});

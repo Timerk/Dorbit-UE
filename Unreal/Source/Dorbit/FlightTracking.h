@@ -4,6 +4,28 @@
 
 namespace DorbitFlight::Navigation
 {
+constexpr double ShipRange = 2000.; // Approach ships to 20 m, including explicit combat locks.
+
+// A temporary steering cue. Never replace the pilot's selection or the
+// autopilot's deeper, obstacle-aware re-entry route with this display point.
+struct Boundary
+{
+    double remaining, seconds;
+    Vector safe;
+    bool warning() const { return remaining <= 12000.; }
+    bool outside() const { return remaining < 0.; }
+    double percentPerSecond() const { return outside() ? 1. + .5 * seconds : 0.; }
+};
+
+inline Boundary boundary(const Ship& ship, std::uint32_t exposure)
+{
+    const Vector offset = ship.position() - MapOneOrigin;
+    const double radius = GalaxyGates::find(ship.map) ? GalaxyGates::ArenaRadius : MapOneRadius;
+    const double distance = std::sqrt(offset.squared());
+    const Vector safe = distance > radius ? MapOneOrigin + offset * ((radius - 5000.) / distance) : MapOneOrigin;
+    return {radius - distance, distance > radius ? exposure * TickSeconds : 0., safe};
+}
+
 // A row number, contact slot or pilot ID alone can be reused after a death or jump.
 enum class Kind { Place, Story, Job, Hostile, Salvage, Pilot, Sector };
 struct Key

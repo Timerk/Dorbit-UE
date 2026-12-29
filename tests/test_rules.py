@@ -27,6 +27,15 @@ class GameRulesTest(unittest.TestCase):
             if snapshots:
                 return packets.read_bytes()
 
+    def test_station_comparison(self):
+        self.run_rules("station_comparison")
+
+    def test_service_controls(self):
+        self.run_rules("service_controls")
+
+    def test_instrument_rules(self):
+        self.run_rules("instrument_rules")
+
     def test_drive_visuals(self):
         self.run_rules("drive_visuals")
 

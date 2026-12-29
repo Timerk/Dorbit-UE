@@ -25,7 +25,7 @@ a player can reach it through the ordinary interface.
 | Economy, progression, Foundry, fitting and trading | Staged packaged purchase, saved revision 20, engineering and utility purchases, Linux rules | The guest command test earns and spends from zero. Verify interface, reconnect, rollback and inventory reconciliation |
 | Hunt, survival, ships and encounters | Packaged hunt, shields, damage, death and rescue, twelve gallery ships | Ordinary journey, every roster, recovery and loss evidence |
 | Network, five sectors, gates and assaults | Seven staged jumps, arena, four-wave victory, defeat and relay jam | Each campaign path made 21 jumps. Verify all gate outcomes and reconnection away from home |
-| Offline, multiplayer, settings and audio | Guest saves and wingman, issued sessions on earlier builds, one rendered client in pair runs | Candidate persistence, settings, audio output, disconnect and rejoin, adverse network |
+| Offline, multiplayer, settings and audio | Guest saves and wingman, issued sessions on earlier builds, one rendered client in pair runs | PR 40 below covers saved preferences, mixer levels and delayed sockets. Verify remote reconnection and audible clarity. |
 | Install, update, rollback, migration and restoration | Synthetic baseline migration and restoration. At 07513dd all 41 files verified after update, rollback and reinstall on Windows. The reinstalled package passed all seven launches. Two v30 Linux builds with identical hashes passed issued pilot trade and restore. The import and rollback suites also passed in the emulated Linux guest with extra compiler time | Repeat with the next protocol and changed server. Keep the original profiles with their matching server for rollback |
 | Acceptance | PR-level reviews only | Independent full-phase decision on the tested candidate |
 
@@ -85,7 +85,7 @@ M5 field log during a return visit in M1 with speech at zero.
 | Sectors, stations and arenas | M1, M2–M5, first Vashar wave, five Roll Call sites | Multiple angles and play distances across the full route and all arenas |
 | Ships and enemies | Mount and model inventory, twelve chase clips, combat samples | Multiple angles including underside, play distance, encounter and boss cues |
 | Weapons, engines, shields, damage and destruction | Volley, side, close breach, debris and ordinary flight samples | Continuous HUD-on motion, separation, timing, attachment, contrast and occlusion |
-| Performance | RX 590, 1920 × 1080 at 70% screen percentage, one rendered client, 60 FPS cap, headless wingman plus eight wire pilots for ten | Repeat two and ten, record percentiles, stalls and server tick overruns |
+| Performance | RX 590, 1920 × 1080 at 70% screen percentage, one rendered client, 60 FPS cap, headless wingman plus eight wire pilots for ten | See PR 40 below for short baseline and delayed runs. Measure the join and the subsequent flight separately on the final candidate. |
 | Acceptance | Focused independent sample review only. No continuous 1× interval viewed | Fresh blind impression, prompted comparison, playback intervals, fixes and separate full-phase decision |
 
 ### Multi-angle baseline
@@ -173,6 +173,55 @@ restoration of the pre-update checkpoint and rollback passed. The old
 server uses the reference login implementation. The v31 bridge correctly
 refused a v30 challenge in the first attempt. Verify the Windows swap
 and packaged login separately.
+
+### Flight settings and diagnostics
+
+[PR 40](https://github.com/Timerk/Dorbit-UE/pull/40) at `24e100e` passed
+17 editor tests, the editor flight, menu and crew, seven packaged
+launches and the two-launch packaged
+[preferences check](README.md#check-saved-flight-preferences). Windows
+test discovery ran 105 tests and skipped 102. The packaged guest accepted
+a W/H swap, mix changes, a 117 FPS limit and the 130% HUD. Reload verified
+the remapped controls in flight. The four Survey pictures then staged
+mission 2 on the frozen pawn with ten slots and 160% captions. At 115%
+and 130%, keyboard and controller hints appeared between the dial and
+target below all ten slots. In the 130% views a distant contact card sat
+inside the objective panel, in a gap between text. Recheck that area
+when changing individual instrument sizes.
+
+The reset test configured a transient Unreal settings object at 30 FPS,
+Low quality and 50% scale. Reset restored High, full render scale, no
+cap and VSync off without changing the window. A separate cockpit
+round trip verified that those choices survive reload. Both editor
+and packaged crew tests recorded the first local waypoint selected by
+Alt+N in the open flight journal. This used simulated keys.
+
+Issued login passed twice and rejection passed once on disposable accounts.
+Both accepted runs recorded the effects, drive, space, music and threat
+cues, silence while muted and 8.09 s of active speech after a 9 s hold.
+The radio bank decoded 201 entries. Verify speech by ear, hardware
+controller input and display-mode transitions separately.
+
+Use the [pair checks](README.md#compare-two-and-ten-pilots) with separate
+fresh servers. The v31 authority ran in a local Linux VM under emulation.
+Its 56 build inputs matched `1ef90b0`. One packaged client rendered
+1920 × 1080 at 70% screen percentage, nominally 1344 × 756, capped at
+60 FPS. Another was headless. Ten pilots included eight additional TCP
+peers. The pair runs had sound disabled. The impaired run included
+120 ms nominal delay, 30 ms jitter and periodic ordered stalls.
+
+| Pilots | Network | Frames | p99 ms | Mean ACK ms | Max correction m | Ticks at full count | Worst tick ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2 | Baseline | 1,021 | 16.89 | 73.21 | 5.467 | 1,142 | 11.43 |
+| 2 | Impaired | 1,063 | 16.86 | 280.42 | 1.367 | 1,210 | 5.56 |
+| 10 | Baseline | 1,013 | 16.88 | 75.35 | 6.150 | 1,088 | 12.36 |
+
+All three short windows measured 60 FPS with no frames above 50 ms
+and no snaps. Full-count ticks stayed within the 60 Hz budget. The full logs,
+including startup and departure, recorded 1, 1 and 0 overruns respectively. The earlier baseline at `5482f76` reached
+6.150 m of correction. Compare ACK advances against elapsed ticks before
+drawing conclusions about the smaller peak under impairment. These runs
+do not establish internet performance or multi-client rendering cost.
 
 ## Release boundary
 

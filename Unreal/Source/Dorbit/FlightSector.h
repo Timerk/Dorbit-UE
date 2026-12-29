@@ -106,6 +106,7 @@ private:
     void CheckCrew();
 #if !UE_BUILD_SHIPPING
     void CheckPreferences();
+    void CheckServices();
     void CheckOutpost(AFlightPilot& Pilot, APlayerController* PC, TFunctionRef<void(FKey)> Press,
         TFunctionRef<void(const TCHAR*)> Capture);
     void CheckDefense(AFlightPilot& Pilot, APlayerController* PC, TFunctionRef<void(const TCHAR*)> Capture);

@@ -61,11 +61,31 @@ Run `py -3.12 Unreal/trial.py check --menu` to exercise the main menu,
 invalid port correction, guest launch, F7, settings and resume on a private
 desktop with a disposable guest. Inspect `MainMenu.png`, `Connection.png`,
 `Preflight.png`, `FirstFlight.png`, `Cockpit.png`, `Quickslots.png`, `SectorChart.png`,
-`NetworkChart.png` and `Radar.png` under `Unreal/Saved/`. The check also
+`NetworkChart.png` and `Radar.png` under `Unreal/Saved/`. The probe starts
+with the radar hidden and enables it for the radar shot. The check also
 changes and resets a quickslot and closes both charts. It uses no network,
 issued credential or personal settings.
 For a real login, rejection or server loss, run the
 [menu session checks](#check-menu-sessions) against a disposable authority.
+
+### Local session reports
+
+The interactive packaged Windows client records a session when the flight
+pilot starts. If the previous session had no normal exit, the main menu
+shows a notice. A forced stop or power loss can also leave a marker.
+Use **D**, controller **X**, or click the notice to dismiss it. You can
+keep using the menu without dismissing it.
+
+The latest report in %LOCALAPPDATA%\\DorbitUE\\Reports\\LastSession.txt
+contains a fixed explanation and UTC start and detection times. It stays
+local. This feature never copies logs, dumps, credentials or save data.
+It tracks only the first concurrent client. Editor runs, unattended
+checks, headless clients and custom user directories skip reporting.
+An empty `Session.active` marker after a clean exit is normal.
+
+To run the Windows fixture from a Visual Studio developer prompt, use
+`py -3.12 -m unittest discover -s tests -p test_session_reports.py`.
+It simulates crashes with temporary files and never launches Unreal.
 
 ## Standalone Windows build
 
@@ -269,6 +289,25 @@ mission's hints with ten quickslots and 160% captions. Compare Keys and
 Pad at each size. The strip should sit below the slots, between the
 speed dial and target readout. These views exercise the hint labels
 without requiring a physical controller or advancing the saved story.
+
+### Check station pointer controls
+
+Run `py -3.12 Unreal/trial.py check-package --services` against a current
+Development package. Two bounded private desktop launches use independent
+temporary guest directories at 1920 × 1080 and 1280 × 720. Each profile is
+staged with 3,100,000 credits and five Emberglass to cover a two-copy
+purchase and two controllers. This checks input and persistence. It does
+not measure the time needed to earn those resources.
+
+The probe clicks through the main menu, berth, Tern II quote, drag fitting,
+hunt board, utilities and laser boost, then returns to the berth. After
+launch it uses F5 to open and close the editor, drags both controllers
+onto the bar and clicks them in flight. It opens the live picker, assigns
+and clears slot ten, then selects an unassigned Pulse tier. It reveals,
+resizes and moves the radar before checking the eleven committed orders
+on disk. Review thirteen PNGs per size under `Saved/Services-<run>`
+for clipping, readability and hover placement. The unattended settings
+path is empty, so assignments stay in memory during the probe.
 
 ### Check both campaign endings
 
@@ -586,7 +625,7 @@ same paused guest at its original position and velocity, then continued
 motion after Resume guest flight.
 
 For the trade check, use a **new disposable registry** so the first
-connection can offer one credit. From the Linux checkout root issue
+pilot can offer one credit and the second can offer two. From the Linux checkout root issue
 two synthetic pilots and mark only this new store for automation.
 
 ```sh
@@ -617,7 +656,19 @@ reply on the first connection. It then invites again, has the partner join
 and confirms a one-credit offer on the first pilot only. Inspect
 `Unreal/Saved/Trade.png` for the confirmed offer. F7 must cancel
 both trades while the menu stays open. Each cancellation needs matching
-receipts from both pilots before disconnecting and resuming the guest.
+receipts from both pilots.
+
+The same check returns the first pilot to the berth. Simulated controller
+input selects Trade, invites the second pilot, offers one credit and
+confirms. The second connection counters with two credits. This must clear
+the first confirmation. After both sides see the updated terms, Y confirms
+again. Inspect `Unreal/Saved/TradePreflight.png` for both offers. B cancels
+and returns to the same berth row. The partner then invites, offers and
+confirms before disconnecting. The check verifies the disconnect notice
+state and closes the panel. Only one side confirms in each exchange.
+Both wallets and profile revisions must stay unchanged during these trades.
+Disconnect must explicitly close the issued connection before guest play
+resumes.
 
 ### Connect two pilots
 
@@ -723,7 +774,17 @@ remote motion estimate in milliseconds. Remote gap is the largest residual
 distance after interpolation this frame, in metres. The headless wingman
 does no interpolation. Compare `DORBIT_NETWORK` summaries in the pair logs
 for the mean ACK, worst jitter, peak backlog, largest correction, visual
-gap and simulated stalls since the last login.
+gap and simulated stalls since the last login. For a nonzero peak,
+`DORBIT_CORRECTION` reports the first snapshot with that maximum. Compare
+`ack_delta` and `tick_delta` since the preceding snapshot. More acknowledged
+commands than simulation ticks indicate discarded inputs. Fewer can mean
+the server repeated prior input. Pending and speed are measured after replay.
+
+The rendered player's `DORBIT_PAIR_START` window runs from rejoining to
+confirmed movement. It includes the formation screenshot. `DORBIT_CAPTURE`
+measures elapsed time from the successful screenshot request through
+verification, which can span several frames. Compare both with the later
+`DORBIT_PAIR_FPS` window from confirmed movement through return.
 
 ### Compare two and ten pilots
 
@@ -833,7 +894,7 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Open the sector map | M, F4 or click the radar. Tab switches between the local chart and Connected Maps. |
 | Open the discovery journal | N |
 | Change radar range | Minus or plus, including the numeric keypad |
-| Approach a live combat lock | Shift+P. P cancels the route. |
+| Approach a live combat lock | A new lock replaces the route. P approaches to about 20 m. Press P again to cancel. Shift+P reselects a live lock after plotting another destination. |
 | Follow the marker or cancel autopilot | P. With no marker, P heads toward home. |
 | Jump through the nearest gate | J within 50 m, with services closed |
 | Use a [local relay](#reclamation-and-local-relays) | J within 65 m of either online endpoint, with services closed |
@@ -843,7 +904,7 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Plot a route to a fixed campaign site or cancel autopilot | Z in flight when the gold marker offers a route |
 | Dock at Outpost 01 or launch | Enter |
 | Repair while undocked | R. Outpost service costs up to 15 CR. Beyond 120 m, start or stop a fitted Mender. |
-| Open or close services | B or I. Esc closes. |
+| Open or close services | B or I. Esc or Back closes. Click the bottom tabs to switch pages. |
 | Trade with another connected pilot | F8 opens the trade panel. F8 or Esc closes and requests cancellation. |
 | Sell cargo, buy a Tern I laser, fit it, buy 100 Pulse I rounds | 1, 2, 3, 4 in services |
 | Accept or abandon the Sentinel hunt | 5 or 6 in services |
@@ -878,8 +939,20 @@ in `DorbitUE/Cockpit.ini`. Scripted flights ignore that file.
   Dropping outside the strip cancels a drag.
   Delete clears a slot. The last row rotates the strip. A shortcut uses
   the same supplies and cooldowns as its regular command.
-- On **HUD layout**, hold Shift and use the arrows to move an instrument.
-  Enter hides or restores it. H still toggles the entire HUD by default.
+  During flight, click **+** beside the bar to use an action directly.
+  To change a binding on the fly, click **+**, a slot, then an action or
+  **Empty**. Click outside to close. Assigning an action leaves the current
+  selection alone. Selecting laser ammunition with a lock starts fire.
+  Flight continues while you edit, including autopilot and automatic fire.
+- On **HUD layout**, choose an instrument in the list or preview. Drag to
+  move it or drag its bottom-right corner to resize it. The reticle stays
+  centred. Space toggles snapping. Shift with arrows moves a panel and
+  Left or Right resizes it. On a controller, use the D-pad to select, the
+  left stick to move, the right stick up or down to resize and X for snap.
+  Click the visibility button or press Enter or A to show or hide a panel.
+  **Later** means it appears as the campaign progresses. Select **Later**
+  to show it now. Home or Y restores the default layout and story timing.
+  H still toggles the entire HUD by default.
 - On **Graphics**, use Left and Right to adjust quality, VSync, render
   scale, shadows, post processing, effects and flight HUD size. Selecting
   a window resolution switches to windowed mode. Borderless fullscreen
@@ -894,6 +967,11 @@ in `DorbitUE/Cockpit.ini`. Scripted flights ignore that file.
 
 ## Radar and sector map
 
+The radar, destination and key hints appear at Survey Run. Press **M**
+to open the chart sooner or enable a panel early in **F5 → HUD layout**.
+The target readout appears at First Contact or when you lock a target.
+The return route in radiation remains visible even with Destination off.
+
 The flight radar starts at 500 m. Forward is up. A short stem above or below a contact indicates
 height. Amber rings mark your destination and combat lock. The range
 steps are 250 m, 500 m, 1 km, 2.4 km and 8 km.
@@ -905,6 +983,11 @@ name, distance and relative height. Click a marker or row to select it,
 or use **Up**, **Down** and **Enter**. Wheel over the list to browse.
 **M**, **F4** or **Esc** closes without changing your selection. Opening the
 map cancels automatic fire and the current route. Flight continues.
+
+A warning appears within 120 m of the radiation boundary. Outside, the
+compass and bearing temporarily point 50 m inside the sector while the
+HUD reports exposure time and damage as a percentage of maximum hull per
+second. Your selected destination returns on re-entry.
 
 After selection, press **P** to approach. Hostile selections also
 set the combat lock. Automatic fire stays off until you enable it.
@@ -1186,6 +1269,46 @@ Both rewards must fit. Make room and retry if needed. Reopen the board to
 read recovered transmissions and each outcome. Resolve all three cases for
 the last entry, then revisit the bells to see your memorial.
 
+### Compare hulls and equipment
+
+The Shipyard preview rotates when you drag the ship. Use the wheel to zoom
+and End to reset. The right stick rotates and zooms, and Y resets. Switching
+hulls keeps current hull points up to the new capacity. The comparison
+excludes temporary boosts on both ships.
+
+On Lasers and Generators, select a model and a slot. The preview includes
+research, current boosts and the highest level available in storage.
+If no copy is stored it estimates a factory model. A replacement needs
+two separate orders. Store the fitted item, then fit a stored copy.
+
+Engineering compares both permanent paths before the first upgrade.
+Review the next charge, the cumulative plan and the Foundry inputs per
+unit. Selecting a different copy, path, preview level or controller
+order consumes that input. Buy on a separate press after the new quote
+appears. A preview of +6 or higher still requires three surveys to reach it.
+
+### Station pointer controls
+
+From the berth, click **Services** and choose a page along the bottom.
+Select a row, adjust quantities on the right and review the total before
+buying. Buttons that turn amber and say **Confirm** require another click
+within five seconds. **Back** returns to the berth or flight.
+
+Drag a laser or generator from the model list to a slot to fit the best
+stored copy. Drag a slot back to the list to store its contents. For a
+specific copy, select a slot and **Inspect copies**. Use **Previous** or
+**Next** to browse the workshop, choose a path and preview the level.
+Select a Foundry module directly to upgrade it. On Boosts, select a cargo
+type and quantity to preview the new reserve and remaining cargo.
+Replacing a boost discards the old reserve.
+
+**Extras** opens repair gear and utilities. Fit **Quartermaster** for
+automatic Pulse restocking or **Regulator** for boost refills. Both can
+spend resources automatically. Assign either in the **F5** shortcut editor
+to switch it in flight. **Not fitted** means this hull lacks that controller.
+**Pending** lasts until the authority replies. Check the station receipt
+and the updated **On** or **Off** state before retrying.
+
 ## Engineering
 
 Press **B**, then **0** while docked or in flight. **Up** and **Down**
@@ -1218,8 +1341,10 @@ Review the path and level in both offer columns before confirming.
 
 ## Trade with a pilot
 
-Connect two people to the same private server. Open **F8** in flight or
-while docked. You can trade across sectors. The panel stops manual flight,
+Connect two people to the same private server. Press **F8** in flight or
+while docked, including on the Preflight screen. In Preflight, you can
+also select **Player trade** or press **LT**. Closing trade returns to the
+same screen. You can trade across sectors. The panel stops manual flight,
 autopilot and automatic fire. The world keeps moving.
 
 1. Select an available pilot with Up or Down and press **1** to invite.

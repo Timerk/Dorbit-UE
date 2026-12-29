@@ -9,6 +9,7 @@
 #include "Misc/App.h"
 #include "Misc/CommandLine.h"
 #include "Misc/OutputDeviceRedirector.h"
+#include "Misc/Paths.h"
 #include "UnrealClient.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogMenuSession, Log, All);
@@ -82,6 +83,24 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
     const auto& Link = Pilot.Link;
     const auto& Trade = Pilot.Combat.View.trade;
     const DorbitFlight::Field Field{Pilot.Shapes.GetData(), Pilot.Shapes.Num()};
+    const auto Matched = [&]()
+    {
+        const auto& Other = Partner->Encounter().trade;
+        return Trade.partner == Partner->Snapshot().owner && Other.partner == Link->Snapshot().owner &&
+            Trade.token == Other.token && Trade.version == Other.version && Trade.joined == Other.joined &&
+            Trade.own == Other.other && Trade.other == Other.own &&
+            Trade.confirmed == Other.otherConfirmed && Trade.otherConfirmed == Other.confirmed;
+    };
+    if (Step >= EStep::PadInvite && Step <= EStep::PadBack)
+    {
+        if (!Link || !Link->Ready() || !Pilot.Menu.Pad.bActive || Menu.Visible() || Pilot.Menu.bOpen ||
+            Pilot.bStation || !Pilot.Drive.Ship.docked || Pilot.FirstFlight.Row != 5 ||
+            Pilot.FirstFlight.Stage != FFirstFlight::EStage::Ready)
+            return Finish(TEXT("Controller trade left preflight"));
+        if (Pilot.Combat.View.credits != Credits || Pilot.Combat.View.revision != Revision ||
+            (Partner && (Partner->Encounter().credits != OtherCredits || Partner->Encounter().revision != OtherRevision)))
+            return Finish(TEXT("Trade changed an account without mutual consent"));
+    }
     if (Partner)
     {
         if (!Link || !Link->Ready() || !Partner->Socket || !Partner->Exchange(FPlatformTime::Seconds(), Field))
@@ -98,11 +117,31 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
             const auto& Other = Partner->Encounter().trade;
             DorbitFlight::Input Command;
             Command.life = Partner->Encounter().life;
-            if (Step == EStep::Draft && Other.partner == Link->Snapshot().owner && !Other.joined)
-            {
+            // The partner drives only its issued connection. Never confirm
+            // on both sides. All primary choices go through PC.InputKey.
+            if ((Step == EStep::Draft || Step == EStep::PadInvite) &&
+                Other.partner == Link->Snapshot().owner && !Other.joined)
                 Command.action = uint32(TradeAction::Join);
+            else if (Step == EStep::PartnerInvite && !Other.partner)
+                Command.action = uint32(TradeAction::Invite);
+            else if ((Step == EStep::PartnerEdit || Step == EStep::PartnerTerms) &&
+                Other.joined && Other.own.empty())
+                Command.action = uint32(TradeAction::Offer);
+            else if (Step == EStep::PartnerLock && Other.joined && !Other.confirmed && !Other.otherConfirmed)
+                Command.action = uint32(TradeAction::Confirm);
+            if (Command.action)
+            {
                 Command.request = Partner->Encounter().handled + 1;
-                Command.manifest = DorbitFlight::TradeOffer{}.encode(Other.token);
+                if (Command.action == uint32(TradeAction::Invite))
+                    Command.manifest[0] = Link->Snapshot().owner;
+                else
+                {
+                    DorbitFlight::TradeOffer Terms;
+                    if (Command.action == uint32(TradeAction::Offer)) Terms.credits = 2;
+                    Command.transaction = Other.version;
+                    Command.manifest = Terms.encode(Other.token);
+                    Command.batches = Terms.batches();
+                }
             }
             const auto Sample = Partner->Owner.predict(Command, Field);
             Partner->Outgoing.Append(reinterpret_cast<const uint8*>(&Sample), sizeof(Sample));
@@ -292,8 +331,7 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
         else
         {
             UE_LOG(LogMenuSession, Display, TEXT("DORBIT_SESSION_OFFER_CANCELLED"));
-            Partner.Reset();
-            Step = EStep::OnlineMenu;
+            Tap(EKeys::Enter, EStep::ReturnFlight);
         }
         break;
     }
@@ -334,6 +372,10 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
         if (FScreenshotRequest::IsScreenshotRequested()) return;
         Tap(EKeys::F7, EStep::Cancel);
         break;
+    case EStep::ReturnFlight:
+        if (Menu.Visible()) return Finish(TEXT("Could not resume flight after withdrawal"));
+        if (!Menu.bReleasing) Tap(EKeys::F6, EStep::FlightMenu);
+        break;
     case EStep::FlightMenu:
         if (!Pilot.Menu.bOpen || !Pilot.Menu.bCanReturn) return Finish(TEXT("No station return option"));
         Tap(EKeys::Up, EStep::ResumeRow);
@@ -356,7 +398,148 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
         if (!Link || !Link->Ready() || !Pilot.Drive.Ship.docked || Pilot.Drive.Ship.life != 2 ||
             Pilot.FirstFlight.Stage != FFirstFlight::EStage::Ready)
             return Finish(TEXT("Station return did not restore preflight"));
+        Tap(EKeys::Gamepad_DPad_Up, EStep::TradeRow);
+        break;
+    case EStep::TradeRow:
+        if (!Pilot.Menu.Pad.bActive || Pilot.FirstFlight.Row != 5 || Pilot.Trade.open)
+            return Finish(TEXT("Missing controller trade row in preflight"));
+        Tap(EKeys::Gamepad_FaceButton_Bottom, EStep::TradeOpened);
+        break;
+    case EStep::TradeOpened:
+    case EStep::TradeKey:
+        if (!Pilot.Trade.open || Menu.Visible() || !Pilot.Drive.Ship.docked || Pilot.bStation ||
+            Pilot.FirstFlight.Stage != FFirstFlight::EStage::Ready || Trade.partner ||
+            (Pilot.Action && Pilot.Action != uint32(TradeAction::List)))
+            return Finish(TEXT("Preflight failed to open trade in isolation"));
+        if (Pilot.Action) return;
+        if (bTrade)
+        {
+            if (Pilot.Trade.selected != Partner->Snapshot().owner) return;
+            Credits = Pilot.Combat.View.credits;
+            Revision = Pilot.Combat.View.revision;
+            OtherCredits = Partner->Encounter().credits;
+            OtherRevision = Partner->Encounter().revision;
+            if (!Credits || OtherCredits < 2) return Finish(TEXT("Expected funded disposable trade pilots"));
+            Tap(EKeys::Gamepad_FaceButton_Bottom, EStep::PadInvite);
+        }
+        else if (Step == EStep::TradeOpened) Tap(EKeys::Gamepad_FaceButton_Right, EStep::TradeClosed);
+        else Tap(EKeys::Escape, EStep::TradeBack);
+        break;
+    case EStep::TradeClosed:
+    case EStep::TradeBack:
+        if (Pilot.Trade.open || Menu.Visible() || !Pilot.Drive.Ship.docked || Pilot.bStation ||
+            Pilot.FirstFlight.Stage != FFirstFlight::EStage::Ready || Pilot.FirstFlight.Row != 5 || Pilot.Action)
+            return Finish(TEXT("Trade close did not return to the same preflight row"));
+        if (Step == EStep::TradeClosed)
+        {
+            Tap(EKeys::F8, EStep::TradeKey);
+            break;
+        }
         UE_LOG(LogMenuSession, Display, TEXT("DORBIT_SESSION_ACCEPTED"));
+        Tap(EKeys::F7, EStep::OnlineMenu);
+        break;
+    case EStep::PadInvite:
+    {
+        const auto& Other = Partner->Encounter().trade;
+        if (Pilot.Action || !Trade.joined || !Other.joined) return;
+        if (!Trade.invitation || Other.invitation || !Matched())
+            return Finish(TEXT("Expected a matching invitation from preflight"));
+        UE_LOG(LogMenuSession, Display, TEXT("DORBIT_SESSION_BERTH_JOINED"));
+        Tap(EKeys::Gamepad_DPad_Right, EStep::PadOffer);
+        break;
+    }
+    case EStep::PadOffer:
+        if (Pilot.Trade.offer.credits != 1 || Trade.own.credits || !Matched())
+            return Finish(TEXT("Expected one unsent credit"));
+        Tap(EKeys::Gamepad_FaceButton_Bottom, EStep::PadReview);
+        break;
+    case EStep::PadReview:
+        if (Pilot.Action || !Matched() || !Pilot.Trade.canConfirm(Trade)) return;
+        if (Trade.own.credits != 1 || !Trade.other.empty()) return Finish(TEXT("Unexpected initial terms"));
+        Reviewed = Trade.version;
+        Tap(EKeys::Gamepad_FaceButton_Top, EStep::PadLocked);
+        break;
+    case EStep::PadLocked:
+        if (Pilot.Action || !Matched() || !Trade.confirmed) return;
+        if (Trade.version != Reviewed || Trade.otherConfirmed) return Finish(TEXT("Unexpected confirmation"));
+        Step = EStep::PartnerEdit;
+        break;
+    case EStep::PartnerEdit:
+        if (Trade.version == Reviewed || !Matched()) return;
+        if (Trade.version != Reviewed + 1 || Trade.own.credits != 1 || Trade.other.credits != 2 ||
+            Trade.confirmed || Trade.otherConfirmed)
+            return Finish(TEXT("A partner edit must clear both confirmations"));
+        // Wait for DrawTrade to present exactly these revised terms.
+        if (!Pilot.Trade.canConfirm(Trade)) return;
+        Reviewed = Trade.version;
+        Tap(EKeys::Gamepad_FaceButton_Top, EStep::PadRelocked);
+        break;
+    case EStep::PadRelocked:
+        if (Pilot.Action || !Matched() || !Trade.confirmed) return;
+        if (Trade.version != Reviewed || Trade.otherConfirmed || Pilot.Trade.canConfirm(Trade))
+            return Finish(TEXT("Unexpected revised confirmation"));
+        UE_LOG(LogMenuSession, Display, TEXT("DORBIT_SESSION_BERTH_RECONFIRMED"));
+        FScreenshotRequest::RequestScreenshot(FPaths::GetPath(TradeCapture) / TEXT("TradePreflight.png"), false, false);
+        Step = EStep::PadCapture;
+        break;
+    case EStep::PadCapture:
+        if (FScreenshotRequest::IsScreenshotRequested()) return;
+        Tap(EKeys::Gamepad_FaceButton_Right, EStep::PadCancel);
+        break;
+    case EStep::PadCancel:
+    {
+        const auto& Other = Partner->Encounter().trade;
+        if (Pilot.Action || Trade.partner || Other.partner) return;
+        if (Pilot.Trade.open || Trade.result != DorbitFlight::TradeResult::Cancelled ||
+            Other.result != DorbitFlight::TradeResult::Cancelled)
+            return Finish(TEXT("Controller withdrawal failed"));
+        UE_LOG(LogMenuSession, Display, TEXT("DORBIT_SESSION_BERTH_CANCELLED"));
+        Step = EStep::PartnerInvite;
+        break;
+    }
+    case EStep::PartnerInvite:
+        if (!Matched()) return;
+        if (Pilot.Trade.open || Trade.invitation || Trade.joined || !Partner->Encounter().trade.invitation)
+            return Finish(TEXT("Missing inbound invitation in preflight"));
+        Tap(EKeys::Gamepad_FaceButton_Bottom, EStep::PadReceive);
+        break;
+    case EStep::PadReceive:
+        if (Pilot.Action) return;
+        if (!Matched() || !Pilot.Trade.open || Trade.joined)
+            return Finish(TEXT("Opening trade must not also accept"));
+        Tap(EKeys::Gamepad_FaceButton_Bottom, EStep::PadAccept);
+        break;
+    case EStep::PadAccept:
+        if (Pilot.Action || !Trade.joined || !Matched()) return;
+        if (!Trade.own.empty() || !Trade.other.empty() || Trade.confirmed || Trade.otherConfirmed ||
+            !Pilot.Trade.offer.empty() || Pilot.Trade.canConfirm(Trade))
+            return Finish(TEXT("A fresh exchange inherited old terms"));
+        UE_LOG(LogMenuSession, Display, TEXT("DORBIT_SESSION_BERTH_ACCEPTED"));
+        Step = EStep::PartnerTerms;
+        break;
+    case EStep::PartnerTerms:
+        if (!Matched() || !Pilot.Trade.canConfirm(Trade)) return;
+        if (Trade.other.credits != 2 || !Trade.own.empty()) return Finish(TEXT("Unexpected inbound offer"));
+        Step = EStep::PartnerLock;
+        break;
+    case EStep::PartnerLock:
+        if (!Matched() || !Trade.otherConfirmed) return;
+        if (Trade.confirmed || !Pilot.Trade.canConfirm(Trade)) return Finish(TEXT("Unexpected reciprocal consent"));
+        Partner->Leave();
+        if (Partner->Socket || Partner->Ready()) return Finish(TEXT("Partner socket still open"));
+        Partner.Reset();
+        Step = EStep::PartnerGone;
+        break;
+    case EStep::PartnerGone:
+        if (Trade.partner || Link->Pilots != 1) return;
+        if (!Pilot.Trade.open || Trade.result != DorbitFlight::TradeResult::Disconnected ||
+            Pilot.Trade.canConfirm(Trade) || !Pilot.Trade.offer.empty())
+            return Finish(TEXT("Lost partner left a live offer"));
+        UE_LOG(LogMenuSession, Display, TEXT("DORBIT_SESSION_BERTH_PARTNER_LEFT"));
+        Tap(EKeys::Gamepad_FaceButton_Right, EStep::PadBack);
+        break;
+    case EStep::PadBack:
+        if (Pilot.Trade.open || Pilot.Action) return Finish(TEXT("Trade panel did not return to preflight"));
         Tap(EKeys::F7, EStep::OnlineMenu);
         break;
     case EStep::OnlineMenu:
@@ -365,6 +548,9 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
         break;
     case EStep::Disconnect:
         if (!At(Page::Home, 1) || !Link || !Link->Ready()) return Finish(TEXT("Expected disconnect option"));
+        // Retain a reference so deleting the last shared pointer cannot mask
+        // a missing explicit Leave() on the player's issued connection.
+        Attempt = Link;
         Tap(EKeys::Enter, EStep::Recovery);
         break;
     case EStep::Recovery:
@@ -382,6 +568,8 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
         }
         else if (!bRejected)
         {
+            if (!Attempt || Attempt->Socket || Attempt->Ready()) return Finish(TEXT("Issued connection still active"));
+            Attempt.Reset();
             if (!Menu.Notice.StartsWith(TEXT("Disconnected."))) return Finish(TEXT("Missing disconnect notice"));
             UE_LOG(LogMenuSession, Display, TEXT("DORBIT_SESSION_DISCONNECTED"));
         }

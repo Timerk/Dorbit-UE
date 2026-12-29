@@ -8,6 +8,7 @@
 #include "FlightMenu.h"
 #include "FlightRadio.h"
 #include "FlightDeck.h"
+#include "ServiceControls.h"
 #include "FlightChart.h"
 #include "FlightLaunch.h"
 #include "FirstFlight.h"
@@ -23,6 +24,8 @@ class AFlightSector;
 class FFlightLink;
 class UFont;
 class UTexture2D;
+class UTextureRenderTarget2D;
+class USceneCaptureComponent2D;
 class UStaticMesh;
 class UStaticMeshComponent;
 
@@ -83,8 +86,6 @@ struct FWaymarkDrive
 };
 
 enum class EFlightImpact { Shield, ShieldBreak, Hull, Destruction };
-
-enum class EServicePanel : uint8 { Services, Armory, Foundry, Research, Extras, Generators, Lasers, Shipping, Cargo, Boosts, Shipyard, Journal, RollCall, Count, Hunts, Galaxy, Engineering };
 
 struct FSentinelCombat
 {
@@ -192,6 +193,10 @@ private:
     bool bSaveError = false, bTrial = false;
     bool bStation = false;
     EServicePanel Panel = EServicePanel::Services;
+    DorbitFlight::ServiceControls::Pointer ServicePointer;
+    DorbitFlight::ServiceControls::Layout ServiceLayout() const;
+    DorbitFlight::ServiceControls::Offer ServiceOffer() const;
+    FKey ClickService(APlayerController& Player, bool& bShift);
     bool bForecast = false, bCollectors = false;
     uint32 CollectorIndex = 0, RobotCount = 1;
     uint32 ForecastOre = 0, ForecastHour = DorbitFlight::FoundryForecast::Hours;
@@ -204,6 +209,19 @@ private:
     uint32 BoostIndex = 0, BoostAmount = 1;
     uint32 LaserIndex = 0, LaserSlot = 1;
     DorbitFlight::Engineering::Board Workshop;
+    DorbitFlight::Engineering::Offer DisplayedUpgrade;
+    void UpdateShipViewer(APlayerController& PC);
+    UPROPERTY(Transient)
+    TObjectPtr<UStaticMeshComponent> ViewerHull;
+    UPROPERTY(Transient)
+    TObjectPtr<USceneCaptureComponent2D> ViewerCamera;
+    UPROPERTY(Transient)
+    TObjectPtr<UTextureRenderTarget2D> ViewerImage;
+    uint32 ViewerModel = 0;
+    bool bTurningHull = false;
+    FVector2D ViewerPointer = FVector2D::ZeroVector;
+    FVector ViewerPose = FVector::ZeroVector;
+    double ViewerYaw = 36., ViewerPitch = -19., ViewerZoom = 1.;
     DorbitFlight::Cargo WorkshopOrder{};
     uint32 Pulse = 0, Kite = 0, Rook = 4;
     uint32 Batches = 1, OrderedBatches = 1, EquipmentQuantity = 1;
@@ -243,6 +261,7 @@ private:
     TArray<int32, TInlineAllocator<16>> LocalStops() const;
     FFlightChart Chart;
     bool ShowRadar() const;
+    int32 IntroductionStep() const;
     void RefreshChart();
     void ClearTracking();
     void SelectPin(const FChartPin& Pin);
@@ -291,6 +310,7 @@ private:
     TArray<TObjectPtr<UTexture2D>> HullIcons;
     UPROPERTY(Transient)
     TArray<TObjectPtr<UTexture2D>> AmmoIcons;
+    void DrawServicePointer(const AFlightPilot& Pilot, float Scale);
     void DrawDeck(const AFlightPilot& Pilot, float Scale);
     void DrawFlightMenu(const AFlightPilot& Pilot);
     void DrawLaunch(const AFlightPilot& Pilot);

@@ -20,6 +20,17 @@ int main()
     assert(!guest.Begin(false) && !guest.Observe(true)); // later docking stays in services
     F issued;
     assert(!issued.Begin(true) && issued.Stage == Stage::Ready);
+    assert(issued.CanTrade(true, true, false, false));
+    assert(!issued.CanTrade(false, true, false, false));
+    assert(!issued.CanTrade(true, false, false, false));
+    assert(!issued.CanTrade(true, true, true, false));
+    assert(!issued.CanTrade(true, true, false, true));
+    issued.Row = 5;
+    // A trade acknowledgement does not launch or reset the selected row.
+    assert(!issued.Observe(true) && issued.Row == 5 && issued.InConsole());
+    assert(issued.CanTrade(true, true, false, false));
+    issued.Stage = Stage::Departing;
+    assert(!issued.CanTrade(true, true, false, false));
     issued = {};
     assert(issued.Begin(false) && !issued.Observe(false) && issued.Stage == Stage::Unavailable);
 

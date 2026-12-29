@@ -1030,6 +1030,7 @@ void AFlightSector::Tick(float DeltaSeconds)
     if (bTest) RunSmokeTest();
 #if !UE_BUILD_SHIPPING
     else if (bMenuCheck && FParse::Param(FCommandLine::Get(),TEXT("DorbitPreferences"))) CheckPreferences();
+    else if (bMenuCheck && FParse::Param(FCommandLine::Get(),TEXT("DorbitServices"))) CheckServices();
 #endif
     else if (bMenuCheck) CheckLaunchMenu();
     else if (bCrew) CheckCrew();
@@ -1130,6 +1131,7 @@ void AFlightSector::CheckLaunchMenu()
     case 17: Key(EKeys::Gamepad_FaceButton_Bottom, false); break;
     case 18:
         bAssetsReady &= !Pilot->FirstFlight.InConsole() && !Pilot->Drive.Ship.docked && Pilot->FirstFlight.Showing;
+        bAssetsReady &= !Pilot->ShowRadar();
         Capture(TEXT("FirstFlight.png"));
         break;
     case 19: Key(EKeys::W); break;
@@ -1178,6 +1180,9 @@ void AFlightSector::CheckLaunchMenu()
     case 31: Key(EKeys::Escape, false); break;
     case 32:
         bAssetsReady &= !Pilot->Deck.bOpen && Pilot->Deck.Slots[0] == FFlightDeck::Pulse1;
+        // Opt the disposable profile in for the later Radar capture.
+        if (!Pilot->Deck.ShouldShow(FFlightDeck::Radar,Pilot->IntroductionStep()))
+            Pilot->Deck.Toggle(FFlightDeck::Radar);
         Key(EKeys::Gamepad_Special_Left);
         break;
     case 33:
@@ -1201,6 +1206,7 @@ void AFlightSector::CheckLaunchMenu()
     case 43:
         Key(EKeys::Enter, false);
         bAssetsReady &= !Pilot->Chart.bOpen && Pilot->DestinationIndex == 3 && Pilot->HasWaypoint();
+        bAssetsReady &= Pilot->ShowRadar();
         Capture(TEXT("Radar.png"));
         break;
     case 44: Key(EKeys::N); break;
@@ -1247,6 +1253,10 @@ void AFlightSector::CheckLaunchMenu()
     case 55: Key(EKeys::M, false); break;
     case 56:
     {
+        // The M4 choice survives the journal, chart pan, reset and closing
+        // without selecting a new marker.
+        bAssetsReady &= !Pilot->Chart.bOpen && Pilot->DestinationIndex == 3 && Pilot->HasWaypoint() &&
+            Pilot->Waypoint != FFlightChart::Dynamic && !Pilot->Combat.Selected;
         FVector2D Pixel;
         float Radius;
         if (Pilot->ProjectContact(*PC, 1, Pixel, Radius))
@@ -1256,20 +1266,29 @@ void AFlightSector::CheckLaunchMenu()
         break;
     }
     case 57:
-        bAssetsReady &= Pilot->Combat.Selected == 1;
+        bAssetsReady &= Pilot->Combat.Selected == 1 && Pilot->Waypoint == FFlightChart::Dynamic &&
+            Pilot->DestinationIndex == INDEX_NONE && !Pilot->Drive.Navigator.enabled() &&
+            Pilot->Chart.Selection.Key.kind == DorbitFlight::Navigation::Kind::Hostile &&
+            Pilot->Chart.Selection.Key.id == 1 && Pilot->Chart.Selection.Key.map == Pilot->Drive.Ship.map &&
+            Pilot->Chart.Selection.Key.life == Pilot->Combat.View.contacts[0].life &&
+            Pilot->Chart.Selection.Range == DorbitFlight::Navigation::ShipRange;
         Key(EKeys::Tab, false);
         Key(EKeys::SpaceBar);
         break;
     case 58: Key(EKeys::SpaceBar, false); Key(EKeys::Tab); break;
     case 59:
-        bAssetsReady &= Pilot->Combat.Selected == 1 && Pilot->Combat.bAuto;
+        bAssetsReady &= Pilot->Combat.Selected == 1 && Pilot->Combat.bAuto &&
+            Pilot->Waypoint == FFlightChart::Dynamic && Pilot->DestinationIndex == INDEX_NONE &&
+            Pilot->Chart.Selection.Key.id == 1 && Pilot->Chart.Selection.Key.life == Pilot->Combat.View.contacts[0].life;
         Key(EKeys::Tab, false);
         PC->SetMouseLocation(45, 490);
         Key(EKeys::LeftMouseButton);
         break;
     case 60:
         Key(EKeys::LeftMouseButton, false);
-        bAssetsReady &= !Pilot->Combat.Selected && !Pilot->Combat.bAuto && Pilot->DestinationIndex == 3;
+        bAssetsReady &= !Pilot->Combat.Selected && !Pilot->Combat.bAuto && !Pilot->HasWaypoint() &&
+            Pilot->DestinationIndex == INDEX_NONE && !Pilot->Drive.Navigator.enabled() &&
+            Pilot->Chart.Selection.Key.kind != DorbitFlight::Navigation::Kind::Hostile;
         bAssetsReady &= !Pilot->Chart.bOpen && Pilot->Chart.bRevealed && !Menu.Visible() &&
             !Pilot->Link && !Pilot->bSaveError && Pilot->CanResetGuest();
         Key(EKeys::F7);
@@ -2266,6 +2285,7 @@ void AFlightSector::CheckCrew()
         {
             Key(CrewKey, false);
             if (CrewKey == EKeys::N) Key(EKeys::LeftAlt, false);
+            if (bOutpost && SmokeStep == 3 && CrewKey == EKeys::Right) Key(EKeys::One,false);
             CrewKey = FKey();
         }
         --Waiting;
@@ -2274,6 +2294,9 @@ void AFlightSector::CheckCrew()
     const auto Press = [&](FKey Name)
     {
         if (Name == EKeys::N) Key(EKeys::LeftAlt, true);
+        // Request a permanent specialization on the same tick as changing
+        // the path. Only navigation should take effect. Step 3 buys it later.
+        if (bOutpost && SmokeStep == 2 && Name == EKeys::Right) Key(EKeys::One,true);
         Key(Name, true);
         CrewKey = Name;
         ++SmokeStep;
@@ -2528,7 +2551,8 @@ void AFlightSector::CheckOutpost(AFlightPilot& Pilot, APlayerController* PC, TFu
         if (Pilot.Panel == EServicePanel::Engineering) Press(EKeys::Right);
         return;
     case 3:
-        if (Pilot.Workshop.alternate && !Grade && View.credits == 1518000) Press(EKeys::One);
+        if (Pilot.Workshop.alternate && !Grade && !View.revision && View.credits == 1518000 &&
+            Pilot.DisplayedUpgrade.ready && Pilot.DisplayedUpgrade.order[5] == Engineering::MaxLevel+1) Press(EKeys::One);
         return;
     case 4:
         if (bConfirmed && View.revision == 1 && View.credits == 1517750 &&

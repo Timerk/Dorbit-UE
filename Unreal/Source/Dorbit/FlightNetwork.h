@@ -76,6 +76,15 @@ struct Monitor
     double ackMs = 0, sumMs = 0, previous = 0, jitterMs = 0, worstJitterMs = 0;
     double correction = 0, largest = 0, projectionMs = 0, gap = 0, largestGap = 0;
 
+    struct Peak
+    {
+        std::uint32_t tick = 0, tickDelta = 0, ack = 0, ackDelta = 0;
+        int pending = 0;
+        double speed = 0;
+    };
+    Peak peak{};
+    std::uint32_t lastTick = 0;
+
     void record(double now, std::uint32_t seq, Options options)
     {
         peakPending = (std::max)(peakPending, int(seq - highestAck));
@@ -100,7 +109,8 @@ struct Monitor
 
     // This is elapsed time from prediction to acknowledgement. It includes
     // server buffering and the wait for the next snapshot, unlike a ping.
-    void accept(double now, const Prediction& owner, bool continuous, Vector predicted, Vector smoothed)
+    void accept(double now, const Prediction& owner, bool continuous, Vector predicted, Vector smoothed,
+        std::uint32_t tick)
     {
         if (snapshots++)
         {
@@ -110,6 +120,7 @@ struct Monitor
         }
         previous = now;
         const auto ack = owner.acknowledged;
+        const auto ackDelta = ack - highestAck;
         if (ack > highestAck)
         {
             highestAck = ack;
@@ -122,7 +133,15 @@ struct Monitor
             }
         }
         correction = continuous ? std::sqrt((predicted - owner.ship.position()).squared()) * .01 : 0.;
-        largest = (std::max)(largest, correction);
+        // ACKs can cover discarded commands. Compare with authority ticks
+        // across the same two snapshots, even after a delayed socket read.
+        if (correction > largest)
+        {
+            largest = correction;
+            peak = {tick, tick - lastTick, ack, ackDelta, owner.size,
+                std::sqrt(owner.ship.velocity().squared()) * .01};
+        }
+        lastTick = tick;
         if (continuous && !owner.offset.squared() && (smoothed - owner.ship.position()).squared() > 1000. * 1000.)
             ++snaps;
     }

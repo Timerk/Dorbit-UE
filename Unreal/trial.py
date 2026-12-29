@@ -163,7 +163,8 @@ def check(engine):
     expected = {"Dorbit.Flight.Replay", "Dorbit.Flight.Waymark", "Dorbit.Flight.Sentinel", "Dorbit.Flight.MapOne",
                 "Dorbit.Flight.Wingman", "Dorbit.Flight.Navigation", "Dorbit.Flight.Menu", "Dorbit.Flight.Gamepad", "Dorbit.Flight.LessonBindings",
                 "Dorbit.Flight.FleetArt", "Dorbit.Flight.Cockpit", "Dorbit.Flight.ContactOverlay",
-                "Dorbit.Flight.Exhaust", "Dorbit.Flight.EquipmentFX", "Dorbit.Flight.Radio", "Dorbit.Trial.MeshDecode"}
+                "Dorbit.Flight.Exhaust", "Dorbit.Flight.EquipmentFX", "Dorbit.Flight.Radio",
+                "Dorbit.Flight.GraphicsReset", "Dorbit.Trial.MeshDecode"}
     passed = {test["fullTestPath"] for test in results["tests"] if test["state"] == "Success"}
     if results["failed"] or expected - passed:
         sys.exit(f"Missing or failed tests: {expected - passed}. See {report}")
@@ -294,13 +295,13 @@ def check_flight(log, saved, started, output=None):
     check_images(saved, (f"{shot}.png" for shot in CAPTURES), started, output)
 
 
-def check_capture(path, started):
+def check_capture(path, started, width=1920, height=1080):
     if not path.exists() or path.stat().st_mtime < started or path.stat().st_size < 4096:
         sys.exit(f"Missing or stale image: {path}")
     with path.open("rb") as stream:
         header = stream.read(24)
-    if header[16:24] != (1920).to_bytes(4, "big") + (1080).to_bytes(4, "big"):
-        sys.exit(f"Expected a 1920 x 1080 capture: {path}")
+    if header[16:24] != width.to_bytes(4, "big") + height.to_bytes(4, "big"):
+        sys.exit(f"Expected a {width} x {height} capture: {path}")
     print(path)
 
 
@@ -533,6 +534,43 @@ def check_preferences():
     print("Settings and restored flight captures in", output)
 
 
+SERVICE_SHOTS = ("Hull", "Swap", "Plan", "Quote", "Fitted", "Contract", "Automation", "Preview", "Berth", "Palette", "Hotbar",
+                 "Picker", "Layout")
+
+
+def check_services():
+    """Probe the cooked pointer path with a fresh staged guest at each resolution."""
+    require_package()
+    run_id = time.time_ns()
+    folder = SAVED / f"Services-{run_id}"
+    folder.mkdir(parents=True)
+    with tempfile.TemporaryDirectory(prefix="DorbitServices-") as directory:
+        root = Path(directory) / "Windows"
+        shutil.copytree(WINDOWS, root, ignore=shutil.ignore_patterns("*.pdb", "Saved"))
+        for width, height in ((1920, 1080), (1280, 720)):
+            size = f"{width}x{height}"
+            profile = Path(directory) / size
+            profile.mkdir()
+            output = folder / size
+            output.mkdir()
+            started = time.time()
+            log = package_job(root, output, "Services", "-DorbitMenu", "-DorbitServices",
+                              f"-DorbitJourneyId={run_id}", f"-UserDir={profile}",
+                              "-windowed", f"-ResX={width}", f"-ResY={height}", "-UseFixedTimeStep", "-FPS=60")
+            receipts = re.findall(r"DORBIT_SERVICES_(?:FAIL|OK)\b[^\r\n]*", log)
+            if (receipts != [f"DORBIT_SERVICES_OK width={width} height={height} revision=11 credits=20000"] or
+                    re.findall(r"DORBIT_SERVICE_SHOT (\w+)", log) != list(SERVICE_SHOTS)):
+                sys.exit(f"Incomplete pointer check at {size}. See the Services log in {output}")
+            for shot in SERVICE_SHOTS:
+                source = profile / "Saved" / f"Services{shot}.png"
+                check_capture(source, started, width, height)
+                with source.open("rb") as stream:
+                    if stream.read(16) != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR":
+                        sys.exit(f"Invalid PNG header: {source}")
+                shutil.copyfile(source, output / source.name)
+            print("Station pointer captures in", output)
+
+
 def check_campaign():
     """Run the cooked authority twice against the same disposable saves."""
     require_package()
@@ -754,12 +792,13 @@ def check_session(engine, endpoint, mode):
                          "-windowed", *resolution, timeout=300)
         check_session_receipts(log, mode)
         if mode == "trade":
-            check_images(Path(profile), ("Trade.png",), started, SAVED)
+            check_images(Path(profile), ("Trade.png", "TradePreflight.png"), started, SAVED)
 
 
 def check_session_receipts(log, mode):
     outcome = {"accepted": ["ACCEPTED", "DISCONNECTED"], "rejected": ["REJECTED"], "lost": ["LOST_JOINED", "LOST"],
-               "trade": ["INVITE_CANCELLED", "OFFER_CANCELLED", "DISCONNECTED"]}
+               "trade": ["INVITE_CANCELLED", "OFFER_CANCELLED", "BERTH_JOINED", "BERTH_RECONFIRMED",
+                         "BERTH_CANCELLED", "BERTH_ACCEPTED", "BERTH_PARTNER_LEFT", "DISCONNECTED"]}
     receipts = re.findall(r"LogMenuSession: Display: DORBIT_SESSION_(\S+)", log)
     if receipts != ["PARKED", *outcome[mode], "RESUMED_OK"] or (mode == "rejected" and "Joined as pilot" in log):
         sys.exit("Missing or unexpected menu session receipts.")
@@ -1025,6 +1064,7 @@ def main():
     checks.add_argument("--departure-motion", action="store_true", help="Record a launch and live hunt with check-package")
     checks.add_argument("--approach-motion", action="store_true", help="Record two autopilot approaches with check-package")
     checks.add_argument("--preferences", action="store_true", help="Verify packaged settings and remapped flight after restart")
+    checks.add_argument("--services", action="store_true", help="Check cooked service pointer controls at 1080p and 720p")
     checks.add_argument("--campaign", action="store_true", help="Run both 64-mission campaign paths with check-package")
     checks.add_argument("--crew", action="store_true", help="Check hunts, campaign, Roll Call and escort in the editor")
     checks.add_argument("--menu", action="store_true", help="Check launch, connection settings and guest resume")
@@ -1038,6 +1078,11 @@ def main():
         if task != "check-package" or args.installed is not None or args.pilots is not None or args.network:
             parser.error("Use check-package --preferences without --installed, --network or --pilots")
         check_preferences()
+        return
+    if args.services:
+        if task != "check-package" or args.installed is not None or args.pilots is not None or args.network:
+            parser.error("Use check-package --services without --installed, --network or --pilots")
+        check_services()
         return
     if args.network and task != "check-pair":
         parser.error("--network is only available for check-pair")

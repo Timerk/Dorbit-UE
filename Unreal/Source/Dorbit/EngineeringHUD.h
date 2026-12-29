@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "EngineeringBoard.h"
+#include "FoundryForecast.h"
 #include "StationRules.h"
 
 namespace DorbitFlight::Engineering
@@ -99,6 +100,47 @@ void DrawEngineering(const StationProfile& Inventory, const Board& Menu, float X
         Label(Rank >= 6 && Surveys < 3 ? TEXT("Plan locked from +6. Survey three hidden sites.") :
             TEXT("Total includes each remaining step to the preview level."), Table, 397,
             Rank >= 6 && Surveys < 3 ? Amber : Muted, Regular);
+    }
+    if (!bMax)
+    {
+        Label(TEXT("PLANNED PERFORMANCE"), X, 510, Ice, Bold);
+        for (unsigned I = 0; I < 2; ++I)
+        {
+            if (Item.grade && bool(I) != bSecond) continue;
+            const auto Projection = metrics(Inventory, Item, Rank + I*MaxLevel);
+            const auto& G = Projection.generators;
+            const float Y = 552.f + (Item.grade ? 0.f : I*69.f);
+            const auto Value = bLaser ? FString::Printf(TEXT("%.2f vs aliens    /    Pulse I"), Projection.damage) :
+                bShield ? FString::Printf(TEXT("%.1f shield    %.2f/s    %.2f%% absorption"),
+                    G.shield,G.regenPerSecond(),G.absorption*100.) :
+                FString::Printf(TEXT("%.2f m/s    %.2f m/s boosted"),G.speed,G.boost);
+            Label(FString::Printf(TEXT("%s%s   +%u"),bool(I) == bSecond ? TEXT("> ") : TEXT(""),
+                UTF8_TO_TCHAR(path(Item.model,I != 0)),Rank),X,Y,bool(I) == bSecond ? Amber : White,Bold);
+            Label(Value,X,Y+26,White,Regular);
+        }
+        Label(TEXT("FOUNDRY    /    Inputs per unit"),Table,510,Ice,Bold);
+        float Line = 552;
+        const auto Plan = cost(Item.model,Current,Rank,Discount);
+        for (unsigned I = 0; I < Plan.stock.size(); ++I)
+        {
+            if (!Plan.stock[I]) continue;
+            FString Recipe;
+            const auto& Ingredients = FoundryForecast::Recipes[I];
+            for (unsigned J = 0; J < Ingredients.size(); ++J)
+            {
+                if (!Ingredients[J]) continue;
+                if (!Recipe.IsEmpty()) Recipe += TEXT(" + ");
+                Recipe += FString::Printf(TEXT("%u %s"),Ingredients[J],
+                    J == FoundryBalance::Chalksalt ? TEXT("catalyst") : UTF8_TO_TCHAR(FoundryResourceNames[J]));
+            }
+            Label(UTF8_TO_TCHAR(FoundryResourceNames[I]),Table,Line,White,Bold);
+            Label(Recipe,Table+154,Line,Inventory.foundry.stock[I] < Plan.stock[I] ? Amber : White,Regular);
+            Line += 29;
+        }
+        if (Plan.stock[FoundryBalance::Sunsteel])
+            Label(TEXT("Sunsteel uses virtual catalyst first, then stored Chalksalt."),Table,692,Muted,Regular);
+        Label(TEXT("Both paths cost the same. The first upgrade locks the path."),X,709,Muted,Regular);
+        Label(TEXT("Review the next level before buying. The plan is an estimate."),X,741,Ice,Regular);
     }
     const TCHAR* Reason = Status == Result::Maximum ? TEXT("Maximum level reached") :
         Status == Result::Survey ? TEXT("Survey three hidden sites for +6 and above") :

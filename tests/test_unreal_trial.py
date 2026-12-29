@@ -514,7 +514,8 @@ class TrialLauncherTest(unittest.TestCase):
                 if mode == "trade":
                     for flag in trial.FULL_HD:
                         self.assertIn(flag, args)
-                    (profile / "Trade.png").write_bytes(bytes(16) + struct.pack(">II", 1920, 1080) + bytes(4096))
+                    for shot in ("Trade.png", "TradePreflight.png"):
+                        (profile / shot).write_bytes(bytes(16) + struct.pack(">II", 1920, 1080) + bytes(4096))
                 self.assertRegex(guest, r"^-DorbitJourneyId=[1-9][0-9]*$")
                 guests.add(guest)
                 log = Path(next(arg[8:] for arg in args if str(arg).startswith("-abslog=")))
@@ -526,13 +527,16 @@ class TrialLauncherTest(unittest.TestCase):
             with patch.dict(trial.os.environ, pilots), patch.object(trial, "run", side_effect=launch):
                 for mode, outcome in [("accepted", ["ACCEPTED", "DISCONNECTED"]), ("rejected", ["REJECTED"]),
                                       ("lost", ["LOST_JOINED", "LOST"]),
-                                      ("trade", ["INVITE_CANCELLED", "OFFER_CANCELLED", "DISCONNECTED"])]:
+                                      ("trade", ["INVITE_CANCELLED", "OFFER_CANCELLED", "BERTH_JOINED",
+                                                 "BERTH_RECONFIRMED", "BERTH_CANCELLED", "BERTH_ACCEPTED",
+                                                 "BERTH_PARTNER_LEFT", "DISCONNECTED"])]:
                     with patch.object(trial.sys, "argv", ["trial.py", "check", "--session", mode, "--endpoint", "127.0.0.1:8118"]):
                         trial.main()
                     self.assertFalse(any(profile.exists() for profile in profiles))
             self.assertEqual(len(profiles), 4)
             self.assertEqual(len(guests), 4)
             self.assertTrue((Path(work) / "Trade.png").is_file())
+            self.assertTrue((Path(work) / "TradePreflight.png").is_file())
 
     def test_trade_session_requires_distinct_files_and_both_cancellations(self):
         primary = str(Path(__file__).resolve())
@@ -544,8 +548,9 @@ class TrialLauncherTest(unittest.TestCase):
                     trial.check_session(Path("Engine"), "127.0.0.1:7777", "trade")
             build.assert_not_called()
             trial.os.environ["DORBIT_TRADE_PILOT_FILE"] = str(SPEC.origin)
-            for missing in ("INVITE_CANCELLED", "OFFER_CANCELLED"):
-                receipts = ["PARKED", "INVITE_CANCELLED", "OFFER_CANCELLED", "DISCONNECTED", "RESUMED_OK"]
+            receipts = ["PARKED", "INVITE_CANCELLED", "OFFER_CANCELLED", "BERTH_JOINED", "BERTH_RECONFIRMED",
+                        "BERTH_CANCELLED", "BERTH_ACCEPTED", "BERTH_PARTNER_LEFT", "DISCONNECTED", "RESUMED_OK"]
+            for missing in receipts[1:-1]:
                 editor.return_value = "".join(f"LogMenuSession: Display: DORBIT_SESSION_{s}\n"
                                               for s in receipts if s != missing)
                 with self.assertRaisesRegex(SystemExit, "receipts"):

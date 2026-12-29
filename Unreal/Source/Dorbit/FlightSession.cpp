@@ -34,8 +34,11 @@ void AFlightPilot::ResetSessionControls()
     Workshop = {};
     WorkshopOrder = {};
     Panel = EServicePanel::Services;
+    ServicePointer = {};
     ConfirmChapter = Waypoint = DestinationIndex = INDEX_NONE;
     Chart.Reset();
+    Deck.ClosePicker();
+    Deck.AlertUntil = 0.;
     Deck.bListening = Deck.bOpen = Deck.bReleasing = bBarClick = false;
     HuntBoard = {};
     JobBoard = {};
@@ -90,9 +93,10 @@ bool AFlightPilot::PollLaunch(APlayerController& PC, float Seconds)
     {
         if (!Menu.RequestsMainMenu(PC))
         {
-            if (!FirstFlight.InConsole() || bStation) return false;
+            if (!FirstFlight.InConsole() || bStation || Trade.open) return false;
             PollPreflight(PC);
-            return true;
+            // Give TradeInput exclusive control on the opening frame, including A or LT.
+            return !Menu.Pad.bTrade;
         }
         Menu.bOpen = Menu.bReleasing = false;
         MainMenu.Open(Page::Home);

@@ -237,6 +237,12 @@ void FFlightLink::ReportNetwork()
 {
     if (!bNetStats || bReportedNetwork) return;
     bReportedNetwork = true;
+    if (Network.largest > 0.)
+    {
+        const auto& Peak = Network.peak;
+        UE_LOG(LogFlightLink, Display, TEXT("DORBIT_CORRECTION pilot=%u metres=%.3f tick=%u tick_delta=%u ack=%u ack_delta=%u pending=%d replay_speed_mps=%.2f"),
+            World.owner, Network.largest, Peak.tick, Peak.tickDelta, Peak.ack, Peak.ackDelta, Peak.pending, Peak.speed);
+    }
     UE_LOG(LogFlightLink, Display, TEXT("DORBIT_NETWORK pilot=%u lag=%d jitter=%d stall=%d snapshots=%u acks=%u mean_ack_ms=%.2f max_jitter_ms=%.2f peak_pending=%d max_correction_m=%.3f snaps=%u remote_samples=%u max_gap_m=%.3f stalls_up=%u stalls_down=%u"),
         World.owner, Simulation.lag, Simulation.jitter, Simulation.stall, Network.snapshots, Network.samples,
         Network.samples ? Network.sumMs / Network.samples : 0., Network.worstJitterMs, Network.peakPending,
@@ -303,7 +309,7 @@ bool FFlightLink::AcceptSnapshot(const DorbitFlight::Snapshot& Incoming, double 
         }
     }
     if (!World.owner) UE_LOG(LogFlightLink, Display, TEXT("Joined as pilot %u"), Incoming.owner);
-    if (bNetStats) Network.accept(Now, Owner, bContinuous, Predicted, Smoothed);
+    if (bNetStats) Network.accept(Now, Owner, bContinuous, Predicted, Smoothed, Fight.campaign.tick);
     LastPacket = Now;
     World = Incoming;
     return true;
@@ -447,6 +453,8 @@ void FFlightLink::CaptureFormation(AFlightPilot& Pilot, const UStaticMeshCompone
         {
             bCaptured = true;
             UE_LOG(LogFlightLink, Display, TEXT("DORBIT_FORMATION_OK"));
+            UE_LOG(LogFlightLink, Display, TEXT("DORBIT_CAPTURE elapsed_ms=%.3f"),
+                (FPlatformTime::Seconds() - CaptureStarted) * 1000.);
             return;
         }
         UE_LOG(LogFlightLink, Warning, TEXT("Formation not visible yet, retrying before departure"));
@@ -461,6 +469,7 @@ void FFlightLink::CaptureFormation(AFlightPilot& Pilot, const UStaticMeshCompone
     if (++FormationFrames < 20) return;
     PlayerPixel = Local.IntPoint();
     WingmanPixel = Other.IntPoint();
+    CaptureStarted = FPlatformTime::Seconds();
     FScreenshotRequest::RequestScreenshot(Probe, false, false);
 }
 
@@ -585,6 +594,13 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
         Drive = {};
         return;
     }
+    // Report the rejoined player's startup separately. This includes the
+    // synchronous formation capture before both pilots have moved.
+    if (bPairTest && !PairPassed && !IsWingman())
+    {
+        if (LastFrame) FrameMs.Add((Now - LastFrame) * 1000.);
+        LastFrame = Now;
+    }
     // Advance the presentation by at most one server tick between updates.
     const double Age = FMath::Clamp(Now - LastPacket, 0., .05);
     if (bNetStats) Network.frame(Age);
@@ -680,6 +696,14 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
     if (bPairTest && !PairPassed && Pilots == ExpectedPilots && bSelfMoved && bOtherMoved)
     {
         UE_LOG(LogFlightLink, Display, TEXT("DORBIT_PAIR_OK pilot=%u pilots=%d ack=%u previous=%u"), World.owner, Pilots, World.ack, PreviousPilot);
+        if (!IsWingman() && FrameMs.Num())
+        {
+            const auto Startup = DorbitFlight::summarizeTiming(FrameMs.GetData(), FrameMs.Num(), 50.);
+            UE_LOG(LogFlightLink, Display, TEXT("DORBIT_PAIR_START frames=%d mean_ms=%.3f p99_ms=%.3f worst_ms=%.3f hitches_gt50ms=%d"),
+                FrameMs.Num(), Startup.mean, Startup.p99, Startup.worst, Startup.over);
+            FrameMs.Reset();
+        }
+        LastFrame = 0.;
         PairPassed = Now;
     }
     // Keep the formation at full load through the player's confirmed return.

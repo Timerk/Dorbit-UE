@@ -19,8 +19,12 @@ private:
     enum class EStep
     {
         Launch, Guest, Thrust, Park, Private, Address, Port, Connect, Joining, Entered, Launching, Online,
-        Partner, Invite, Pending, Withdraw, Reopen, Join, Draft, Offer, Confirm, Locked, Photograph, Cancel,
-        FlightMenu, ResumeRow, ReturnRow, ReturnConfirm, Berth, OnlineMenu,
+        Partner, Invite, Pending, Withdraw, Reopen, Join, Draft, Offer, Confirm, Locked, Photograph, Cancel, ReturnFlight,
+        FlightMenu, ResumeRow, ReturnRow, ReturnConfirm, Berth,
+        TradeRow, TradeOpened, TradeClosed, TradeKey, TradeBack,
+        PadInvite, PadOffer, PadReview, PadLocked, PartnerEdit, PadRelocked, PadCapture, PadCancel,
+        PartnerInvite, PadReceive, PadAccept, PartnerTerms, PartnerLock, PartnerGone, PadBack,
+        OnlineMenu,
         Disconnect, Recovery, Back, Resume, Resumed, Done
     };
     void Finish(const TCHAR* Error = nullptr);
@@ -36,6 +40,7 @@ private:
     const DorbitFlight::SectorWorld* Solo = nullptr;
     FVector Position = FVector::ZeroVector, Velocity = FVector::ZeroVector;
     uint32 GuestTick = 0, Sent = 0;
+    uint32 Reviewed = 0, Credits = 0, OtherCredits = 0, Revision = 0, OtherRevision = 0;
     TSharedPtr<FFlightLink> Attempt;
     TSharedPtr<FFlightLink> Partner;
 };

@@ -1,4 +1,5 @@
 #include "FlightChart.h"
+#include "InstrumentRules.h"
 
 #include "FlightPilot.h"
 #include "FlightLink.h"
@@ -159,10 +160,16 @@ bool IsGate(const FChartPin& Pin)
 }
 }
 
+int32 AFlightPilot::IntroductionStep() const
+{
+    return FirstFlight.Stage == FFirstFlight::EStage::Flying && !bStation && !Drive.Ship.docked ?
+        int32(Combat.View.campaign.state.step) : int32(DorbitFlight::Campaign::Count);
+}
+
 bool AFlightPilot::ShowRadar() const
 {
     return !bHideHUD && !bTrial && !bStation && !Drive.Ship.docked && !Drive.Ship.rescue &&
-        !Deck.Hidden[FFlightDeck::Radar] && !Deck.bOpen && !FirstFlight.InConsole() &&
+        Deck.ShouldShow(FFlightDeck::Radar, IntroductionStep()) && !Deck.bOpen && !FirstFlight.InConsole() &&
         !Trade.open && !MainMenu.Visible() && !Menu.bOpen && (!Link || Link->Ready());
 }
 
@@ -245,7 +252,7 @@ void AFlightPilot::RefreshChart()
                     FString::Printf(TEXT("%s   %02u%s"), UTF8_TO_TCHAR(Model), Id.id,
                         Unit.target == Ship.id ? TEXT("   /   THREAT") : TEXT(""));
             }
-            Pins.Add(FChartPin{Id, World(Point), Name, false, false, Id.kind == Kind::Salvage ? 500. : 2000.});
+            Pins.Add(FChartPin{Id, World(Point), Name, false, false, Id.kind == Kind::Salvage ? 500. : ShipRange});
         });
     if (Chart.bOpen) Pins.StableSort([](const FChartPin& A, const FChartPin& B) { return Group(A.Key.kind) < Group(B.Key.kind); });
     if (Waypoint != FFlightChart::Dynamic) return;
@@ -315,7 +322,7 @@ bool AFlightPilot::PollChart(APlayerController& PC)
     };
     int32 Width, Height;
     PC.GetViewportSize(Width, Height);
-    const double Unit = FMath::Min(Width / 1920., Height / 1080.) * (Chart.bOpen ? 1.f : Deck.HudFactor());
+    const double Unit = FMath::Min(Width / 1920., Height / 1080.) * (Chart.bOpen ? 1.f : Deck.HudFactor() * Deck.Factor(FFlightDeck::Radar));
     FVector2D Pixel;
     const bool bMouse = !Pad.bActive && Unit > 0. && PC.GetMousePosition(Pixel.X, Pixel.Y);
     const FVector2D Mouse = bMouse ? Pixel / Unit : FVector2D(-1., -1.);
@@ -334,12 +341,12 @@ bool AFlightPilot::PollChart(APlayerController& PC)
         }
         if (!bMap && !bJournal)
         {
-            if (!bRadar || !bLeft || !bMouse || bSteering) return false;
+            if (!bRadar || !bLeft || !bMouse || bSteering || Deck.bPicker) return false;
             const auto Radar = Chart.Radar(Deck, Width/Unit, Height/Unit);
             if (!Radar.IsInside(Mouse)) return false;
-            bool bSlot = false;
-            Deck.Pressed(PC, FlightSlots(), true, bSlot);
-            if (bSlot) return false;
+            const double BarScale = FMath::Min(Width / 1920., Height / 1080.) * Deck.BarFactor();
+            if (!Deck.Hidden[FFlightDeck::Bar] && Deck.BarHit(FlightSlots(), Pixel / BarScale,
+                Width / BarScale, Height / BarScale)) return false;
             for (int32 I = 0; I < 2; ++I)
                 if (RangeButtons[I].IsInside(Mouse-Radar.Min))
                 {
@@ -686,7 +693,7 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
         const auto Corner = Chart.Radar(Pilot.Deck,Screen.X,Screen.Y).Min;
         const auto C = Corner+FVector2D(230.,129.);
         const int32 Metres = Chart.Ranges[Chart.RangeIndex];
-        Fill(Corner,FVector2D(101.,256.),Ink.CopyWithNewOpacity(.52f));
+        Fill(Corner,FVector2D(101.,256.),Ink.CopyWithNewOpacity(.90f));
         for (int32 I=0; I<2; ++I)
             Button({Corner+RangeButtons[I].Min,Corner+RangeButtons[I].Max},I ? TEXT("+") : TEXT("-"));
         Text(Code(Current)+TEXT("  RADAR"),Corner+FVector2D(3.,50.),Silver,97.,13.,0.,true);
@@ -716,34 +723,56 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
         Circle(C,108.,Ice.CopyWithNewOpacity(.03f),0.,Sweep-.62,Sweep);
         Line(C,C+DirectionAt(Sweep)*108.,Shade(0x23575e));
         int32 Counts[2]{};
-        TArray<FVector2D,TInlineAllocator<24>> Occupied{C};
-        for (const auto& Pin : Chart.Pins)
+        // Preserve the leader and the original ship-relative projection.
+        // Lock, waypoint, then other contacts. Draw the lock brackets last.
+        using FSpot = DorbitFlight::Instruments::Point;
+        TArray<FSpot,TInlineAllocator<32>> Occupied;
+        TArray<FVector2D,TInlineAllocator<2>> Locks;
+        const double Span = Metres*100.;
+        for (int32 Priority = 0; Priority < 3; ++Priority)
         {
-            const bool bActive = Selected(Pin) || (Pin.Key.kind == Kind::Hostile && Pin.Key.id == Pilot.Combat.Selected);
-            const auto V = bearing(Local(Pin.Point-Origin),Ship.yaw,Ship.pitch);
-            const double Span = Metres*100.;
-            const FVector2D Flat(V.x,V.y);
-            const auto Direction = Flat.GetSafeNormal();
-            if (V.squared() > Span*Span)
+            for (const auto& Pin : Chart.Pins)
             {
-                if (bActive) Arrow(C+Direction*98.,Direction*9.,TintFor(Pin));
-                continue;
+                const bool bLock = Pin.Key.kind == Kind::Hostile && Pin.Key.id == Pilot.Combat.Selected;
+                if ((bLock ? 0 : Selected(Pin) ? 1 : 2) != Priority) continue;
+                const bool bActive = Priority < 2;
+                const auto V = bearing(Local(Pin.Point-Origin),Ship.yaw,Ship.pitch);
+                const FVector2D Flat(V.x,V.y);
+                const auto Direction = Flat.GetSafeNormal();
+                if (V.squared() > Span*Span)
+                {
+                    if (bActive) Arrow(C+Direction*98.,Direction*9.,TintFor(Pin));
+                    continue;
+                }
+                if (Pin.Key.kind == Kind::Hostile) ++Counts[0];
+                if (Pin.Key.kind == Kind::Pilot) ++Counts[1];
+                const auto Foot = Direction*(101.*FMath::Loge(1.+63.*Flat.Size()/Span)/FMath::Loge(64.));
+                const auto Point = Foot-FVector2D(0.,FMath::Clamp(V.z/Span*101.,-28.,28.));
+                const auto Anchor = Point.GetSafeNormal()*FMath::Min(Point.Size(),101.);
+                const auto Spot = DorbitFlight::Instruments::separate({Anchor.X,Anchor.Y}, bActive,
+                    Occupied.GetData(), Occupied.Num());
+                Occupied.Add(Spot);
+                const auto At = C + FVector2D(Spot.x,Spot.y);
+                Line(C+Foot,At,TintFor(Pin)*.45f);
+                Mark(At,Pin,5.5);
+                if (bActive) Locks.Add(At);
             }
-            if (Pin.Key.kind == Kind::Hostile) ++Counts[0];
-            if (Pin.Key.kind == Kind::Pilot) ++Counts[1];
-            const auto Foot = Direction*(101.*FMath::Loge(1.+63.*Flat.Size()/Span)/FMath::Loge(64.));
-            const auto Point = Foot-FVector2D(0.,FMath::Clamp(V.z/Span*101.,-28.,28.));
-            auto At = C+Point.GetSafeNormal()*FMath::Min(Point.Size(),101.);
-            for (int32 I=1; I<=32 && (FVector2D::Distance(At,C)>102. ||
-                Occupied.ContainsByPredicate([&](FVector2D P) { return FVector2D::Distance(P,At)<17.; })); ++I)
-                At = C+Point+DirectionAt(I*2.4)*(10.*FMath::Sqrt(double(I)));
-            if (FVector2D::Distance(At,C)>102.) At = C+(At-C).GetSafeNormal()*101.;
-            Occupied.Add(At);
-            Line(C+Foot,At,TintFor(Pin)*.45f);
-            Mark(At,Pin,5.5);
-            if (bActive) Brackets(At,10.);
         }
+        for (const auto& At : Locks) Brackets(At,10.);
         Arrow(C,{0.,-11.},White);
+        const auto Hazard = boundary(Ship, Pilot.Combat.View.exposure);
+        if (Hazard.outside())
+        {
+            const auto Inward = bearing(Hazard.safe - Ship.position(), Ship.yaw, Ship.pitch);
+            const FVector2D Flat(Inward.x, Inward.y);
+            // A vertical bearing has no meaningful horizontal direction.
+            if (Flat.SizeSquared() > Inward.squared() * .0001)
+            {
+                const auto Inbound = Flat.GetSafeNormal();
+                Arrow(C+Inbound*97., Inbound*11., EnemyColor);
+                Arrow(C+Inbound*97., Inbound*6., White);
+            }
+        }
         for (int32 I=0; I<2; ++I)
         {
             const auto At = Corner+FVector2D(10.,118.+I*51.);
