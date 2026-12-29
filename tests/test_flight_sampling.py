@@ -63,7 +63,7 @@ class TrafficTest(unittest.TestCase):
             with self.subTest(offset=pos), self.assertRaises(ValueError):
                 wire.snapshot(peer_with(bad))
 
-    def test_v30_record_boundaries_and_separate_locks(self):
+    def test_v31_record_boundaries_and_separate_locks(self):
         command = wire.command(bytes(16), wire.VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
                                encounter=7, target=2, rocket_target=3, rocket_life=9)
         self.assertEqual((wire.VERSION, len(command)), (0x1F425244, 128))
