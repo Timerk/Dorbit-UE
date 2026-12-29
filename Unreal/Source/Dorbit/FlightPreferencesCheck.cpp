@@ -73,7 +73,39 @@ void AFlightSector::CheckPreferences()
         return Fail(TEXT("guest launch"));
     if (Frame == 0 && bReload && Step >= 2 && Pilot->IsHUDHidden() != (Step == 3))
         return Fail(TEXT("remapped HUD toggle"));
-    if (Step == int32(bReload ? UE_ARRAY_COUNT(Replay) : UE_ARRAY_COUNT(Edit)))
+    if (bReload && Step >= int32(UE_ARRAY_COUNT(Replay)))
+    {
+        // After the ordinary reload and live lock, freeze the pawn. Stage
+        // just the local display for mission two, without saving a promotion.
+        const int32 Pose = Step - int32(UE_ARRAY_COUNT(Replay));
+        if (Pose < 4)
+        {
+            if (Frame == 0)
+            {
+                if (!Pose && Deck.HudIndex != 4) return Fail(TEXT("missing restored scale"));
+                Pilot->SetActorTickEnabled(false);
+                Pilot->Combat.View.campaign.state.step = DorbitFlight::Campaign::index("survey_run");
+                Pilot->FirstFlight.Showing = 0;
+                Deck.Slots[9] = FFlightDeck::Repair;
+                Deck.bCustom = true;
+                Deck.HudIndex = Pose < 2 ? 3 : 4;
+                Menu.Pad.bActive = (Pose % 2) != 0;
+                Menu.MessagePercent = 160;
+            }
+            if (Frame == 10)
+            {
+                if (!Pilot->HasTarget() || Pilot->FlightSlots().Num() != 10 || Deck.Hidden[FFlightDeck::Tips] ||
+                    !Pilot->Radio.Caption() || FScreenshotRequest::IsScreenshotRequested())
+                    return Fail(TEXT("expected survey hint strip with lock, ten slots and caption"));
+                const auto Name = FString::Printf(TEXT("Survey%d%s.png"), Pose < 2 ? 115 : 130,
+                    Menu.Pad.bActive ? TEXT("Pad") : TEXT("Keys"));
+                FScreenshotRequest::RequestScreenshot(
+                    FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / Name), false, false);
+            }
+            return;
+        }
+    }
+    if (Step == int32(bReload ? UE_ARRAY_COUNT(Replay) + 4 : UE_ARRAY_COUNT(Edit)))
     {
         if (!Pilot->ShowRadar() || FScreenshotRequest::IsScreenshotRequested() ||
             Deck.Key(EKeys::W) != EKeys::H || Deck.Key(EKeys::H) != EKeys::W ||

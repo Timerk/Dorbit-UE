@@ -2297,11 +2297,12 @@ void AFlightHUD::DrawHUD()
         Labels.Add(Pilot->Chart.Radar(Deck, W, H));
         DrawChart(*Pilot, Scale);
     }
-    const auto Label = [&](const FString& Text, float X, float Y, FLinearColor Color, UFont* Font, float Align = 0.f, bool bMessage = false)
+    const auto Label = [&](const FString& Text, float X, float Y, FLinearColor Color, UFont* Font, float Align = 0.f,
+        bool bMessage = false, float MaxWidth = 0.f)
     {
         float Width = 0.f, Height = 0.f;
         Canvas->TextSize(Font, Text, Width, Height);
-        const float Zoom = bMessage ? MessageScale : 1.f;
+        const float Zoom = MaxWidth > 0.f && Width > MaxWidth ? MaxWidth / Width : bMessage ? MessageScale : 1.f;
         Width *= Zoom;
         Height *= Zoom;
         const FVector2D Position(FMath::RoundToFloat((X - Align * Width) * Scale),
@@ -2523,6 +2524,31 @@ void AFlightHUD::DrawHUD()
                 Tips.X + W - 2*Left, Tips.Y + 14, Ice, KeyFont, 1.f);
         }
     }
+    else if (!Deck.Hidden[FFlightDeck::Tips] && Introduction >= DorbitFlight::Campaign::index("survey_run") &&
+        (bLargeHUD || (bVerticalBar && W < 2000)))
+    {
+        // A transient receipt takes the bottom two rows until it expires.
+        if (FPlatformTime::Seconds() >= Pilot->PayoutUntil && FPlatformTime::Seconds() >= Pilot->DeliveryUntil)
+        {
+            const auto Size = Layout.HintSize();
+            const auto At = Deck.Position(FFlightDeck::Tips, Layout.HintOrigin(), Size, W, H);
+            FlightPanel(At.X, At.Y, Size.X, Size.Y);
+            const float Span = Size.X * .25f;
+            const auto Cell = [&](int32 I, const FString& Key, const TCHAR* Action, bool bReady = true)
+            {
+                Label(Key + TEXT("  ") + Action, At.X + (I % 4 + .5f) * Span, At.Y + 9 + (I / 4) * 19,
+                    bReady ? White : Amber, LabelFont, .5f, false, Span - 6);
+            };
+            Cell(0, KeyText(EKeys::RightMouseButton), TEXT("Steer"));
+            Cell(1, KeyText(EKeys::Tab), TEXT("Target"));
+            Cell(2, KeyText(EKeys::SpaceBar), TEXT("Fire"));
+            Cell(3, KeyText(EKeys::LeftShift), TEXT("Boost"));
+            Cell(4, KeyText(EKeys::X), bCanEvade ? TEXT("Evade") : TEXT("Evade off"), bCanEvade);
+            Cell(5, KeyText(EKeys::V), TEXT("Cruise"));
+            Cell(6, Pad.bActive ? Pad.Label(G::Map) : FString(TEXT("M")), TEXT("Map"));
+            Cell(7, Pad.bActive ? TEXT("Start") : TEXT("Esc"), TEXT("Menu"));
+        }
+    }
     else if (!Deck.Hidden[FFlightDeck::Tips] && Introduction >= DorbitFlight::Campaign::index("survey_run"))
     {
         const auto Strip = Deck.Position(FFlightDeck::Tips, {W*.5f-454+BarInset,H-82}, {908,68}, W,H);
@@ -2560,7 +2586,7 @@ void AFlightHUD::DrawHUD()
     }
     if (!Deck.Hidden[FFlightDeck::Performance] && Pilot->Menu.bPerformance && Pilot->Menu.FPS)
     {
-        const auto At = Deck.Position(FFlightDeck::Performance, {Right - 108, H-54}, {108, 28}, W, H);
+        const auto At = Deck.Position(FFlightDeck::Performance, {Right - 108, bLargeHUD ? 8.f : H-54}, {108, 28}, W, H);
         Label(FString::Printf(TEXT("%d FPS"), Pilot->Menu.FPS), At.X + 54, At.Y + 14, Ice, KeyFont, .5f);
     }
 
@@ -2882,8 +2908,8 @@ void AFlightHUD::DrawHUD()
     Label(FString::Printf(TEXT("%u CR     Cargo %d / %u     Lasers %d"), Fight.credits, Fight.cargo,
         DorbitFlight::shipHold(Fight), Fight.lasers), InfoX, Pilot->bStation ? 72.f : Layout.RightRow(560), Ice, LabelFont, AlignInfo);
     if (Fight.cargo > int32(DorbitFlight::shipHold(Fight)))
-        Label(TEXT("Over capacity    /    Sell cargo to resume pickups"), Pilot->bStation ? Left+470 : Right,
-            Pilot->bStation ? 72.f : Layout.RightRow(740), Amber, KeyFont, AlignInfo);
+        Label(TEXT("Over capacity    /    Sell cargo to resume pickups"), Pilot->bStation ? Left+470 : bLargeHUD ? W * .5f : Right,
+            Pilot->bStation ? 72.f : bLargeHUD ? 168.f : 740.f, Amber, KeyFont, bLargeHUD ? .5f : AlignInfo);
     else if (Now < Combat.CargoUntil)
     {
         FlightPanel(CueX, 60, 130, 26);

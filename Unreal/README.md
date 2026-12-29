@@ -264,6 +264,11 @@ Look for one `DORBIT_PREFERENCES_OK` per log in
 `Unreal/Saved/Preferences-<run>/`. Review Mixer, Vision, Bindings and
 Graphics there. Compare `HUD115.png` with `HUD130.png` after restart.
 Check for overlap around the radio, Sentinel hunt, target and radar.
+The four Survey captures then freeze the pawn and stage the second
+mission's hints with ten quickslots and 160% captions. Compare Keys and
+Pad at each size. The strip should sit below the slots, between the
+speed dial and target readout. These views exercise the hint labels
+without requiring a physical controller or advancing the saved story.
 
 ### Check both campaign endings
 

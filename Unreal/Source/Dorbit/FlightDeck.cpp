@@ -838,9 +838,9 @@ void AFlightHUD::DrawDeck(const AFlightPilot& Pilot, float Scale)
         Guidance = PadHelp[Deck.Page];
     }
     if (Deck.Page == D::Video && Deck.Row == D::CapRow)
-        Guidance = Deck.bTypingCap ? TEXT("0 to 1000 FPS    Enter   Accept    Esc   Cancel    Backspace   Delete") :
-            Pilot.Menu.Pad.bActive ? TEXT("Left / Right   One FPS    A   Presets    0   Unlimited") :
-            TEXT("Type 0 to 1000 FPS or press Enter for presets. Zero is unlimited.");
+        Guidance = Deck.bTypingCap ? TEXT("0 or 30-1000 FPS    Enter   Accept    Esc   Cancel    Backspace   Delete") :
+            Pilot.Menu.Pad.bActive ? TEXT("Left / Right or A   Presets    0   Unlimited") :
+            TEXT("Type 0 or 30-1000 FPS. Arrows or Enter cycle presets. Zero is unlimited.");
     if (Deck.Page == D::Video && Deck.Row == D::SizeRow)
         Guidance = TEXT("Choosing a resolution returns to windowed mode. Fullscreen uses the desktop.");
     if (Deck.bListening) Guidance = TEXT("Press a key to assign it. Escape cancels without changing the binding.");
@@ -1049,6 +1049,11 @@ bool FDeckTest::RunTest(const FString& Parameters)
         const float RadioEnd = Layout.CommsTop(TextZoom) + 56 + 96 * TextZoom;
         const float Ratio = Zoom / LayoutDeck.BarFactor();
         const auto Bar = LayoutDeck.BarBounds(Layout.W * Ratio, Layout.H * Ratio, 10);
+        const auto Strip = Layout.HintOrigin(), End = Strip + Layout.HintSize();
+        TestTrue(TEXT("Two hint rows fit below ten slots, between dial and target"),
+            Strip.Y > Bar.Max.Y / Ratio && Strip.X > 486 && End.X < Layout.W - 414 && End.Y <= Layout.H - 11);
+        TestTrue(TEXT("Full hints at Auto or smaller fit below the bar"), Layout.Enlarged ||
+            (Layout.H - 82 > Bar.Max.Y / Ratio && Layout.W * .5 - 470 > 486));
         TestTrue(TEXT("Full bar and lesson clear the gauge"), Bar.Min.X / Ratio > 486 &&
             Layout.W * .5f - 330 * Layout.LessonScale() > 486);
         TestTrue(TEXT("Four large radio lines clear the sight and dial"),

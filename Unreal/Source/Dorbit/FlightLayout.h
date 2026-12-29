@@ -24,4 +24,14 @@ struct FFlightLayout
     }
     float HuntRow() const { return Enlarged ? H - 216.f : 590.f; }
     float LessonScale() const { return Enlarged ? FMath::Min(1.f, (W - 1020.f) / 660.f) : 1.f; }
+    // At large sizes use two rows of four controls below the lowest slot.
+    // Leave the dial and target their full widths, even with a vertical bar.
+    FVector2D HintSize() const
+    {
+        return {FMath::Min(600.f, W - (Left + 440) - 422), 38};
+    }
+    FVector2D HintOrigin() const
+    {
+        return {(W + Left + 440 - 422 - HintSize().X) * .5, H - 50};
+    }
 };

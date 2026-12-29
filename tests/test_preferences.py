@@ -23,7 +23,8 @@ class PreferencesTest(unittest.TestCase):
             run.assert_called_once_with()
 
     def test_restart_and_evidence(self):
-        shots = ("Mixer", "Vision", "Bindings", "HUD115", "Graphics", "HUD130")
+        shots = ("Mixer", "Vision", "Bindings", "HUD115", "Graphics", "HUD130",
+                 "Survey115Keys", "Survey115Pad", "Survey130Keys", "Survey130Pad")
 
         def launch(command, *, cwd, check, timeout):
             part = len(profiles)
@@ -46,7 +47,7 @@ class PreferencesTest(unittest.TestCase):
             receipt = (f"DORBIT_PREFERENCES_HUD scale={130 if part else 115} target=1 radio=1 hunt=1\n"
                        f"DORBIT_PREFERENCES_OK reload={part} forward=H hudKey=W master=90 effects=60 "
                        "ambience=50 engine=50 music=40 vision=1 symbols=1 quality=0 cap=117 hud=130 radar=1\n")
-            for name in shots[-1:] if part else shots[:-1]:
+            for name in shots[5:] if part else shots[:5]:
                 target = saved / f"{name}.png"
                 target.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", 1920, 1080)
                                    + name.encode() + bytes(4096))

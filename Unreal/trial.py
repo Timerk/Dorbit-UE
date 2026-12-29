@@ -509,7 +509,8 @@ def check_preferences():
         profile = Path(directory) / "Profile"
         profile.mkdir()
         seen = set()
-        for reload, shots in enumerate((("Mixer", "Vision", "Bindings", "HUD115", "Graphics"), ("HUD130",))):
+        survey = tuple(f"Survey{size}{device}" for size in (115, 130) for device in ("Keys", "Pad"))
+        for reload, shots in enumerate((("Mixer", "Vision", "Bindings", "HUD115", "Graphics"), ("HUD130", *survey))):
             started = time.time()
             log = package_job(root, output, "Preferences", "-DorbitMenu", "-DorbitPreferences",
                               f"-DorbitJourneyId={run_id}", f"-UserDir={profile}",
