@@ -1,6 +1,7 @@
 # Migration acceptance record
 
-Phase 1 is [in verification](#phase-1-candidate). Phase 2 remains open.
+[Phase 1 software](#phase-1-candidate) was independently accepted at
+`7e9ebfa`. Human play checks and Phase 2 remain open.
 The baseline is [PR 33](https://github.com/Timerk/Dorbit-UE/pull/33)
 at `1c381bc`. It reproduced the tree of `f2f0d8a`. Its independent visual
 decision covered supervised testing of selected views. The 16 m pose
@@ -31,6 +32,14 @@ a player can reach it through the ordinary interface.
 | Acceptance | PR-level reviews only | Independent full-phase decision on the tested candidate |
 
 ### Phase 1 candidate
+
+**Opus 5.6 accepted the Phase 1 software at `7e9ebfa`.** Both conditions
+from the previous review were met. The [Linux discovery and asset job](https://github.com/Timerk/Dorbit-UE/actions/runs/52602011845/job/162770068120)
+and [flight server job](https://github.com/Timerk/Dorbit-UE/actions/runs/52602011762/job/162770067854)
+passed. The ten-client hunt also passed. After the Field Salvage change,
+the rebuilt Windows package passed update, rollback and reinstall from
+the earlier station services package, with 41 files verified per step.
+The installed copy passed all seven launches.
 
 The integrated gameplay revision is `f3bc0fa`. It includes the
 [station services work](https://github.com/Timerk/Dorbit-UE/pull/41)
@@ -132,10 +141,47 @@ pre-update stores and binaries for rollback.
   and five under impairment, including a 52.55 ms tick with one pilot.
   At full count the worst ticks were 22.51 ms and 9.34 ms respectively.
 
-Physical controller feel, identity and reconnect, controller-only
-progression, speech and warning clarity by ear and an uninterrupted
-campaign using ordinary controls remain open. Include a fresh install
-and a returning pilot. The command-driven runs cannot certify these.
+#### Multiplayer measurements
+
+The ten-client test used one rendered player, one headless wingman
+and eight TCP traffic pilots. All eight moved at least 15 m during
+combat. Both combat clients saw remote Pulse and rocket fire, earned
+750 credits each and the player returned to station. This was a local
+emulated Linux server and a 1920 × 1080 client at 70% render scale.
+
+An editor session overlapped the first completed ten-client run. Of
+995 ticks at full count, seven exceeded the 60 Hz budget. The maximum
+was 24.54 ms. Across the whole run ten exceeded budget and the worst
+was 41.44 ms with one pilot. The measured 914 frames averaged 60.0 FPS,
+p99 was 17.26 ms and none exceeded 50 ms. Two earlier startup hitches
+peaked at 363.7 ms. The logs do not establish the cause of the overruns.
+
+Both two-pilot repeats on the rebuilt package passed. The baseline
+measured 1,017 frames at 60.0 FPS with 16.89 ms p99. With 120 ms delay,
+30 ms jitter and periodic ordered stalls, 927 frames averaged 56.2 FPS
+with 33.13 ms p99. Both peaked at 0.683 m correction with zero snaps.
+Neither measured flight window exceeded 50 ms per frame. Each startup
+had two hitches, peaking at 309.6 and 370.1 ms respectively.
+
+At full count the baseline had zero overruns in 1,136 ticks and a worst
+tick of 8.32 ms. The impaired run had three in 1,140, worst 22.55 ms.
+Whole-run counts were one and five respectively, with peaks of 26.14
+and 26.76 ms. Other work overlapped these runs. Use them as functional
+evidence and repeat on an idle host before drawing performance conclusions.
+
+#### Human acceptance
+
+- Play the campaign without scripted commands, starting from a fresh
+  installation and returning to a saved pilot. During Field Salvage,
+  press approach without a selection before and after a cargo drop.
+  Check that the ship stays in sector and then approaches the cargo.
+- Verify physical controller identity, feel, focus loss, unplug and
+  reconnect. Check that progression is possible using only the pad.
+- Listen to speech and attack warnings during combat. Check whether
+  the warning and visible lane give enough time to evade.
+
+These are separate from Phase 2, internet performance, ten rendered
+clients and the live release boundary below.
 
 ### Combined controller and campaign test build
 

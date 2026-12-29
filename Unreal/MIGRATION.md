@@ -1,6 +1,7 @@
 # Dorbit migration to Unreal Engine 5.9
 
-Pass 1 is in verification on the v33 Windows client and Linux server.
+Pass 1 software was independently accepted at `7e9ebfa` on the v33
+Windows client and Linux server. Human play checks remain open.
 See the [acceptance record](ACCEPTANCE.md#phase-1-candidate) for the
 tested revision, outstanding checks and review decision. Pass 2 remains open.
 
