@@ -834,7 +834,8 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
     {
         Hint(730.,50.,TEXT("TAB"),Page ? TEXT("Local") : TEXT("Maps"));
         if (Pilot.bCampaign) Hint(880.,35.,TEXT("N"),Chart.bJournal ? TEXT("Close") : TEXT("Journal"));
-        Hint(1040.,35.,TEXT("H"),FString::Printf(TEXT("Hide HUD / %s restores"), *Pilot.Deck.Caption(EKeys::H)));
+        Hint(1040.,35.,TEXT("H"),Pilot.Deck.Key(EKeys::H) == EKeys::H ? FString(TEXT("Hide HUD")) :
+            FString::Printf(TEXT("Hide HUD / %s restores"), *Pilot.Deck.Caption(EKeys::H)));
     }
     Line({54.,133.},{1866.,133.},Grid);
     Fill({54.,132.},{86.,4.},Amber);

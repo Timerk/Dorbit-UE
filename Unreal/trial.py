@@ -497,6 +497,41 @@ def check_campaign_log(log, resume):
         print(channel, rows[0][1], "through", rows[-1][1], rows[-1][2], "simulated ticks")
 
 
+def check_preferences():
+    """Edit a temporary guest's settings through F6 and F5, then fly with the restored controls."""
+    require_package()
+    run_id = time.time_ns()
+    output = SAVED / f"Preferences-{run_id}"
+    output.mkdir(parents=True)
+    with tempfile.TemporaryDirectory(prefix="DorbitPreferences-") as directory:
+        root = Path(directory) / "Windows"
+        shutil.copytree(WINDOWS, root, ignore=shutil.ignore_patterns("*.pdb", "Saved"))
+        profile = Path(directory) / "Profile"
+        profile.mkdir()
+        seen = set()
+        for reload, shots in enumerate((("Mixer", "Vision", "Bindings", "HUD115", "Graphics"), ("HUD130",))):
+            started = time.time()
+            log = package_job(root, output, "Preferences", "-DorbitMenu", "-DorbitPreferences",
+                              f"-DorbitJourneyId={run_id}", f"-UserDir={profile}",
+                              "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60",
+                              *(["-DorbitReload"] if reload else []))
+            expected = (f"OK reload={reload} forward=H hudKey=W master=90 effects=60 ambience=50 engine=50 "
+                        "music=40 vision=1 symbols=1 quality=0 cap=117 hud=130 radar=1")
+            flight = f"HUD scale={130 if reload else 115} target=1 radio=1 hunt=1"
+            if re.findall(r"DORBIT_PREFERENCES_([^\r\n]*)", log) != [flight, expected]:
+                sys.exit(f"Unexpected preferences result. See the logs in {output}")
+            for shot in shots:
+                source = profile / "Saved" / f"{shot}.png"
+                check_capture(source, started)
+                data = source.read_bytes()
+                digest = hashlib.sha256(data).digest()
+                if not data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR") or digest in seen:
+                    sys.exit(f"Invalid or duplicate preferences capture: {source}")
+                seen.add(digest)
+                shutil.copyfile(source, output / source.name)
+    print("Settings and restored flight captures in", output)
+
+
 def check_campaign():
     """Run the cooked authority twice against the same disposable saves."""
     require_package()
@@ -988,6 +1023,7 @@ def main():
     checks.add_argument("--outpost", action="store_true", help="Check engineering, utility controls and a live assault")
     checks.add_argument("--departure-motion", action="store_true", help="Record a launch and live hunt with check-package")
     checks.add_argument("--approach-motion", action="store_true", help="Record two autopilot approaches with check-package")
+    checks.add_argument("--preferences", action="store_true", help="Verify packaged settings and remapped flight after restart")
     checks.add_argument("--campaign", action="store_true", help="Run both 64-mission campaign paths with check-package")
     checks.add_argument("--crew", action="store_true", help="Check hunts, campaign, Roll Call and escort in the editor")
     checks.add_argument("--menu", action="store_true", help="Check launch, connection settings and guest resume")
@@ -997,6 +1033,11 @@ def main():
                         help="Check guest resume through the native menu with a disposable loopback issued pilot")
     args = parser.parse_args()
     task = args.task
+    if args.preferences:
+        if task != "check-package" or args.installed is not None or args.pilots is not None or args.network:
+            parser.error("Use check-package --preferences without --installed, --network or --pilots")
+        check_preferences()
+        return
     if args.network and task != "check-pair":
         parser.error("--network is only available for check-pair")
     if args.campaign or args.approach_motion or args.departure_motion:

@@ -39,18 +39,22 @@ void FFlightMenu::Load(const FString& SettingsPath)
     if (Path.IsEmpty() || !FPaths::FileExists(Path)) return;
     FConfigFile File;
     File.Read(Path);
-    // Accept only whole selectable steps. Invalid fields keep their defaults.
+    // Return whether the key exists. Invalid steps keep their defaults.
     auto ReadPercent = [&](const TCHAR* Key, int32& Value, int32 Minimum, int32 Maximum)
     {
         FString Raw;
-        if (!File.GetString(Section, Key, Raw) || Raw.IsEmpty() || Raw.Len() > 3) return;
+        if (!File.GetString(Section, Key, Raw)) return false;
+        if (Raw.IsEmpty() || Raw.Len() > 3) return true;
         const int32 Number = FCString::Atoi(*Raw);
         if (Raw == LexToString(Number) && Number >= Minimum && Number <= Maximum && Number % 10 == 0)
             Value = Number;
+        return true;
     };
     ReadPercent(TEXT("Sensitivity"), LookPercent, 10, 300);
     ReadPercent(TEXT("Master"), MasterPercent, 0, 100);
-    ReadPercent(TEXT("Engine"), EnginePercent, 0, 100);
+    ReadPercent(TEXT("Ambience"), AmbiencePercent, 0, 100);
+    // Before the split, Ambience also controlled the engine. Only a missing key inherits it.
+    if (!ReadPercent(TEXT("Engine"), EnginePercent, 0, 100)) EnginePercent = AmbiencePercent;
     ReadPercent(TEXT("Music"), MusicPercent, 0, 100);
     ReadPercent(TEXT("Effects"), EffectsPercent, 0, 100);
     ReadPercent(TEXT("Shake"), ShakePercent, 0, 100);
@@ -61,7 +65,6 @@ void FFlightMenu::Load(const FString& SettingsPath)
         Vision = FCString::Atoi(*Mode);
     File.GetBool(Section, TEXT("Symbols"), bSymbols);
     File.GetBool(Section, TEXT("SolidMessages"), bSolidMessages);
-    ReadPercent(TEXT("Ambience"), AmbiencePercent, 0, 100);
     File.GetBool(Section, TEXT("Night"), bNight);
     File.GetBool(Section, TEXT("SolidText"), bSolidText);
     File.GetBool(Section, TEXT("InvertY"), bInvert);

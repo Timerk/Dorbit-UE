@@ -96,16 +96,20 @@ void FFlightMenu::JobSounds(const UObject* Context, const DorbitFlight::Ship& Sh
     Play(Context, ECue::Receiver, float(Offset.dot(DorbitFlight::rotate(Ship, {0,1,0})) / Distance));
 }
 
-void FFlightMenu::Play(const UObject* Context, ECue Cue, float Pan, float Gain, uint32 Variant) const
+namespace
 {
+constexpr int32 FeedbackRate = 24000;
+
+void SynthesizeFlightCue(FFlightMenu::ECue Cue, float Pan, uint32 Variant, int32 Channels, TArray<int16>& Samples)
+{
+    using ECue = FFlightMenu::ECue;
     const bool bEngine = Cue == ECue::Engine;
     const bool bSpace = Cue == ECue::Space, bMusic = Cue == ECue::Music;
     const bool bBed = bEngine || bSpace || bMusic;
-    if (!VolumeFor(Cue) || Path.IsEmpty() || !FApp::CanEverRenderAudio()) return;
 
     // Filtered noise, in short overlapping bursts for the drive. The mixer
     // owns no persistent loop when changing pilots or pausing a guest.
-    constexpr int32 Rate = 24000;
+    constexpr int32 Rate = FeedbackRate;
     const bool bClick = Cue == ECue::Click;
     const bool bDamage = Cue == ECue::Damage;
     const bool bBlast = Cue == ECue::Blast;
@@ -117,11 +121,8 @@ void FFlightMenu::Play(const UObject* Context, ECue Cue, float Pan, float Gain, 
     const int32 CountSamples = bSpace ? Rate * 3 : bMusic ? Rate * 4 : bBell ? (Cue == ECue::Hollow ? 5400 : 22080) :
         bEngine ? 15840 : bClick ? 840 : bBlast ? 14400 :
         bRocket ? 6720 : bDamage || bBreak ? 4800 : 2880;
-    const bool bDirectional = bBlast || bBreak || bShield || Cue == ECue::Receiver || Cue == ECue::Hull || Cue == ECue::Contact;
-    const int32 Channels = bDirectional ? 2 : 1;
     const float Left = FMath::Sqrt(1.f - FMath::Clamp(Pan, 0.f, 1.f));
     const float Right = FMath::Sqrt(1.f + FMath::Clamp(Pan, -1.f, 0.f));
-    TArray<int16> Samples;
     Samples.SetNumUninitialized(CountSamples * Channels);
     FRandomStream Noise(bEngine ? int32(FPlatformTime::Cycles()) : 2917);
     // Each hull has its own rotor fundamental and overtone ratio.
@@ -190,18 +191,35 @@ void FFlightMenu::Play(const UObject* Context, ECue Cue, float Pan, float Gain, 
         else if (Cue == ECue::Latch) Sound = Low * 18000.f + Bass * 14000.f;
         const float Sample = FMath::Clamp(Sound * Envelope, -32767.f, 32767.f);
         Samples[I * Channels] = int16(Sample * Left);
-        if (bDirectional) Samples[I * Channels + 1] = int16(Sample * Right);
+        if (Channels == 2) Samples[I * Channels + 1] = int16(Sample * Right);
     }
+}
+}
+
+void FFlightMenu::Play(const UObject* Context, ECue Cue, float Pan, float Gain, uint32 Variant) const
+{
+    if (!VolumeFor(Cue) || Path.IsEmpty() || !FApp::CanEverRenderAudio()) return;
+
+    const bool bBlast = Cue == ECue::Blast, bBreak = Cue == ECue::Break, bShield = Cue == ECue::Shield;
+    const bool bDirectional = bBlast || bBreak || bShield || Cue == ECue::Receiver || Cue == ECue::Hull || Cue == ECue::Contact;
+    const int32 Channels = bDirectional ? 2 : 1;
+
+    // Cache only deterministic, centered beds. QueueAudio copies the PCM into
+    // a fresh wave so overlapping voices never share a playback cursor.
+    TArray<int16> Scratch;
+    auto& Samples = Cue == ECue::Space && Pan == 0.f && Variant < UE_ARRAY_COUNT(SpaceSamples) ? SpaceSamples[Variant] :
+        Cue == ECue::Music && Pan == 0.f && Variant < UE_ARRAY_COUNT(MusicSamples) ? MusicSamples[Variant] : Scratch;
+    if (Samples.IsEmpty()) SynthesizeFlightCue(Cue, Pan, Variant, Channels, Samples);
 
     auto* Wave = NewObject<USoundWaveProcedural>();
     Wave->NumChannels = Channels;
-    Wave->SetSampleRate(Rate);
-    Wave->Duration = float(CountSamples) / Rate;
+    Wave->SetSampleRate(FeedbackRate);
+    Wave->Duration = float(Samples.Num()) / (Channels * FeedbackRate);
     Wave->bLooping = false;
     Wave->QueueAudio(reinterpret_cast<const uint8*>(Samples.GetData()), Samples.Num() * sizeof(int16));
     // A procedural wave otherwise keeps producing silence after the queue
     // empties. Stop the auto-destroy component after the mixer drains it.
-    if (bNight && (bDamage || bBlast || bBreak)) Gain *= .45f;
+    if (bNight && (Cue == ECue::Damage || bBlast || bBreak)) Gain *= .45f;
     if (auto* Player = UGameplayStatics::SpawnSound2D(Context, Wave, VolumeFor(Cue) * Gain))
     {
         Playing.Add(FPlaying{Player, Cue, Gain, VolumeFor(Cue)});

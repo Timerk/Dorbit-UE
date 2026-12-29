@@ -81,6 +81,22 @@ bool FFlightMenuTest::RunTest(const FString& Parameters)
     }
     TestTrue(TEXT("HUD and motion survive reload"), Reloaded.bReducedMotion && Reloaded.bPerformance && Reloaded.bSolidText);
 
+    TestTrue(TEXT("Write legacy mute fixture"), FFileHelper::SaveStringToFile(TEXT("[Flight]\nAmbience=0\n"), *File));
+    Reloaded.Load(File);
+    TestTrue(TEXT("Legacy ambience mute includes the engine"), !Reloaded.AmbiencePercent && !Reloaded.EnginePercent);
+    Reloaded.Row = FFlightMenu::Ambience;
+    Reloaded.Adjust(1);
+    Reloaded.Load(File);
+    TestTrue(TEXT("First save separates the two buses"), Reloaded.AmbiencePercent == 10 && !Reloaded.EnginePercent);
+
+    TestTrue(TEXT("Write legacy mix fixture"), FFileHelper::SaveStringToFile(TEXT("[Flight]\nAmbience=80\n"), *File));
+    Reloaded.Load(File);
+    TestEqual(TEXT("Legacy engine inherits the saved level"), Reloaded.EnginePercent, 80);
+    TestTrue(TEXT("Write invalid engine fixture"), FFileHelper::SaveStringToFile(
+        TEXT("[Flight]\nAmbience=80\nEngine=25\n"), *File));
+    Reloaded.Load(File);
+    TestEqual(TEXT("An invalid explicit engine level keeps the default"), Reloaded.EnginePercent, 40);
+
     TestTrue(TEXT("Write malformed settings fixture"), FFileHelper::SaveStringToFile(
         TEXT("[Flight]\nSensitivity=0\nEffects=5x\nInvertY=True\nVision=3\nMessageSize=110\nMusic=-10\n"), *File));
     Reloaded.Load(File);

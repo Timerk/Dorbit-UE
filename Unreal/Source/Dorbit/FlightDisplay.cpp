@@ -65,7 +65,7 @@ bool FFlightDeck::EditLimit(APlayerController& PC, const FFlightGamepad& Pad)
         }
         if (Tap(EKeys::Enter) || Pad.Navigate(EKeys::Enter))
         {
-            if (FCString::Atoi(*TypedCap) > 1000) return true;
+            if (!ValidCap(FCString::Atoi(*TypedCap))) return true;
             if (!TypedCap.IsEmpty()) FrameLimit = FCString::Atoi(*TypedCap);
             bTypingCap = false;
             return true;
@@ -100,15 +100,22 @@ void FFlightDeck::AdjustVideo(int32 Direction, bool bCycle)
         ShadowLevel = PostLevel = FXLevel = RenderIndex = -1;
         break;
     case CapRow:
-        if (!bCycle) FrameLimit = FMath::Clamp(FMath::Max(0, FrameLimit) + Direction, 0, 1000);
+    {
+        const int32 Current = FMath::Max(0, FrameLimit);
+        if (bCycle || Direction > 0)
+        {
+            FrameLimit = 0;
+            for (int32 Cap : FlightDisplay::Caps)
+                if (Cap > Current) { FrameLimit = Cap; break; }
+        }
         else
         {
-            int32 Next = 0;
+            FrameLimit = Current ? 0 : 1000;
             for (int32 Cap : FlightDisplay::Caps)
-                if (Cap > FrameLimit) { Next = Cap; break; }
-            FrameLimit = Next;
+                if (Cap < Current) FrameLimit = Cap;
         }
         break;
+    }
     case ModeRow: Change(WindowType, 2); break;
     case SizeRow: Change(WindowPreset, WindowSizes); WindowType = 0; break;
     case SyncRow: Change(VSyncChoice, 2); break;
@@ -129,7 +136,7 @@ void FFlightDeck::DescribeVideo(int32 Index, FString& Name, FString& Value) cons
     {
     case QualityRow: Value = Levels[Quality + 1]; break;
     case CapRow:
-        if (bTypingCap) Value = TypedCap + (FCString::Atoi(*TypedCap) > 1000 ? TEXT("  (max 1000)") : TEXT("_"));
+        if (bTypingCap) Value = TypedCap + (!ValidCap(FCString::Atoi(*TypedCap)) ? TEXT("  (0 or 30-1000)") : TEXT("_"));
         else if (FrameLimit == 0) Value = TEXT("Unlimited");
         else if (FrameLimit > 0) Value = FString::Printf(TEXT("%d FPS"), FrameLimit);
         break;

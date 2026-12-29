@@ -51,10 +51,18 @@ struct FFlightDeck
     bool Pointer(FVector2D Mouse, double W, double H, bool bPressed, bool bDown, bool bReleased);
     void ApplyVideo() const;
     bool EditLimit(APlayerController& PC, const FFlightGamepad& Pad);
+    static bool ValidCap(int32 Cap) { return !Cap || (Cap >= 30 && Cap <= 1000); }
     void AdjustVideo(int32 Direction, bool bCycle);
     void DescribeVideo(int32 Index, FString& Name, FString& Value) const;
     float HudFactor() const;
-    float BarFactor() const { return FMath::Min(1.f, HudFactor()); }
+    float BarFactor() const
+    {
+        // At 16:9 reserve the enlarged dial and an 8-unit gutter on both
+        // sides of ten 86-unit slots. Draw and hit testing use the same scale.
+        const float Zoom = HudFactor();
+        return bVertical ? FMath::Min(1.f, Zoom) :
+            FMath::Min3(Zoom, 1.f, (1920.f - 988.f * Zoom) / 860.f);
+    }
     FSlots VisibleSlots(const DorbitFlight::EncounterView& View, uint32 Pulse, uint32 Kite, bool bCampaign) const;
     EShortcut Pressed(APlayerController& PC, const FSlots& Shown, bool bShowBar, bool& bClicked) const;
     FBox2D BarBounds(double W, double H, int32 Count) const;

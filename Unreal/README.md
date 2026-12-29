@@ -250,6 +250,21 @@ victory rewards, a later defeat and a 600-second jam. Review
 `HarbingerBarrier.png`, `HarbingerExposed.png`, `OutpostVictory.png`
 and `OutpostDefeat.png`. Both package checks require these images too.
 
+### Check saved flight preferences
+
+Run `py -3.12 Unreal/trial.py check-package --preferences` on a current
+Development package. Two bounded launches on a private desktop share one
+disposable guest and temporary `-UserDir`. Simulated keys change the F6
+mixer and vision palette, swap W and H in F5 and set
+Low quality, a 117 FPS cap and 130% HUD size. The second launch checks
+the restored values, hides and reveals the HUD with W and flies with H.
+Display settings stay unapplied during unattended runs. Audio is off.
+
+Look for one `DORBIT_PREFERENCES_OK` per log in
+`Unreal/Saved/Preferences-<run>/`. Review Mixer, Vision, Bindings and
+Graphics there. Compare `HUD115.png` with `HUD130.png` after restart.
+Check for overlap around the radio, Sentinel hunt, target and radar.
+
 ### Check both campaign endings
 
 Run `py -3.12 Unreal/trial.py check-package --campaign`. The two private
@@ -865,7 +880,7 @@ in `DorbitUE/Cockpit.ini`. Scripted flights ignore that file.
   a window resolution switches to windowed mode. Borderless fullscreen
   uses the desktop resolution. The engine can limit window and render
   sizes to the device. Changing overall quality clears individual quality
-  overrides. Use Enter or A for frame rate presets, or type 0 to 1000
+  overrides. Use Left, Right, Enter or A for frame rate presets, or type 0 or 30 to 1000
   and press Enter to accept. Zero removes the cap. Esc cancels typing.
   Changes take effect when the panel closes.
 
@@ -1892,18 +1907,3 @@ MUTED requires silence. VOICE requires a held briefing to play after a
 nine-second pause. A clean level alone cannot establish intelligibility.
 The in-flight music uses overlapping original synthesized pads, with a
 different pulse when threatened. Keep the existing radio bank separate.
-
-For the comparison, start fresh anonymous authorities on loopback and
-run each command separately against its own fresh store.
-
-```powershell
-py -3.12 Unreal/trial.py check-pair --endpoint 127.0.0.1:7777 --network baseline
-py -3.12 Unreal/trial.py check-pair --endpoint 127.0.0.1:7777 --network impaired
-```
-
-The impaired profile adds a nominal 120 ms round trip with 30 ms of
-jitter and an 80 ms stall on every 37th command and snapshot. It models
-delay on an ordered stream. It does not drop packets. Compare the two
-DORBIT_NETWORK records, one per UE client. Acknowledgment includes command
-queueing and server timing. Report rendered frames and server ticks
-separately. Run the ten-pilot capacity check separately as well.

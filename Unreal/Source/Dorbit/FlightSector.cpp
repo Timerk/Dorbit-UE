@@ -1028,6 +1028,9 @@ void AFlightSector::Tick(float DeltaSeconds)
         SkySurface->SetVectorParameterValue(TEXT("MoonOffset"), DirectionColor(MoonOffset + Offset));
     }
     if (bTest) RunSmokeTest();
+#if !UE_BUILD_SHIPPING
+    else if (bMenuCheck && FParse::Param(FCommandLine::Get(),TEXT("DorbitPreferences"))) CheckPreferences();
+#endif
     else if (bMenuCheck) CheckLaunchMenu();
     else if (bCrew) CheckCrew();
     else if (bCheckRoutes) CheckRoutes();

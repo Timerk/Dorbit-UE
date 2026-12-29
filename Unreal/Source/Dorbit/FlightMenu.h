@@ -80,6 +80,9 @@ private:
     };
     float VolumeFor(ECue Cue) const;
     mutable TArray<FPlaying> Playing;
+    // Lazy mono PCM for eight maps (including gate arenas) and eight calm/eight threat pads.
+    mutable TArray<int16> SpaceSamples[8];
+    mutable TArray<int16> MusicSamples[16];
     int32 LastWaypoint = INDEX_NONE;
     uint32 LastMap = 0, Bar = 0;
     bool bInFlight = false, bDocked = false;

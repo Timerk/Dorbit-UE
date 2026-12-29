@@ -1,4 +1,5 @@
 #include "FlightDeck.h"
+#include "FlightLayout.h"
 
 #include "FlightPilot.h"
 #include "CanvasItem.h"
@@ -268,6 +269,11 @@ void FFlightDeck::Load(const FString& SettingsPath)
     Quality = Read(TEXT("Quality"), -1, -1, 3);
     const int32 Legacy = Read(TEXT("FrameLimit"), -1, -1, UE_ARRAY_COUNT(DeckUI::Limits) - 1);
     FrameLimit = Read(TEXT("FrameCap"), Legacy < 0 ? -1 : DeckUI::Limits[Legacy], -1, 1000);
+    if (FrameLimit != -1 && !ValidCap(FrameLimit))
+    {
+        FrameLimit = -1;
+        bReadFailed = true;
+    }
     WindowType = Read(TEXT("WindowType"), -1, -1, 1);
     WindowPreset = Read(TEXT("WindowPreset"), -1, -1, WindowSizes - 1);
     VSyncChoice = Read(TEXT("VSync"), -1, -1, 1);
@@ -424,8 +430,7 @@ void FFlightDeck::ResetPage()
     }
     if (Page == Video)
     {
-        Quality = 2;
-        FrameLimit = WindowType = WindowPreset = VSyncChoice = 0;
+        Quality = FrameLimit = WindowType = WindowPreset = VSyncChoice = -1;
         ShadowLevel = PostLevel = FXLevel = RenderIndex = -1;
         HudIndex = 2;
     }
@@ -1010,6 +1015,18 @@ bool FDeckTest::RunTest(const FString& Parameters)
     Restored.Page = D::Video;
     Restored.Row = D::CapRow;
     Restored.AdjustVideo(1, false);
+    TestEqual(TEXT("Next preset after 120"), Restored.FrameLimit, 144);
+    Restored.AdjustVideo(-1, false);
+    TestEqual(TEXT("Previous preset from 144"), Restored.FrameLimit, 120);
+    for (const int32 Start : {-1, 0})
+    {
+        Restored.FrameLimit = Start;
+        Restored.AdjustVideo(1, false);
+        TestEqual(TEXT("First positive cap is playable"), Restored.FrameLimit, 30);
+    }
+    TestTrue(TEXT("Typed cap limits"), !D::ValidCap(1) && !D::ValidCap(29) && D::ValidCap(30) &&
+        D::ValidCap(0) && D::ValidCap(121) && D::ValidCap(1000) && !D::ValidCap(1001));
+    Restored.FrameLimit = 121;
     Restored.Row = D::SizeRow;
     Restored.AdjustVideo(1, false);
     Restored.Row = D::HUDRow;
@@ -1021,7 +1038,34 @@ bool FDeckTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Custom cap and graphics round trip without applying a fixture"),
         !Restored.bReadFailed && Restored.FrameLimit == 121 && Restored.WindowType == 0 &&
         Restored.WindowPreset == 0 && Restored.VSyncChoice == 1 && Restored.RenderIndex == 2 &&
-        FMath::IsNearlyEqual(Restored.HudFactor(), 1.15f) && Restored.BarFactor() == 1.f);
+        FMath::IsNearlyEqual(Restored.HudFactor(), 1.15f));
+    for (int32 Index = 0; Index < 5; ++Index)
+    {
+        D LayoutDeck;
+        LayoutDeck.HudIndex = Index;
+        const float Zoom = LayoutDeck.HudFactor();
+        const FFlightLayout Layout{1920.f / Zoom, 1080.f / Zoom, 54.f, Zoom > 1.f};
+        const float TextZoom = 1.6f / FMath::Max(1.f, Zoom);
+        const float RadioEnd = Layout.CommsTop(TextZoom) + 56 + 96 * TextZoom;
+        const float Ratio = Zoom / LayoutDeck.BarFactor();
+        const auto Bar = LayoutDeck.BarBounds(Layout.W * Ratio, Layout.H * Ratio, 10);
+        TestTrue(TEXT("Full bar and lesson clear the gauge"), Bar.Min.X / Ratio > 486 &&
+            Layout.W * .5f - 330 * Layout.LessonScale() > 486);
+        TestTrue(TEXT("Four large radio lines clear the sight and dial"),
+            Layout.Left + Layout.CommsWidth(TextZoom) + 22 < Layout.W * .5f - 16 &&
+            RadioEnd < Layout.H - 304);
+        TestTrue(TEXT("Ammo and target do not overlap"), Layout.RightRow(635) < Layout.TargetBase() - 125);
+        TestTrue(TEXT("Room for three hunts"), Layout.Enlarged ?
+            Layout.HuntRow() + 58 < Bar.Min.Y / Ratio :
+            RadioEnd + 10 < Layout.HuntRow() && Layout.HuntRow() + 58 < Layout.H - 304);
+    }
+    Restored.Page = D::Video;
+    Restored.ResetPage();
+    TestTrue(TEXT("Graphics reset keeps System display mode and size"), Restored.WindowPreset == -1 &&
+        Restored.WindowType == -1 && Restored.FrameLimit == -1 && Restored.Quality == -1);
+    TestTrue(TEXT("Write unsafe old cap"), FFileHelper::SaveStringToFile(TEXT("[Cockpit]\nFrameCap=1\n"), *Deck.Path));
+    Restored.Load(MenuFile);
+    TestTrue(TEXT("Unsafe saved cap ignored"), Restored.bReadFailed && Restored.FrameLimit == -1);
     TestTrue(TEXT("Write invalid video fields"), FFileHelper::SaveStringToFile(
         TEXT("[Cockpit]\nFrameCap=1001\nWindowPreset=-2\nRenderIndex=4\nHudIndex=5\n"), *Deck.Path));
     Restored.Load(MenuFile);
