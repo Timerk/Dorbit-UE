@@ -1950,7 +1950,8 @@ void AFlightPilot::Tick(float DeltaSeconds)
         if (DepartureShot.Active())
         {
             if (!Menu.Pad.AnyHeld()) DepartureShot.bWaitForPadRelease = false;
-            if (Menu.bReducedMotion || MainMenu.Visible() || Menu.bOpen || Deck.bOpen || Trade.open ||
+            if (bSaveError || Combat.View.warning || Combat.View.incoming ||
+                Menu.bReducedMotion || MainMenu.Visible() || Menu.bOpen || Deck.bOpen || Trade.open ||
                 bStation || Chart.bOpen || Drive.Ship.map || Drive.Ship.rescue || Drive.Ship.docked ||
                 bSteering || bInspect || Combat.bAuto || Drive.Navigator.enabled() ||
                 (!bWasDocked && PC->WasInputKeyJustPressed(EKeys::AnyKey)) ||
@@ -1961,7 +1962,7 @@ void AFlightPilot::Tick(float DeltaSeconds)
             {
                 const FBox Bounds = HullMesh->GetStaticMesh()->GetBoundingBox();
                 const auto Pose = DepartureShot.Pose(AFlightSector::MapPoint({-38.,-8.,0.}),
-                    18. - Bounds.Min.Z * HullMesh->GetComponentScale().Z);
+                    18. - Bounds.Min.Z * HullMesh->GetComponentScale().Z, VisibleHull);
                 HullMesh->SetWorldLocationAndRotation(Pose.Point, Pose.Orientation);
                 Sector->SetDrive(*HullMesh, VisibleHull, Pose.Power, false);
             }
@@ -1999,7 +2000,8 @@ void AFlightPilot::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
     const double Departure = FMath::SmoothStep(500., 11000., Origin.Size());
     const FVector Pivot = bInspect ? Origin : Origin +
         Facing.RotateVector(FVector(0, -119. - 360. * (1. - Departure), 252));
-    FVector Desired = Pivot - OutResult.Rotation.Vector() * (bInspect ? 870.0 : 1060.0);
+    FVector Desired = Pivot - OutResult.Rotation.Vector() *
+        (bInspect ? 870.0 : 1060.0 + FBayDeparture::Setback(VisibleHull));
 #if !UE_BUILD_SHIPPING
     if (bClearanceView)
     {

@@ -24,7 +24,21 @@ struct FBayDeparture
         float Power;
     };
 
-    FPose Pose(FVector Station, double Lift)
+    // Reserve room above the standard hotbar for the low rear pods.
+    // Match the final camera to the chase view, including on a skip.
+    static double Setback(uint32 Model)
+    {
+        switch (Model)
+        {
+        case 5: return 160.; // Farreach
+        case 6: return 200.; // Breakline
+        case 7: return 160.; // Parallax
+        case 9: return 265.; // Havenframe
+        default: return 0.;
+        }
+    }
+
+    FPose Pose(FVector Station, double Lift, uint32 Model)
     {
         const auto Ease = [this](double A, double B) { return FMath::SmoothStep(A, B, Age); };
         const FVector Pad = Station + FVector(-80., -1200., -600. + Lift);
@@ -51,7 +65,10 @@ struct FBayDeparture
         // bend clears the full multiplayer row, including a neighbouring wing.
         constexpr double Leg = 1.3, Coast = Duration - Cut - Leg, Radius = 950.;
         const FVector Turn = Berth + FVector(0., Radius, 0.);
-        const FVector Entry = Turn + FVector(0., Radius, 0.);
+        // The second berth column takes the turn over the roof of the
+        // neighbouring service building. Descend as we turn away from it.
+        constexpr double RoofLift = 800.;
+        const FVector Entry = Turn + FVector(0., Radius, RoofLift);
         FVector Point, Forward;
         if (Age < Cut + Leg)
         {
@@ -65,15 +82,21 @@ struct FBayDeparture
             const double U = (Age - Cut - Leg) / Coast;
             const double Arc = UE_DOUBLE_PI * FMath::SmoothStep(0.,1.,U) +
                 (6300. / Leg / Radius) * Coast * U * (1.-U) * (1.-U);
-            Point = Turn + Radius * FVector(-FMath::Sin(Arc), FMath::Cos(Arc), 0.);
-            Forward = FVector(-FMath::Cos(Arc), -FMath::Sin(Arc), 0.);
+            const double Down = U*U*U*(10. + U*(6.*U-15.));
+            Point = Turn + FVector(-Radius*FMath::Sin(Arc), Radius*FMath::Cos(Arc), RoofLift*(1.-Down));
+            // Divide both derivatives by (1-U) for the limiting tangent
+            // at rest. The vertical speed eases to zero at both ends.
+            const double Run = Radius*6.*UE_DOUBLE_PI*U + 6300./Leg*Coast*(1.-3.*U);
+            Forward = FVector(-Run*FMath::Cos(Arc), -Run*FMath::Sin(Arc),
+                -30.*RoofLift*U*U*(1.-U)).GetSafeNormal();
         }
         const double T = (Age - Cut) / (Duration - Cut);
         const double Pan = FMath::SmoothStep(0., 1., T);
         auto Facing = Forward.Rotation();
         Facing.Roll = FMath::Lerp(18., -23., FMath::SmoothStep(.16,.72,T)) * (1.-FMath::SmoothStep(.75,1.,T));
         const FRotator Chase(FMath::RadiansToDegrees(-.12), 0., 0.);
-        Eye = Point + FMath::Lerp(FVector(-1700.,200.,450.), FVector(0.,-479.,252.) - Chase.Vector() * 1060., Pan);
+        Eye = Point + FMath::Lerp(FVector(-1700.,200.,450.),
+            FVector(0.,-479.,252.) - Chase.Vector() * (1060. + Setback(Model)), Pan);
         const auto PanTo = (Point + Forward*95. + FVector(0.,0.,65.) - Eye).Rotation();
         Rotation = FQuat::Slerp(PanTo.Quaternion(), Chase.Quaternion(), FMath::SmoothStep(.5,1.,T)).Rotator();
         Fov = float(55. + 10. * Pan);

@@ -107,6 +107,25 @@ Use the [flight guide](README.md) to reproduce departure, approach
 and boss captures. Keep visual receipts separate from motion judgment.
 No real-time viewing interval has been verified for these sequences.
 
+The first packaged take used the game sources at `33f9e60` with the
+launcher assertions at `9dd29d4`. The simulated-input guest completed a
+first kill in 876 frames (29.2 s). The staged boss take ran 480 simulation
+ticks, 240 frames and eight volleys through all nine expected states. It
+awarded victory and kept the HUD visible. Each frame decoded, with no
+identical consecutive grayscale frames at 480 × 270. Sampled views include
+the camera cut at 63, the roof turn at 101–120, the restored HUD at 127
+and the boss's barrier, exposed hull and explosion at 52, 143 and 204.
+
+The exterior turn passed close to the side building in the second berth
+column. A 100 Hz calculation against station boxes put the pivot just
+1.10 m from the roof and wall corner in slot 1. This was insufficient to
+guarantee clearance for the whole fleet. Recheck the raised path using
+`Dorbit.Flight.FleetArt`. It samples the exterior at 120 Hz in all ten
+slots against all 166 shapes using the largest pivot-centred hull sphere.
+It excludes the intentional lift from the pad, other players and the camera.
+Recheck skipped launches, incoming warnings and the four longer chase
+setbacks with the standard HUD.
+
 ## Release boundary
 
 Use only private desktops and isolated copies with artificial pilots.
