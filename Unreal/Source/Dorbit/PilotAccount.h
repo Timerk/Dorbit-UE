@@ -229,6 +229,15 @@ struct PilotAccount
             if (!flush && !expired && ++pendingTicks < interval) return true;
         }
         pendingTicks = 0;
+        auto next = combatCheckpoint(pilot);
+        if (!pilot.victory) return save(next);
+        if (!GalaxyGates::award(next, pilot.victory, pilot.wonItem) || !save(next)) return false;
+        finishVictory(pilot);
+        return true;
+    }
+
+    StationProfile combatCheckpoint(const SentinelPilot& pilot) const
+    {
         auto next = checkpoint();
         next.credits = pilot.credits;
         next.ammo = std::uint32_t(pilot.rounds);
@@ -243,16 +252,16 @@ struct PilotAccount
         next.jobs = pilot.jobs;
         next.expedition = pilot.expedition;
         next.gates = pilot.gates;
-        if (!pilot.victory) return save(next);
-        // Include this tick's last kill, boosts and ammunition in the same
-        // durable record as the award. Never reroll a failed settlement.
-        if (!GalaxyGates::award(next, pilot.victory, pilot.wonItem) || !save(next)) return false;
+        return next;
+    }
+
+    void finishVictory(SentinelPilot& pilot) const
+    {
         pilot.credits = profile.credits;
         pilot.points = profile.points;
         pilot.pulse = profile.arms.pulse;
         pilot.victory = 0;
         pilot.wonItem = false;
-        return true;
     }
 
     bool request(const Input& input, Ship& ship, SentinelPilot& pilot, int slot, std::uint32_t utc = now(),
@@ -403,9 +412,48 @@ struct PilotAccount
             }
             return true;
         }
-        if (input.action == Dock || input.action == Launch)
+        const bool returning = input.action == std::uint32_t(StationAction::ReturnToStation);
+        if (returning || input.action == Dock || input.action == Launch)
         {
-            if (!(input.action == Dock ? visit.canDock(ship) : visit.canLaunch()))
+            if (returning)
+            {
+                // Dorbit flight_session.gd dock_request is an explicit retreat,
+                // including during combat. Ordinary docking still requires a
+                // stopped ship at the outpost. Never bypass a rescue timer.
+                if (!input.valid() || slot < 0 || slot >= Capacity || !ship.id || ship.id != pilot.id ||
+                    ship.life != pilot.life || pilot.escort || ship.docked || input.fire ||
+                    (ship.rescue != std::uint32_t(pilot.respawn)))
+                {
+                    result = StationResult::Invalid;
+                    return true;
+                }
+                if (GalaxyGates::find(ship.map))
+                {
+                    if (!gates || gates->keys[slot] == GalaxyGates::Key{} ||
+                        gates->run.status(gates->keys[slot]).map != ship.map ||
+                        !gates->run.depart(gates->keys[slot], ship.rescue != 0))
+                    {
+                        result = StationResult::Invalid;
+                        return true;
+                    }
+                }
+                else if (!SectorRoutes::find(ship.map))
+                {
+                    result = StationResult::Invalid;
+                    return true;
+                }
+                // Queued commands carry the old life. A projectile that
+                // already spent its ammunition cannot hit a home-sector ID.
+                pilot.rockets.unload();
+                pilot.rockets.pendingCount = 0;
+                pilot.arenaContributed = 0;
+                pilot.intercept = 0;
+                pilot.warningTicks = 0;
+                scan = {};
+                survey = {};
+                attempt = {};
+            }
+            else if (!(input.action == Dock ? visit.canDock(ship) : visit.canLaunch()))
             {
                 result = StationResult::OutOfService;
                 return true;
@@ -413,10 +461,13 @@ struct PilotAccount
             const auto energy = ship.energy;
             const auto cooldown = ship.cooldown;
             const auto locked = ship.locked;
+            const auto jumpCooldown = ship.jumpCooldown;
             ship = Ship{ship.id};
             ship.y = slot % 2 * 480.f;
             ship.z = slot / 2 * 800.f;
-            ship.docked = input.action == Dock;
+            ship.docked = returning || input.action == Dock;
+            ship.rescue = pilot.respawn;
+            ship.jumpCooldown = jumpCooldown;
             ship.model = pilot.model;
             ship.speed = pilot.generators.speedCm();
             ship.energy = energy;

@@ -672,6 +672,25 @@ void AFlightPilot::StationInput(APlayerController& Player)
         AimTarget = AimLife = 0;
         return;
     }
+    if (!bStation || (Panel != EServicePanel::Lasers && Panel != EServicePanel::Generators))
+        EquipmentQuantity = 1;
+    const auto BuySelected = [&](bool bChanged, uint32 Price)
+    {
+        if (bChanged || PC.WasInputKeyJustPressed(EKeys::Tab))
+        {
+            EquipmentQuantity = 1;
+            return false;
+        }
+        // Submit only the last displayed quantity, even during stick repeat.
+        if (PC.WasInputKeyJustPressed(EKeys::One)) return true;
+        const int32 Step = PC.IsInputKeyDown(EKeys::LeftShift) || PC.IsInputKeyDown(EKeys::RightShift) ? 10 : 1;
+        const bool bLess = PC.WasInputKeyJustPressed(EKeys::Hyphen) || PC.WasInputKeyJustPressed(EKeys::Subtract);
+        const bool bMore = PC.WasInputKeyJustPressed(EKeys::Equals) || PC.WasInputKeyJustPressed(EKeys::Add);
+        const int32 Delta = (int32(bMore) - int32(bLess)) * Step + Pad.ScrollX - 10 * Pad.ScrollY;
+        EquipmentQuantity = Equipment::select(EquipmentQuantity, Delta, Price, Combat.View.credits,
+            Player.WasInputKeyJustPressed(EKeys::Home) || Pad.Tap(G::R3), PC.WasInputKeyJustPressed(EKeys::End));
+        return false;
+    };
     if (bStation && PC.WasInputKeyJustPressed(EKeys::Tab))
     {
         Panel = Panel >= EServicePanel::Count ? EServicePanel::Services :
@@ -753,10 +772,15 @@ void AFlightPilot::StationInput(APlayerController& Player)
         if (PC.WasInputKeyJustPressed(EKeys::Down)) GateIndex = (GateIndex + 1) % 3;
         if (PC.WasInputKeyJustPressed(EKeys::One)) Action = uint32(StationAction::GateSignal) + GateIndex;
         else if (PC.WasInputKeyJustPressed(EKeys::Two)) Action = uint32(StationAction::GateAssemble) + GateIndex;
-        else if (PC.WasInputKeyJustPressed(EKeys::Three) && Combat.View.gate.openMap())
+        else if (PC.WasInputKeyJustPressed(EKeys::Three))
         {
+            const auto& Run = Combat.View.gate;
+            const bool bInside = GalaxyGates::find(Drive.Ship.map) != nullptr;
+            if (!Run.canMark(Drive.Ship.map)) return;
+            if (Drive.Ship.docked) Action = Launch;
             bStation = false;
-            DestinationIndex = Drive.Ship.map ? 0 : INDEX_NONE;
+            Drive.MarkedGate = Drive.Ship.map && !bInside ? Run.openMap() : 0;
+            DestinationIndex = Drive.MarkedGate ? 0 : INDEX_NONE;
             ChooseGate();
             if (!Drive.Ship.map) Waypoint = RiftWaypoint;
         }
@@ -873,12 +897,13 @@ void AFlightPilot::StationInput(APlayerController& Player)
     }
     else if (bStation && Panel == EServicePanel::Lasers)
     {
+        const uint32 Previous = LaserIndex;
         if (PC.WasInputKeyJustPressed(EKeys::Up)) LaserIndex = (LaserIndex + 4) % 5;
         if (PC.WasInputKeyJustPressed(EKeys::Down)) LaserIndex = (LaserIndex + 1) % 5;
         const auto Slots = ShipCatalog[Combat.View.yard.active].lasers;
         if (PC.WasInputKeyJustPressed(EKeys::Left)) LaserSlot = (LaserSlot + Slots - 1) % Slots;
         if (PC.WasInputKeyJustPressed(EKeys::Right)) LaserSlot = (LaserSlot + 1) % Slots;
-        if (PC.WasInputKeyJustPressed(EKeys::One))
+        if (BuySelected(Previous != LaserIndex, LaserCatalog[LaserIndex].price))
             Action = uint32(StationAction::BuyLaser) + LaserIndex;
         if (PC.WasInputKeyJustPressed(EKeys::Two))
             Action = uint32(slotAction(true, LaserSlot, false, LaserIndex));
@@ -892,12 +917,13 @@ void AFlightPilot::StationInput(APlayerController& Player)
     }
     else if (bStation && Panel == EServicePanel::Generators)
     {
+        const uint32 Previous = GeneratorIndex;
         if (PC.WasInputKeyJustPressed(EKeys::Up)) GeneratorIndex = (GeneratorIndex + 13) % 14;
         if (PC.WasInputKeyJustPressed(EKeys::Down)) GeneratorIndex = (GeneratorIndex + 1) % 14;
         const auto Slots = ShipCatalog[Combat.View.yard.active].generators;
         if (PC.WasInputKeyJustPressed(EKeys::Left)) SlotIndex = (SlotIndex + Slots - 1) % Slots;
         if (PC.WasInputKeyJustPressed(EKeys::Right)) SlotIndex = (SlotIndex + 1) % Slots;
-        if (PC.WasInputKeyJustPressed(EKeys::One))
+        if (BuySelected(Previous != GeneratorIndex, GeneratorCatalog[GeneratorIndex].price))
             Action = uint32(StationAction::BuyGenerator) + GeneratorIndex;
         if (PC.WasInputKeyJustPressed(EKeys::Two))
             Action = uint32(slotAction(false, SlotIndex, false, GeneratorIndex));
@@ -1048,6 +1074,8 @@ void AFlightPilot::StationInput(APlayerController& Player)
     Combat.bAuto = false;
     OrderedBatches = bStation && Panel == EServicePanel::Armory ? Batches : 1;
     if (collectorOrder(StationAction(Action))) OrderedBatches = RobotCount;
+    if (equipmentPurchase(StationAction(Action)) && Action != uint32(StationAction::BuyTern))
+        OrderedBatches = EquipmentQuantity;
     if (abandonHunt(StationAction(Action)))
     {
         const auto* Run = Hunts::find(Combat.View, Hunts::offer(StationAction(Action)).species);
@@ -1090,6 +1118,9 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
         !MainMenu.bReleasing && !FirstFlight.InConsole() && !bStation && !Trade.open && !Chart.bOpen && !Chart.bRelease;
     Pad.Sample(PC, Seconds, bInFlight);
     CoachFlight(PC, Seconds);
+    Menu.bCanReturn = bCampaign && !MainMenu.Visible() && !FirstFlight.InConsole() && !bStation &&
+        !Chart.bOpen && !Deck.bOpen && !Trade.open && !Drive.Ship.docked && !bSaveError && !Action && !Weapon &&
+        (Link ? Link->Ready() : Solo.IsValid());
     const bool bShortcuts = Menu.bOpen && !Menu.bReleasing && !Pad.bSettings && !MainMenu.Visible() &&
         !FirstFlight.InConsole() && !bStation && !bTrial;
     const bool bStory = bShortcuts && bCampaign && Pad.Tap(G::L3);
@@ -1130,7 +1161,24 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
     const bool bPanelBack = (Chart.bOpen || bStation) && Pad.Tap(G::Start) && !Menu.bOpen;
     const bool bFlightMenu = !bEditing && !bLaunching && !bTrading && !bPanelBack &&
         Menu.Poll(PC, !Chart.bOpen && !bStation && !Drive.Navigator.enabled());
-    if (bFlightMenu && !Menu.bOpen && FlightControlsHeld(PC)) Menu.bOpen = Menu.bReleasing = true;
+    if (bFlightMenu && Menu.bRequestReturn)
+    {
+        Menu.bRequestReturn = false;
+        Menu.ReturnUntil = 0.;
+        if (Menu.bCanReturn)
+        {
+            PreflightOrder(uint32(DorbitFlight::StationAction::ReturnToStation));
+            if (MainMenu.bEnabled)
+            {
+                FirstFlight.Stage = FFirstFlight::EStage::Berthing;
+                FirstFlight.Row = 0;
+                MainMenu.bReleasing = true;
+                Menu.bOpen = Menu.bReleasing = false;
+            }
+        }
+    }
+    if (bFlightMenu && !FirstFlight.InConsole() && !Menu.bOpen && FlightControlsHeld(PC))
+        Menu.bOpen = Menu.bReleasing = true;
     const bool bMenu = bEditing || bLaunching || bTrading || bFlightMenu;
     if (bMenu) Chart.Close();
     // The berth can open services while docked. Process station orders there
@@ -1218,6 +1266,7 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
     if (!bTrial && !bStation && bCycle && PC.WasInputKeyJustPressed(EKeys::M))
     {
         const auto& Sectors = DorbitFlight::SectorRoutes::Sectors;
+        Drive.MarkedGate = 0;
         ++DestinationIndex;
         if (DestinationIndex < int32(Sectors.size()) && Sectors[DestinationIndex].id == Drive.Ship.map)
             ++DestinationIndex;
@@ -1492,7 +1541,23 @@ void AFlightPilot::Fly(DorbitFlight::Input Command, float Seconds)
             bStation = false;
             if (MainMenu.bEnabled) LeaveServer(TEXT("Connection lost. Check the server and reconnect."));
         }
-        else if (!FFlightLink::IsWingman()) PresentCombat(Link->Encounter());
+        else if (!FFlightLink::IsWingman())
+        {
+            // Interactive -FlightServer clients bypass address entry. Start
+            // their console only after the first validated docked snapshot.
+            if (!MainMenu.bEnabled && !Combat.bAnchored && bCampaign && Drive.Ship.docked && !FApp::IsUnattended())
+            {
+                FString Endpoint;
+                if (FParse::Value(FCommandLine::Get(), TEXT("FlightServer="), Endpoint) &&
+                    Endpoint.Split(TEXT(":"), &MainMenu.Host, &MainMenu.Port))
+                {
+                    MainMenu.bEnabled = true;
+                    MainMenu.Open(FFlightLaunch::EPage::Closed);
+                    FirstFlight.Begin(true);
+                }
+            }
+            PresentCombat(Link->Encounter());
+        }
         return;
     }
     for (int32 Step = Drive.Steps(Seconds); Step > 0; --Step)
@@ -1601,6 +1666,14 @@ void AFlightPilot::UpdateEscort(float Seconds)
 
 void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
 {
+    // A portal selected from another sector uses the M1 route until the final hop.
+    if (DestinationIndex != 0) Drive.MarkedGate = 0;
+    if (Drive.MarkedGate && (Drive.MarkedGate != View.gate.openMap() || !View.gate.lives))
+    {
+        Drive.CancelRoute();
+        Drive.MarkedGate = 0;
+        Waypoint = DestinationIndex = INDEX_NONE;
+    }
     const bool bTransit = View.life != Combat.View.life && Drive.Ship.jumpCooldown;
     if (DisplayedMap != Drive.Ship.map || bTransit)
     {
@@ -1625,6 +1698,11 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
         PendingLook = FVector2D::ZeroVector;
         SetActorRotation(FRotator(Drive.Ship.pitch, Drive.Ship.yaw, 0.));
         ChooseGate();
+        if (!Drive.Ship.map && Drive.MarkedGate)
+        {
+            Waypoint = RiftWaypoint;
+            Drive.MarkedGate = 0;
+        }
     }
     if (Sector.IsValid()) Sector->ShowRift(Drive.Ship.map ? 0 : View.gate.openMap());
     if ((IsEmitter(Waypoint) && !View.assault.visible(View.campaign.state.step)) ||
@@ -1654,6 +1732,7 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
     namespace Hunts = DorbitFlight::Hunts;
     const auto Order = DorbitFlight::StationAction(Action);
     const bool bConfirmed = Action && View.handled == Request && View.result == uint32(DorbitFlight::StationResult::Ok);
+    if (bConfirmed && DorbitFlight::equipmentPurchase(DorbitFlight::StationAction(Action))) EquipmentQuantity = 1;
     if (bConfirmed && DorbitFlight::engineeringOrder(Order))
     {
         auto Item = DorbitFlight::Engineering::Item::read(WorkshopOrder);
@@ -1706,21 +1785,26 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
     namespace G = DorbitFlight::GalaxyGates;
     if (Combat.bAnchored)
     {
+        FString Collected;
         for (uint32 I = 0; I < 3; ++I)
         {
             const auto& Stock = View.gate.progress.gates[I];
             const auto& Before = Old.gate.progress.gates[I];
             if (Stock.parts <= Before.parts) continue;
-            const auto& Gate = G::Catalog[I];
-            HuntReceipt = FString::Printf(TEXT("%s    +%u parts    /    %u of %u"),
-                UTF8_TO_TCHAR(Gate.name), Stock.parts - Before.parts, Stock.parts, Gate.cost);
+            if (!Collected.IsEmpty()) Collected += TEXT("    /    ");
+            Collected += FString::Printf(TEXT("%s +%u parts (%u/%u)"),
+                UTF8_TO_TCHAR(G::DropView::names(1u << I)), Stock.parts - Before.parts, Stock.parts, G::Catalog[I].cost);
             if (Stock.signal == G::SignalState::Done && Before.signal == G::SignalState::Active)
-                HuntReceipt += FString::Printf(TEXT("    +%u CR    +%u RP"), Gate.signal.credits, Gate.signal.research);
+                Collected += TEXT("    Operation complete");
+        }
+        if (!Collected.IsEmpty())
+        {
+            HuntReceipt = MoveTemp(Collected);
             PayoutUntil = FPlatformTime::Seconds() + 5.;
         }
         if (View.gate.entered && View.gate.phase == G::Phase::Victory && Old.gate.phase != G::Phase::Victory)
         {
-            HuntReceipt = FString::Printf(TEXT("Gate victory    +%u CR    +%u RP    +%u Pulse IV"),
+            HuntReceipt = FString::Printf(TEXT("Gate victory    /    Net gains    +%u CR    +%u RP    +%u Pulse IV"),
                 View.credits - FMath::Min(Old.credits, View.credits), View.points - FMath::Min(Old.points, View.points),
                 View.pulse[2] - FMath::Min(Old.pulse[2], View.pulse[2]));
             if (View.bay.owned.back() > Old.bay.owned.back()) HuntReceipt += TEXT("    +Tern V");
@@ -1728,6 +1812,13 @@ void AFlightPilot::PresentCombat(const DorbitFlight::EncounterView& View)
             if (View.generators.owned[Ward] > Old.generators.owned[Ward]) HuntReceipt += TEXT("    +Ward IV");
             PayoutUntil = FPlatformTime::Seconds() + 8.;
         }
+    }
+    if (Old.gate.map && View.drops.closed)
+    {
+        HuntReceipt = View.drops.closed == G::DropView::Exhausted ?
+            TEXT("Gate lost    /    No lives left among the entrants") :
+            TEXT("Gate closed    /    Arena empty for two minutes");
+        PayoutUntil = FPlatformTime::Seconds() + 8.;
     }
     uint32 Delivered = Old.shipment.deliveredUnits(View.shipment);
     const bool bExpress = Action == uint32(DorbitFlight::StationAction::Express) &&
@@ -2766,6 +2857,20 @@ void AFlightHUD::DrawHUD()
         const auto Inventory = Pilot->bStation ? DorbitFlight::ownerProfile(Fight) : DorbitFlight::StationProfile{};
         DorbitFlight::ShipStock StoredGear;
         if (Pilot->bStation) StoredGear.load(Inventory);
+        const auto DrawOrder = [&](uint32 Price, float AtY)
+        {
+            if (!Price)
+            {
+                Label(TEXT("Unavailable for purchase"), Left, AtY, Amber, LabelFont);
+                return;
+            }
+            const auto Bill = DorbitFlight::Equipment::quote(Price, Pilot->EquipmentQuantity, Fight.credits);
+            Label(FString::Printf(TEXT("Buy %u    /    %u CR total    /    %u CR %s"),
+                Pilot->EquipmentQuantity, Bill.total, Bill.shortfall ? Bill.shortfall : Bill.remaining,
+                Bill.shortfall ? TEXT("short") : TEXT("left")), Left, AtY, Bill.affordable() ? White : Amber, LabelFont);
+            Label(Pad.bActive ? TEXT("RS horizontal  1    vertical  10    /    R3  Reset    Y  Max") :
+                TEXT("- / +  Quantity    Shift  10    /    Home  Reset    End  Max"), Left + 600.f, AtY, Ice, KeyFont);
+        };
         namespace Hunts = DorbitFlight::Hunts;
         const auto* ActiveGate = Galaxy::find(GateRun.map);
         if (Pilot->bStation && Pilot->Panel == EServicePanel::Engineering)
@@ -2782,7 +2887,7 @@ void AFlightHUD::DrawHUD()
             const auto& Signal = Gate.signal;
             const auto& Stock = GateRun.progress.gates[Index];
             const auto& Reward = Gate.reward;
-            FlightPanel(X - 18, Y - 24, 1120, 330);
+            FlightPanel(X - 18, Y - 24, 1120, 350);
             Label(TEXT("GALAXY GATES    /    Up and Down to select    /    Tab for services"), X, Y, Ice, KeyFont);
             for (uint32 I = 0; I < 3; ++I)
             {
@@ -2807,12 +2912,30 @@ void AFlightHUD::DrawHUD()
             Label(FString::Printf(TEXT("Victory    +%u CR    +%u RP    +%u Pulse IV    /    %u%% %s"),
                 Reward.credits, Reward.research, Reward.pulseIV, Reward.percent,
                 Reward.item == Galaxy::Item::TernV ? TEXT("Tern V") : TEXT("Ward IV")), Detail, Y + 182, White, LabelFont);
-            Label(TEXT("Fly within 12 m of drops. Parts use no cargo space. Active operations guarantee a part per qualifying kill."),
-                X, Y + 236, Muted, LabelFont);
-            Label(GateRun.openMap() ? FString::Printf(TEXT("3    Mark %s on M1    /    P for autopilot    /    J within 50 m"),
-                UTF8_TO_TCHAR(ActiveGate->name)) : ActiveGate ? FString(TEXT("Victory    /    Wait for the arena to close")) :
-                FString(TEXT("A gate opens on M1. Two minutes without pilots inside ends the run. Spent parts are lost.")),
-                X, Y + 272, Ice, KeyFont);
+            static constexpr const TCHAR* Briefings[] = {
+                TEXT("Dr. Imani Sato    /    Track the signal on M2. Recover the gate segments from patrol wrecks."),
+                TEXT("Chief Engineer Tomas Brell    /    The siege manifest points to M3. Bring back heavy gate segments."),
+                TEXT("Commander Rhea Vance    /    We decoded the M4 relay. Intercept the patrols and recover their cores.")
+            };
+            Label(Briefings[Index], X, Y + 216, White, LabelFont);
+            Label(TEXT("Active operation    /    Help kill a patrol on that map to guarantee a matching part in its loot."),
+                X, Y + 241, Muted, LabelFont);
+            Label(TEXT("Amber diamond    /    Fly within 12 m. Parts fit even with a full hold, up to 999 per gate."),
+                X, Y + 266, Muted, LabelFont);
+            FString Guide;
+            if (bExitSealed) Guide = TEXT("Exit sealed    /    Clear the wave first");
+            else if (Arena) Guide = TEXT("3    Mark exit to M1    /    P to approach    /    J within 50 m");
+            else if (ActiveGate && !GateRun.openMap()) Guide = TEXT("Victory    /    Wait for the arena to close");
+            else if (ActiveGate && !GateRun.lives) Guide = TEXT("No lives left    /    Your crew can finish the run");
+            else if (ActiveGate)
+                Guide = FString::Printf(TEXT("3    %s %s on M1    /    P to approach    /    J within 50 m"),
+                    Drive.Ship.docked ? TEXT("Launch and mark") : TEXT("Mark"), UTF8_TO_TCHAR(ActiveGate->name));
+            else if (Fight.drops.closed == Galaxy::DropView::Exhausted)
+                Guide = TEXT("Last gate lost    /    All entrants ran out of lives. Assemble a new gate to try again.");
+            else if (Fight.drops.closed == Galaxy::DropView::Abandoned)
+                Guide = TEXT("Last gate closed    /    Arena empty for two minutes. Assemble a new gate to try again.");
+            else Guide = TEXT("Gates open on M1 and close after two empty minutes. Spent parts are lost.");
+            Label(Guide, X, Y + 294, Ice, KeyFont);
         }
         else if (Pilot->bStation && Pilot->Panel == EServicePanel::Hunts)
         {
@@ -3017,7 +3140,7 @@ void AFlightHUD::DrawHUD()
             const auto Fit = DorbitFlight::shipLoadout(Inventory, Fight.yard.active);
             const auto& Catalog = DorbitFlight::LaserCatalog;
             const float X = Left, Y = 166.f;
-            FlightPanel(X - 18, Y - 24, 1200, 302);
+            FlightPanel(X - 18, Y - 24, 1320, 332);
             Label(TEXT("LASERS    /    Up or Down for model    /    Left or Right for slot    /    Tab for shipping"),
                 X, Y, Ice, KeyFont);
             for (uint32 I = 0; I < 5; ++I)
@@ -3043,7 +3166,8 @@ void AFlightHUD::DrawHUD()
                 Tiers[Pilot->Pulse], DorbitFlight::LaserBay::damage(Fit.lasers, Fight.skills.bonus(DorbitFlight::Skill::Targeting),
                     Fight.boosts, Fight.engineering.fitted[Fight.yard.active].lasers) * (1 + Pilot->Pulse)),
                 X, Y + 201, White, LabelFont);
-            Label(TEXT("1  Buy    /    2  Fit highest level    /    3  Store    /    0  Engineering and individual copies"), X, Y + 240, Ice, KeyFont);
+            Label(TEXT("1  Buy    /    2  Fit highest level    /    3  Store    /    0  Engineering and individual copies"), X, Y + 235, Ice, KeyFont);
+            DrawOrder(Catalog[Pilot->LaserIndex].price, Y + 269);
         }
         else if (Pilot->bStation && Pilot->Panel == EServicePanel::Generators)
         {
@@ -3051,7 +3175,7 @@ void AFlightHUD::DrawHUD()
             const auto Stats = Fight.boosts.stats(DorbitFlight::shipStats(Inventory).generators);
             const auto& Catalog = DorbitFlight::GeneratorCatalog;
             const float X = Left, Y = 166.f;
-            FlightPanel(X - 18, Y - 24, 1470, 340);
+            FlightPanel(X - 18, Y - 24, 1470, 366);
             Label(TEXT("GENERATORS    /    Up or Down for model    /    Left or Right for slot    /    Tab for lasers"),
                 X, Y, Ice, KeyFont);
             for (uint32 I = 0; I < 14; ++I)
@@ -3077,7 +3201,8 @@ void AFlightHUD::DrawHUD()
                 Item.speed, Item.shield, 100. * Item.absorption, 100. * Item.regenBonus), X, Y + 220, Ice, LabelFont);
             Label(FString::Printf(TEXT("Fitted    %.1f m/s    %.1f boosted    %.0f shield    %.1f%% absorption    %.1f shield/s"),
                 Stats.speed, Stats.boost, Stats.shield, 100. * Stats.absorption, Stats.regenPerSecond()), X, Y + 246, White, LabelFont);
-            Label(TEXT("1  Buy    /    2  Fit highest level    /    3  Store    /    0  Engineering and individual copies"), X, Y + 280, Ice, KeyFont);
+            Label(TEXT("1  Buy    /    2  Fit highest level    /    3  Store    /    0  Engineering and individual copies"), X, Y + 275, Ice, KeyFont);
+            DrawOrder(Item.price, Y + 305);
         }
         else if (Pilot->bStation && Pilot->Panel == EServicePanel::Extras && Pilot->bUtilities)
         {
@@ -3416,7 +3541,7 @@ void AFlightHUD::DrawHUD()
             const uint32 Seconds = (GateRun.ticks + 59) / 60;
             FString Stage;
             if (bVictory) Stage = FString::Printf(TEXT("Victory    /    Closing in %u s"), Seconds);
-            else if (!GateRun.pilots) Stage = TEXT("Paused    /    Enter on M1");
+            else if (!GateRun.pilots) Stage = GateRun.lives ? TEXT("Paused    /    Enter on M1") : TEXT("Paused");
             else if (bFighting) Stage = FString::Printf(TEXT("Wave %u / %u"), GateRun.wave, ActiveGate->waves);
             else Stage = FString::Printf(TEXT("Wave %u / %u in %u s"), GateRun.wave + 1, ActiveGate->waves, Seconds);
             Label(FString::Printf(TEXT("%s    /    %s    /    %u %s    /    %u %s"),
@@ -4110,35 +4235,44 @@ void AFlightHUD::DrawHUD()
 
     // Reserve ships, incoming fire and identification cards before salvage.
     // Mark all drops before adding text so one card cannot hide a nearby box.
-    struct FDrop { FVector2D At; double Distance; uint32 Amount; bool bFlashing; };
+    struct FDrop { FVector2D At; double Distance; uint32 Amount; uint8 Parts; bool bFlashing; };
     TArray<FDrop, TInlineAllocator<8>> Drops;
     for (const auto& Unit : Fight.contacts)
     {
         FVector2D At;
         if (!Unit.id || !Unit.loot || !ContactPixel({Unit.drop.x, Unit.drop.y, Unit.drop.z}, At)) continue;
         const FVector Point(Unit.drop.x, Unit.drop.y, Unit.drop.z);
-        Drops.Add(FDrop{At, FVector::Distance(Origin, Point), Unit.loot, Pilot->Sector->ShowingKillFlash(Unit.id)});
+        Drops.Add(FDrop{At, FVector::Distance(Origin, Point), Unit.loot,
+            Fight.drops.parts[Unit.id - 1], Pilot->Sector->ShowingKillFlash(Unit.id)});
     }
-    Drops.Sort([](const FDrop& A, const FDrop& B) { return A.Distance < B.Distance; });
+    Drops.Sort([](const FDrop& A, const FDrop& B)
+    {
+        if (bool(A.Parts) != bool(B.Parts)) return A.Parts != 0;
+        return A.Distance < B.Distance;
+    });
     for (const auto& Drop : Drops)
     {
         const auto At = Drop.At;
-        if (!Clear(At, {10., 10.})) continue;
+        const int32 Radius = Drop.Parts ? 12 : 8;
+        const FVector2D Half(Radius + 2.);
+        if (!Clear(At, Half)) continue;
         // The entire explosion can be smaller than the diamond. Keep the
         // range caption immediately, but let the flash show through first.
-        Labels.Emplace(At - FVector2D(10.), At + FVector2D(10.));
+        Labels.Emplace(At - Half, At + Half);
         if (Drop.bFlashing) continue;
-        for (int32 X : {-8, 8})
-            for (int32 Y : {-8, 8})
+        for (int32 X : {-Radius, Radius})
+            for (int32 Y : {-Radius, Radius})
             {
                 Stroke(At + FVector2D(X, 0), At + FVector2D(0, Y), Ink, 4.f);
-                Stroke(At + FVector2D(X, 0), At + FVector2D(0, Y), Ice, 2.f);
+                Stroke(At + FVector2D(X, 0), At + FVector2D(0, Y), Drop.Parts ? Amber : Ice, 2.f);
             }
     }
     bool bPickupHint = false;
     for (const auto& Drop : Drops)
     {
-        const auto Text = FString::Printf(TEXT("Loot %u   %s"), Drop.Amount, *FlightRange(Drop.Distance));
+        const auto Text = Drop.Parts ? FString::Printf(TEXT("%s parts   %s"),
+            UTF8_TO_TCHAR(Galaxy::DropView::names(Drop.Parts)), *FlightRange(Drop.Distance)) :
+            FString::Printf(TEXT("Loot %u   %s"), Drop.Amount, *FlightRange(Drop.Distance));
         if ((!bPickupHint || Drop.Distance <= 12000.) && ContactCaption(Drop.At, Text + TEXT("   /   Fly within 12 m"), 57.))
             bPickupHint = true;
         else ContactCaption(Drop.At, Text, 57.);

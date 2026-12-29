@@ -66,7 +66,11 @@ Services choose 7 for Shipyard, 8 for Hunts, 9 for Gates or 0 for
 Engineering. The footer shows the selected number. Hold L3 for Shift
 orders. X and Y perform Home and End. On Lasers and Generators, select a
 model and slot with the D-pad, then press X to store the fitted item or
-fit the selected model in an empty slot. In Armory, RS left, right, up
+fit the selected model in an empty slot. For a purchase, move RS left
+or right to change quantity by one, down or up by ten. R3 resets to one.
+Y selects the affordable maximum up to 999, or one when funds are short.
+Check the quoted total and select order 1 with LT / RT, then press A.
+In Armory, RS left, right, up
 and down cycle Pulse, cycle Kite, change Rook and unload respectively.
 In Journal and Roll Call, RS left and right change radio volume.
 View submits a dock or launch request.
@@ -79,7 +83,7 @@ credits and X reverts. B requests cancellation.
 ## Evidence and limits
 
 The reference is [Dorbit b2c22a9b](https://github.com/Timerk/Dorbit/blob/b2c22a9b/docs/PLAYING.md#playing-with-a-controller).
-The Unreal client shapes both sticks and chooses legal v30 thrust commands
+The Unreal client shapes both sticks and chooses legal v31 thrust commands
 at 60 Hz using predicted velocity. Guest and network flight share this
 step. Straight and diagonal speeds approximate the requested movement.
 Cruise keeps thrust engaged, so partial deflection can reach full cruise

@@ -171,7 +171,8 @@ void AFlightHUD::DrawPreflight(const AFlightPilot& Pilot)
         Item.Scale = FVector2D(Size * S);
         Canvas->DrawItem(Item);
     };
-    const bool bAvailable = Visit.Stage == Stage::Ready && !Pilot.Action && !Pilot.Weapon && !Pilot.bSaveError;
+    const bool bAvailable = Visit.Stage == Stage::Ready && !Pilot.Action && !Pilot.Weapon &&
+        !Pilot.bSaveError && !Fight.rescue;
     const bool bAway = Visit.Stage == Stage::Unavailable;
     const auto Button = [&](int32 Index, const TCHAR* Name, const TCHAR* Key, bool bEnabled = true)
     {
@@ -192,6 +193,7 @@ void AFlightHUD::DrawPreflight(const AFlightPilot& Pilot)
     Text(TEXT("PREFLIGHT"), 46, 94, 246, White, .92f, true);
     Text(Pilot.bSaveError ? TEXT("Save failed. Flight paused.") :
         bAway ? TEXT("Dock unavailable. Return to flight.") :
+        Fight.rescue ? TEXT("Awaiting rescue at Outpost 01") :
         Visit.Stage == Stage::Departing ? TEXT("Waiting for launch clearance") :
         Visit.Stage == Stage::Berthing ? TEXT("Requesting a berth") :
         bAvailable ? TEXT("OUTPOST 01   /   DOCKED") : TEXT("Waiting for station"), 46, 125, 246, Amber);

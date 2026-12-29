@@ -18,7 +18,7 @@ struct FFlightMenuLayout
 
 struct FFlightMenu
 {
-    enum ERow { Sensitivity, Invert, Volume, Ambience, Mute, Night, ReduceMotion, SolidText, Performance, Resume, Count };
+    enum ERow { Sensitivity, Invert, Volume, Ambience, Mute, Night, ReduceMotion, SolidText, Performance, ReturnToStation, Resume, Count };
     enum class ECue { Click, Pulse, Damage, Rocket, Shield, Break, Blast, Engine,
         Receiver, Latch, Crossing, Miss, Keel, Deck, Crown, Hollow };
 
@@ -29,6 +29,11 @@ struct FFlightMenu
     bool bInvert = false, bMuted = false, bReducedMotion = false, bPerformance = false;
     int32 Row = Sensitivity;
     bool bOpen = false, bReleasing = false, bSaveFailed = false;
+    bool bCanReturn = false, bRequestReturn = false;
+    double ReturnUntil = 0.;
+    int32 Rows() const { return bCanReturn ? Count : Count - 1; }
+    int32 Item(int32 Index) const { return !bCanReturn && Index == ReturnToStation ? Resume : Index; }
+    float Pitch() const { return bCanReturn ? 28.f : 31.f; }
     FString Path;
     FFlightGamepad Pad;
 

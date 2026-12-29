@@ -99,7 +99,8 @@ void mixed()
         assert(g.buy(model, money) == R::Ok);
         assert(g.fit(model, slot++) == R::Ok);
     }
-    assert(!money && !g.valid(7) && g.valid(8));
+    // The two Ward Flux units can also come from one order.
+    assert(!money && !g.valid(6) && g.valid(7) && g.valid(8));
     const auto stats = g.stats();
     assert(stats.speed == 51 && stats.boost == 93 && stats.shield == 17400);
     assert(nearValue(stats.absorption, 12880. / 17400.));
@@ -266,7 +267,9 @@ void malformed()
     g = {};
     g.owned[G::WardI] = G::RevisionLimit;
     assert(g.buy(G::WardI, credits) == R::Ok && g.valid(G::RevisionLimit));
-    assert(!g.valid(G::RevisionLimit - 1) && g.fit(G::WardI, 2) == R::Invalid);
+    assert(g.buy(G::WardI, credits) == R::Invalid); // Starter plus the ownership ceiling.
+    const auto minimum = (G::RevisionLimit + Equipment::MaxQuantity - 1) / Equipment::MaxQuantity;
+    assert(!g.valid(minimum - 1) && g.valid(minimum));
 }
 }
 

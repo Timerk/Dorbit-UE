@@ -300,7 +300,9 @@ inline bool validShipyard(const Profile& p)
     kit.controller = starter.controller;
     kit.enabled = starter.enabled;
     const auto budget = p.revision - std::uint32_t(required);
-    return bay.valid(p.owned, bay.count(1), budget) && generators.valid(budget, true) &&
+    // A single equipment order cannot acquire both a laser and a generator.
+    auto equipmentBudget = budget;
+    return bay.reserveRevisions(p.owned, bay.count(1), equipmentBudget) && generators.valid(equipmentBudget, true) &&
         arms.valid(budget) && kit.valid(budget);
 }
 

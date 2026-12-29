@@ -16,7 +16,7 @@ class SectorWorld
     static constexpr auto ArenaIndex = SectorRoutes::Sectors.size();
     std::array<Encounter, ArenaIndex + 1> sectors{};
     std::array<StoryIntercepts, ArenaIndex> intercepts{};
-    std::uint32_t storyTick = 0;
+    std::uint32_t storyTick = 0, closedGate = 0;
     std::mt19937 director, patrolRandom;
     std::array<std::size_t, Capacity> membership{};
 
@@ -103,6 +103,8 @@ class SectorWorld
                     pilot(i).wonItem = step.awards[n].item;
                 }
         if (!step.closing()) return;
+        if (step.event == GalaxyGates::Event::Abandoned) closedGate = GalaxyGates::DropView::Abandoned;
+        if (step.event == GalaxyGates::Event::Exhausted) closedGate = GalaxyGates::DropView::Exhausted;
         for (int i = 0; i < Capacity; ++i)
             if (membership[i] == ArenaIndex)
             {
@@ -164,6 +166,7 @@ public:
         result.assault = assault.view(gates.keys[slot]);
         auto& g = result.gate;
         g.map = status.map;
+        if (!g.map) result.drops.closed = closedGate;
         g.phase = status.phase;
         g.builder = status.builder;
         g.pilots = status.pilots;
@@ -213,7 +216,11 @@ public:
         }
         sectors.front().fight.fleetPaused = assault.running() && !online;
         ++storyTick;
-        if (!sectors.back().map && gates.run.openMap()) prepareArena(gates.run.openMap());
+        if (!sectors.back().map && gates.run.openMap())
+        {
+            closedGate = 0;
+            prepareArena(gates.run.openMap());
+        }
         for (std::size_t s = 0; s < ArenaIndex + (sectors.back().map != 0); ++s)
         {
             Ship local[Capacity]{};

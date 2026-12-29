@@ -1,5 +1,6 @@
 #pragma once
 
+#include "EquipmentOrder.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -55,7 +56,7 @@ struct Generators
         VectorI, VectorII, VectorIII, VectorIV, VectorV, VectorVI, Ion, Empty
     };
     static_assert(Empty == GeneratorCatalog.size());
-    static constexpr std::uint32_t RevisionLimit = 2000000000;
+    static constexpr std::uint32_t RevisionLimit = ProfileLimit;
 
     // Counts include installed units. A replacement needs just one slot write.
     std::array<std::uint32_t, GeneratorCatalog.size()> owned{1,0,0,0,0,0,0,0,0,0,0,0,0,1};
@@ -64,14 +65,9 @@ struct Generators
     bool valid(std::uint32_t revision, bool allowTrades = false) const
     {
         if (revision > RevisionLimit || (!allowTrades && (!owned[WardI] || owned[Ion] != 1))) return false;
-        // Each non-starter acquisition and each changed slot costs at least
-        // one transaction. Other station actions also advance the revision.
         std::uint64_t required = 0;
         for (std::size_t i = 0; i < owned.size(); ++i)
-        {
-            if (i == WardI || i == Ion) required += owned[i] ? owned[i] - 1 : 1;
-            else required += owned[i];
-        }
+            required += Equipment::minimumOrders(owned[i], i == WardI || i == Ion, GeneratorCatalog[i].price);
         auto remaining = owned;
         constexpr Generators starter{};
         for (std::size_t i = 0; i < slots.size(); ++i)
@@ -97,15 +93,17 @@ struct Generators
     }
 
     // The caller checks valid(currentRevision) and advances it once on Ok.
-    GeneratorResult buy(std::size_t model, std::uint32_t& credits, bool allowTrades = false)
+    GeneratorResult buy(std::size_t model, std::uint32_t& credits, bool allowTrades = false, std::uint32_t quantity = 1)
     {
         using R = GeneratorResult;
         if (model >= owned.size() || !valid(RevisionLimit - 1, allowTrades)) return R::Invalid;
         const auto price = GeneratorCatalog[model].price;
         if (!price) return R::Unavailable;
-        if (credits < price) return R::InsufficientCredits;
-        credits -= price;
-        ++owned[model];
+        const auto bill = Equipment::quote(price, quantity, credits);
+        if (!bill.total || quantity > Equipment::capacity(model == WardI) - owned[model]) return R::Invalid;
+        if (!bill.affordable()) return R::InsufficientCredits;
+        credits = bill.remaining;
+        owned[model] += quantity;
         return R::Ok;
     }
 

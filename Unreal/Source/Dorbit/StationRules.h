@@ -42,7 +42,7 @@
 
 namespace DorbitFlight
 {
-constexpr std::uint32_t TernPrice = 10000, PulseBatch = 100, PulsePrice = 10;
+constexpr std::uint32_t TernPrice = LaserCatalog[0].price, PulseBatch = 100, PulsePrice = 10;
 
 struct StationProfile
 {
@@ -258,7 +258,8 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
     {
         if (!Engineering::validOrder(manifest, action == StationAction::FitCopy)) return Result::Invalid;
     }
-    else if ((action >= StationAction::BuyShip || acceptHunt(action) || abandonHunt(action)) && manifest != Cargo{}) return Result::Invalid;
+    else if ((action >= StationAction::BuyShip || acceptHunt(action) || abandonHunt(action) ||
+        equipmentPurchase(action)) && manifest != Cargo{}) return Result::Invalid;
     const auto rounds = abandonHunt(action) ? 0u : batches * PulseBatch;
     if (sequence <= profile.revision) return Result::Duplicate;
     if (sequence != profile.revision + 1 || sequence > ProfileLimit) return Result::OutOfSequence;
@@ -350,11 +351,6 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
         profile.cargo[i] += manifest[i];
         break;
     }
-    case StationAction::BuyTern:
-        if (profile.credits < TernPrice) return Result::InsufficientCredits;
-        profile.credits -= TernPrice;
-        ++profile.owned;
-        break;
     case StationAction::FitTern:
     {
         if (!visit.canService(ship)) return Result::OutOfService;
@@ -561,21 +557,24 @@ inline StationResult applyStation(StationProfile& profile, const StationVisit& v
             if (outcome != Result::Ok) return outcome;
             break;
         }
-        if (action >= StationAction::BuyLaser && action < StationAction::FitLaser)
+        if (action == StationAction::BuyTern || (action >= StationAction::BuyLaser && action < StationAction::FitLaser))
         {
-            const auto model = std::uint32_t(action) - std::uint32_t(StationAction::BuyLaser);
+            const auto model = action == StationAction::BuyTern ? 0u :
+                std::uint32_t(action) - std::uint32_t(StationAction::BuyLaser);
             const auto price = LaserCatalog[model].price;
             if (!price) return Result::RewardLaser;
-            if (profile.credits < price) return Result::InsufficientCredits;
-            profile.credits -= price;
-            if (!model) ++profile.owned;
-            else ++profile.bay.owned[model - 1];
+            auto& owned = model ? profile.bay.owned[model - 1] : profile.owned;
+            const auto bill = Equipment::quote(price, batches, profile.credits);
+            if (!bill.total || batches > Equipment::capacity(!model) - owned) return Result::Invalid;
+            if (!bill.affordable()) return Result::InsufficientCredits;
+            profile.credits = bill.remaining;
+            owned += batches;
             break;
         }
         if (action >= StationAction::BuyGenerator && action < StationAction::FitGenerator)
         {
             const auto outcome = profile.generators.buy(std::uint32_t(action) - std::uint32_t(StationAction::BuyGenerator),
-                profile.credits, true);
+                profile.credits, true, batches);
             if (outcome == GeneratorResult::Unavailable) return Result::UnavailableGenerator;
             if (outcome == GeneratorResult::InsufficientCredits) return Result::InsufficientCredits;
             if (outcome != GeneratorResult::Ok) return Result::Invalid;
@@ -896,6 +895,17 @@ struct ProfileFile
         const auto read = load(disk);
         if (read != Result::Ok) return read;
         if (std::memcmp(&disk, &current, sizeof(disk)) != 0) return Result::Stale;
+        const auto check = checkChange(current, next);
+        if (check != Result::Ok) return check;
+        const auto result = save(next, true);
+        if (result == Result::Ok || result == Result::DurabilityUnknown) current = next;
+        return result;
+    }
+
+    // Shared by individual saves and the final pre-award combat checkpoint.
+    static StationResult checkChange(const StationProfile& current, const StationProfile& next)
+    {
+        using Result = StationResult;
         // Entitlements are changed only by the stopped authority's operator.
         if (next.premium != current.premium) return Result::Invalid;
         if (next.shipment.sequence && next.shipment.sequence == current.shipment.sequence &&
@@ -957,9 +967,7 @@ struct ProfileFile
                  next.generators.owned != current.generators.owned ||
                  next.generators.slots != current.generators.slots ||
                  next.bay.owned != current.bay.owned || next.bay.slots != current.bay.slots))) return Result::Invalid;
-        const auto result = save(next, true);
-        if (result == Result::Ok || result == Result::DurabilityUnknown) current = next;
-        return result;
+        return Result::Ok;
     }
 
     StationResult transact(StationProfile& current, const StationVisit& visit, const Ship& ship,

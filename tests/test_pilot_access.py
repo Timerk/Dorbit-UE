@@ -140,6 +140,40 @@ class PilotAccessTest(unittest.TestCase):
         with self.authority():
             self.assertEqual(self.login(self.first)[1][3][17], 0)
 
+    def test_issued_berth_is_visible_to_observer_only_after_launch(self):
+        def command(number, life, action=0):
+            return wire.command(bytes(16), wire.VERSION, number, 1, 0, 0, 0, 0, 0, 0, 0,
+                                life=life, action=action, request=number if action else 0)
+
+        def until(peer, condition):
+            for _ in range(50):
+                _, ack, ships, *_ = wire.snapshot(peer)
+                if condition(ack, ships):
+                    return ships
+            self.fail("No matching berth snapshot")
+
+        with self.authority():
+            peer, (owner, _, ships, *_) = self.login(self.first)
+            self.assertEqual((ships[owner][15], ships[owner][18]), (0, 1))
+            observer, (_, _, others, *_) = self.login(self.other)
+            self.assertEqual(others[owner][18], 1)
+            peer.sendall(command(1, 0))
+            before = until(peer, lambda ack, _: ack >= 1)
+            self.assertEqual(before[owner][:3], ships[owner][:3])
+            peer.sendall(command(2, 0, 6))
+            launched = until(observer, lambda _, s: not s[owner][18])
+            self.assertEqual(launched[owner][15], 1)
+            until(peer, lambda ack, s: ack >= 2 and not s[owner][18])
+            # Leave enough authority ticks between distinct station orders.
+            for _ in range(4):
+                wire.snapshot(peer)
+            peer.sendall(command(3, 1, 572))
+            returned = until(observer, lambda _, s: s[owner][18])
+            self.assertEqual(returned[owner][15], 2)
+            peer.sendall(command(4, 1, 6))
+            stale = until(peer, lambda ack, _: ack >= 4)
+            self.assertEqual((stale[owner][15], stale[owner][18]), (2, 1))
+
     def test_offline_premium_preserves_active_shipment(self):
         def toggle(mode, *, pilot="alex", succeeds=False):
             run = subprocess.run([self.args[0], "--pilots", self.directory, "--premium", pilot, mode],
@@ -208,6 +242,7 @@ class PilotAccessTest(unittest.TestCase):
         with self.authority():
             peer, (owner, ack, ships, *_) = self.login(self.first)
             self.assertEqual((ack, list(ships)), (0, [owner]))
+            self.assertEqual(ships[owner][18], 0)  # Funded --test-pilots starts aloft.
             duplicate, challenge = self.connect()
             duplicate.sendall(proof(self.first, challenge))
             self.closed(duplicate)

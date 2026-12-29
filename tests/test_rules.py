@@ -18,7 +18,7 @@ class GameRulesTest(unittest.TestCase):
                            cwd=work, check=True, timeout=90)
             args = [exe]
             if name in ("flight_autopilot", "map_one_contacts", "patrol_homes", "campaign_play", "campaign_journey",
-                        "roll_call", "expedition", "story_intercepts", "station_assault"):
+                        "roll_call", "expedition", "story_intercepts", "station_assault", "gate_crew"):
                 args.append(source.parents[1] / "Unreal/Server/map1.colliders")
             if snapshots:
                 packets = Path(work) / "snapshots.bin"
@@ -35,6 +35,53 @@ class GameRulesTest(unittest.TestCase):
 
     def test_offline_wingman(self):
         self.run_rules("offline_wingman")
+
+    def test_gate_crew(self):
+        from Unreal import flight_wire as wire
+
+        data = self.run_rules("gate_crew", snapshots=True)
+        self.assertEqual(len(data), 21 * wire.SNAPSHOT_SIZE)
+        sender, reader = socket.socketpair()
+        with sender, reader:
+            reader.settimeout(2)
+
+            def read(pilot, sector):
+                nonlocal data
+                sender.sendall(data[:wire.SNAPSHOT_SIZE])
+                data = data[wire.SNAPSHOT_SIZE:]
+                owner, _, ships, view, contacts, _, _, _, _, gate, *_, drops = wire.snapshot(reader, drops=True)
+                self.assertEqual(owner, pilot)
+                self.assertEqual(list(ships), [1] if sector == 1 else [1, 2])
+                self.assertTrue(all(ship[20] == sector for ship in ships.values()))
+                return view, contacts, gate, drops
+
+            _, _, signal, drops = read(1, 1)
+            self.assertEqual(signal[:3], (0, 1, 0))
+            self.assertTrue(any(mask & 1 for mask in drops[:-1]))
+            _, _, stock, _ = read(1, 1)
+            self.assertEqual(stock[1:3], (2, 0))
+            self.assertGreaterEqual(stock[0], 20)
+            _, _, portal, _ = read(1, 0)
+            self.assertEqual(portal[:3], (stock[0] - 20, 0, 0))
+            self.assertEqual(portal[9:], (4, 1, 1, 0, 0, 720, 3, 0, 0))
+            for wave, count in enumerate((4, 7, 7, 10, 11, 11, 10), 1):
+                for pilot in (1, 2):
+                    _, contacts, gate, _ = read(pilot, 4)
+                    self.assertEqual(gate[9:], (4, 2, 1, 2, wave, 0, 3, 1, 0))
+                    self.assertEqual(sum(not unit[11] for unit in contacts), count)
+
+            awards = {}
+            for pilot in (1, 2):
+                view, contacts, gate, _ = read(pilot, 4)
+                self.assertEqual(gate[9:17], (4, 4, 1, 2, 7, 5400, 3, 1))
+                self.assertTrue(all(unit[11] for unit in contacts))
+                self.assertEqual((view[41], view[44]), (8 if pilot == 1 else 6, 15000))
+                awards[pilot] = view[17], view[41:45], gate[:9]
+            for pilot in (1, 2):
+                view, _, gate, _ = read(pilot, 0)
+                self.assertEqual(gate[9:], (0,) * 9)
+                self.assertEqual((view[17], view[41:45], gate[:9]), awards[pilot])
+
 
     def test_galaxy_gates(self):
         self.run_rules("galaxy_gates")
@@ -135,6 +182,9 @@ class GameRulesTest(unittest.TestCase):
     def test_flight_timing(self):
         self.run_rules("flight_timing")
 
+    def test_equipment_orders(self):
+        self.run_rules("equipment_orders")
+
     def test_lasers(self):
         self.run_rules("laser_bay")
 
@@ -188,6 +238,9 @@ class GameRulesTest(unittest.TestCase):
 
     def test_account(self):
         self.run_rules("pilot_account")
+
+    def test_gate_rewards(self):
+        self.run_rules("gate_rewards")
 
     def test_player_trading(self):
         self.run_rules("player_trading")

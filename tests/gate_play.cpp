@@ -191,9 +191,29 @@ void signalAndMigration()
     t.destroy(0);
     auto& box = t.world.fight(0).boxes[0];
     REQUIRE(box.parts[0] && box.ticks && p.credits == 2900);
+    // The guaranteed operation part must remain visible even with a full hold
+    // and a closer ordinary crate from another life of the same patrol.
+    const auto source = box.source - 1;
+    auto& ordinary = t.world.fight(0).boxes[1];
+    ordinary = {ship.position(), {1}, 600, box.source};
+    const auto shown = t.view();
+    REQUIRE(shown.drops.parts[source] == 1 && shown.contacts[source].loot == box.units());
+    REQUIRE(shown.contacts[source].drop.x == float(box.position.x));
+    auto invalid = shown;
+    invalid.drops.parts[source] = 8;
+    REQUIRE(!validRoster(invalid, ship.map));
+    invalid = shown;
+    invalid.contacts[source].loot = 0;
+    REQUIRE(!validRoster(invalid, ship.map));
+    ordinary.parts = {0, 1, 1};
+    REQUIRE(t.view().drops.parts[source] == 6);
+    REQUIRE(std::string_view(G::DropView::names(6)) == "Korrath + Sylith");
+    ordinary = {};
     SectorRoutes::place(ship, box.position);
     t.tick(12);
     REQUIRE(!box.parts[0] && box.ticks && p.gates.gates[0].progress >= 1);
+    REQUIRE(!t.view().drops.parts[source] && t.view().contacts[source].loot);
+    REQUIRE(p.cargo[0] == p.holdCapacity());
     box.parts[0] = 8 - p.gates.gates[0].progress;
     t.tick(12);
     REQUIRE(p.points == 2 && p.credits == 12900);
@@ -334,6 +354,7 @@ void completedRun(const G::Definition& gate, std::ofstream& snapshots)
         t.tick(t.view().gate.ticks);
         const auto view = t.view();
         REQUIRE(view.gate.wave == wave && view.gate.phase == G::Phase::Fighting);
+        REQUIRE(!view.gate.canMark(gate.map) && t.view(1).gate.canMark(0));
         const auto counts = gate.counts(wave, 1);
         unsigned live = 0;
         for (auto& unit : fight.enemies)
@@ -383,8 +404,9 @@ void completedRun(const G::Definition& gate, std::ofstream& snapshots)
         REQUIRE(view.credits == 18000 + gate.reward.credits + (i ? 0 : bounties));
         REQUIRE(view.points == gate.reward.research && view.pulse[2] == gate.reward.pulseIV);
     }
+    REQUIRE(t.view().gate.canMark(gate.map) && !t.view(1).gate.canMark(0));
     t.tick(G::VictoryTime);
-    REQUIRE(!t.ships[0].map && !t.view().gate.map && !fight.boxes[0].ticks);
+    REQUIRE(!t.ships[0].map && !t.view().gate.map && !fight.boxes[0].ticks && !t.view().drops.closed);
     const auto returned = t.view();
     REQUIRE(returned.shotTarget == gate.size() && !returned.contacts[gate.size() - 1].id);
     invalid = returned;
@@ -464,6 +486,88 @@ void sharedRescue(AfterRescue next)
     REQUIRE(t.view(1).kills == 2 && t.view().contacts[2].share == 1500);
 }
 
+void launchRoute()
+{
+    Trial t;
+    t.join(0, 1);
+    auto& ship = t.ships[0];
+    const auto& gate = G::Catalog[0];
+    t.world.pilot(0).gates.gates[0].parts = gate.cost;
+    t.tick();
+    REQUIRE(!t.view().gate.canMark(ship.map));
+    t.order(0, Dock, S::Ok);
+    t.order(0, 533, S::Ok);
+    REQUIRE(ship.docked && t.view().gate.canMark(ship.map));
+    t.order(0, Launch, S::Ok);
+    REQUIRE(!ship.docked && G::portal(ship.map, t.view().gate.openMap())->destination == gate.map);
+    t.enter(0, gate);
+    REQUIRE(t.view().gate.canMark(ship.map));
+}
+
+void abandoned()
+{
+    Trial t;
+    t.join(0, 1);
+    const auto& gate = G::Catalog[0];
+    t.world.pilot(0).gates.gates[0].parts = gate.cost * 2;
+    t.tick();
+    t.order(0, 533, S::Ok);
+    t.tick(G::AbandonTime - 2);
+    REQUIRE(t.view().gate.openMap() == gate.map && !t.view().drops.closed);
+    t.tick(5);
+    REQUIRE(!t.view().gate.map && t.view().drops.closed == G::DropView::Abandoned);
+    REQUIRE(!G::portal(0, t.view().gate.openMap()));
+    auto broken = t.view();
+    broken.drops.closed = 3;
+    REQUIRE(!validRoster(broken, 0));
+    t.order(0, 533, S::Ok);
+    REQUIRE(t.view().gate.openMap() == gate.map && !t.view().drops.closed);
+    broken = t.view();
+    broken.drops.closed = G::DropView::Exhausted;
+    REQUIRE(!validRoster(broken, 0));
+}
+
+void returnToStation()
+{
+    constexpr auto withdraw = unsigned(StationAction::ReturnToStation);
+    static_assert(withdraw == 572);
+    Trial t;
+    t.join(0, 1);
+    t.join(1, 2);
+    const auto& gate = G::Catalog[0];
+    t.world.pilot(0).gates.gates[0].parts = gate.cost;
+    t.tick();
+    t.order(0, 533, S::Ok);
+    t.enter(0, gate);
+    t.enter(1, gate);
+    t.tick(t.view().gate.ticks);
+    t.shoot(1, 0);
+    REQUIRE(t.world.pilot(1).contributed == 1);
+    auto& ship = t.ships[1];
+    const auto before = t.view(1);
+    const auto life = ship.life;
+    t.order(1, withdraw, S::Ok);
+    REQUIRE(!ship.map && ship.docked && ship.life == life + 1);
+    REQUIRE(t.view(1).gate.lives == G::Lives - 1 && t.view().gate.pilots == 1);
+    REQUIRE(t.view(1).rounds == before.rounds && t.view(1).credits == before.credits);
+    t.order(1, withdraw, S::Invalid);
+    t.destroy(0);
+    REQUIRE(t.view(1).gate.lives == G::Lives - 1 && t.view(1).kills == before.kills);
+    REQUIRE(t.view(1).credits == before.credits);
+    t.order(1, Launch, S::Ok);
+    REQUIRE(!ship.docked && ship.life == life + 2);
+    t.enter(1, gate);
+    t.die(1);
+    REQUIRE(ship.rescue && !ship.map && t.view(1).gate.lives == G::Lives - 2);
+    t.order(1, withdraw, S::Ok);
+    REQUIRE(ship.rescue && ship.docked && t.view(1).gate.lives == G::Lives - 2);
+    t.order(1, Launch, S::OutOfService);
+    t.tick(180);
+    REQUIRE(!ship.rescue && ship.docked && t.view(1).gate.lives == G::Lives - 2);
+    t.order(1, Launch, S::Ok);
+    REQUIRE(!ship.docked && !ship.map);
+}
+
 void retreatAndRescue()
 {
     Trial t;
@@ -497,6 +601,8 @@ void retreatAndRescue()
     t.ships[1] = {};
     t.tick();
     REQUIRE(!t.world.gates.run.openMap());
+    t.join(1, 10);
+    REQUIRE(t.view(1).drops.closed == G::DropView::Exhausted);
 }
 }
 
@@ -519,6 +625,9 @@ int main(int argc, char** argv)
     sharedRescue(AfterRescue::Dock);
     sharedRescue(AfterRescue::Disconnect);
     sharedRescue(AfterRescue::SimultaneousKills);
+    launchRoute();
+    abandoned();
+    returnToStation();
     retreatAndRescue();
     std::puts("Gate arena authority passed");
 }

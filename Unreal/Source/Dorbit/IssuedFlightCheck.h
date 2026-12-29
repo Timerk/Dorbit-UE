@@ -20,7 +20,7 @@ private:
     void Finish(const TCHAR* Error = nullptr);
 
     bool bRejected = false, bFinished = false;
-    double Deadline = 0.;
+    double Deadline = 0., LaunchTime = 0.;
     DorbitFlight::PilotAccess::Digest FirstNonce{};
     uint32 FirstOwner = 0;
     int32 Closures = 0;

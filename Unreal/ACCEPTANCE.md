@@ -122,9 +122,57 @@ column. A 100 Hz calculation against station boxes put the pivot just
 guarantee clearance for the whole fleet. Recheck the raised path using
 `Dorbit.Flight.FleetArt`. It samples the exterior at 120 Hz in all ten
 slots against all 166 shapes using the largest pivot-centred hull sphere.
-It excludes the intentional lift from the pad, other players and the camera.
+It excludes the entire bay shot before 2.1 s, other players and the camera.
 Recheck skipped launches, incoming warnings and the four longer chase
 setbacks with the standard HUD.
+
+### Revised exterior path
+
+[PR 38](https://github.com/Timerk/Dorbit-UE/pull/38) at `87d49c6` passed the
+editor flight suite, the 191-view catalog and the packaged hunt. The guest
+launched and made a first kill in 876 frames. Reproduce with
+`check-package --departure-motion` on a private desktop. This starts with
+the prepared guest journey. The exterior test measured at least 4.52 m
+of conservative hull clearance. A separate 1 ms calculation for the
+review found 12.2 m or more for the exterior camera. The four larger hulls
+now clear the quickbar in the idle chase view. Check banking and boost,
+the interior cut and moving neighbours in play. The packaged approach and
+boss recordings above were taken before the revised launch path.
+
+### Shared rewards and issued pilots
+
+The v31 integration tests use synthetic stores and pilots only. See
+[the protocol notes](MIGRATION.md#issued-flight-and-arena-settlement).
+The Linux rules tests cover equipment quantities and recovery before
+publication and partway through paying three pilots. A conflicting
+profile stops replay. The Vashar socket test starts with enough parts to
+assemble once. It visits the active wave three times, reassigns the old
+berth to another pilot, spends the last life and verifies the loss after
+restart. These staged tests passed using the proposed sources in an
+emulated guest with extra compiler time. Its init process exited after
+the three successful results and triggered a guest shutdown panic.
+
+[PR 39](https://github.com/Timerk/Dorbit-UE/pull/39) at `0f289e6` passed both
+Linux jobs. The editor build passed all 15 flight tests and the menu check.
+With the same game sources, issued login, launch, return, key rotation,
+disconnect, server loss and two trade cancellation paths passed in the
+editor. The mixer registered 8.09 s of voice in the 9 s sample and decoded
+201 radio entries. Output intelligibility still needs listening.
+
+The two equipped synthetic Vashar pilots began with zero parts, earned
+the stock, assembled once and cleared seven waves. Their 21 snapshots
+include both pilots' balances after a fresh load. The Linux rules test
+uses the shared store. It runs in process without rendered clients.
+
+With the updated release test on the same binaries, two Linux tests
+passed in 189 s under emulation with extra compilation time. The v30
+server at `1c381bc` had SHA-256 prefix `b7c77903b30d`, the v31 server
+at `1ef90b0` had `6a44467ff81e`. The two commits on the v31 side differ
+only in tests. Synthetic guest and server imports, a trade, restart,
+restoration of the pre-update checkpoint and rollback passed. The old
+server uses the reference login implementation. The v31 bridge correctly
+refused a v30 challenge in the first attempt. Verify the Windows swap
+and packaged login separately.
 
 ## Release boundary
 
