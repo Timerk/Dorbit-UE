@@ -296,6 +296,8 @@ void AFlightSector::BeginPlay()
     FString Server;
     const bool bOffline = !FParse::Value(FCommandLine::Get(), TEXT("FlightServer="), Server);
 #if WITH_EDITOR
+    bCatalog = bOffline && bTest && FApp::IsUnattended() &&
+        FParse::Value(FCommandLine::Get(), TEXT("DorbitCatalog="), MotionRun) && MotionRun > 0;
     bFleetMotion = bOffline && bTest && FApp::IsUnattended() &&
         FParse::Value(FCommandLine::Get(), TEXT("DorbitFleetMotion="), MotionRun) && MotionRun > 0;
     bSalvoMotion = bOffline && bTest && FApp::IsUnattended() &&
@@ -303,12 +305,22 @@ void AFlightSector::BeginPlay()
 #endif
     bJourney = bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitJourney"));
     bReturning = bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitReturn"));
+    if (bJourney && FApp::IsUnattended())
+        FParse::Value(FCommandLine::Get(), TEXT("DorbitHuntRun="), MotionRun);
     if (bReturning && FApp::IsUnattended())
         FParse::Value(FCommandLine::Get(), TEXT("DorbitRouteMotion="), MotionRun);
     bCrewReturn = bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitCrewReturn"));
     bCrew = bCrewReturn || (bOffline && FParse::Param(FCommandLine::Get(), TEXT("DorbitCrew")));
     if (bCrew && FApp::IsUnattended() && FParse::Param(FCommandLine::Get(), TEXT("DorbitOutpost")))
+    {
         FParse::Value(FCommandLine::Get(), TEXT("DorbitApproach="), MotionRun);
+#if !UE_BUILD_SHIPPING
+        int64 Run = 0;
+        if (!MotionRun && !bCrewReturn && FParse::Value(FCommandLine::Get(), TEXT("DorbitJourneyId="), Run) &&
+            Run > 0 && FParse::Value(FCommandLine::Get(), TEXT("DorbitBossMotion="), BossRun) && BossRun != Run)
+            BossRun = 0;
+#endif
+    }
     CacheScenery(0);
     UpdateConstruction({}, false);
     BuildDust();
@@ -1557,6 +1569,7 @@ void AFlightSector::CheckFleetMotion()
 void AFlightSector::RunSmokeTest()
 {
 #if WITH_EDITOR
+    if (bCatalog) return CheckCatalog();
     if (bFleetMotion) return CheckFleetMotion();
     if (bSalvoMotion) return CheckSalvoMotion();
 #endif
@@ -1856,6 +1869,25 @@ void AFlightSector::CheckUpgrade()
         return;
     }
     if (bReturning) return;
+    if (MotionRun > 0 && SmokeStep >= 4 && !Ship.docked)
+    {
+        if (MotionTick == 0 && !Pilot->DepartureShot.Active()) JourneyTick = 3601;
+        if (SmokeStep == 8)
+        {
+            if (View.kills == 1 && MotionTick > 255 && !Pilot->DepartureShot.Active() &&
+                !Pilot->IsHUDHidden() && !Ship.rescue)
+                UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_HUNT_OK frames=%d kills=1"), (MotionTick+1)/2);
+            UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, true);
+            return;
+        }
+        if (MotionTick % 2 == 0)
+        {
+            const FString Frame = FString::Printf(TEXT("Hunt-%lld/Frame-%04d.png"), MotionRun, MotionTick/2);
+            FScreenshotRequest::RequestScreenshot(
+                FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / Frame), false, false);
+        }
+        ++MotionTick;
+    }
     if (Waiting)
     {
         if (Waiting == 7 && SmokeStep == 20 && Pilot->bForecast &&
@@ -1906,7 +1938,7 @@ void AFlightSector::CheckUpgrade()
         else if (Hunt) Next(EKeys::Enter);
         break;
     case 4:
-        if (!Ship.docked) { Key(EKeys::W); ++SmokeStep; }
+        if (!Ship.docked && !Pilot->DepartureShot.Active()) { Key(EKeys::W); ++SmokeStep; }
         break;
     case 5:
         if (Ship.x > 15300) { Key(EKeys::W, false); ++SmokeStep; }
@@ -2677,12 +2709,19 @@ void AFlightSector::CheckDefense(AFlightPilot& Pilot, APlayerController* PC, TFu
         // Frame the actual lead craft after the next wave has reused the slots.
         const uint32 Wave = 2 + (SmokeStep - 23) / 3;
         if (Event.phase != A::Phase::Fighting || Event.wave != Wave || Event.left != (Wave == 4 ? 2 : 4)) return Fail();
+        // Clear the distant Sentinel before the optional uninterrupted take.
+        if (BossRun && Wave == 4 && !Fire(1)) return Fail();
         const auto Aim = TargetPosition(WorldContacts + 1);
         const FVector Position = Aim + FVector(-18500., 0., 6600.);
         SectorRoutes::place(Craft, {Position.X, Position.Y, Position.Z});
         Pilot.SetActorRotation((Aim - Position).Rotation());
         ++SmokeStep;
-        Waiting = 12;
+        Waiting = BossRun && Wave == 4 ? 30 : 12;
+        if (BossRun && Wave == 4)
+        {
+            MotionTick = 0;
+            Pilot.Waypoint = Pilot.DestinationIndex = INDEX_NONE;
+        }
         return;
     }
     case 24:
@@ -2694,6 +2733,7 @@ void AFlightSector::CheckDefense(AFlightPilot& Pilot, APlayerController* PC, TFu
             !Visible(2, Species::Scout) || !Visible(3, Species::Scout) || !LeadOnScreen()) return Fail();
         return Capture(TEXT("AssaultWave3.png"));
     case 30:
+        if (BossRun) return CheckBossMotion(Pilot, *PC);
         if (Event.stage != A::Stage::Shield || !Visible(0, Species::Harbinger) ||
             !Visible(1, Species::Sentinel) || !LeadOnScreen()) return Fail();
         return Capture(TEXT("Harbinger.png"));

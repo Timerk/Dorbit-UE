@@ -36,11 +36,12 @@ class ScenePreparationTest(unittest.TestCase):
                         trial.check_campaign_log(bad, resume)
 
     def test_packaged_approach_requires_both_stops_and_every_frame(self):
-        receipt = ("DORBIT_STOP lane=Alpha\nDORBIT_STOP lane=Bravo\n"
+        receipt = ("DORBIT_STOP lane=Alpha allLanes=1\nDORBIT_STOP lane=Bravo allLanes=1\n"
                    "DORBIT_APPROACH_OK frames=2 interrupted=1 steering=1\nDORBIT_DEFENSE_OK")
         with tempfile.TemporaryDirectory() as work, patch.object(trial, "SAVED", Path(work)), \
                 patch.object(trial, "require_package"), patch.object(trial.shutil, "copytree"), \
-                patch.object(trial.time, "time_ns", side_effect=range(5)), patch("builtins.print"):
+                patch.object(trial.time, "time_ns", side_effect=range(6)), \
+                patch.object(trial.time, "time", return_value=100), patch("builtins.print"):
             def launch(root, output, name, *args):
                 self.assertIn("-DorbitCrew", args)
                 self.assertIn("-DorbitOutpost", args)
@@ -51,13 +52,31 @@ class ScenePreparationTest(unittest.TestCase):
 
             with patch.object(trial, "package_job", side_effect=launch):
                 for result, count in [(receipt.replace("Bravo", "Alpha"), 2),
+                                      (receipt.replace("allLanes=1", "allLanes=0", 1), 2),
                                       (receipt.replace("steering=1", "steering=0"), 2),
                                       (receipt.replace("frames=2", "frames=0"), 2), (receipt, 1)]:
                     with self.assertRaises(SystemExit):
                         trial.check_approach_motion()
                 count = 2
                 trial.check_approach_motion()
-                self.assertEqual(len(list((Path(work) / "Approach-4").glob("Frame-*.png"))), 2)
+                self.assertEqual(len(list((Path(work) / "Approach-5").glob("Frame-*.png"))), 2)
+
+    def test_departure_requires_guest_flight_and_a_confirmed_kill(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(trial, "SAVED", Path(work)), \
+                patch.object(trial, "require_package"), patch.object(trial.shutil, "copytree"), \
+                patch.object(trial.time, "time_ns", side_effect=range(4)), \
+                patch.object(trial, "check_images") as images, patch("builtins.print"):
+            with patch.object(trial, "package_job") as launch:
+                for frames, kills in [(127, 1), (1801, 1), (250, 0)]:
+                    launch.return_value = f"DORBIT_HUNT_OK frames={frames} kills={kills}"
+                    with self.assertRaises(SystemExit):
+                        trial.check_departure()
+                images.assert_not_called()
+                launch.return_value = "DORBIT_HUNT_OK frames=250 kills=1"
+                trial.check_departure()
+                for flag in ("-DorbitJourney", "-DorbitBayShot", "-DorbitHuntRun=3", "-DorbitJourneyId=3"):
+                    self.assertIn(flag, launch.call_args.args)
+                self.assertEqual(list(images.call_args.args[1]), [f"Frame-{i:04d}.png" for i in range(250)])
 
     def test_motion_requires_every_frame_from_a_fresh_directory(self):
         with tempfile.TemporaryDirectory() as work, patch.object(trial, "SAVED", Path(work)), \

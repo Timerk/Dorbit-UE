@@ -11,6 +11,7 @@
 #include "FlightChart.h"
 #include "FlightLaunch.h"
 #include "FirstFlight.h"
+#include "BayDeparture.h"
 #include "FoundryForecast.h"
 #include "RollCallGuide.h"
 #include "TradeDraft.h"
@@ -229,9 +230,11 @@ private:
     FVector2D PendingLook = FVector2D::ZeroVector;
     FVector2D Cursor = FVector2D::ZeroVector;
     float VerticalFov = 65.f;
+    FBayDeparture DepartureShot;
     int32 Waypoint = INDEX_NONE;
     int32 DestinationIndex = INDEX_NONE;
     uint32 DisplayedMap = 0;
+    float ArrivalSeconds = 0.f;
     void ChooseGate();
     FVector WaypointPosition(int32 Id) const;
     FVector WaypointPosition() const { return WaypointPosition(Waypoint); }

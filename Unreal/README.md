@@ -61,6 +61,25 @@ For a real login, rejection or server loss, run the
 
 ## Standalone Windows build
 
+For a static review of the fleet and environments, run
+`py -3.12 Unreal/trial.py check --catalog` on Windows. The editor uses a
+private desktop and the unsaved gallery. Allow about 1 GB per run. In
+`Unreal/Saved/Catalog-<run number>/` the first 175 Full HD images show
+the 12 player hulls and 23 contact roles in catalog order. Each set begins
+with a stationary chase view using the regular flight HUD. The enemy is
+about 156 m from the pilot. Bow, beam, stern and underside views use a
+separate 60-degree horizontal camera fitted to the mesh and hide the HUD.
+The Harbinger and Shield Drone use their runtime assault paint on the
+Overlord and Skirmisher meshes. These are isolated hulls without combat
+effects, wave formations or the barrier. The last 16 views show opposite
+approaches to the five sector hubs and three arena exits in the chase camera.
+
+Each run checks the shot sequence, mesh, map, role paint, HUD state,
+diagnostic framing and fresh, distinct 1920 × 1080 captures. The Catalog
+log records camera poses and lens angles. These staged stills support
+visual review. Gameplay reachability, material fidelity, real-time motion
+and approval need separate evidence.
+
 For a motion review, run `py -3.12 Unreal/trial.py check --motion`.
 The private editor flight writes 300 numbered Full HD PNG frames under
 `Unreal/Saved/Motion-*/`. Allow about 1 GB per run. View the sequence
@@ -174,7 +193,38 @@ the broadside and the second stop. Compare `DefenseArrival.png` and
 `BravoArrival.png` with `AlphaSide.png` and `BravoSide.png`. The latter
 pair uses a diagnostic camera. Look for two `DORBIT_STOP` lines and
 `DORBIT_APPROACH_OK`. Each gap is a lower bound in metres from the
-rendered hull's bounding sphere to a 24 m envelope around the destination.
+rendered hull's bounding sphere to the closest of the three 24 m emitter
+envelopes during that leg. Both stops must report `allLanes=1`.
+
+Run `py -3.12 Unreal/trial.py check-package --departure-motion` to record
+the packaged guest's first launch through the first kill. Check the
+`DORBIT_HUNT_OK` receipt and the 30 fps sequence in
+`Unreal/Saved/Hunt-<run>/`. The test uses a scripted guest introduction
+and equipment purchase, then flies and fires with simulated keys. The
+4.25 s bay view hides the HUD and cuts to an exterior camera at 2.1 s.
+It moves the displayed hull only. Reduced motion skips the shot. Flight
+input can interrupt it. Check the return to the chase camera, engine
+alignment, reticle, target and incoming fire with the HUD restored.
+
+On an ordinary gate crossing the destination and threat appear for up
+to 3.5 s. Navigation panels, combat and rescue take priority. A local
+warp, fresh spawn or forced return should not show a new-sector title.
+
+Run `py -3.12 Unreal/trial.py check-package --boss-motion` to record
+eight seconds of the Harbinger fight on a disposable packaged guest.
+Find 240 full-HD frames at 30 fps and the log in `Unreal/Saved/Boss-<run>`.
+The outpost check stages the account, skips quiet periods and clears
+the earlier waves and final Sentinel with accelerated fire. It positions
+the ship about 196 m from the Harbinger before recording. During the take
+the pilot tracks the boss and locks each target automatically. Eight
+scripted laser volleys use boosted test damage and normal cooldowns.
+The simulation runs at 60 Hz with no cuts, enemy edits or clock skips.
+
+Inspect the HUD, beams and impacts around frames 30 (shield hit), 52
+(barrier and three drones), 74 (blocked hit), 99 and 121 (drone kills),
+143 (last drone and exposed hull), 168 (hull hit) and 196 (destruction).
+The check verifies the ordered states, projected contacts, impact effects,
+saved victory rewards and frame set. Review the images for readability.
 
 Run `py -3.12 Unreal/trial.py check-package --approach-motion` to capture
 both legs at 30 frames per simulated second. The frame sequence under

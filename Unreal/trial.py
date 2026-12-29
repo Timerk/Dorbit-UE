@@ -80,7 +80,7 @@ def editor_job(engine, name, *args, offline_audio=False, timeout=3600):
 def checked_log(log):
     content = log.read_text(encoding="utf-8-sig", errors="replace")
     if any(item in content for item in ("Fatal error:", "LogPython: Error:", "LogFlightTrial: Error:", "LogFlightLink: Error:",
-                                        "LogMapOne: Error:", "LogIssuedFlight: Error:", "LogMenuSession: Error:",
+                                        "LogFlightCatalog: Error:", "LogMapOne: Error:", "LogIssuedFlight: Error:", "LogMenuSession: Error:",
                                         "LogShaderCompilers: Error:", "LogMaterial: Error:", "Failed to compile Material",
                                         "Default Material will be used", "Missing bUsedWith", "missing usage flag")):
         sys.exit(f"Errors in {log}")
@@ -196,6 +196,68 @@ def check_motion(engine, salvo=False, side=False):
 FLEET = ("Pinhole", "Waymark", "Longwake", "Crosswind", "Ballast", "Farreach",
          "Breakline", "Parallax", "Longspan", "Havenframe", "Watchpost", "Driftward")
 ROLL_CALL_SITES = ("FerryTransponder", "Lifeboat", "SlingRing", "BellTower", "Memorial")
+
+
+# Names and map ids are independent of the runtime receipts. M5 follows the
+# three rift arenas on the wire. The two assault roles share base meshes.
+CATALOG_ROLES = (
+    ("Sentinel", 0), ("Scout", 0), ("Heavy", 0), ("Skirmisher", 1), ("Raider", 1),
+    ("Marauder", 2), ("Warden", 2), ("Ravager", 3), ("Overlord", 3),
+    ("Needle", 7), ("Grafter", 7), ("Custodian", 7),
+    ("Shardling", 4), ("Spireguard", 4), ("Mothership", 4), ("Husk", 5),
+    ("Bulwark", 5), ("Siegebreaker", 5), ("Wisp", 6), ("Veilcaster", 6), ("Ascendant", 6),
+    ("Harbinger", 0), ("ShieldDrone", 0),
+)
+CATALOG_SITES = (("M1", 0), ("M2", 1), ("M3", 2), ("M4", 3), ("M5", 7),
+                 ("Vashar", 4), ("Korrath", 5), ("Sylith", 6))
+
+
+def catalog_shots():
+    shared = {"Harbinger": "Overlord", "ShieldDrone": "Skirmisher"}
+    number = 0
+    for name, sector in tuple((hull, 0) for hull in FLEET) + CATALOG_ROLES:
+        for view in ("Chase", "Bow", "Beam", "Stern", "Underside"):
+            yield (f"{number:03d}-{name}-{view}", sector, shared.get(name, name),
+                   int(name in shared), int(view == "Chase"))
+            number += 1
+    for name, sector in CATALOG_SITES:
+        for view in ("Approach", "Reverse"):
+            yield f"{number:03d}-{name}-{view}", sector, "Waymark", 0, 1
+            number += 1
+
+
+def check_catalog(engine):
+    require_assets()
+    build(engine)
+    run_id = time.time_ns()
+    frames = SAVED / f"Catalog-{run_id}"
+    frames.mkdir(parents=True)
+    started = time.time()
+    log = editor_job(engine, "Catalog", "-game", "-DorbitSmoke", f"-DorbitCatalog={run_id}",
+                     "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60", timeout=900)
+    shots = list(catalog_shots())
+    receipts = [f"DORBIT_CATALOG_SHOT {stem} map={sector} mesh={mesh} paint={paint} hud={hud}"
+                for stem, sector, mesh, paint, hud in shots]
+    receipts.append(f"DORBIT_CATALOG_OK run={run_id} shots={len(shots)}")
+    if re.findall(r"DORBIT_CATALOG_(?:SHOT|OK)\b[^\r\n]*", log) != receipts:
+        sys.exit("Catalog poses, meshes, HUD states or completion receipt missing or out of order")
+    expected = [f"{shot[0]}.png" for shot in shots]
+    errors = {path.name for path in frames.iterdir()} ^ set(expected)
+    if errors:
+        sys.exit(f"Unexpected or missing catalog files in {frames}: {sorted(errors)[:5]}")
+    seen = {}
+    for name in expected:
+        path = frames / name
+        check_capture(path, started)
+        data = path.read_bytes()
+        if not data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR") or not data.endswith(
+                b"\x00\x00\x00\x00IEND\xaeB\x60\x82"):
+            sys.exit(f"Incomplete catalog PNG: {path}")
+        digest = hashlib.sha256(data).hexdigest()
+        if digest in seen:
+            sys.exit(f"Duplicate catalog image: {path} matches {seen[digest]}")
+        seen[digest] = name
+    print(len(shots), "staged 1080p views of 12 hulls, 23 roles and eight destinations in", frames)
 
 
 def check_fleet_motion(engine):
@@ -451,6 +513,85 @@ def check_campaign():
             check_campaign_log(log, resume)
 
 
+def check_departure():
+    """Capture a continuous scripted Windows journey from the pad through a live kill."""
+    require_package()
+    run_id = time.time_ns()
+    folder = SAVED / f"Hunt-{run_id}"
+    folder.mkdir(parents=True)
+    with tempfile.TemporaryDirectory(prefix="DorbitHunt-") as directory:
+        root = Path(directory) / "Windows"
+        shutil.copytree(WINDOWS, root, ignore=shutil.ignore_patterns("*.pdb", "Saved"))
+        frames = root / "Dorbit/Saved" / folder.name
+        frames.mkdir(parents=True)
+        started = time.time()
+        log = package_job(root, folder, "Hunt", "-DorbitJourney", "-DorbitBayShot",
+                          f"-DorbitJourneyId={run_id}", f"-DorbitHuntRun={run_id}",
+                          "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60")
+        match = re.search(r"DORBIT_HUNT_OK frames=(\d+) kills=1\b", log)
+        if not match or not 128 <= int(match[1]) <= 1800:
+            sys.exit("Incomplete departure and hunt.")
+        check_images(frames, (f"Frame-{i:04d}.png" for i in range(int(match[1]))), started, folder)
+    print(match[1], "frames at 30 frames per second in", folder)
+
+
+BOSS_CUES = (
+    (0, "Shield", 0, 30000, 70000), (30, "ShieldHit", 0, 15000, 70000),
+    (52, "Barrier", 3, 30000, 70000), (74, "Blocked", 3, 30000, 70000),
+    (99, "DroneOne", 2, 30000, 70000), (121, "DroneTwo", 1, 30000, 70000),
+    (143, "Exposed", 0, 0, 70000), (168, "HullHit", 0, 0, 35000),
+    (196, "Destruction", 0, 0, 0),
+)
+
+
+def check_boss_result(log, frames, started, folder):
+    receipts = re.findall(r"DORBIT_BOSS_(?:CUE|OK)[^\r\n]*", log)
+    expected = [f"DORBIT_BOSS_CUE frame={frame} name={name} drones={drones} shield={shield} hull={hull}"
+                for frame, name, drones, shield, hull in BOSS_CUES]
+    expected.append("DORBIT_BOSS_OK frames=240 ticks=480 volleys=8 victory=15 hud=1")
+    if receipts != expected:
+        sys.exit("Boss cues or victory receipt missing or out of order. See the Boss log.")
+    names = [f"Frame-{i:03d}.png" for i in range(240)]
+    if sorted(path.name for path in frames.glob("Frame-*.png")) != names:
+        sys.exit("Expected 240 consecutive boss frames")
+    cue_frames = {cue[0] for cue in BOSS_CUES}
+    fingerprints = set()
+    for i, name in enumerate(names):
+        image = frames / name
+        check_capture(image, started)
+        with image.open("rb") as stream:
+            if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+                sys.exit(f"Invalid PNG: {image}")
+            stream.seek(-12, os.SEEK_END)
+            if stream.read() != b"\x00\x00\x00\x00IEND\xaeB\x60\x82":
+                sys.exit(f"Incomplete PNG: {image}")
+        if i in cue_frames:
+            fingerprints.add(hashlib.sha256(image.read_bytes()).digest())
+    if len(fingerprints) != len(cue_frames):
+        sys.exit("Repeated boss cue image")
+    for name in names:
+        shutil.copyfile(frames / name, folder / name)
+
+
+def check_boss_motion():
+    require_package()
+    run_id = time.time_ns()
+    folder = SAVED / f"Boss-{run_id}"
+    folder.mkdir(parents=True)
+    with tempfile.TemporaryDirectory(prefix="DorbitBoss-") as directory:
+        root = Path(directory) / "Windows"
+        shutil.copytree(WINDOWS, root, ignore=shutil.ignore_patterns("*.pdb", "Saved"))
+        frames = root / "Dorbit/Saved" / folder.name
+        frames.mkdir(parents=True)
+        started = time.time()
+        log = package_job(root, folder, "Boss", "-DorbitOutpost", "-DorbitCrew",
+                          f"-DorbitJourneyId={run_id}", f"-DorbitBossMotion={run_id}",
+                          "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60")
+        check_boss_result(log, frames, started, folder)
+    print("240 boss frames at 30 frames per second in", folder)
+
+
+
 def check_approach_motion():
     """Keep the rendered approach outside the disposable pilot's save directory."""
     require_package()
@@ -468,7 +609,8 @@ def check_approach_motion():
                           "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60")
         match = re.search(r"DORBIT_APPROACH_OK frames=(\d+) interrupted=1 steering=1\b", log)
         if (not match or not 1 <= int(match[1]) <= 2250 or
-                re.findall(r"DORBIT_STOP lane=(\w+)", log) != ["Alpha", "Bravo"] or
+                re.findall(r"DORBIT_STOP lane=(\w+)[^\r\n]*?\ballLanes=(\d+)", log) !=
+                [("Alpha", "1"), ("Bravo", "1")] or
                 "DORBIT_DEFENSE_OK" not in log):
             sys.exit("Incomplete two-lane approach. See the Approach log.")
         check_images(frames, (f"Frame-{i:04d}.png" for i in range(int(match[1]))), started, folder)
@@ -801,13 +943,16 @@ def main():
     parser.add_argument("--certificate", help="Signing certificate thumbprint for sign or sign-package")
     parser.add_argument("--small", action="store_true", help="Play at 1152 x 648")
     checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--boss-motion", action="store_true", help="Record a staged Harbinger battle with check-package")
     checks.add_argument("--motion", action="store_true", help="Capture ten seconds of the 1080p hunt at 30 Hz")
     checks.add_argument("--salvo-motion", action="store_true", help="Capture two overlapping launches in the gallery")
     checks.add_argument("--salvo-side", action="store_true", help="Repeat the two launches above the Scout patrol")
+    checks.add_argument("--catalog", action="store_true", help="Capture fleet, contact and sector review stills")
     checks.add_argument("--fleet-motion", action="store_true", help="Capture a 1080p flight clip of each player hull")
     checks.add_argument("--journey", action="store_true", help="Check guest restart and gate travel in the editor")
     checks.add_argument("--route-motion", action="store_true", help="Run the journey with five 30 Hz arrival clips")
     checks.add_argument("--outpost", action="store_true", help="Check engineering, utility controls and a live assault")
+    checks.add_argument("--departure-motion", action="store_true", help="Record a launch and live hunt with check-package")
     checks.add_argument("--approach-motion", action="store_true", help="Record two autopilot approaches with check-package")
     checks.add_argument("--campaign", action="store_true", help="Run both 64-mission campaign paths with check-package")
     checks.add_argument("--crew", action="store_true", help="Check hunts, campaign, Roll Call and escort in the editor")
@@ -818,10 +963,12 @@ def main():
                         help="Check guest resume through the native menu with a disposable loopback issued pilot")
     args = parser.parse_args()
     task = args.task
-    if args.campaign or args.approach_motion:
+    if args.campaign or args.approach_motion or args.departure_motion:
         if task != "check-package" or args.installed is not None or args.pilots is not None:
             parser.error("Use check-package without --installed or --pilots for campaign or approach recordings")
-        if args.campaign:
+        if args.departure_motion:
+            check_departure()
+        elif args.campaign:
             check_campaign()
         else:
             check_approach_motion()
@@ -831,11 +978,16 @@ def main():
     if args.issued and task not in ("check", "check-package"):
         parser.error("--issued is only available for check or check-package")
     if task != "check" and (args.journey or args.route_motion or args.outpost or args.crew or args.menu or
-                            args.session or args.motion or args.fleet_motion or args.salvo_motion or args.salvo_side):
-        parser.error("--journey, --route-motion, --outpost, --crew, --menu, --motion, --salvo-motion, --salvo-side, --fleet-motion and --session "
+                            args.session or args.motion or args.catalog or args.fleet_motion or args.salvo_motion or args.salvo_side):
+        parser.error("--journey, --route-motion, --outpost, --crew, --menu, --motion, --salvo-motion, --salvo-side, --fleet-motion, --catalog and --session "
                      "are only available for check")
     if args.pilots is not None and task != "check-pair":
         parser.error("--pilots is only available for check-pair")
+    if args.boss_motion:
+        if task != "check-package" or args.installed is not None:
+            parser.error("Use check-package without --installed for boss recordings")
+        check_boss_motion()
+        return
     if task == "server":
         build_server(args.zig)
         return
@@ -858,6 +1010,9 @@ def main():
         export()
         return
     engine = engine_dir()
+    if args.catalog:
+        check_catalog(engine)
+        return
     if args.fleet_motion:
         check_fleet_motion(engine)
         return

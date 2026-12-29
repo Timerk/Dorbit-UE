@@ -23,15 +23,30 @@ void AFlightSector::CheckApproach(AFlightPilot& Pilot, APlayerController& PC)
     const auto& Hull = Pilot.HullMesh->Bounds;
     // Enclose even the tilted wreck, lowest mast corner and rotating ring.
     const double Gap = (FVector::Dist(Centre, Hull.Origin) - Hull.SphereRadius) * .01 - 24.;
-    ClosestGap = FMath::Min(ClosestGap, Gap);
+    // Include departure from the first ring and passage near any other
+    // lane. Do not lose that check when the selected destination changes.
+    double FrameGap = 1.e9;
+    const char* Nearest = Lane.name;
+    for (const auto& Other : Assault::Emitters)
+    {
+        const FVector Origin(Other.point.x, Other.point.y, Other.point.z);
+        const double Clearance = (FVector::Dist(Origin, Hull.Origin) - Hull.SphereRadius) * .01 - 24.;
+        if (Clearance < FrameGap)
+        {
+            FrameGap = Clearance;
+            Nearest = Other.name;
+        }
+    }
+    ClosestGap = FMath::Min(ClosestGap, FrameGap);
     PeakSpeed = FMath::Max(PeakSpeed, Speed);
     const bool bSelected = Pilot.HasWaypoint() && Pilot.WaypointPosition().Equals(Centre);
     const auto Fail = [&] {
-        UE_LOG(LogTemp, Error, TEXT("Approach failed step=%d tick=%d lanes=%u selected=%d status=%d range=%.2f speed=%.2f gap=%.2f"),
-            ApproachStep, MotionTick, unsigned(Event.lanes), int32(bSelected), int32(Guide.status()), Range, Speed, Gap);
+        UE_LOG(LogTemp, Error, TEXT("Approach failed step=%d tick=%d lanes=%u selected=%d status=%d range=%.2f speed=%.2f gap=%.2f nearest=%s frameGap=%.2f minGap=%.2f"),
+            ApproachStep, MotionTick, unsigned(Event.lanes), int32(bSelected), int32(Guide.status()), Range, Speed, Gap,
+            UTF8_TO_TCHAR(Nearest), FrameGap, ClosestGap);
         UKismetSystemLibrary::QuitGame(this, &PC, EQuitPreference::Quit, true);
     };
-    if (Event.lanes != 4 || Gap <= 0. || Hull.SphereRadius <= 0. || Ship.rescue ||
+    if (Event.lanes != 4 || ClosestGap <= 0. || Hull.SphereRadius <= 0. || Ship.rescue ||
         (ApproachStep != 5 && !bSelected) || Guide.status() == FlightAutopilot::Status::Blocked) return Fail();
 
     const auto Shot = [](const FString& File) {
@@ -63,7 +78,7 @@ void AFlightSector::CheckApproach(AFlightPilot& Pilot, APlayerController& PC)
         if (Guide.enabled()) break;
         if (Guide.status() != FlightAutopilot::Status::Arrived || PeakSpeed < 30. ||
             Speed >= 1. || Range < 40. || Range > 46.1) return Fail();
-        UE_LOG(LogTemp, Display, TEXT("DORBIT_STOP lane=%s tick=%d range=%.2f peak=%.2f speed=%.2f minGap=%.2f"),
+        UE_LOG(LogTemp, Display, TEXT("DORBIT_STOP lane=%s tick=%d range=%.2f peak=%.2f speed=%.2f minGap=%.2f allLanes=1"),
             UTF8_TO_TCHAR(Lane.name), MotionTick, Range, PeakSpeed, Speed, ClosestGap);
         Next();
         break;

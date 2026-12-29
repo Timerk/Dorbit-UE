@@ -90,6 +90,9 @@ private:
     void ClearCombatFX();
     void RunSmokeTest();
 #if WITH_EDITOR
+    void CheckCatalog();
+    bool bCatalog = false;
+    TWeakObjectPtr<class ACameraActor> CatalogCamera;
     void CheckFleetMotion();
     void CheckSalvoMotion();
     bool CheckRollCallShot(AFlightPilot& Pilot, APlayerController& PC, int32 Shot);
@@ -106,6 +109,10 @@ private:
         TFunctionRef<void(const TCHAR*)> Capture);
     void CheckDefense(AFlightPilot& Pilot, APlayerController* PC, TFunctionRef<void(const TCHAR*)> Capture);
     uint32 DefenseCredits = 0;
+    void CheckBossMotion(AFlightPilot& Pilot, APlayerController& PC);
+    int64 BossRun = 0;
+    uint32 BossStart = 0, BossShots = 0, BossResearch = 0, BossAmmo = 0;
+    double BossDamage = 0.;
     int32 SiegeTicks = 0;
     void CheckApproach(AFlightPilot& Pilot, APlayerController& PC);
     int32 ApproachStep = 0, ApproachTicks = 0;

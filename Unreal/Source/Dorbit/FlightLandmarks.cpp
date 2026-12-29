@@ -72,7 +72,21 @@ void Emitter(FKit& Kit, bool bWreck, bool bStrained)
         if (bWreck && ((I >= 2 && I <= 5) || I == 11 || I == 12 || I == 17)) continue;
         Kit.Orientation = FQuat(FVector::UpVector, I * UE_DOUBLE_TWO_PI / 20.);
         Kit.Part(I % 5 ? Pearl : Rust, {16,0,0}, {2,4.7,3.6});
-        Kit.Part(Lamp, {17.1,0,0}, {.4,3.8,.9});
+        // Dark recess, short lens, service rails and clamp pairs break
+        // up the otherwise continuous light band at approach distance.
+        Kit.Part(Frame, {17.04,0,0}, {.18,4.35,1.42});
+        Kit.Part(Lamp, {17.16,0,0}, {.12,3.26,.48});
+        for (double Side : {-1.,1.})
+        {
+            Kit.Part(Steel, {16,0,Side*1.83}, {1.38,4.3,.14});
+            Kit.Part(Frame, {16,Side*1.88,1.96}, {1.48,.26,.18});
+            Kit.Part(Brass, {17.14,Side*1.92,.02}, {.22,.18,1.3});
+        }
+        if (!(I % 5))
+        {
+            Kit.Part(Frame, {16,0,2.1}, {1.32,2.6,.5});
+            Kit.Part(Amber, {16,0,2.4}, {.85,1.88,.18});
+        }
     }
 }
 
@@ -269,15 +283,19 @@ void AFlightSector::UpdateSites(const DorbitFlight::EncounterView& View, const F
         const double Beat = bReduceMotion ? 1. : .8 + .2 * FMath::Sin(Clock * (bWreck ? 5. : 2.) + I);
         const double Spread = !bReduceMotion && Event.phase == A::Phase::Warning ?
             FMath::Clamp((TimeInFlight - WaveStart) * .6, .02, 1.) : 1.;
-        Core->SetWorldScale3D(FVector(65. * Spread));
+        // A 65 m additive shell identifies a distant beacon. Draw it
+        // smaller and dimmer nearby so it cannot wash out the equipment.
+        const double Far = FMath::SmoothStep(6000., 28000., FVector::Distance(Centre, Position));
+        Core->SetWorldScale3D(FVector(FMath::Lerp(20., 65., Far) * Spread));
         if (auto* Surface = Cast<UMaterialInstanceDynamic>(Core->GetMaterial(0)))
-            Surface->SetVectorParameterValue(TEXT("Tint"), Hue * float(Beat * .42));
+            Surface->SetVectorParameterValue(TEXT("Tint"), Hue * float(Beat * FMath::Lerp(.16, .42, Far)));
         const auto Turn = bWreck ? FRotator(20.,11.,29.).Quaternion() : FQuat(FVector::UpVector, Clock * .35);
         Mount.Pose(FTransform(Turn, Centre, FVector(Spread)));
         if (bWreck) continue;
         const auto Station = S::At(DorbitFlight::Outpost01);
         const auto Out = (Centre - Station).GetSafeNormal();
-        ContactDrives.Connect(Centre, Station + Out*7000., 290., Hue * .24f);
+        ContactDrives.Connect(Centre, Station + Out*7000., float(FMath::Lerp(120.,290.,Far)),
+            Hue * float(FMath::Lerp(.15,.24,Far)));
 
         if (!(Event.lanes & (1u << I)) || Strength <= 0.f) continue;
         const auto Inward = -S::At(A::Emitters[I].outward).GetSafeNormal();

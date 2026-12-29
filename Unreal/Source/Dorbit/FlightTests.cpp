@@ -23,8 +23,42 @@ bool FFleetArtTest::RunTest(const FString& Parameters)
         TestFalse(*Name, Models.Contains(Mesh));
         Models.Add(Mesh);
     };
+    double FleetRadius = 0.;
     for (uint32 I = 0; I < ShipCatalog.size(); ++I)
-        CheckModel(AFlightPilot::LoadHull(I), UTF8_TO_TCHAR(ShipCatalog[I].name));
+    {
+        auto* Hull = AFlightPilot::LoadHull(I);
+        CheckModel(Hull, UTF8_TO_TCHAR(ShipCatalog[I].name));
+        if (!Hull) return false;
+        const auto Bounds = Hull->GetBounds();
+        FleetRadius = FMath::Max(FleetRadius, Bounds.Origin.Size() + Bounds.SphereRadius);
+    }
+
+    // The exterior curve is independent of pad height and model. A sphere
+    // about the pivot encloses every bank angle and every hull in the fleet.
+    // Exclude the interior lift, where the pad intentionally touches the ship.
+    const auto Shapes = FWaymarkDrive::LoadField();
+    TestEqual(TEXT("Station field loaded"), Shapes.Num(), 166);
+    double MinGap = 1.e9;
+    for (int32 Slot = 0; Slot < int32(Capacity); ++Slot)
+    {
+        FBayDeparture Shot;
+        Shot.Berth = FVector(0., Slot % 2 * 480., Slot / 2 * 800.);
+        for (int32 Tick = 0; Tick <= 258; ++Tick)
+        {
+            Shot.Age = Shot.Cut + Tick / 120.;
+            const auto Pose = Shot.Pose(FVector(Outpost01.x,Outpost01.y,Outpost01.z), 0., Waymark);
+            for (const auto& Shape : Shapes)
+            {
+                const auto& P = Shape.position;
+                const auto& E = Shape.extent;
+                const auto Delta = (Pose.Point - FVector(P.x,P.y,P.z)).GetAbs() - FVector(E.x,E.y,E.z);
+                const double Gap = Delta.ComponentMax(FVector::ZeroVector).Size() - Shape.radius - FleetRadius;
+                MinGap = FMath::Min(MinGap, Gap);
+            }
+        }
+    }
+    AddInfo(FString::Printf(TEXT("Exterior launch radius %.2f cm, minimum gap %.2f cm"), FleetRadius, MinGap));
+    TestTrue(TEXT("All berths clear of the service roof at 120 Hz"), MinGap > 0.);
     for (uint32 I = 0; I < uint32(Species::Harbinger); ++I)
     {
         const FString Name = UTF8_TO_TCHAR(ContactCatalog[I].model);
