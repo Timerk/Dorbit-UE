@@ -32,10 +32,11 @@ a player can reach it through the ordinary interface.
 
 ### Phase 1 candidate
 
-The Windows and Linux source revision is `f3bc0fa`. It includes the
+The integrated gameplay revision is `f3bc0fa`. It includes the
 [station services work](https://github.com/Timerk/Dorbit-UE/pull/41)
 at `7e3cc00`. The table above records the earlier baseline. The checks
-below supersede it where they cover the same scenario.
+below supersede it where they cover the same scenario. Subsequent
+revisions identify the specific checks repeated after changes.
 
 Use matched v33 binaries. A snapshot grew from 10,428 to 12,616 bytes
 including the combat cues and stored controller settings. At 20 Hz the
@@ -57,7 +58,9 @@ pre-update stores and binaries for rollback.
   about 15 seconds after delivery resumed. The worst correction while
   draining across the three stall tests was 1.187 m. A backlog beyond
   the 120-command replay history can disconnect that pilot.
-- All 53 Linux build inputs matched the revision byte for byte. The
+- All 53 Linux **server build inputs** matched `f3bc0fa` byte for byte.
+  The VM test bundle had earlier copies of the steering and flight
+  sampling tests. Use CI for the complete committed Linux suite. The
   emulated Linux server (`edac4c6daa34` SHA-256 prefix) passed seven
   checks covering lost replies and restarts, exact Quartermaster refit,
   ordered bursts, sender-only overflow, an M2 purchase and reconnect,
@@ -65,6 +68,9 @@ pre-update stores and binaries for rollback.
   traded an engineered launcher, restarted on v33 and restored the
   original profiles with the v31 binary. A separate Linux journal test
   exercised all 1,023 nonempty subsets of stored controller settings.
+  The utility test once timed out after 10 s waiting for a snapshot on
+  an earlier build. The cause is unknown. The isolated rerun and the
+  final binary passed with unchanged socket timeouts.
 - The [synthetic rehearsal](SAVE_REHEARSAL.md) imported one guest and
   two server profiles, replayed two combat records and restored and
   repeated the import without duplicate grants. The Windows build used
@@ -111,6 +117,25 @@ pre-update stores and binaries for rollback.
   and disconnected holding W and Space. Rejoining in M1 retained the
   stock and 17,950 credits without movement, firing or stale targeting.
   Releasing the controls and applying fresh thrust moved the ship.
+- Windows discovery at `4fee3d6` passed 117 of the 228 discovered tests
+  and skipped 111, including the Linux-only rules. The updated test
+  clock separates a missing capture from a stale one on Windows.
+- Independent review by Opus 5.6 at `4fee3d6` found no blocking defect.
+  Software acceptance was conditional on the Linux suite and ten-client
+  check. The reviewer also identified a Field Salvage fallback to M1.
+  Revision `005c0a2` uses the nearest cargo pin and waits in the current
+  sector when there is none. The MSVC tracking test covered cargo,
+  removal of the pin, hunt targeting and a tracked job taking priority.
+- The first two-pilot runs overlapped other work. Both clients observed
+  remote Pulse and rocket fire, earned 750 credits each and saw no
+  position snaps. The server logged two over-budget ticks at baseline
+  and five under impairment, including a 52.55 ms tick with one pilot.
+  At full count the worst ticks were 22.51 ms and 9.34 ms respectively.
+
+Physical controller feel, identity and reconnect, controller-only
+progression, speech and warning clarity by ear and an uninterrupted
+campaign using ordinary controls remain open. Include a fresh install
+and a returning pilot. The command-driven runs cannot certify these.
 
 ### Combined controller and campaign test build
 
