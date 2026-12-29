@@ -28,6 +28,17 @@ inline Boundary boundary(const Ship& ship, std::uint32_t exposure)
 
 // A row number, contact slot or pilot ID alone can be reused after a death or jump.
 enum class Kind { Place, Story, Job, Hostile, Salvage, Pilot, Sector };
+
+// Hunts and salvage use the contact's life-bound pin, even when the
+// objective is valid in any sector. An empty field has no such pin.
+inline Kind objectiveKind(bool tracked, const Campaign::Mission* mission)
+{
+    if (tracked) return Kind::Job;
+    if (mission && mission->type == Campaign::Type::Kill) return Kind::Hostile;
+    if (mission && mission->type == Campaign::Type::Collect) return Kind::Salvage;
+    return Kind::Story;
+}
+
 struct Key
 {
     Kind kind = Kind::Place;

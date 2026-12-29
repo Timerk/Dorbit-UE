@@ -323,7 +323,14 @@ void tracking()
     enemy.drop.z = 100.f;
     const Key cargo{Kind::Salvage, 0, 1, 24};
     REQUIRE(!find(lock) && find(cargo) && fix.z == 100.);
+    const auto* salvage = &Campaign::Steps[6];
+    REQUIRE(salvage->type == Campaign::Type::Collect);
+    REQUIRE(objectiveKind(false, salvage) == cargo.kind);
+    REQUIRE(objectiveKind(true, salvage) == Kind::Job);
+    REQUIRE(objectiveKind(false, &Campaign::Steps[3]) == Kind::Hostile);
+    REQUIRE(objectiveKind(false, nullptr) == Kind::Story);
     enemy.loot = 0;
+    REQUIRE(!find({objectiveKind(false, salvage), 0, 1, 24}));
     enemy.respawn = 0;
     ++enemy.life;
     REQUIRE(!find(cargo) && !find(lock));

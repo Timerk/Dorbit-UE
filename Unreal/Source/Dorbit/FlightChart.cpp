@@ -285,13 +285,12 @@ void AFlightPilot::SuggestWaypoint()
         RefreshChart();
         const bool bTracked = Combat.View.jobs.state.tracked >= 0;
         const auto* Mission = Combat.View.campaign.state.current();
-        const bool bHunt = !bTracked && Mission && Mission->type == DorbitFlight::Campaign::Type::Kill;
-        const auto Wanted = bTracked ? Kind::Job : bHunt ? Kind::Hostile : Kind::Story;
+        const auto Wanted = objectiveKind(bTracked, Mission);
         const FChartPin* Nearest = nullptr;
         for (const auto& Pin : Chart.Pins)
         {
             if (Pin.Key.kind != Wanted) continue;
-            if (bHunt)
+            if (Wanted == Kind::Hostile)
             {
                 const auto& Unit = Combat.View.contacts[Pin.Key.id - 1];
                 if (std::string_view(Mission->kind) != DorbitFlight::ContactCatalog[uint32(Unit.species)].model) continue;
@@ -308,7 +307,7 @@ void AFlightPilot::SuggestWaypoint()
         }
         // A missing patrol or a manual search (bells, rescue pulses) is
         // not an instruction to leave the sector.
-        if (bTracked || bHunt) return;
+        if (Wanted != Kind::Story) return;
     }
     if (Map)
     {
