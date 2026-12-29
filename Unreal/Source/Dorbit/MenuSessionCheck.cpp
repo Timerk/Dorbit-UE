@@ -209,7 +209,7 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
     const auto Purchased = [&] {
         return Fight.revision == 1 && Fight.credits == 18000 - DorbitFlight::Armory::BatchPrices[0] &&
             Fight.rounds == 10000 && Fight.pulse[0] == 100 && !Fight.pulse[1] && !Fight.pulse[2] &&
-            Fight.rockets == DorbitFlight::StarterRockets && !Fight.yard.active;
+            Fight.rockets == DorbitFlight::StarterRockets && Fight.yard.active == DorbitFlight::Waymark;
     };
     if (Step >= EStep::Armory && Step <= EStep::FreshThrust &&
         (!Self || Menu.Visible() || Ship.docked || Ship.rescue || Ship.id != Self->id || Ship.map != Self->map))
