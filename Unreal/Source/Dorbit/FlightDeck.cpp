@@ -430,8 +430,10 @@ void FFlightDeck::ResetPage()
     }
     if (Page == Video)
     {
-        Quality = FrameLimit = WindowType = WindowPreset = VSyncChoice = -1;
-        ShadowLevel = PostLevel = FXLevel = RenderIndex = -1;
+        // A System sentinel would retain the last values Unreal saved on exit.
+        Quality = ShadowLevel = PostLevel = FXLevel = 2;
+        FrameLimit = VSyncChoice = 0;
+        RenderIndex = RenderScales - 1;
         HudIndex = 2;
     }
 }
@@ -853,7 +855,10 @@ void AFlightHUD::DrawDeck(const AFlightPilot& Pilot, float Scale)
     if (!Deck.Note.IsEmpty()) Guidance = Deck.Note;
     Label(Guidance,X+36,Y+565,!Deck.Note.IsEmpty() || Deck.bSaveFailed || Deck.bReadFailed ? Amber : Blue);
     Box(X+36,Y+597,744,1,Edge);
-    Label(TEXT("Tab   Next page       Up / Down   Select       Home   Reset page"),X+36,Y+624,Faint);
+    Label(Deck.Page == D::Video ? (Pilot.Menu.Pad.bActive ?
+        TEXT("Y   Reset graphics and HUD size, keep window mode and resolution") :
+        TEXT("Home   Reset graphics and HUD size, keep window mode and resolution")) :
+        TEXT("Tab   Next page       Up / Down   Select       Home   Reset page"),X+36,Y+624,Faint);
     Label(FString::Printf(TEXT("%d / %d"),Deck.Row+1,Count),X+780,Y+624,White,1);
     if (Deck.Drag.bMoving)
     {
@@ -1066,8 +1071,13 @@ bool FDeckTest::RunTest(const FString& Parameters)
     }
     Restored.Page = D::Video;
     Restored.ResetPage();
-    TestTrue(TEXT("Graphics reset keeps System display mode and size"), Restored.WindowPreset == -1 &&
-        Restored.WindowType == -1 && Restored.FrameLimit == -1 && Restored.Quality == -1);
+    Restored.Save();
+    Restored.Load(MenuFile);
+    TestTrue(TEXT("Graphics reset persists and preserves window choices"), !Restored.bReadFailed &&
+        Restored.WindowPreset == 0 && Restored.WindowType == 0 && Restored.FrameLimit == 0 &&
+        Restored.Quality == 2 && Restored.VSyncChoice == 0 && Restored.RenderIndex == 3 &&
+        Restored.ShadowLevel == 2 && Restored.PostLevel == 2 && Restored.FXLevel == 2 &&
+        Restored.HudFactor() == 1.f);
     TestTrue(TEXT("Write unsafe old cap"), FFileHelper::SaveStringToFile(TEXT("[Cockpit]\nFrameCap=1\n"), *Deck.Path));
     Restored.Load(MenuFile);
     TestTrue(TEXT("Unsafe saved cap ignored"), Restored.bReadFailed && Restored.FrameLimit == -1);

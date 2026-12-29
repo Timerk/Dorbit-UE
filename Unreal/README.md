@@ -828,7 +828,7 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Hide or restore the HUD | H |
 | Orbit the active ship for a closer look | C, then C or right mouse to return |
 | Toggle the offline AI wingman | Backspace, in flight or docked |
-| Cycle local markers, then clear the selection | Alt+N in flight, N in the gallery. Includes active defense emitters, gates, facilities, commissioned beacons and discovered survey sites. |
+| Cycle local markers, then clear the selection | Alt+N in flight or in the flight journal, N in the gallery. Includes active defense emitters, gates, facilities, commissioned beacons and discovered survey sites. |
 | Cycle other sectors, then clear the destination | Alt+M |
 | Open the sector map | M, F4 or click the radar. Tab switches between the local chart and Connected Maps. |
 | Open the discovery journal | N |
@@ -887,7 +887,10 @@ in `DorbitUE/Cockpit.ini`. Scripted flights ignore that file.
   sizes to the device. Changing overall quality clears individual quality
   overrides. Use Left, Right, Enter or A for frame rate presets, or type 0 or 30 to 1000
   and press Enter to accept. Zero removes the cap. Esc cancels typing.
-  Changes take effect when the panel closes.
+  Home or controller Y resets quality and individual effects to High,
+  disables VSync, removes the frame cap and sets render and HUD scale
+  to 100%. Window mode and resolution stay selected. Changes take effect
+  when the panel closes. Unreal also saves applied settings on exit.
 
 ## Radar and sector map
 

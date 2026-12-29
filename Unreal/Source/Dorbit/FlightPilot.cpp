@@ -1274,7 +1274,8 @@ void AFlightPilot::PollInput(APlayerController& PC, float Seconds)
         if (DestinationIndex >= int32(Sectors.size())) DestinationIndex = INDEX_NONE;
         ChooseGate();
     }
-    if (!bStation && (bTrial || bCycle) && PC.WasInputKeyJustPressed(bTrial ? EKeys::N : Deck.Key(EKeys::N)))
+    if ((!bStation || Panel == EServicePanel::Journal) && (bTrial || bCycle) &&
+        PC.WasInputKeyJustPressed(bTrial ? EKeys::N : Deck.Key(EKeys::N)))
     {
         Drive.CancelRoute();
         DestinationIndex = INDEX_NONE;

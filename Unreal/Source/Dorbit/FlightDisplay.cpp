@@ -19,6 +19,21 @@ constexpr const TCHAR* Names[] = {TEXT("Graphics quality"), TEXT("Frame limit"),
 static_assert(UE_ARRAY_COUNT(Names) == FFlightDeck::VideoRows);
 static_assert(UE_ARRAY_COUNT(Resolutions) == FFlightDeck::WindowSizes);
 static_assert(UE_ARRAY_COUNT(RenderSteps) == FFlightDeck::RenderScales);
+
+// Use the same setters for the live device and the transient automation fixture.
+bool ConfigureGraphics(const FFlightDeck& Deck, UGameUserSettings& Settings)
+{
+    if (Deck.Quality < 0 && Deck.FrameLimit < 0 && Deck.VSyncChoice < 0 && Deck.RenderIndex < 0 &&
+        Deck.ShadowLevel < 0 && Deck.PostLevel < 0 && Deck.FXLevel < 0) return false;
+    if (Deck.Quality >= 0) Settings.SetOverallScalabilityLevel(Deck.Quality);
+    if (Deck.FrameLimit >= 0) Settings.SetFrameRateLimit(float(Deck.FrameLimit));
+    if (Deck.VSyncChoice >= 0) Settings.SetVSyncEnabled(Deck.VSyncChoice != 0);
+    if (Deck.RenderIndex >= 0) Settings.SetResolutionScaleValueEx(float(RenderSteps[Deck.RenderIndex]));
+    if (Deck.ShadowLevel >= 0) Settings.SetShadowQuality(Deck.ShadowLevel);
+    if (Deck.PostLevel >= 0) Settings.SetPostProcessingQuality(Deck.PostLevel);
+    if (Deck.FXLevel >= 0) Settings.SetVisualEffectQuality(Deck.FXLevel);
+    return true;
+}
 }
 
 void FFlightDeck::ApplyVideo() const
@@ -28,8 +43,8 @@ void FFlightDeck::ApplyVideo() const
     if (Device.IsEmpty() || Path != (FPaths::GetPath(Device) / TEXT("Cockpit.ini"))) return;
     auto* Settings = GEngine->GetGameUserSettings();
     if (!Settings) return;
-    // Keep the engine's settings file untouched. Only an interactive cockpit
-    // profile may request display changes. Borderless uses the desktop size.
+    // Unreal saves the applied settings on exit. Only an interactive cockpit
+    // profile may change this device. Borderless uses the desktop size.
     if (WindowType >= 0)
     {
         const auto Desktop = Settings->GetDesktopResolution();
@@ -40,16 +55,7 @@ void FFlightDeck::ApplyVideo() const
         Settings->ApplyResolutionSettings(false);
         Settings->ConfirmVideoMode();
     }
-    if (Quality < 0 && FrameLimit < 0 && VSyncChoice < 0 && RenderIndex < 0 &&
-        ShadowLevel < 0 && PostLevel < 0 && FXLevel < 0) return;
-    if (Quality >= 0) Settings->SetOverallScalabilityLevel(Quality);
-    if (FrameLimit >= 0) Settings->SetFrameRateLimit(float(FrameLimit));
-    if (VSyncChoice >= 0) Settings->SetVSyncEnabled(VSyncChoice != 0);
-    if (RenderIndex >= 0) Settings->SetResolutionScaleValueEx(float(FlightDisplay::RenderSteps[RenderIndex]));
-    if (ShadowLevel >= 0) Settings->SetShadowQuality(ShadowLevel);
-    if (PostLevel >= 0) Settings->SetPostProcessingQuality(PostLevel);
-    if (FXLevel >= 0) Settings->SetVisualEffectQuality(FXLevel);
-    Settings->ApplyNonResolutionSettings();
+    if (FlightDisplay::ConfigureGraphics(*this, *Settings)) Settings->ApplyNonResolutionSettings();
 }
 
 bool FFlightDeck::EditLimit(APlayerController& PC, const FFlightGamepad& Pad)
@@ -165,3 +171,43 @@ float FFlightDeck::HudFactor() const
 {
     return .01f * FlightDisplay::HudSteps[HudIndex];
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFlightGraphicsResetTest, "Dorbit.Flight.GraphicsReset",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
+    EAutomationTestFlags::CommandletContext | EAutomationTestFlags::ProductFilter)
+
+bool FFlightGraphicsResetTest::RunTest(const FString& Parameters)
+{
+    // Never use the desktop's settings or apply CVars during automation.
+    auto* Device = NewObject<UGameUserSettings>(GetTransientPackage(), NAME_None, RF_Transient);
+    Device->SetFullscreenMode(EWindowMode::Windowed);
+    Device->SetScreenResolution({1600, 900});
+    FFlightDeck Deck;
+    Deck.Page = FFlightDeck::Video;
+    TestFalse(TEXT("Fresh cockpit leaves device settings alone"), FlightDisplay::ConfigureGraphics(Deck, *Device));
+    Deck.FrameLimit = 30;
+    Deck.Quality = Deck.RenderIndex = 0;
+    Deck.VSyncChoice = Deck.ShadowLevel = Deck.PostLevel = Deck.FXLevel = 1;
+    const auto RenderScale = [&]()
+    {
+        float Normalized, Value, Min, Max;
+        Device->GetResolutionScaleInformationEx(Normalized, Value, Min, Max);
+        return Value;
+    };
+    TestTrue(TEXT("Apply previous settings"), FlightDisplay::ConfigureGraphics(Deck, *Device) &&
+        Device->GetFrameRateLimit() == 30.f && Device->GetTextureQuality() == 0 &&
+        Device->GetShadowQuality() == 1 && Device->IsVSyncEnabled() && RenderScale() == 50.f);
+    Deck.ResetPage();
+    TestTrue(TEXT("Reset writes real device values"), FlightDisplay::ConfigureGraphics(Deck, *Device));
+    TestTrue(TEXT("High preset replaces custom effects"), Device->GetTextureQuality() == 2 &&
+        Device->GetViewDistanceQuality() == 2 && Device->GetShadowQuality() == 2 &&
+        Device->GetVisualEffectQuality() == 2 && Device->GetPostProcessingQuality() == 2);
+    TestTrue(TEXT("Reset uncaps full-scale rendering"), !Device->IsVSyncEnabled() &&
+        Device->GetFrameRateLimit() == 0.f && RenderScale() == 100.f);
+    TestTrue(TEXT("Window unchanged"), Device->GetScreenResolution() == FIntPoint(1600, 900) &&
+        Device->GetFullscreenMode() == EWindowMode::Windowed);
+    return true;
+}
+#endif
