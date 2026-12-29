@@ -17,6 +17,10 @@ bool FFlightMenuTest::RunTest(const FString& Parameters)
     const FString File = FPaths::CreateTempFilename(*FPaths::ProjectSavedDir(), TEXT("FlightMenu-"), TEXT(".ini"));
     FFlightMenu Menu;
     Menu.Load(File);
+    TestTrue(TEXT("Default mix and accessibility preserve the original flight"),
+        Menu.MasterPercent == 100 && Menu.EnginePercent == 40 && Menu.MusicPercent == 30 &&
+        Menu.AmbiencePercent == 40 && Menu.MessagePercent == 100 && !Menu.ShakePercent &&
+        !Menu.Vision && !Menu.bSymbols && !Menu.bSolidMessages);
     const auto Baseline = Menu.Look(2, 1);
     TestTrue(TEXT("Original raw mouse scale"), Baseline.Equals(FVector2D(
         FMath::RadiansToDegrees(.006), FMath::RadiansToDegrees(.003))));
@@ -40,20 +44,65 @@ bool FFlightMenuTest::RunTest(const FString& Parameters)
         Menu.Move(1);
         Menu.Adjust(1);
     }
+    Menu.Row = FFlightMenu::MasterVolume;
+    Menu.Adjust(-1);
+    Menu.Row = FFlightMenu::Palette;
+    Menu.Adjust(1);
+    TestTrue(TEXT("Color mode enables symbols"), Menu.bSymbols);
+    Menu.Row = FFlightMenu::Symbols;
+    Menu.Adjust(1);
+    Menu.Row = FFlightMenu::MessageSize;
+    for (int32 I = 0; I < 4; ++I) Menu.Adjust(1);
+    Menu.Row = FFlightMenu::SolidMessages;
+    Menu.Adjust(1);
+    Menu.Row = FFlightMenu::Shake;
+    Menu.Adjust(1);
     TestFalse(TEXT("Device settings saved"), Menu.bSaveFailed);
     FFlightMenu Reloaded;
     Reloaded.Load(File);
     TestTrue(TEXT("Sensitivity scales both axes, invert changes only pitch"),
         Reloaded.Look(2, 1).Equals(FVector2D(1.1 * Baseline.X, -1.1 * Baseline.Y)));
     TestTrue(TEXT("Mute preserves volume"), Reloaded.bMuted && Reloaded.EffectsPercent == 60);
-    TestTrue(TEXT("Engine mix survives reload"), Reloaded.AmbiencePercent == 50 && Reloaded.bNight);
+    TestTrue(TEXT("Separate mix levels survive reload"), Reloaded.AmbiencePercent == 50 && Reloaded.bNight &&
+        Reloaded.MasterPercent == 90 && Reloaded.EnginePercent == 50 && Reloaded.MusicPercent == 40);
+    TestTrue(TEXT("Color and message options survive reload"), Reloaded.Vision == 1 && !Reloaded.bSymbols &&
+        Reloaded.MessagePercent == 160 && Reloaded.bSolidMessages && Reloaded.ShakePercent == 10);
+    TestTrue(TEXT("Role colors differ"), Reloaded.Tint(FFlightMenu::ERole::Hostile, FLinearColor::White) !=
+        Reloaded.Tint(FFlightMenu::ERole::Pilot, FLinearColor::White));
+    for (bool bReturn : {false, true})
+    {
+        Menu.bCanReturn = bReturn;
+        for (int32 I = 0; I < Menu.Rows(); ++I)
+        {
+            Menu.Row = Menu.Item(I);
+            TestTrue(TEXT("Selected row stays in the visible area"), Menu.VisibleIndex() == I &&
+                I >= Menu.FirstRow() && I < Menu.FirstRow() + FFlightMenu::VisibleRows);
+        }
+    }
     TestTrue(TEXT("HUD and motion survive reload"), Reloaded.bReducedMotion && Reloaded.bPerformance && Reloaded.bSolidText);
 
+    TestTrue(TEXT("Write legacy mute fixture"), FFileHelper::SaveStringToFile(TEXT("[Flight]\nAmbience=0\n"), *File));
+    Reloaded.Load(File);
+    TestTrue(TEXT("Legacy ambience mute includes the engine"), !Reloaded.AmbiencePercent && !Reloaded.EnginePercent);
+    Reloaded.Row = FFlightMenu::Ambience;
+    Reloaded.Adjust(1);
+    Reloaded.Load(File);
+    TestTrue(TEXT("First save separates the two buses"), Reloaded.AmbiencePercent == 10 && !Reloaded.EnginePercent);
+
+    TestTrue(TEXT("Write legacy mix fixture"), FFileHelper::SaveStringToFile(TEXT("[Flight]\nAmbience=80\n"), *File));
+    Reloaded.Load(File);
+    TestEqual(TEXT("Legacy engine inherits the saved level"), Reloaded.EnginePercent, 80);
+    TestTrue(TEXT("Write invalid engine fixture"), FFileHelper::SaveStringToFile(
+        TEXT("[Flight]\nAmbience=80\nEngine=25\n"), *File));
+    Reloaded.Load(File);
+    TestEqual(TEXT("An invalid explicit engine level keeps the default"), Reloaded.EnginePercent, 40);
+
     TestTrue(TEXT("Write malformed settings fixture"), FFileHelper::SaveStringToFile(
-        TEXT("[Flight]\nSensitivity=0\nEffects=5x\nInvertY=True\n"), *File));
+        TEXT("[Flight]\nSensitivity=0\nEffects=5x\nInvertY=True\nVision=3\nMessageSize=110\nMusic=-10\n"), *File));
     Reloaded.Load(File);
     TestTrue(TEXT("Bad percentages use defaults, valid fields still load"),
-        Reloaded.LookPercent == 100 && Reloaded.EffectsPercent == 70 && Reloaded.bInvert && !Reloaded.bMuted);
+        Reloaded.LookPercent == 100 && Reloaded.EffectsPercent == 70 && Reloaded.bInvert && !Reloaded.bMuted &&
+        !Reloaded.Vision && Reloaded.MessagePercent == 100 && Reloaded.MusicPercent == 30);
     TestTrue(TEXT("Remove isolated fixture"), IFileManager::Get().Delete(*File));
 
     Menu.Load({});

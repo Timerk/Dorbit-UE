@@ -315,14 +315,14 @@ bool AFlightPilot::PollChart(APlayerController& PC)
     };
     int32 Width, Height;
     PC.GetViewportSize(Width, Height);
-    const double Unit = FMath::Min(Width / 1920., Height / 1080.);
+    const double Unit = FMath::Min(Width / 1920., Height / 1080.) * (Chart.bOpen ? 1.f : Deck.HudFactor());
     FVector2D Pixel;
     const bool bMouse = !Pad.bActive && Unit > 0. && PC.GetMousePosition(Pixel.X, Pixel.Y);
     const FVector2D Mouse = bMouse ? Pixel / Unit : FVector2D(-1., -1.);
     const bool bLeft = Tap(EKeys::LeftMouseButton);
     const bool bAlt = PC.IsInputKeyDown(EKeys::LeftAlt) || PC.IsInputKeyDown(EKeys::RightAlt);
     const bool bMap = Pad.Hit(G::Map) || Tap(EKeys::F4) || (!bAlt && Tap(EKeys::M));
-    const bool bJournal = (Pad.Hit(G::Discoveries) || (!bAlt && Tap(EKeys::N))) && bCampaign;
+    const bool bJournal = (Pad.Hit(G::Discoveries) || (!bAlt && Tap(Chart.bOpen ? EKeys::N : Deck.Key(EKeys::N)))) && bCampaign;
     if (!Chart.bOpen)
     {
         const bool bRadar = ShowRadar();
@@ -363,10 +363,12 @@ bool AFlightPilot::PollChart(APlayerController& PC)
         Chart.bRelease = FlightControlsHeld(PC);
     };
     const FVector2D CursorPos = bMouse ? Mouse - (FVector2D(Width, Height)/Unit - Sheet)*.5 : Mouse;
-    if (Tap(EKeys::Escape) || bMap || (bJournal && Chart.bJournal) || Tap(Deck.Key(EKeys::H)) ||
+    // While the chart has focus, flight bindings may overlap Tab, N or Space.
+    const bool bHide = Tap(EKeys::H);
+    if (Tap(EKeys::Escape) || bMap || (bJournal && Chart.bJournal) || bHide ||
         (bLeft && Back.IsInside(CursorPos)))
     {
-        if (Tap(Deck.Key(EKeys::H))) bHideHUD = true;
+        if (bHide) bHideHUD = true;
         Close();
         return true;
     }
@@ -610,29 +612,32 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
         const FVector2D Side(-V.Y*.68,V.X*.68);
         for (double Sign : {-1.,1.}) Triangle(C+V,C-V*.74+Side*Sign,C-V*.4,Tint);
     };
+    using RoleColor = FFlightMenu::ERole;
+    const auto EnemyColor = Pilot.Menu.Tint(RoleColor::Hostile, Coral);
+    const auto FriendColor = Pilot.Menu.Tint(RoleColor::Pilot, Ice);
     const auto Diamond = [&](FVector2D C, double R, bool bHeavy)
     {
         const FVector2D X(R,0.), Y(0.,R);
         for (double S : {-1.,1.})
         {
-            Triangle(C+X*S,C-Y,C+Y,Coral);
+            Triangle(C+X*S,C-Y,C+Y,EnemyColor);
             if (bHeavy)
-                for (double T : {-1.,1.}) Line(C+X*(S*1.45), C+Y*(T*1.45),Coral,1.8f);
+                for (double T : {-1.,1.}) Line(C+X*(S*1.45), C+Y*(T*1.45),EnemyColor,1.8f);
         }
     };
     const auto HasParts = [&Pilot](const FChartPin& Pin)
     {
         return Pin.Key.kind == Kind::Salvage && Pilot.Combat.View.drops.parts[Pin.Key.id - 1];
     };
-    const auto TintFor = [&Tints, &HasParts](const FChartPin& Pin)
+    const auto TintFor = [&](const FChartPin& Pin)
     {
         switch (Pin.Key.kind)
         {
-        case Kind::Hostile: return Coral;
+        case Kind::Hostile: return EnemyColor;
         case Kind::Salvage: return HasParts(Pin) ? Amber : Tints[3];
-        case Kind::Place: return !Pin.Key.id || IsGate(Pin) ? Mint : Ice;
-        case Kind::Pilot: return Ice;
-        default: return Amber;
+        case Kind::Place: return Pilot.Menu.Tint(RoleColor::Station, !Pin.Key.id || IsGate(Pin) ? Mint : Ice);
+        case Kind::Pilot: return FriendColor;
+        default: return Pilot.Menu.Tint(RoleColor::Goal, Amber);
         }
     };
     const auto Mark = [&](FVector2D At, const FChartPin& Pin, double R)
@@ -648,6 +653,11 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
             if (R >= 14. && Pin.Label.StartsWith(TEXT("Gate to M"))) Text(Pin.Label.Right(2),At,White,25.,14.,.5,true);
         }
         else if (Pin.Key.kind == Kind::Pilot) Circle(At,R,Tint);
+        else if (Pilot.Menu.bSymbols && (Pin.Key.kind == Kind::Story || Pin.Key.kind == Kind::Job))
+        {
+            for (double DX : {-R, R}) for (double DY : {-R, R})
+                Line(At+FVector2D(DX,0.),At+FVector2D(0.,DY),Tint,2.f);
+        }
         else if (Pin.Key.kind == Kind::Place && Pin.Key.id)
         {
             for (int32 I=0; I<6; ++I) Line(At+DirectionAt((I+.5)*UE_DOUBLE_PI/3.)*R,At+DirectionAt((I+1.5)*UE_DOUBLE_PI/3.)*R,Tint,2.);
@@ -737,7 +747,7 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
         for (int32 I=0; I<2; ++I)
         {
             const auto At = Corner+FVector2D(10.,118.+I*51.);
-            const auto Tint = Counts[I] ? (I ? Ice : Coral) : Silver;
+            const auto Tint = Counts[I] ? (I ? FriendColor : EnemyColor) : Silver;
             if (I) Circle(At,4.,Tint); else Diamond(At,5.,false);
             Text(I ? TEXT("ALLIES") : TEXT("HOSTILES"),At+FVector2D(14.,0.),Tint,76.,13.);
             Text(Number(Counts[I]),At+FVector2D(14.,23.),Tint,76.,19.,0.,true);
@@ -819,7 +829,14 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
     const bool bPad = Pilot.Menu.Pad.bActive;
     if (!Page) Button(ResetButton,bPad ? TEXT("R3    RESET VIEW") : TEXT("RESET VIEW"));
     Button(Back,bPad ? TEXT("B    BACK TO FLIGHT") : TEXT("BACK TO FLIGHT      M    ESC"));
-    if (bPad) Hint(1520.,88.,TEXT("LB / RB"),TEXT("Change view"));
+    if (bPad) Hint(770.,88.,TEXT("LB / RB"),TEXT("Change view"));
+    else
+    {
+        Hint(730.,50.,TEXT("TAB"),Page ? TEXT("Local") : TEXT("Maps"));
+        if (Pilot.bCampaign) Hint(880.,35.,TEXT("N"),Chart.bJournal ? TEXT("Close") : TEXT("Journal"));
+        Hint(1040.,35.,TEXT("H"),Pilot.Deck.Key(EKeys::H) == EKeys::H ? FString(TEXT("Hide HUD")) :
+            FString::Printf(TEXT("Hide HUD / %s restores"), *Pilot.Deck.Caption(EKeys::H)));
+    }
     Line({54.,133.},{1866.,133.},Grid);
     Fill({54.,132.},{86.,4.},Amber);
     Line({54.,192.},{724.,192.},Grid);
@@ -1347,7 +1364,8 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
         {
             Category = bInArena ? TEXT("ARENA EXIT") : TEXT("GATE");
             Info = bInArena && Run.phase == Rifts::Phase::Fighting ? TEXT("Exit sealed until the wave ends.") :
-                TEXT("Fly within 50 m and press J to jump.");
+                FString::Printf(TEXT("Fly within 50 m and press %s to jump."),
+                    *(bPad ? Pilot.Menu.Pad.Label(DorbitFlight::Gamepad::Jump) : Pilot.Deck.Caption(EKeys::J)));
         }
         else if (Pin.Key.kind == Kind::Place && !Pin.Key.id)
         {
@@ -1362,7 +1380,8 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
         else
         {
             Category = Pin.Key.kind == Kind::Place ? TEXT("FIELD SITE") : Groups[Group(Pin.Key.kind)];
-            Info = Pin.bManual ? TEXT("Manual approach required.") : TEXT("Set a waypoint and press P to approach.");
+            Info = Pin.bManual ? TEXT("Manual approach required.") : FString::Printf(TEXT("Set a waypoint and press %s to approach."),
+                *(bPad ? Pilot.Menu.Pad.Label(DorbitFlight::Gamepad::Autopilot) : Pilot.Deck.Caption(EKeys::P)));
         }
         const double Edge = Right+206.;
         Figure(TEXT("HEIGHT"),FMath::Abs(D.Z)<50. ? FString(TEXT("LEVEL")) : FString::Printf(TEXT("%+.0f m"),D.Z/100.),Edge,95.);

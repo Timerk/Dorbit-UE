@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "FlightPrediction.h"
+#include "FlightNetwork.h"
 #include "FlightJetBatch.h"
 #include "PilotAccess.h"
 #include "Encounter.h"
@@ -25,6 +25,7 @@ public:
     void Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWaymarkDrive& Drive,
         DorbitFlight::Input Command, DorbitFlight::Field Field, float Seconds);
     FString Status() const;
+    FString Diagnostics() const;
     const DorbitFlight::EncounterView& Encounter() const { return World.encounter; }
     const DorbitFlight::Snapshot& Snapshot() const { return World; }
     bool Ready() const { return World.owner != 0; }
@@ -43,7 +44,8 @@ private:
     void Connect();
     bool Authenticate();
     bool Exchange(double Now, DorbitFlight::Field Field);
-    bool AcceptSnapshot(DorbitFlight::Field Field);
+    bool AcceptSnapshot(const DorbitFlight::Snapshot& Incoming, double Now, DorbitFlight::Field Field);
+    void ReportNetwork();
     void Disconnect(bool bPlanned = false);
     void ClearViews();
     struct FShipView
@@ -76,7 +78,11 @@ private:
     FUniqueSocket Socket;
     TArray<uint8> Outgoing;
     DorbitFlight::Prediction Owner;
-    DorbitFlight::Snapshot Incoming{}, World{};
+    DorbitFlight::Snapshot Receiving{}, World{};
+    bool bNetStats = false, bReportedNetwork = false;
+    DorbitFlight::FlightNetwork::Options Simulation;
+    DorbitFlight::FlightNetwork::Monitor Network;
+    DorbitFlight::FlightNetwork::Inbox<DorbitFlight::Snapshot> Delayed;
     int32 Received = 0;
     uint32 SentThrough = 0;
     double LastPacket = 0;

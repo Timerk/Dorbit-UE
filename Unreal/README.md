@@ -19,8 +19,9 @@ Up, Down and Enter. **Fly offline** opens the guest on this device. Press
 **F7** in flight to pause the guest or view a private session. **F6**
 opens settings and controls, where you can also click **Main menu**.
 Choose **Quit to desktop** and confirm to exit.
-Editor PIE, direct `-FlightServer` launches, pairs, tours and scripted
-flights keep their direct startup.
+Editor PIE, pairs, tours and scripted flights keep their direct startup.
+A direct `-FlightServer` launch skips the main menu. An interactive
+pilot who connects docked starts at Preflight and must choose Launch.
 
 Issued pilots on **--pilots** arrive docked at Outpost 01. Other pilots
 see your ship only after launch. A guest requests a berth on first entry.
@@ -248,6 +249,26 @@ victory rewards, a later defeat and a 600-second jam. Review
 `AssaultWave2.png`, `AssaultWave3.png`, `Harbinger.png`,
 `HarbingerBarrier.png`, `HarbingerExposed.png`, `OutpostVictory.png`
 and `OutpostDefeat.png`. Both package checks require these images too.
+
+### Check saved flight preferences
+
+Run `py -3.12 Unreal/trial.py check-package --preferences` on a current
+Development package. Two bounded launches on a private desktop share one
+disposable guest and temporary `-UserDir`. Simulated keys change the F6
+mixer and vision palette, swap W and H in F5 and set
+Low quality, a 117 FPS cap and 130% HUD size. The second launch checks
+the restored values, hides and reveals the HUD with W and flies with H.
+Display settings stay unapplied during unattended runs. Audio is off.
+
+Look for one `DORBIT_PREFERENCES_OK` per log in
+`Unreal/Saved/Preferences-<run>/`. Review Mixer, Vision, Bindings and
+Graphics there. Compare `HUD115.png` with `HUD130.png` after restart.
+Check for overlap around the radio, Sentinel hunt, target and radar.
+The four Survey captures then freeze the pawn and stage the second
+mission's hints with ten quickslots and 160% captions. Compare Keys and
+Pad at each size. The strip should sit below the slots, between the
+speed dial and target readout. These views exercise the hint labels
+without requiring a physical controller or advancing the saved story.
 
 ### Check both campaign endings
 
@@ -672,6 +693,38 @@ Remove-Item Env:DORBIT_TEST_LONG
 py -3.12 Unreal/trial.py check-pair --endpoint $env:DORBIT_TEST_ENDPOINT
 ```
 
+### Compare a clean link with delayed delivery
+
+Use a fresh disposable loopback test authority and separate private profiles
+for each run. Both checks retain the planned reconnect, formation capture,
+shared hunt and server-confirmed return. The network profile applies to the
+two packaged clients. Additional Python traffic pilots keep normal timing.
+
+```powershell
+py -3.12 Unreal/trial.py check-pair --endpoint 127.0.0.1:7777 --network baseline
+# Restart the disposable authority with fresh profiles.
+py -3.12 Unreal/trial.py check-pair --endpoint 127.0.0.1:7777 --network impaired
+```
+
+The impaired run adds 120 ms round trip with up to 30 ms variation split
+between both directions. Each 37th command and 37th snapshot adds an 80 ms
+stall to model TCP retransmission. Later records wait in order. This models
+a stalled stream without discarding bytes. Login remains immediate and a
+disconnect clears delayed data. Delay injection only runs in a loopback
+pair check. For a repeatable CPU test run the flight_network rule suite.
+
+Use `-DorbitNetStats` in a client command line to show timing in flight.
+ACK measures prediction through server acknowledgement, including the
+server queue and snapshot interval. Jitter smooths absolute deviation
+from the 50 ms snapshot interval. Pending counts predicted inputs awaiting
+acknowledgement. Correction measures position change after replay. Snaps
+count large smoothing resets within one ship life. Projection is the
+remote motion estimate in milliseconds. Remote gap is the largest residual
+distance after interpolation this frame, in metres. The headless wingman
+does no interpolation. Compare `DORBIT_NETWORK` summaries in the pair logs
+for the mean ACK, worst jitter, peak backlog, largest correction, visual
+gap and simulated stalls since the last login.
+
 ### Compare two and ten pilots
 
 Rebuild the package and Linux authority from the same commit. Run each
@@ -775,7 +828,7 @@ The game starts at 1920 × 1080 in fullscreen. Use `py -3.12 Unreal/trial.py pla
 | Hide or restore the HUD | H |
 | Orbit the active ship for a closer look | C, then C or right mouse to return |
 | Toggle the offline AI wingman | Backspace, in flight or docked |
-| Cycle local markers, then clear the selection | Alt+N in flight, N in the gallery. Includes active defense emitters, gates, facilities, commissioned beacons and discovered survey sites. |
+| Cycle local markers, then clear the selection | Alt+N in flight or in the flight journal, N in the gallery. Includes active defense emitters, gates, facilities, commissioned beacons and discovered survey sites. |
 | Cycle other sectors, then clear the destination | Alt+M |
 | Open the sector map | M, F4 or click the radar. Tab switches between the local chart and Connected Maps. |
 | Open the discovery journal | N |
@@ -810,6 +863,15 @@ in `DorbitUE/Cockpit.ini`. Scripted flights ignore that file.
 - On **Controls**, press Enter, then a flight key, mouse side button,
   middle button or number pad digit. Assigning a key already in use
   swaps the two commands. Esc cancels a binding. Menu keys stay reserved.
+  Boost, steering, cursor and nearest targeting, repair, autopilot, jump
+  and discoveries are also configurable. To reassign left click or Shift,
+  choose a free key first. Those two inputs stay reserved for pointer
+  actions and modifiers when unbound. Shift plus the autopilot binding
+  follows a target. Alt plus the discoveries binding cycles local markers.
+  Service panel and open chart commands keep their own controls.
+  Inside the chart use Tab for local or connected maps, N for the
+  discovery journal and H to close the chart and hide the HUD. Use
+  the assigned in-flight HUD key to show it again.
 - On **Quickslots**, use Left and Right to choose ammunition or an action.
   You can also drag an action from the picker onto a slot, click a slot
   and then an action, or drag between slots to swap their contents.
@@ -818,8 +880,17 @@ in `DorbitUE/Cockpit.ini`. Scripted flights ignore that file.
   the same supplies and cooldowns as its regular command.
 - On **HUD layout**, hold Shift and use the arrows to move an instrument.
   Enter hides or restores it. H still toggles the entire HUD by default.
-- On **Graphics**, use Left and Right to set quality and the frame limit.
-  Changes take effect when the panel closes.
+- On **Graphics**, use Left and Right to adjust quality, VSync, render
+  scale, shadows, post processing, effects and flight HUD size. Selecting
+  a window resolution switches to windowed mode. Borderless fullscreen
+  uses the desktop resolution. The engine can limit window and render
+  sizes to the device. Changing overall quality clears individual quality
+  overrides. Use Left, Right, Enter or A for frame rate presets, or type 0 or 30 to 1000
+  and press Enter to accept. Zero removes the cap. Esc cancels typing.
+  Home or controller Y resets quality and individual effects to High,
+  disables VSync, removes the frame cap and sets render and HUD scale
+  to 100%. Window mode and resolution stay selected. Changes take effect
+  when the panel closes. Unreal also saves applied settings on exit.
 
 ## Radar and sector map
 
@@ -861,14 +932,22 @@ shield in the menu before staying there in combat.
 
 - Mouse sensitivity runs from 10% to 300% in 10% steps. The default 100%
   keeps the original response. Invert vertical look reverses pitch only.
-- Effects volume defaults to 70% and engine ambience to 40%. Mute keeps
-  both levels. Night mode softens damage, shield breaks and explosions.
+- Master volume starts at 100%, effects at 70%, engine and ambience
+  at 40% each and music at 30%. Mute preserves the individual levels. Night mode softens damage, shield breaks and explosions.
   The engine generates filtered noise for thrust, menu clicks, laser fire,
   rockets and damage. Shield hits, breaks and explosions pan left or right
   relative to the ship and become quieter with distance.
 - Reduce motion stops ship banking, speed zoom and automatic camera orbit.
   HUD contrast adds a dark background to flight readouts. Show FPS adds
   a frame rate reading to the flight HUD.
+- Scroll with the mouse wheel or use Up and Down for the additional
+  options. Red-green and blue-yellow palettes change contact markers,
+  map and radar pins, objectives and ship gauges. Either palette enables
+  extra symbols, which you can toggle separately. Message size runs
+  from 100% to 160% for story transmissions, radiation, rescue and order
+  messages. Solid messages adds opaque backing to these captions.
+  Hit shake adds a short camera roll when damaged. It starts at zero
+  and Reduce motion disables it.
 
 Changes apply immediately and save to `Flight.ini` under the client's
 `DorbitUE` folder. This is `%LOCALAPPDATA%\DorbitUE` for the packaged
@@ -1826,3 +1905,13 @@ Replace `<thumbprint>` with the certificate's 40 hexadecimal digits. The sign co
 - `MapOne.cpp` places the scene relative to Godot's departure point at (0, 0, 45). `FlightSector` controls lighting and combat effects. `FlightDust` adds camera-relative grit and streaks. `FlightPilot` handles local flight, targeting, navigation and HUD.
 
 Run `prepare` again after changes to the exporter, mesh decoder or materials, including the HLSL files in `Tools/`. Older Map One imports lack the shield cells and debris materials. The first launch after an import can take longer while Unreal compiles the shaders for the ship and sector before showing the launch pad.
+
+### Mix and network verification
+
+Use the issued-pilot check described above on a disposable account.
+An accepted session measures the offline master mix one cue at a time.
+Look for CLICK, LASER, DAMAGE, DRIVE, BELL, SPACE, MUSIC and THREAT.
+MUTED requires silence. VOICE requires a held briefing to play after a
+nine-second pause. A clean level alone cannot establish intelligibility.
+The in-flight music uses overlapping original synthesized pads, with a
+different pulse when threatened. Keep the existing radio bank separate.

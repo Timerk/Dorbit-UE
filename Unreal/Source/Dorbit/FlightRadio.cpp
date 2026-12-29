@@ -190,11 +190,18 @@ void FFlightRadio::Load(bool bSave, bool bMute)
     }
 }
 
+void FFlightRadio::SetMaster(int32 Percent)
+{
+    if (Master == Percent) return;
+    Master = Percent;
+    if (auto* Player = Voice.Get()) Player->SetVolumeMultiplier(Level * Master * .0001f);
+}
+
 void FFlightRadio::Adjust(int32 Delta)
 {
     Level = FMath::Clamp(Level + Delta, 0, 100);
     if (!Level) Silence();
-    else if (auto* Player = Voice.Get()) Player->SetVolumeMultiplier(Level * .01f);
+    else if (auto* Player = Voice.Get()) Player->SetVolumeMultiplier(Level * Master * .0001f);
     if (bPersist)
     {
         GConfig->SetInt(TEXT("Dorbit.Radio"), TEXT("Level"), Level, GGameUserSettingsIni);
@@ -403,7 +410,7 @@ void FFlightRadio::Tick(const UObject* Context, bool bHeld, bool bMute)
         Wave->Duration = Line->Info.Duration;
         Wave->bLooping = false;
         Wave->QueueAudio(Line->Samples.GetData(), Line->Samples.Num());
-        auto* Player = UGameplayStatics::SpawnSound2D(Context, Wave, Level * .01f);
+        auto* Player = UGameplayStatics::SpawnSound2D(Context, Wave, Level * Master * .0001f);
         if (!Player) { Stop(); return; }
         Player->StopDelayed(Line->Info.Duration + .1f);
         Voice = Player;

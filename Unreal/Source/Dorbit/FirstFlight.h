@@ -38,27 +38,46 @@ struct FFirstFlight
     float Remaining = 0;
     int Mission = -1;
 
-    static unsigned Lesson(int Step, bool Locked, bool Single, bool Rack, bool Loaded, bool CanEvade)
+    struct Opportunity
     {
-        using DorbitFlight::Campaign::index;
+        int Sector = 0;
+        bool Plotted = false, Guided = false, CruiseReady = true;
+        bool Locked = false, Single = false, Rack = false, Loaded = false, CanEvade = false;
+    };
+
+    static unsigned Lesson(int Step, const Opportunity& Now)
+    {
+        namespace Story = DorbitFlight::Campaign;
+        using Story::index;
+        if (Step < 0 || Step >= Story::Count) return 0;
+        const auto& Task = Story::Steps[Step];
+        if (Task.map >= 0 && Task.map != Now.Sector) return 0;
         if (Step == index("comms_check")) return Bit(Steer) | Bit(Thrust) | Bit(Strafe);
-        if (Step == index("survey_run")) return Bit(Map) | Bit(Course);
+        if (Step == index("survey_run")) return Now.Guided ? 0 : Bit(Now.Plotted ? Course : Map);
         if (Step == index("ring_scan")) return Bit(Climb) | Bit(Layout);
-        if (Step == index("heavier_resistance"))
-        {
-            if (!Locked) return 0;
-            return (Single ? Bit(Rocket) : 0) | (Rack ? Bit(Loaded ? Fire : Load) : 0) |
-                (CanEvade ? Bit(Evade) : 0);
-        }
-        if (Step == index("dead_air")) return Bit(Cruise);
+        if (Step == index("dead_air")) return Now.CruiseReady && !Now.Guided ? Bit(Cruise) : 0;
         if (Step == index("thread_the_eye")) return Bit(Journal);
+        if (!Now.Locked || Step == index("first_contact") ||
+            (Task.type != Story::Type::Kill && !Task.site.intercept)) return 0;
+        if (Now.Rack) return Bit(Now.Loaded ? Fire : Load);
+        if (Step == index("heavier_resistance"))
+            return Now.Single ? Bit(Rocket) : Now.CanEvade ? Bit(Evade) : 0;
         return 0;
+    }
+
+    void FinishLesson()
+    {
+        Finished |= Showing;
+        if (Showing & (Bit(Load) | Bit(Fire))) Finished |= Bit(Load) | Bit(Fire);
     }
 
     void Teach(int Step, unsigned Eligible, unsigned Used, float Seconds)
     {
-        if (Step != Mission)
+        // Closing a lesson by losing the opportunity also consumes its one
+        // appearance. Load and fire are two states of the same lesson.
+        if (Step != Mission || Showing != Eligible)
         {
+            FinishLesson();
             Mission = Step;
             Showing = Practised = 0;
             Remaining = 0;
@@ -76,7 +95,7 @@ struct FFirstFlight
         Remaining -= Seconds;
         if (Remaining <= 0)
         {
-            Finished |= Showing;
+            FinishLesson();
             Showing = 0;
         }
     }

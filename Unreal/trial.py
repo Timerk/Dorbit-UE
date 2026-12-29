@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -160,7 +161,7 @@ def check(engine):
                "-TestExit=Automation Test Queue Empty", f"-ReportExportPath={report}")
     results = json.loads((report / "index.json").read_text(encoding="utf-8-sig"))
     expected = {"Dorbit.Flight.Replay", "Dorbit.Flight.Waymark", "Dorbit.Flight.Sentinel", "Dorbit.Flight.MapOne",
-                "Dorbit.Flight.Wingman", "Dorbit.Flight.Navigation", "Dorbit.Flight.Menu", "Dorbit.Flight.Gamepad",
+                "Dorbit.Flight.Wingman", "Dorbit.Flight.Navigation", "Dorbit.Flight.Menu", "Dorbit.Flight.Gamepad", "Dorbit.Flight.LessonBindings",
                 "Dorbit.Flight.FleetArt", "Dorbit.Flight.Cockpit", "Dorbit.Flight.ContactOverlay",
                 "Dorbit.Flight.Exhaust", "Dorbit.Flight.EquipmentFX", "Dorbit.Flight.Radio", "Dorbit.Trial.MeshDecode"}
     passed = {test["fullTestPath"] for test in results["tests"] if test["state"] == "Success"}
@@ -496,6 +497,42 @@ def check_campaign_log(log, resume):
         print(channel, rows[0][1], "through", rows[-1][1], rows[-1][2], "simulated ticks")
 
 
+def check_preferences():
+    """Edit a temporary guest's settings through F6 and F5, then fly with the restored controls."""
+    require_package()
+    run_id = time.time_ns()
+    output = SAVED / f"Preferences-{run_id}"
+    output.mkdir(parents=True)
+    with tempfile.TemporaryDirectory(prefix="DorbitPreferences-") as directory:
+        root = Path(directory) / "Windows"
+        shutil.copytree(WINDOWS, root, ignore=shutil.ignore_patterns("*.pdb", "Saved"))
+        profile = Path(directory) / "Profile"
+        profile.mkdir()
+        seen = set()
+        survey = tuple(f"Survey{size}{device}" for size in (115, 130) for device in ("Keys", "Pad"))
+        for reload, shots in enumerate((("Mixer", "Vision", "Bindings", "HUD115", "Graphics"), ("HUD130", *survey))):
+            started = time.time()
+            log = package_job(root, output, "Preferences", "-DorbitMenu", "-DorbitPreferences",
+                              f"-DorbitJourneyId={run_id}", f"-UserDir={profile}",
+                              "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60",
+                              *(["-DorbitReload"] if reload else []))
+            expected = (f"OK reload={reload} forward=H hudKey=W master=90 effects=60 ambience=50 engine=50 "
+                        "music=40 vision=1 symbols=1 quality=0 cap=117 hud=130 radar=1")
+            flight = f"HUD scale={130 if reload else 115} target=1 radio=1 hunt=1"
+            if re.findall(r"DORBIT_PREFERENCES_([^\r\n]*)", log) != [flight, expected]:
+                sys.exit(f"Unexpected preferences result. See the logs in {output}")
+            for shot in shots:
+                source = profile / "Saved" / f"{shot}.png"
+                check_capture(source, started)
+                data = source.read_bytes()
+                digest = hashlib.sha256(data).digest()
+                if not data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR") or digest in seen:
+                    sys.exit(f"Invalid or duplicate preferences capture: {source}")
+                seen.add(digest)
+                shutil.copyfile(source, output / source.name)
+    print("Settings and restored flight captures in", output)
+
+
 def check_campaign():
     """Run the cooked authority twice against the same disposable saves."""
     require_package()
@@ -745,7 +782,7 @@ def check_issued(engine, endpoint, mode):
 
 
 def check_issued_log(log, mode):
-    expected = (["DOCK", "REJOIN", "CLICK", "LASER", "DAMAGE", "BELL", "VOICE", "ACCEPTED_OK"] if mode == "accepted"
+    expected = (["DOCK", "REJOIN", "CLICK", "LASER", "DAMAGE", "DRIVE", "BELL", "SPACE", "MUSIC", "THREAT", "MUTED", "VOICE", "ACCEPTED_OK"] if mode == "accepted"
                 else ["CLOSED", "CLOSED", "REJECTED_OK"])
     receipts = re.findall(r"LogIssuedFlight: Display: DORBIT_ISSUED_(\S+)", log)
     if receipts != expected or (mode == "rejected" and "Joined as pilot" in log):
@@ -822,7 +859,10 @@ def check_package_flights(root, output, profile, issued, endpoint):
                          captures, started, output)
 
 
-def pair_command(endpoint, session, wingman, testing, pilots=2):
+PAIR_NETWORK = {"baseline": (0, 0, 0), "impaired": (120, 30, 37)}
+
+
+def pair_command(endpoint, session, wingman, testing, pilots=2, network=None):
     name = "Wingman" if wingman else "Player"
     args = [WINDOWS / GAME_EXE, "Dorbit", "-NoSplash", "-Multiprocess",
             f"-FlightServer={endpoint}", f"-UserDir={(session if testing else SAVED / 'LocalPair') / name}", f"-abslog={session / (name + '.log')}"]
@@ -830,6 +870,10 @@ def pair_command(endpoint, session, wingman, testing, pilots=2):
         args = [sys.executable, REPO / "tools/background.py", *args, "-unattended", "-NoSound", "-NoCrashDialog"]
     if testing:
         args.append("-DorbitPairTest")
+        if network:
+            lag, jitter, stall = PAIR_NETWORK[network]
+            args.extend(["-DorbitNetStats", f"-DorbitNetLag={lag}", f"-DorbitNetJitter={jitter}",
+                         f"-DorbitNetStall={stall}"])
         if pilots == 10:
             args.append("-DorbitTenPilots")
     if wingman:
@@ -847,7 +891,10 @@ def stop_client(process):
         process.wait(timeout=10)
 
 
-def fly_pair(endpoint, testing, pilots=2):
+def fly_pair(endpoint, testing, pilots=2, network=None):
+    if network and (not testing or not re.fullmatch(r"127\.0\.0\.1:[0-9]{1,5}", endpoint)
+                    or not 1 <= int(endpoint.split(":")[1]) <= 65535):
+        raise ValueError("Network profiles require a loopback check-pair endpoint")
     require_package()
     session = SAVED / f"Pair-{time.time_ns()}"
     session.mkdir(parents=True)
@@ -857,7 +904,7 @@ def fly_pair(endpoint, testing, pilots=2):
     pair_env = os.environ.copy()
     pair_env.pop("DORBIT_PILOT_FILE", None)
     # The private desktop wrapper owns the wingman's process tree, even if the player crashes.
-    wingman = subprocess.Popen(pair_command(endpoint, session, True, testing, pilots),
+    wingman = subprocess.Popen(pair_command(endpoint, session, True, testing, pilots, network),
                                cwd=WINDOWS, env=pair_env, stdout=subprocess.DEVNULL)
     traffic = set()
     log = session / "Wingman.log"
@@ -871,7 +918,7 @@ def fly_pair(endpoint, testing, pilots=2):
             time.sleep(.25)
         print("Wingman connected. Starting player.", flush=True)
         startup_log = session / "Player.log"
-        command = pair_command(endpoint, session, False, testing, pilots)
+        command = pair_command(endpoint, session, False, testing, pilots, network)
         if testing and pilots == 10:
             player = subprocess.Popen(command, cwd=WINDOWS, env=pair_env, stdout=subprocess.DEVNULL)
             try:
@@ -898,10 +945,30 @@ def fly_pair(endpoint, testing, pilots=2):
     finally:
         stop_client(wingman)
 
-    check_pair_logs(session, started, pilots, traffic)
+    check_pair_logs(session, started, pilots, traffic, network)
 
 
-def check_pair_logs(session, started, pilots, traffic):
+def check_network_log(content, pilot, role, network):
+    lag, jitter, stall = PAIR_NETWORK[network]
+    metrics = re.search(
+        rf"DORBIT_NETWORK pilot={pilot} lag={lag} jitter={jitter} stall={stall} snapshots=(\d+) acks=(\d+) "
+        r"mean_ack_ms=(\d+\.\d+) max_jitter_ms=(\d+\.\d+) peak_pending=(\d+) max_correction_m=(\d+\.\d+) "
+        r"snaps=(\d+) remote_samples=(\d+) max_gap_m=(\d+\.\d+) stalls_up=(\d+) stalls_down=(\d+)\b", content)
+    if not metrics or content.count("DORBIT_NETWORK ") != 1:
+        raise RuntimeError(f"Missing or ambiguous {network} network metrics for {role}")
+    frames, acks, ack_ms, jitter_ms, pending, correction, snaps, remote, gap, up, down = map(float, metrics.groups())
+    if not (frames >= 100 and 40 <= acks <= frames and 0 < pending < 120 and snaps <= frames and
+            0 <= ack_ms <= 2000 and 0 <= jitter_ms <= 15000 and math.isfinite(correction + gap)):
+        raise RuntimeError(f"Incomplete or invalid network measurements for {role}")
+    if (role == "Player" and not remote) or (role == "Wingman" and (remote or gap)):
+        raise RuntimeError(f"Invalid interpolation sample count for {role}")
+    if (stall and (not up or not down or ack_ms < lag - jitter or jitter_ms < 25 or not pending)
+            or not stall and (up or down)):
+        raise RuntimeError(f"Network measurements do not reflect the {network} profile for {role}")
+    print(role, metrics[0])
+
+
+def check_pair_logs(session, started, pilots, traffic, network=None):
     ids = set(traffic)
     for role in ("Player", "Wingman"):
         log = session / f"{role}.log"
@@ -914,6 +981,8 @@ def check_pair_logs(session, started, pilots, traffic):
             raise RuntimeError(f"No {pilots}-pilot movement confirmation in {log}")
         if not re.search(rf"DORBIT_HUNT_OK pilot={result[1]} share=750 shots=\d+ rounds=\d+ pilots={pilots}\b", content):
             raise RuntimeError(f"No cooperative kill confirmation in {log}")
+        if network:
+            check_network_log(content, result[1], role, network)
         ids.add(int(result[1]))
         if role == "Player":
             if not re.search(rf"DORBIT_RETURN_OK pilot={result[1]}\b", content):
@@ -940,6 +1009,7 @@ def main():
     parser.add_argument("--installed", type=Path, metavar="DIRECTORY",
                         help="Check an unchanged Windows package in place (absolute path, check-package only)")
     parser.add_argument("--pilots", type=int, choices=(2, 10), help="Pilots for check-pair (default 2)")
+    parser.add_argument("--network", choices=PAIR_NETWORK, help="Measure the two check-pair clients on loopback")
     parser.add_argument("--certificate", help="Signing certificate thumbprint for sign or sign-package")
     parser.add_argument("--small", action="store_true", help="Play at 1152 x 648")
     checks = parser.add_mutually_exclusive_group()
@@ -954,6 +1024,7 @@ def main():
     checks.add_argument("--outpost", action="store_true", help="Check engineering, utility controls and a live assault")
     checks.add_argument("--departure-motion", action="store_true", help="Record a launch and live hunt with check-package")
     checks.add_argument("--approach-motion", action="store_true", help="Record two autopilot approaches with check-package")
+    checks.add_argument("--preferences", action="store_true", help="Verify packaged settings and remapped flight after restart")
     checks.add_argument("--campaign", action="store_true", help="Run both 64-mission campaign paths with check-package")
     checks.add_argument("--crew", action="store_true", help="Check hunts, campaign, Roll Call and escort in the editor")
     checks.add_argument("--menu", action="store_true", help="Check launch, connection settings and guest resume")
@@ -963,6 +1034,13 @@ def main():
                         help="Check guest resume through the native menu with a disposable loopback issued pilot")
     args = parser.parse_args()
     task = args.task
+    if args.preferences:
+        if task != "check-package" or args.installed is not None or args.pilots is not None or args.network:
+            parser.error("Use check-package --preferences without --installed, --network or --pilots")
+        check_preferences()
+        return
+    if args.network and task != "check-pair":
+        parser.error("--network is only available for check-pair")
     if args.campaign or args.approach_motion or args.departure_motion:
         if task != "check-package" or args.installed is not None or args.pilots is not None:
             parser.error("Use check-package without --installed or --pilots for campaign or approach recordings")
@@ -992,7 +1070,7 @@ def main():
         build_server(args.zig)
         return
     if task in ("check-pair", "play-pair"):
-        fly_pair(args.endpoint, testing=task == "check-pair", pilots=args.pilots or 2)
+        fly_pair(args.endpoint, testing=task == "check-pair", pilots=args.pilots or 2, network=args.network)
         return
     if task == "server-map":
         server_map()

@@ -1028,6 +1028,9 @@ void AFlightSector::Tick(float DeltaSeconds)
         SkySurface->SetVectorParameterValue(TEXT("MoonOffset"), DirectionColor(MoonOffset + Offset));
     }
     if (bTest) RunSmokeTest();
+#if !UE_BUILD_SHIPPING
+    else if (bMenuCheck && FParse::Param(FCommandLine::Get(),TEXT("DorbitPreferences"))) CheckPreferences();
+#endif
     else if (bMenuCheck) CheckLaunchMenu();
     else if (bCrew) CheckCrew();
     else if (bCheckRoutes) CheckRoutes();
@@ -2432,29 +2435,37 @@ void AFlightSector::CheckCrew()
             if (Pilot->bStation && Pilot->Panel == EServicePanel::Journal) Capture(TEXT("Journal.png"));
             return;
         case 14:
-            Press(EKeys::L);
+            Pilot->Waypoint = INDEX_NONE;
+            Press(EKeys::N);
             return;
         case 15:
-            if (!Pilot->bStation && Story.step == 0) Press(EKeys::Z);
+            if (Pilot->bStation && Pilot->Panel == EServicePanel::Journal && Pilot->Waypoint == 0)
+            {
+                UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_JOURNAL_MARKER selected=0"));
+                Press(EKeys::L);
+            }
             return;
         case 16:
-            if (Story.step == 1 && !Pilot->Drive.Navigator.enabled()) Press(EKeys::PageUp);
+            if (!Pilot->bStation && Story.step == 0) Press(EKeys::Z);
             return;
         case 17:
-            if (Pilot->bStation && Pilot->Panel == EServicePanel::RollCall) Press(EKeys::Three);
+            if (Story.step == 1 && !Pilot->Drive.Navigator.enabled()) Press(EKeys::PageUp);
             return;
         case 18:
-            if (bSaved) Capture(TEXT("RollCall.png"));
+            if (Pilot->bStation && Pilot->Panel == EServicePanel::RollCall) Press(EKeys::Three);
             return;
         case 19:
-            Press(EKeys::PageUp);
+            if (bSaved) Capture(TEXT("RollCall.png"));
             return;
         case 20:
+            Press(EKeys::PageUp);
+            return;
+        case 21:
             if (Pilot->bStation) return;
             DorbitFlight::SectorRoutes::place(Pilot->Drive.Ship, DorbitFlight::SectorRoutes::link(0, 1)->position);
             Press(EKeys::J);
             return;
-        case 21:
+        case 22:
             if (Pilot->Drive.Ship.map == 1 && VisibleSector == 1 && Pilot->Escort->ship.map == 1)
                 Capture(TEXT("CrewJump.png"));
             return;

@@ -96,7 +96,7 @@ bool FIssuedFlightCheck::Start(const FString& Mode, const FString& Server)
         Finish(TEXT("Invalid issued flight check configuration"));
         return false;
     }
-    Deadline = FPlatformTime::Seconds() + 45.;
+    Deadline = FPlatformTime::Seconds() + 90.;
     return true;
 }
 
@@ -176,8 +176,10 @@ void FIssuedFlightCheck::CheckAudio(AFlightPilot& Pilot)
         return;
     }
     using ECue = FFlightMenu::ECue;
-    static constexpr ECue Cues[] = {ECue::Click, ECue::Pulse, ECue::Damage, ECue::Deck};
-    static const TCHAR* Names[] = {TEXT("CLICK"), TEXT("LASER"), TEXT("DAMAGE"), TEXT("BELL")};
+    static constexpr ECue Cues[] = {ECue::Click, ECue::Pulse, ECue::Damage, ECue::Engine, ECue::Deck,
+        ECue::Space, ECue::Music, ECue::Music, ECue::Music};
+    static const TCHAR* Names[] = {TEXT("CLICK"), TEXT("LASER"), TEXT("DAMAGE"), TEXT("DRIVE"), TEXT("BELL"),
+        TEXT("SPACE"), TEXT("MUSIC"), TEXT("THREAT"), TEXT("MUTED")};
     static_assert(UE_ARRAY_COUNT(Cues) == UE_ARRAY_COUNT(Names));
     const bool bVoice = Cue == int32(UE_ARRAY_COUNT(Cues));
     float Peak;
@@ -219,11 +221,18 @@ void FIssuedFlightCheck::CheckAudio(AFlightPilot& Pilot)
     {
         if (Signal > 0.) return Finish(TEXT("Expected silence before feedback"));
     }
+    else if (Cue == int32(UE_ARRAY_COUNT(Cues)) - 1)
+    {
+        Pilot.Menu.bMuted = false;
+        if (Signal > 0.) return Finish(TEXT("Unexpected sound while muted"));
+        UE_LOG(LogIssuedFlight, Display, TEXT("DORBIT_ISSUED_MUTED"));
+    }
     else
     {
-        // The 35, 120, 200 and 920 ms effects should be distinguishable even with
+        // Click through the first music pad have increasing duration even with
         // mixer block rounding and quiet tails below the meter threshold.
-        if (Peak < .001f || Signal < PreviousSignal + .01)
+        const bool bThreat = Cue == int32(UE_ARRAY_COUNT(Cues)) - 2;
+        if (Peak < .001f || Peak >= 1.f || (bThreat ? Signal < 3. : Signal < PreviousSignal + .01))
             return Finish(TEXT("Missing or indistinct feedback in the offline mix"));
         PreviousSignal = Signal;
         UE_LOG(LogIssuedFlight, Display, TEXT("DORBIT_ISSUED_%s peak=%.5f active_ms=%.1f"), Names[Cue], Peak, Signal * 1000.);
@@ -241,6 +250,7 @@ void FIssuedFlightCheck::CheckAudio(AFlightPilot& Pilot)
             Finish(TEXT("Could not start the Roll Call briefing"));
         return;
     }
-    Pilot.Menu.Play(&Pilot, Cues[Cue]);
+    Pilot.Menu.bMuted = Cue == int32(UE_ARRAY_COUNT(Cues)) - 1;
+    Pilot.Menu.Play(&Pilot, Cues[Cue], 0.f, 1.f, Cue == int32(UE_ARRAY_COUNT(Cues)) - 2 ? 8 : 0);
 }
 #endif

@@ -145,9 +145,30 @@ void journey(ProfileKind kind, Story::Channel ending)
         REQUIRE(before.current() == &m);
         const auto guide = Story::instructions(m, Story::destination(m));
         REQUIRE(!guide.empty() && guide.find_first_of("{}?") == std::string::npos);
-        const auto rebound = Story::instructions(m, Story::destination(m), {"Up", "Left", "Right", "Ctrl"});
+        const auto rebound = Story::instructions(m, Story::destination(m), {"Up", "Left", "Right", "Ctrl", "M3", "M4", "M5", "N1", "N2", "N3"});
         if (!step) REQUIRE(rebound.find("Up thrusts") != std::string::npos);
-        if (m.type == Story::Type::Kill) REQUIRE(rebound.find("Ctrl to fire") != std::string::npos);
+        Story::FlightKeys pad;
+        pad.controller = true;
+        pad.chart = "LB+Down";
+        pad.steer = "RS";
+        pad.forward = "LS";
+        const auto controllerGuide = Story::instructions(m, Story::destination(m), pad);
+        if (!step) REQUIRE(controllerGuide.find("RS steers. LS thrusts.") != std::string::npos);
+        if (step == Story::index("survey_run")) REQUIRE(controllerGuide.find("LB+Down") != std::string::npos);
+        if (m.type == Story::Type::Kill)
+        {
+            REQUIRE(rebound.find("Ctrl to fire") != std::string::npos);
+            REQUIRE(rebound.find("M5 to lock") != std::string::npos);
+        }
+        if (guide.find("Shift") != std::string::npos) REQUIRE(rebound.find("M4") != std::string::npos);
+        if (guide.find("RMB") != std::string::npos) REQUIRE(rebound.find("M3") != std::string::npos);
+        if (guide.find("press J") != std::string::npos) REQUIRE(rebound.find("N3") != std::string::npos);
+        if (Story::destination(m) > 0)
+        {
+            const auto directions = Story::instructions(m, 0, {"W","A","D","Space","M3","M4","M5","N1","N2","N3"});
+            REQUIRE(directions.find("N1 to approach") != std::string::npos);
+            REQUIRE(directions.find("Press N2") != std::string::npos);
+        }
         REQUIRE(Story::radio({}, before, true, false) == Story::transmission(m));
         switch (m.type)
         {
