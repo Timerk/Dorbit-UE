@@ -58,6 +58,21 @@ class ImportCacheTest(unittest.TestCase):
                 self.assertEqual(step.call_count, 3)
             self.assertNotIn("-DorbitRecipes", str(self.editor.call_args))
 
+    def test_first_flight_input_settings_do_not_invalidate_import(self):
+        config = self.project / "Config"
+        config.mkdir()
+        engine = config / "DefaultEngine.ini"
+        engine.write_text("original")
+        trial.import_assets(self.engine)
+        self.editor.reset_mock()
+        (config / "DefaultInput.ini").write_text("generated bindings")
+        trial.import_assets(self.engine)
+        self.editor.assert_not_called()
+        engine.write_text("modified")
+        trial.import_assets(self.engine)
+        self.editor.assert_called_once()
+        self.assertNotIn("-DorbitRecipes", str(self.editor.call_args))
+
     def test_shader_only_executes_orbit_and_reuses_textures(self):
         trial.import_assets(self.engine)
         self.sky.write_text("new shader")

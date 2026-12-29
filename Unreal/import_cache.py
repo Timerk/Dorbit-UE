@@ -94,11 +94,14 @@ def importer_keys(tools):
 
 def inputs(project, scene, engine):
     core, materials = importer_keys(project / "Tools")
+    # The first flight writes local input bindings after the initial import.
+    generated_input = project / "Config/DefaultInput.ini"
     source = [project / "Dorbit.uproject", project / "Tools/export_scene.gd",
               project / "import_cache.py", project / "trial.py", project.parent / "tools/export_scene.py",
               *(p for p in project.glob("Tools/**/*.py") if p.name != "import_trial.py"),
               *project.glob("Tools/**/*.hlsli"), *project.glob("Tools/**/*.ush"),
-              *project.glob("Config/**/*.ini"), *project.glob("Source/DorbitEditor/**/*"),
+              *(p for p in project.glob("Config/**/*.ini") if p != generated_input),
+              *project.glob("Source/DorbitEditor/**/*"),
               *project.glob("Source/*.cs")]
     version = (engine / "Build/Build.version").read_text(encoding="utf-8-sig")
     return {"base": digest([core, str(engine.resolve()), version, files_key(project.parent, source),
