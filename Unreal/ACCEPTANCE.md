@@ -76,6 +76,41 @@ pre-update stores and binaries for rollback.
   saved the upgrade and returned with 177 credits, 9,906 rounds and
   revision 20. Seven jumps completed. V and the simulated left stick
   click both left cruise off in Vashar with three active enemies.
+- The Windows Development package passed the seven-launch check, both
+  campaign paths and the preferences check. Alpha and Bravo stopped at
+  45.98 m with 18.90 m minimum clearance. The defense test recorded all
+  four waves, a victory, defeat and a 600-tick jam. A private installation
+  from the archived Windows baseline (manifest SHA-256 prefix
+  `f717e170200c`) verified 41 files at each update, rollback and reinstall.
+- The [campaign cockpit check](README.md) captured 75 Full HD frames
+  per route across six launches. Both pilots earned missions 1–46,
+  resumed at 47, finished at 64 and reopened the final journal with
+  779,912 credits at revision 77. The script controls the flight and
+  requests journal entries and captions. This leaves an uninterrupted
+  playthrough using ordinary input and listening to the dialogue open.
+- The first station probe moved the pointer before the preview hull
+  began turning. Revision `74e337c` changes only the non-shipping
+  probe timing relative to the gameplay build. The rebuilt package
+  passed at both 1920 × 1080 and 1280 × 720, with 13 captures per size.
+  The on-disk guest had revision 11 and 20,000 credits after the laser
+  swap, hunt, utilities, resource boost and flight shortcuts.
+- The reinstalled gameplay package passed all seven launches. The
+  separate station probe build also passed the 41-file update, rollback
+  and reinstall from the local v31 station services package. Issued
+  logins passed, failed with the old credential after rotation and
+  passed again with its replacement. Both accepted launches decoded
+  201 radio lines and measured 8.09 s of active speech over a 9 s hold.
+- Editor-only tests corrected two assumptions. Funded trade pilots
+  start airborne at life zero. Standard issued pilots launch from the
+  berth and reach life one. Both advance one life on return. The
+  Waymark is hull 1. At `18deb9e`, accepted, rejected and lost sessions
+  recovered the parked guest. Two pilots cancelled an invitation and
+  an offer, then exercised preflight trading, changed terms, renewed
+  agreement, cancellation and partner departure. At `7d44f73` a pilot
+  bought 100 Pulse II rounds, travelled to M2, acquired a visible target
+  and disconnected holding W and Space. Rejoining in M1 retained the
+  stock and 17,950 credits without movement, firing or stale targeting.
+  Releasing the controls and applying fresh thrust moved the ship.
 
 ### Combined controller and campaign test build
 

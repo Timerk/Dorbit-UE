@@ -562,16 +562,22 @@ class TrialLauncherTest(unittest.TestCase):
 
         def launch(*args, **kwargs):
             profile = Path(next(arg[9:] for arg in args if str(arg).startswith("-UserDir=")))
-            (profile / "RejoinM2.png").write_bytes(bytes(16) + struct.pack(">II", 1920, 1080) + bytes(4096))
+            capture = bytes(16) + struct.pack(">II", 1920, 1080) + bytes(4096)
+            (profile / "RejoinM2.png").write_bytes(capture)
+            if stale:
+                old = profile / "RejoinM1.png"
+                old.write_bytes(capture)
+                trial.os.utime(old, (1, 1))
             return log(receipts)
 
         with tempfile.TemporaryDirectory() as work, patch.object(trial, "SAVED", Path(work)), \
                 patch.dict(trial.os.environ, {"DORBIT_PILOT_FILE": str(Path(__file__).resolve())}, clear=True), \
                 patch.object(trial, "require_assets"), patch.object(trial, "build"), \
-                patch.object(trial, "editor_job", side_effect=launch):
+                patch.object(trial, "editor_job", side_effect=launch), patch.object(trial.time, "time", return_value=42):
             (Path(work) / "RejoinM1.png").write_bytes(bytes(16) + struct.pack(">II", 1920, 1080) + bytes(4096))
-            with self.assertRaisesRegex(SystemExit, "Missing or stale image.*RejoinM1"):
-                trial.check_session(Path("Engine"), "127.0.0.1:7777", "rejoin")
+            for stale in (False, True):
+                with self.subTest(stale=stale), self.assertRaisesRegex(SystemExit, "Missing or stale image.*RejoinM1"):
+                    trial.check_session(Path("Engine"), "127.0.0.1:7777", "rejoin")
 
     def test_trade_session_requires_distinct_files_and_both_cancellations(self):
         primary = str(Path(__file__).resolve())
