@@ -1851,10 +1851,31 @@ data directory as the map. No raw recording belongs in this repository.
 For a checkout with current scene assets, run
 `py -3.12 Unreal/radio_bank.py` to prepare just the dialogue.
 
-Preparation then builds the C++ editor target and runs the Unreal Python
-importer. Allow time for shader compilation. The importer overwrites
-`Unreal/Content/Trial/`. Keep manual work elsewhere. Run `build` separately
-after C++ changes.
+Preparation then builds the C++ editor target. The first run imports the
+scene into `Unreal/Content/Trial/`. Allow time for shader compilation.
+Keep manual work elsewhere. Run `build` separately after C++ changes.
+
+### Iterating on materials
+
+Run `py -3.12 Unreal/trial.py prepare` after each batch of edits. It compares
+content hashes with the last successful import in this checkout. With no
+changes it skips the import commandlet. A material or HLSL edit rebuilds
+the affected groups while reusing textures and mesh slots. For example,
+editing `sky.hlsl` rebuilds only `M_Orbit`. A shared Python helper can
+invalidate several groups. Run the usual flight and visual checks afterward.
+
+Changes to the exported scene, mesh importer, project configuration or engine
+build trigger a full import, as do missing or modified outputs. The local
+record lives in `Unreal/Saved/TrialImport.json`. Keep each worktree's scene,
+packages and record together. Never share writable trial folders between
+agents. If an import fails, correct the error and rerun `prepare`. To force
+the full Unreal import, use `py -3.12 Unreal/trial.py prepare --full`.
+This still reuses the Godot export. Use `export` first to refresh that too.
+
+In `Tools/import_trial.py`, use `@effect` for standalone material builders
+and `run_recipe` with a named factory for mesh materials. Keep calls to
+helpers direct and shader filenames literal so the launcher can follow
+dependencies. Keep mesh creation and slot selection in the full import path.
 
 The packaged check also runs an automated guest hunt, sale, upgrade,
 relaunch and process restart in the temporary package copy. It uses a

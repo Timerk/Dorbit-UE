@@ -13,6 +13,23 @@ TOOLS = ue.AssetToolsHelpers.get_asset_tools()
 LIB = ue.EditorAssetLibrary
 MAT = ue.MaterialEditingLibrary
 TEXTURES = {}
+RECIPES = set()
+COMPLETED = set()
+
+
+def run_recipe(factory, *args, **kwargs):
+    """Skipped factories only supply return values for full mesh imports."""
+    if not RECIPES or factory.__name__ in RECIPES:
+        result = factory(*args, **kwargs)
+        COMPLETED.add(factory.__name__)
+        return result
+
+
+def effect(factory):
+    """Standalone effects have no mesh slots to supply."""
+    def run(*args, **kwargs):
+        return run_recipe(factory, *args, **kwargs)
+    return run
 
 
 def save(asset):
@@ -24,6 +41,12 @@ def save(asset):
 def texture(path):
     if path in TEXTURES:
         return TEXTURES[path]
+    if RECIPES and LIB.does_asset_exist(f"{DEST}/{path.stem}"):
+        tex = LIB.load_asset(f"{DEST}/{path.stem}")
+        if not isinstance(tex, ue.Texture2D):
+            raise RuntimeError(f"Invalid cached texture for {path}")
+        TEXTURES[path] = tex
+        return tex
     task = ue.AssetImportTask()
     task.set_editor_property("filename", str(path))
     task.set_editor_property("destination_path", DEST)
@@ -121,8 +144,6 @@ def surface(name, data):
         return mul
 
     paint = sample("albedo", -560)
-    if "finish" in data:
-        return alien_surface(mat, data, paint)
     orm = sample("orm", 0, "MASKS")
     normal = sample("normal", 400, "NORMAL")
     glow = data["glow"]
@@ -196,6 +217,13 @@ def surface(name, data):
 def hull_damage(mat):
     return node(mat, "ScalarParameter", -1060, 1300, parameter_name="HullDamage",
                 use_custom_primitive_data=True, primitive_data_index=0, default_value=0.)
+
+
+def alien_hull(name, data):
+    mat = material(name)
+    paint = node(mat, "TextureSample", -1000, -560, texture=texture(SCENE / data["albedo"]),
+                 sampler_type=ue.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    return alien_surface(mat, data, paint)
 
 
 def alien_surface(mat, data, paint):
@@ -655,7 +683,8 @@ def docks():
     return finish(mat, BASE_COLOR=paint, METALLIC=metal, ROUGHNESS=rough, EMISSIVE_COLOR=lit, NORMAL=normal)
 
 
-def skies():
+@effect
+def orbit():
     mat = material("M_Orbit", unlit=True)
     mat.set_editor_property("is_sky", True)
     code = Path(__file__).with_name("sky.hlsl").read_text(encoding="utf-8")
@@ -673,6 +702,9 @@ def skies():
                  NoiseMap=map_texture(mat, SCENE / "vapour.png", 990, "MASKS"))
     finish(mat, EMISSIVE_COLOR=sky)
 
+
+@effect
+def skies():
     mat = material("M_Beacon", unlit=True, additive=True)
     beacon = custom(mat, 0, """
         float3 offset = N-Eye*dot(Eye,N);
@@ -754,6 +786,7 @@ def skies():
     finish(mat, EMISSIVE_COLOR=fog)
 
 
+@effect
 def vent():
     # Short jets of coolant at the torn edges of the frigate. Project into
     # an ellipsoid aligned with the breach, then advect noise down its axis.
@@ -796,6 +829,7 @@ def vent():
     finish(mat, EMISSIVE_COLOR=fog)
 
 
+@effect
 def motes():
     mat = material("M_Mote", unlit=True, additive=True)
     mat.set_editor_property("two_sided", True)
@@ -810,6 +844,7 @@ def motes():
     finish(mat, EMISSIVE_COLOR=light)
 
 
+@effect
 def light_material(name, shield=False):
     mat = material(name, unlit=True, additive=True)
     tint = node(mat, "VectorParameter", -950, -240, parameter_name="Tint",
@@ -867,6 +902,7 @@ def light_material(name, shield=False):
     finish(mat, EMISSIVE_COLOR=glow)
 
 
+@effect
 def ejecta_materials():
     mat = material("M_ShieldCell", unlit=True, additive=True)
     mat.set_editor_property("two_sided", True)
@@ -902,6 +938,7 @@ def ejecta_materials():
     finish(mat, EMISSIVE_COLOR=glow)
 
 
+@effect
 def alien_drive():
     # One two-sided plane per nozzle. RGB comes from an instance stream
     # shared by all active species, including the assault reinforcements.
@@ -925,6 +962,7 @@ def alien_drive():
     finish(mat, EMISSIVE_COLOR=plume)
 
 
+@effect
 def rocket_wake():
     # World-space puffs share the existing detonation vapour texture. Each
     # particle receives its own fade from the owner, even after impact.
@@ -967,6 +1005,7 @@ def fragment_material():
                   METALLIC=number(mat, .71, 490), EMISSIVE_COLOR=glow)
 
 
+@effect
 def detonation():
     mat = material("M_Strike", unlit=True, additive=True)
     mat.set_editor_property("two_sided", True)
@@ -1019,6 +1058,7 @@ def detonation():
            OPACITY=custom(mat, 510, "return Plume.a;", 1, Plume=cloud))
 
 
+@effect
 def exhaust():
     mat = material("M_Exhaust", unlit=True, additive=True)
     # ShipExhaust's lens and hot neck share one additive volume per port.
@@ -1083,22 +1123,27 @@ def exhaust():
 def build():
     if not ue.SystemLibrary.get_engine_version().startswith("5.9."):
         raise RuntimeError("The flight trial requires UE 5.9")
+    for arg in ue.SystemLibrary.get_command_line().split():
+        if arg.startswith("-DorbitRecipes="):
+            RECIPES.update(arg.split("=", 1)[1].split(","))
     LIB.make_directory(DEST)
     # Python commandlets can run before the editor has indexed project assets.
     ue.AssetRegistryHelpers.get_asset_registry().scan_paths_synchronous([DEST])
     catalog = json.loads((SCENE / "materials.json").read_text(encoding="utf-8"))
-    for pattern in ("Hud*.png", "Chart*.png"):
-        for path in sorted(SCENE.glob(pattern)):
-            texture(path)
+    if not RECIPES:
+        for pattern in ("Hud*.png", "Chart*.png"):
+            for path in sorted(SCENE.glob(pattern)):
+                texture(path)
     groups = json.loads((SCENE / "map1.json").read_text(encoding="utf-8"))["groups"]
     opaque_rocks = {g["mesh"].removesuffix("Far") for g in groups if g["kind"] in {"physical", "belt"}}
+    orbit()
     skies()
     vent()
     motes()
     cache = {}
-    station = docks()
+    station = run_recipe(docks)
     ejecta_materials()
-    spall = fragment_material()
+    spall = run_recipe(fragment_material)
     for name, sections in catalog.items():
         slots = []
         for i, data in enumerate(sections):
@@ -1111,11 +1156,22 @@ def build():
                 continue
             key = json.dumps(data, sort_keys=True)
             if key not in cache:
-                factory = {"basalt": basalt, "orchard": orchard, None: surface}.get(style, dressing)
-                cache[key] = factory(f"M_{name}_{i}", data)
+                asset = f"M_{name}_{i}"
+                if style == "basalt":
+                    cache[key] = run_recipe(basalt, asset, data)
+                elif style == "orchard":
+                    cache[key] = run_recipe(orchard, asset, data)
+                elif style is not None:
+                    cache[key] = run_recipe(dressing, asset, data)
+                elif "finish" in data:
+                    cache[key] = run_recipe(alien_hull, asset, data)
+                else:
+                    cache[key] = run_recipe(surface, asset, data)
             if name in opaque_rocks and i == 0:
-                basalt("M_Solid_" + name, data, solid=True)
+                run_recipe(basalt, "M_Solid_" + name, data, solid=True)
             slots.append(cache[key])
+        if RECIPES:
+            continue  # Unchanged meshes reference the same material package paths.
         mesh = ue.DorbitMeshLibrary.import_trial_mesh(
             str(SCENE / f"{name}.mesh"), name, slots, name == "Outpost" or name.startswith("Basalt") or name in {"Gantry", "Derelict", "Frigate"})
         if not mesh:
@@ -1126,6 +1182,11 @@ def build():
     alien_drive()
     rocket_wake()
     detonation()
+    if RECIPES:
+        if RECIPES != COMPLETED:
+            raise RuntimeError(f"Unmatched trial material groups: {sorted(RECIPES - COMPLETED)}")
+        ue.log("DORBIT_MATERIAL_IMPORT_OK " + ",".join(sorted(COMPLETED)))
+        return
     for system in ("SimpleExplosion", "DirectionalBurst"):
         target = f"{DEST}/{system}"
         if not LIB.does_asset_exist(target):
