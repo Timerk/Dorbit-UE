@@ -151,8 +151,28 @@ berth to another pilot, spends the last life and verifies the loss after
 restart. These staged tests passed using the proposed sources in an
 emulated guest with extra compiler time. Its init process exited after
 the three successful results and triggered a guest shutdown panic.
-Verify the integrated server, client menus, full shared victory and
-cross-version restore separately.
+
+[PR 39](https://github.com/Timerk/Dorbit-UE/pull/39) at `0f289e6` passed both
+Linux jobs. The editor build passed all 15 flight tests and the menu check.
+With the same game sources, issued login, launch, return, key rotation,
+disconnect, server loss and two trade cancellation paths passed in the
+editor. The mixer registered 8.09 s of voice in the 9 s sample and decoded
+201 radio entries. Output intelligibility still needs listening.
+
+The two equipped synthetic Vashar pilots began with zero parts, earned
+the stock, assembled once and cleared seven waves. Their 21 snapshots
+include both pilots' balances after a fresh load. The Linux rules test
+uses the shared store. It runs in process without rendered clients.
+
+With the updated release test on the same binaries, two Linux tests
+passed in 189 s under emulation with extra compilation time. The v30
+server at `1c381bc` had SHA-256 prefix `b7c77903b30d`, the v31 server
+at `1ef90b0` had `6a44467ff81e`. The two commits on the v31 side differ
+only in tests. Synthetic guest and server imports, a trade, restart,
+restoration of the pre-update checkpoint and rollback passed. The old
+server uses the reference login implementation. The v31 bridge correctly
+refused a v30 challenge in the first attempt. Verify the Windows swap
+and packaged login separately.
 
 ## Release boundary
 

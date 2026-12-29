@@ -75,16 +75,26 @@ class IssuedPilot(trading.Pilot):
 
 
 PREVIOUS = os.getenv("DORBIT_TEST_PREVIOUS_SERVER")
+V30 = 0x1E425244
 
 
 @unittest.skipUnless(PREVIOUS, "Set DORBIT_TEST_PREVIOUS_SERVER to the matching previous Linux binary")
 class IssuedRestore(access.PilotAccessTest):
+    def login(self, file, *, premium=False):
+        if wire.VERSION != V30:
+            return super().login(file, premium=premium)
+        # The current game must reject an old challenge. Use the independent
+        # reference client only for the previous release and its rollback.
+        peer, challenge = self.connect()
+        peer.sendall(access.proof(file, challenge))
+        return peer, wire.snapshot(peer, premium=premium)
+
     @contextmanager
     def release(self, binary, store):
         executable = Path(binary).resolve()
         self.args[:3] = executable, "--map", executable.with_name("map1.colliders")
         previous = binary == PREVIOUS
-        with patch.multiple(wire, VERSION=0x1E425244 if previous else wire.VERSION,
+        with patch.multiple(wire, VERSION=V30 if previous else wire.VERSION,
                             SNAPSHOT_SIZE=10404 if previous else wire.SNAPSHOT_SIZE):
             with self.authority(store):
                 yield
