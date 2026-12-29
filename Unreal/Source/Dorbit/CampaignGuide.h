@@ -18,6 +18,9 @@ inline int destination(const Mission& m)
 struct FlightKeys
 {
     std::string forward = "W", left = "A", right = "D", fire = "Space";
+    std::string steer = "RMB", boost = "Shift", target = "Tab", approach = "P", jump = "J", relay = "J";
+    std::string chart = "M";
+    bool controller = false;
 };
 
 inline std::string instructions(const Mission& m, int map, const FlightKeys& keys = {})
@@ -26,8 +29,8 @@ inline std::string instructions(const Mission& m, int map, const FlightKeys& key
     if (hop >= 0)
     {
         auto label = [](int id) { return "M" + std::to_string(id == LastLight ? 5 : id + 1); };
-        return "Press Alt+M to select " + label(goal) + ", then P to approach the " + label(hop) +
-            " gate. Press J within 50 m to jump.";
+        return "Press Alt+M to select " + label(goal) + ", then " + keys.approach + " to approach the " + label(hop) +
+            " gate. Press " + keys.jump + " within 50 m to jump.";
     }
     switch (m.type)
     {
@@ -40,22 +43,25 @@ inline std::string instructions(const Mission& m, int map, const FlightKeys& key
     case Type::Deliver: return "Bring 5 Cinderite within 120 m of Outpost 01. Slow to 8 m/s, wait 5 s after a hit and press L then 1.";
     case Type::Kill:
         if (std::string_view(m.kind) == "Scout")
-            return "Leave protection and release cruise. Follow the gold bearing. Tab to lock a Scout, " + keys.fire + " to fire.";
+            return "Leave protection and release cruise. Follow the gold bearing. " + keys.target + " to lock a Scout, " + keys.fire + " to fire.";
         return std::string("Follow the gold bearing to a patrol (") + m.kind +
-            "). Tab to lock a visible target, " + keys.fire + " to fire. Contribute damage to share credit.";
+            "). " + keys.target + " to lock a visible target, " + keys.fire + " to fire. Contribute damage to share credit.";
     default: break;
     }
     const std::string_view id = m.id;
-    if (id == "survey_run") return "Follow the gold marker through the rocks. Press Z to plot a route.";
-    if (id == "long_distance") return "Hold in the central field. Once commissioned, press J within 65 m of Aegis to return.";
+    if (id == "comms_check" && keys.controller)
+        return keys.steer + " steers. " + keys.forward + " thrusts. Release to brake.";
+    if (id == "survey_run") return "Follow the gold marker or open the map with " + keys.chart +
+        " and plot the Survey point.";
+    if (id == "long_distance") return "Hold in the central field. Once commissioned, press " + keys.relay + " within 65 m of Aegis to return.";
     if (id == "muster") return "Fly through the gold ring to recover the manifest.";
     return hint(m, map, [&](const std::string& action) -> std::string
     {
-        if (action == "steer") return "RMB";
+        if (action == "steer") return keys.steer;
         if (action == "forward") return keys.forward;
         if (action == "strafe_left") return keys.left;
         if (action == "strafe_right") return keys.right;
-        if (action == "boost") return "Shift";
+        if (action == "boost") return keys.boost;
         return "?";
     });
 }

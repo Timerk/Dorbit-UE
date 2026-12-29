@@ -94,7 +94,8 @@ struct Guide
     double pulse = 0.; // Seconds between flashes.
 };
 
-inline Guide instruments(const View& view, const Ship& ship)
+inline Guide instruments(const View& view, const Ship& ship,
+    const std::string& jump = "J", const std::string& boost = "Shift")
 {
     const auto& state = view.state;
     const int job = state.tracked;
@@ -102,7 +103,7 @@ inline Guide instruments(const View& view, const Ship& ship)
     const int step = state.steps[job], goal = state.destination();
     if (const auto* gate = SectorRoutes::firstHop(ship.map, goal))
         return {std::string("Head to ") + SectorRoutes::find(goal)->name,
-            "Jump with J within 50 m of the " + std::string(SectorRoutes::find(gate->destination)->name) + " gate.",
+            "Jump with " + jump + " within 50 m of the " + std::string(SectorRoutes::find(gate->destination)->name) + " gate.",
             "Next gate", gate->position, true};
     if (int(ship.map) != goal) return {"Return to the sector network", "Resume the job after leaving the arena."};
     if (state.ready(job))
@@ -111,7 +112,7 @@ inline Guide instruments(const View& view, const Ship& ship)
     if (job == Run)
         return {"Sling ring " + std::to_string(step + 1) + " of 5",
             view.activity.slow ? "Too slow. Turn back and boost through at 50 m/s." :
-                "Shift to boost. Cross the bright ring at 50 m/s or more from either side.", "Sling", Rings[step]};
+                boost + " to boost. Cross the bright ring at 50 m/s or more from either side.", "Sling", Rings[step]};
     if (job == Bells)
     {
         std::string notes;

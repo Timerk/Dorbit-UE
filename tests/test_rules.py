@@ -179,6 +179,9 @@ class GameRulesTest(unittest.TestCase):
     def test_autopilot(self):
         self.run_rules("flight_autopilot")
 
+    def test_flight_network(self):
+        self.run_rules("flight_network")
+
     def test_flight_timing(self):
         self.run_rules("flight_timing")
 

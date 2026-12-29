@@ -24,7 +24,12 @@ struct FFlightDeck
     bool bVertical = false, bCustom = false, bReadFailed = false;
     bool bOpen = false, bListening = false, bReleasing = false, bSaveFailed = false;
     int32 Page = Bindings, Row = 0;
-    int32 Quality = -1, FrameLimit = -1;
+    enum EVideoRow { QualityRow, CapRow, ModeRow, SizeRow, SyncRow, RenderRow, ShadowRow, PostRow, FXRow, HUDRow, VideoRows };
+    static constexpr int32 WindowSizes = 6, RenderScales = 4;
+    int32 Quality = -1, FrameLimit = -1, WindowType = -1, WindowPreset = -1, VSyncChoice = -1;
+    int32 RenderIndex = -1, ShadowLevel = -1, PostLevel = -1, FXLevel = -1, HudIndex = 2;
+    bool bTypingCap = false;
+    FString TypedCap;
     FString Path, Note;
     struct FDrag
     {
@@ -45,6 +50,11 @@ struct FFlightDeck
     bool Poll(APlayerController& PC, const struct FFlightGamepad& Pad, float Seconds);
     bool Pointer(FVector2D Mouse, double W, double H, bool bPressed, bool bDown, bool bReleased);
     void ApplyVideo() const;
+    bool EditLimit(APlayerController& PC, const FFlightGamepad& Pad);
+    void AdjustVideo(int32 Direction, bool bCycle);
+    void DescribeVideo(int32 Index, FString& Name, FString& Value) const;
+    float HudFactor() const;
+    float BarFactor() const { return FMath::Min(1.f, HudFactor()); }
     FSlots VisibleSlots(const DorbitFlight::EncounterView& View, uint32 Pulse, uint32 Kite, bool bCampaign) const;
     EShortcut Pressed(APlayerController& PC, const FSlots& Shown, bool bShowBar, bool& bClicked) const;
     FBox2D BarBounds(double W, double H, int32 Count) const;

@@ -227,11 +227,51 @@ class PairSamplingTest(unittest.TestCase):
             for extra, expected in (([], 2), (["--pilots", "10"], 10)):
                 with patch.object(trial.sys, "argv", ["trial.py", "check-pair", *extra]):
                     trial.main()
-                run.assert_called_with("127.0.0.1:7777", testing=True, pilots=expected)
+                run.assert_called_with("127.0.0.1:7777", testing=True, pilots=expected, network=None)
             for task, count in (("play-pair", "10"), ("check-pair", "9")):
                 with patch.object(trial.sys, "argv", ["trial.py", task, "--pilots", count]), \
                         patch.object(trial.sys, "stderr"), self.assertRaises(SystemExit):
                     trial.main()
+
+    def test_pair_network_is_opt_in_and_loopback_only(self):
+        for wingman in (True, False):
+            args = trial.pair_command("127.0.0.1:7777", Path("test"), wingman, True)
+            self.assertFalse(any(str(arg).startswith("-DorbitNet") for arg in args))
+            args = trial.pair_command("127.0.0.1:7777", Path("test"), wingman, True, network="impaired")
+            for arg in ("-DorbitNetStats", "-DorbitNetLag=120", "-DorbitNetJitter=30", "-DorbitNetStall=37"):
+                self.assertIn(arg, args)
+        with patch.object(trial, "require_package") as package:
+            for endpoint in ("192.0.2.1:7777", "127.0.0.1:0", "127.0.0.1:65536", "127.0.0.1:9:1"):
+                with self.assertRaises(ValueError):
+                    trial.fly_pair(endpoint, True, network="impaired")
+            with self.assertRaises(ValueError):
+                trial.fly_pair("127.0.0.1:7777", False, network="baseline")
+            package.assert_not_called()
+        with patch.object(trial, "fly_pair") as run:
+            with patch.object(trial.sys, "argv", ["trial.py", "check-pair", "--network", "impaired"]):
+                trial.main()
+            run.assert_called_once_with("127.0.0.1:7777", testing=True, pilots=2, network="impaired")
+            with patch.object(trial.sys, "argv", ["trial.py", "play-pair", "--network", "impaired"]), \
+                    patch.object(trial.sys, "stderr"), self.assertRaises(SystemExit):
+                trial.main()
+
+    def test_network_receipts_require_delay_and_visible_remote_samples(self):
+        receipt = ("DORBIT_NETWORK pilot=2 lag=120 jitter=30 stall=37 snapshots=212 acks=201 "
+                   "mean_ack_ms=163.20 max_jitter_ms=87.22 peak_pending=12 max_correction_m=0.28 "
+                   "snaps=0 remote_samples=532 max_gap_m=2.92 stalls_up=10 stalls_down=5")
+        with patch("builtins.print"):
+            trial.check_network_log(receipt, 2, "Player", "impaired")
+            for bad in (receipt * 2, receipt.replace("pilot=2", "pilot=3"), receipt.replace("up=10", "up=0"),
+                        receipt.replace("163.20", "22.01"), receipt.replace("87.22", "2.01"),
+                        receipt.replace("532", "0"), receipt.replace("pending=12", "pending=120")):
+                with self.assertRaises(RuntimeError):
+                    trial.check_network_log(bad, 2, "Player", "impaired")
+            normal = ("DORBIT_NETWORK pilot=1 lag=0 jitter=0 stall=0 snapshots=212 acks=201 "
+                      "mean_ack_ms=33.20 max_jitter_ms=10.22 peak_pending=4 max_correction_m=0.18 "
+                      "snaps=0 remote_samples=0 max_gap_m=0.00 stalls_up=0 stalls_down=0")
+            trial.check_network_log(normal, 1, "Wingman", "baseline")
+            with self.assertRaises(RuntimeError):
+                trial.check_network_log(normal, 1, "Wingman", "impaired")
 
     def test_traffic_failure_stops_both_private_jobs(self):
         with tempfile.TemporaryDirectory() as root, patch.object(trial, "SAVED", Path(root)), \

@@ -51,6 +51,16 @@ FFlightLink::FFlightLink(const FString& InEndpoint, bool bRequireIssued) : Endpo
     FString Name = Endpoint.Replace(TEXT(":"), TEXT("-"));
     if (Name.Contains(TEXT("/")) || Name.Contains(TEXT("\\"))) return;
     bPairTest = FParse::Param(FCommandLine::Get(), TEXT("DorbitPairTest"));
+    bNetStats = FParse::Param(FCommandLine::Get(), TEXT("DorbitNetStats"));
+    if (bPairTest && !bRequireIssued && Endpoint.StartsWith(TEXT("127.0.0.1:")))
+    {
+        int32 Lag = 0, Jitter = 0, Stall = 0;
+        FParse::Value(FCommandLine::Get(), TEXT("DorbitNetLag="), Lag);
+        FParse::Value(FCommandLine::Get(), TEXT("DorbitNetJitter="), Jitter);
+        FParse::Value(FCommandLine::Get(), TEXT("DorbitNetStall="), Stall);
+        Simulation = DorbitFlight::FlightNetwork::Options::bounded(Lag, Jitter, Stall);
+        bNetStats |= Simulation.active();
+    }
     if (bRequireIssued || !bPairTest)
     {
         const FString File = FPlatformMisc::GetEnvironmentVariable(TEXT("DORBIT_PILOT_FILE"));
@@ -188,7 +198,10 @@ void FFlightLink::Disconnect(bool bPlanned)
     SentThrough = 0;
     Outgoing.Reset();
     Owner = {};
-    Incoming = World = {};
+    Receiving = World = {};
+    Network = {};
+    bReportedNetwork = false;
+    Delayed.entries.clear();
     bConnected = false;
     bProofSent = false;
     ProofBytes = 0;
@@ -211,7 +224,26 @@ FString FFlightLink::Status() const
     return FString::Printf(TEXT("Online    /    Pilot %u    /    %d in sector"), World.owner, Pilots);
 }
 
-bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
+FString FFlightLink::Diagnostics() const
+{
+    if (!bNetStats || !Network.samples) return {};
+    return FString::Printf(TEXT("%sACK %.0f ms    Jitter %.0f ms    Pending %d    Correction %.2f m    Snaps %u"),
+        Simulation.active() ? TEXT("SIM    ") : TEXT(""), Network.ackMs, Network.jitterMs,
+        Owner.size, Network.correction, Network.snaps) +
+        FString::Printf(TEXT("    Projection %.0f ms    Remote gap %.2f m"), Network.projectionMs, Network.gap);
+}
+
+void FFlightLink::ReportNetwork()
+{
+    if (!bNetStats || bReportedNetwork) return;
+    bReportedNetwork = true;
+    UE_LOG(LogFlightLink, Display, TEXT("DORBIT_NETWORK pilot=%u lag=%d jitter=%d stall=%d snapshots=%u acks=%u mean_ack_ms=%.2f max_jitter_ms=%.2f peak_pending=%d max_correction_m=%.3f snaps=%u remote_samples=%u max_gap_m=%.3f stalls_up=%u stalls_down=%u"),
+        World.owner, Simulation.lag, Simulation.jitter, Simulation.stall, Network.snapshots, Network.samples,
+        Network.samples ? Network.sumMs / Network.samples : 0., Network.worstJitterMs, Network.peakPending,
+        Network.largest, Network.snaps, Network.remoteFrames, Network.largestGap, Network.up.stalls, Network.down.stalls);
+}
+
+bool FFlightLink::AcceptSnapshot(const DorbitFlight::Snapshot& Incoming, double Now, DorbitFlight::Field Field)
 {
     if (Incoming.version != DorbitFlight::Version || !Incoming.owner ||
         (World.owner && Incoming.owner != World.owner)) return false;
@@ -253,6 +285,9 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
             Self = &Ship;
         }
     }
+    const auto Predicted = Owner.ship.position();
+    const auto Smoothed = Predicted + Owner.offset;
+    const bool bContinuous = Owner.ship.id && Owner.ship.life == Fight.life;
     if (!Self || Self->life != Fight.life || Incoming.ack > SentThrough ||
         !Owner.reconcile(*Self, Incoming.ack, DorbitFlight::sectorField(MapId, Field),
             Fight.boosts.groups[DorbitFlight::EngineBoost], DorbitFlight::shipStats(DorbitFlight::ownerProfile(Fight)).generators)) return false;
@@ -268,6 +303,8 @@ bool FFlightLink::AcceptSnapshot(DorbitFlight::Field Field)
         }
     }
     if (!World.owner) UE_LOG(LogFlightLink, Display, TEXT("Joined as pilot %u"), Incoming.owner);
+    if (bNetStats) Network.accept(Now, Owner, bContinuous, Predicted, Smoothed);
+    LastPacket = Now;
     World = Incoming;
     return true;
 }
@@ -306,10 +343,13 @@ bool FFlightLink::Exchange(double Now, DorbitFlight::Field Field)
         bConnected = true;
     }
     if (bIssued && !bProofSent) return Authenticate();
-    if (!Outgoing.IsEmpty() && Socket->Wait(ESocketWaitConditions::WaitForWrite, FTimespan::Zero()))
+    const int32 Eligible = Simulation.active() ?
+        Network.eligible(Now, SentThrough, Owner.sequence, Outgoing.Num()) : Outgoing.Num();
+    if (Eligible < 0) return false;
+    if (Eligible && Socket->Wait(ESocketWaitConditions::WaitForWrite, FTimespan::Zero()))
     {
         int32 Bytes = 0;
-        if (!Socket->Send(Outgoing.GetData(), Outgoing.Num(), Bytes) || Bytes <= 0) return false;
+        if (!Socket->Send(Outgoing.GetData(), Eligible, Bytes) || Bytes <= 0) return false;
         Outgoing.RemoveAt(0, Bytes, EAllowShrinking::No);
         SentThrough = Owner.sequence - FMath::DivideAndRoundUp(Outgoing.Num(), int32(sizeof(DorbitFlight::Input)));
     }
@@ -321,7 +361,7 @@ bool FFlightLink::Exchange(double Now, DorbitFlight::Field Field)
     for (int32 I = 0; I < 16 && Socket->Wait(ESocketWaitConditions::WaitForRead, FTimespan::Zero()); ++I)
     {
         int32 Bytes = 0;
-        const bool bRead = Socket->Recv(reinterpret_cast<uint8*>(&Incoming) + Received, sizeof(Incoming) - Received, Bytes);
+        const bool bRead = Socket->Recv(reinterpret_cast<uint8*>(&Receiving) + Received, sizeof(Receiving) - Received, Bytes);
         if (!bRead || Bytes <= 0)
         {
 #if !UE_BUILD_SHIPPING
@@ -332,12 +372,21 @@ bool FFlightLink::Exchange(double Now, DorbitFlight::Field Field)
             return false;
         }
         Received += Bytes;
-        if (Received == sizeof(Incoming))
+        if (Received == sizeof(Receiving))
         {
-            if (!AcceptSnapshot(Field)) return false;
+            if (Simulation.active() && World.owner)
+            {
+                if (!Delayed.push(Network.down.schedule(Now, Simulation), Receiving)) return false;
+            }
+            else if (!AcceptSnapshot(Receiving, Now, Field)) return false;
             Received = 0;
-            LastPacket = Now;
         }
+    }
+    if (!Delayed.entries.empty())
+    {
+        DorbitFlight::Snapshot Packet;
+        while (Delayed.pop(Now, Packet))
+            if (!AcceptSnapshot(Packet, Now, Field)) return false;
     }
     // A long rendering stall can leave valid snapshots queued on the socket.
     return Now - LastPacket <= (World.owner ? 15. : 60.);
@@ -501,6 +550,7 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
             const auto Sample = Owner.predict(Command, DorbitFlight::sectorField(Owner.ship.map, Field));
             const auto Delta = Owner.ship.position() + Owner.offset - Before;
             Drive.StepDelta = FVector(Delta.x, Delta.y, Delta.z);
+            if (bNetStats) Network.record(Now, Sample.sequence, World.owner ? Simulation : DorbitFlight::FlightNetwork::Options{});
             Outgoing.Append(reinterpret_cast<const uint8*>(&Sample), sizeof(Sample));
         }
     }
@@ -537,6 +587,7 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
     }
     // Advance the presentation by at most one server tick between updates.
     const double Age = FMath::Clamp(Now - LastPacket, 0., .05);
+    if (bNetStats) Network.frame(Age);
     bool bSelfMoved = false, bOtherMoved = false;
     const auto* Sector = !IsWingman() && FApp::CanEverRender() ? Pilot.GetFlightSector().Get() : nullptr;
     RemoteDrives.Reset();
@@ -593,6 +644,8 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
             Remote->SetWorldLocationAndRotation(bNewPose ? Target :
                 FMath::VInterpTo(Remote->GetComponentLocation(), Target, Seconds, 16.f),
                 FRotator(Ship.pitch, Ship.yaw, 0.));
+            if (bNetStats && !bNewPose && Remote->IsVisible())
+                Network.remote(FVector::Distance(Remote->GetComponentLocation(), Target));
             View.Life = Ship.life;
             View.Map = Ship.map;
             if (Sector && Remote->IsVisible() && Remote->GetStaticMesh() &&
@@ -630,7 +683,11 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
         PairPassed = Now;
     }
     // Keep the formation at full load through the player's confirmed return.
-    if (FightPassed && IsWingman() && !World.ships[1].id) FPlatformMisc::RequestExit(false);
+    if (FightPassed && IsWingman() && !World.ships[1].id)
+    {
+        ReportNetwork();
+        FPlatformMisc::RequestExit(false);
+    }
     if (PairPassed && !IsWingman())
     {
         if (LastFrame) FrameMs.Add((Now - LastFrame) * 1000.);
@@ -646,6 +703,7 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
                     Ship.velocity().squared() >= 100. * 100.) return;
                 UE_LOG(LogFlightLink, Display, TEXT("DORBIT_RETURN_OK pilot=%u"), Ship.id);
             }
+            ReportNetwork();
             const auto Stats = DorbitFlight::summarizeTiming(FrameMs.GetData(), FrameMs.Num(), 50.);
             UE_LOG(LogFlightLink, Display, TEXT("DORBIT_PAIR_FPS %.1f frames=%d mean_ms=%.3f p95_ms=%.3f p99_ms=%.3f worst_ms=%.3f hitches_gt50ms=%d"),
                 1000. / Stats.mean, FrameMs.Num(), Stats.mean, Stats.p95, Stats.p99, Stats.worst, Stats.over);

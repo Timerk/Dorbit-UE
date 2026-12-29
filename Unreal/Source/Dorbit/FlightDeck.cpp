@@ -4,7 +4,6 @@
 #include "CanvasItem.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
-#include "GameFramework/GameUserSettings.h"
 #include "Engine/Font.h"
 #include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
@@ -24,6 +23,10 @@ const TArray<FBinding>& Defaults()
         {EKeys::SpaceBar,TEXT("Laser fire")}, {EKeys::F,TEXT("Fire Kite")}, {EKeys::G,TEXT("Rook launcher")},
         {EKeys::T,TEXT("Cycle Pulse")}, {EKeys::K,TEXT("Cycle Kite")}, {EKeys::O,TEXT("Select Rook")},
         {EKeys::U,TEXT("Unload")}, {EKeys::Y,TEXT("Browse contacts")}, {EKeys::H,TEXT("Show HUD")},
+        {EKeys::LeftShift,TEXT("Boost")}, {EKeys::RightMouseButton,TEXT("Hold to steer")},
+        {EKeys::LeftMouseButton,TEXT("Select under cursor")}, {EKeys::Tab,TEXT("Nearest target")},
+        {EKeys::R,TEXT("Repair hull")}, {EKeys::P,TEXT("Autopilot")}, {EKeys::J,TEXT("Gate or relay jump")},
+        {EKeys::N,TEXT("Discovery journal")},
         // Keep the ten slot bindings together, in bar order. Keys belong to positions.
         {EKeys::One,TEXT("Quickslot 1")}, {EKeys::Two,TEXT("Quickslot 2")}, {EKeys::Three,TEXT("Quickslot 3")},
         {EKeys::Four,TEXT("Quickslot 4")}, {EKeys::Five,TEXT("Quickslot 5")}, {EKeys::Six,TEXT("Quickslot 6")},
@@ -38,12 +41,15 @@ constexpr const TCHAR* Instruments[] = {TEXT("Ship status and speed"), TEXT("Tar
 constexpr const TCHAR* Names[] = {TEXT("Empty"), TEXT("Pulse I"), TEXT("Pulse II"), TEXT("Pulse III"), TEXT("Pulse IV"),
     TEXT("Kite I"), TEXT("Kite II"), TEXT("Kite III"), TEXT("Kite IV"), TEXT("Rook S"), TEXT("Rook H"),
     TEXT("Fire Kite"), TEXT("Launcher"), TEXT("Unload"), TEXT("Repair"), TEXT("Watchdog")};
-constexpr const TCHAR* Levels[] = {TEXT("System"), TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Epic")};
 constexpr int32 Limits[] = {0, 30, 60, 90, 120, 144};
 static_assert(UE_ARRAY_COUNT(Names) == D::ShortcutCount && UE_ARRAY_COUNT(Instruments) == D::InstrumentCount);
 
-bool Allowed(FKey Key)
+bool Allowed(int32 Index, FKey Key)
 {
+    // Do not turn an ordinary pointer click or Shift chord into thrust,
+    // fire or a quickslot. Check the displaced key before swapping, too.
+    if (Key == EKeys::LeftMouseButton || Key == EKeys::LeftShift)
+        return Defaults()[Index].Key == Key;
     if (Defaults().ContainsByPredicate([&](const FBinding& B){ return B.Key == Key; })) return true;
     for (const FKey& Extra : {EKeys::MiddleMouseButton, EKeys::ThumbMouseButton, EKeys::ThumbMouseButton2,
             EKeys::NumPadZero, EKeys::NumPadOne, EKeys::NumPadTwo, EKeys::NumPadThree, EKeys::NumPadFour,
@@ -54,7 +60,7 @@ bool Allowed(FKey Key)
 }
 int32 Count(int32 Page)
 {
-    return Page == D::Bindings ? Defaults().Num() : Page == D::Shortcuts ? 11 : Page == D::Instruments ? int32(D::InstrumentCount) : 2;
+    return Page == D::Bindings ? Defaults().Num() : Page == D::Shortcuts ? 11 : Page == D::Instruments ? int32(D::InstrumentCount) : int32(D::VideoRows);
 }
 constexpr float Pitch = 72.f, Tile = 68.f;
 constexpr float FlightWidth = 80.f, FlightHeight = 94.f, Gap = 6.f;
@@ -132,6 +138,9 @@ int32 TileAt(const FBox2D& Bounds, FVector2D Mouse, bool bVertical, bool bEditor
 FString ShortKey(FKey Key)
 {
     if (Key == EKeys::SpaceBar) return TEXT("Space");
+    if (Key == EKeys::LeftShift) return TEXT("Shift");
+    if (Key == EKeys::LeftMouseButton) return TEXT("LMB");
+    if (Key == EKeys::RightMouseButton) return TEXT("RMB");
     if (Key == EKeys::MiddleMouseButton) return TEXT("M3");
     if (Key == EKeys::ThumbMouseButton) return TEXT("M4");
     if (Key == EKeys::ThumbMouseButton2) return TEXT("M5");
@@ -174,8 +183,9 @@ FKey FFlightDeck::SlotKey(int32 Index) const
 
 bool FFlightDeck::Bind(int32 Index, FKey NewKey)
 {
-    if (!Keys.IsValidIndex(Index) || !DeckUI::Allowed(NewKey)) return false;
+    if (!Keys.IsValidIndex(Index) || !DeckUI::Allowed(Index, NewKey)) return false;
     const int32 Other = Keys.Find(NewKey);
+    if (Other != INDEX_NONE && !DeckUI::Allowed(Other, Keys[Index])) return false;
     if (Other != INDEX_NONE) Keys[Other] = Keys[Index];
     Keys[Index] = NewKey;
     return true;
@@ -225,7 +235,7 @@ void FFlightDeck::Load(const FString& SettingsPath)
         FKey Binding = Keys[I];
         if (File.GetString(TEXT("Controls"), *DeckUI::Defaults()[I].Key.ToString(), Value))
             Binding = Value.Len() <= 32 ? FKey(FName(*Value)) : FKey();
-        if (!DeckUI::Allowed(Binding) || Restored.Contains(Binding))
+        if (!DeckUI::Allowed(I, Binding) || Restored.Contains(Binding))
         {
             bReadFailed = true;
             break;
@@ -256,7 +266,16 @@ void FFlightDeck::Load(const FString& SettingsPath)
         for (auto& P : Offset) P = FVector2D::ZeroVector;
     }
     Quality = Read(TEXT("Quality"), -1, -1, 3);
-    FrameLimit = Read(TEXT("FrameLimit"), -1, -1, UE_ARRAY_COUNT(DeckUI::Limits) - 1);
+    const int32 Legacy = Read(TEXT("FrameLimit"), -1, -1, UE_ARRAY_COUNT(DeckUI::Limits) - 1);
+    FrameLimit = Read(TEXT("FrameCap"), Legacy < 0 ? -1 : DeckUI::Limits[Legacy], -1, 1000);
+    WindowType = Read(TEXT("WindowType"), -1, -1, 1);
+    WindowPreset = Read(TEXT("WindowPreset"), -1, -1, WindowSizes - 1);
+    VSyncChoice = Read(TEXT("VSync"), -1, -1, 1);
+    RenderIndex = Read(TEXT("RenderIndex"), -1, -1, RenderScales - 1);
+    ShadowLevel = Read(TEXT("Shadows"), -1, -1, 3);
+    PostLevel = Read(TEXT("Post"), -1, -1, 3);
+    FXLevel = Read(TEXT("Effects"), -1, -1, 3);
+    HudIndex = Read(TEXT("HudIndex"), 2, 0, 4);
     ApplyVideo();
 }
 
@@ -279,7 +298,15 @@ void FFlightDeck::Save()
         File.SetBool(TEXT("Cockpit"), *FString::Printf(TEXT("Hide%d"),I), Hidden[I]);
     }
     File.SetInt64(TEXT("Cockpit"), TEXT("Quality"), Quality);
-    File.SetInt64(TEXT("Cockpit"), TEXT("FrameLimit"), FrameLimit);
+    File.SetInt64(TEXT("Cockpit"), TEXT("FrameCap"), FrameLimit);
+    File.SetInt64(TEXT("Cockpit"), TEXT("WindowType"), WindowType);
+    File.SetInt64(TEXT("Cockpit"), TEXT("WindowPreset"), WindowPreset);
+    File.SetInt64(TEXT("Cockpit"), TEXT("VSync"), VSyncChoice);
+    File.SetInt64(TEXT("Cockpit"), TEXT("RenderIndex"), RenderIndex);
+    File.SetInt64(TEXT("Cockpit"), TEXT("Shadows"), ShadowLevel);
+    File.SetInt64(TEXT("Cockpit"), TEXT("Post"), PostLevel);
+    File.SetInt64(TEXT("Cockpit"), TEXT("Effects"), FXLevel);
+    File.SetInt64(TEXT("Cockpit"), TEXT("HudIndex"), HudIndex);
     FString Contents;
     File.WriteToString(Contents);
     auto& Files = IFileManager::Get();
@@ -360,7 +387,7 @@ FFlightDeck::EShortcut FFlightDeck::Pressed(APlayerController& PC, const FSlots&
         FVector2D Mouse;
         int32 W, H;
         PC.GetViewportSize(W,H);
-        const double Scale = FMath::Min(W / 1920., H / 1080.);
+        const double Scale = FMath::Min(W / 1920., H / 1080.) * BarFactor();
         if (Scale > 0 && PC.GetMousePosition(Mouse.X, Mouse.Y))
         {
             const int32 I = HitSlot(Shown, Mouse / Scale, W / Scale, H / Scale);
@@ -374,17 +401,6 @@ FFlightDeck::EShortcut FFlightDeck::Pressed(APlayerController& PC, const FSlots&
     for (int32 I : Shown)
         if (PC.WasInputKeyJustPressed(SlotKey(I))) return EShortcut(Slots[I]);
     return Empty;
-}
-
-void FFlightDeck::ApplyVideo() const
-{
-    if (!GEngine || Path.IsEmpty() || (FrameLimit < 0 && Quality < 0)) return;
-    if (auto* Settings = GEngine->GetGameUserSettings())
-    {
-        if (Quality >= 0) Settings->SetOverallScalabilityLevel(Quality);
-        if (FrameLimit >= 0) Settings->SetFrameRateLimit(float(DeckUI::Limits[FrameLimit]));
-        Settings->ApplyNonResolutionSettings();
-    }
 }
 
 void FFlightDeck::ResetPage()
@@ -409,7 +425,9 @@ void FFlightDeck::ResetPage()
     if (Page == Video)
     {
         Quality = 2;
-        FrameLimit = 0;
+        FrameLimit = WindowType = WindowPreset = VSyncChoice = 0;
+        ShadowLevel = PostLevel = FXLevel = RenderIndex = -1;
+        HudIndex = 2;
     }
 }
 
@@ -489,11 +507,13 @@ bool FFlightDeck::Poll(APlayerController& PC, const FFlightGamepad& Pad, float S
     if (!bOpen)
     {
         if (!Tap(EKeys::F5)) return false;
+        bTypingCap = false;
         bOpen = true;
         Drag = {};
         Note.Empty();
         return true;
     }
+    if (EditLimit(PC, Pad)) return true;
     if (bListening)
     {
         if (Tap(EKeys::Escape) || Pad.Pressed) { bListening = false; Note.Empty(); return true; }
@@ -576,11 +596,7 @@ bool FFlightDeck::Poll(APlayerController& PC, const FFlightGamepad& Pad, float S
         else if (Tap(EKeys::Delete)) Slots[Row] = 0;
         else Slots[Row] = (Slots[Row] + ShortcutCount + X + int32(bEnter)) % ShortcutCount;
     }
-    if (Page == Video && (X || bEnter))
-    {
-        if (Row == 0) Quality = (Quality + 4 + X + int32(bEnter)) % 4;
-        else FrameLimit = (FrameLimit + 6 + X + int32(bEnter)) % 6;
-    }
+    if (Page == Video && (X || bEnter)) AdjustVideo(bEnter ? 1 : X, bEnter);
     return true;
 }
 
@@ -797,13 +813,7 @@ void AFlightHUD::DrawDeck(const AFlightPilot& Pilot, float Scale)
                 Name = DeckUI::Instruments[I];
                 Value = Deck.Hidden[I] ? TEXT("Hidden") : FString::Printf(TEXT("%+d,  %+d"),int32(Deck.Offset[I].X),int32(Deck.Offset[I].Y));
             }
-            if (Deck.Page == D::Video)
-            {
-                Name = I ? TEXT("Frame limit") : TEXT("Graphics quality");
-                Value = I ? (Deck.FrameLimit > 0 ? FString::Printf(TEXT("%d FPS"), DeckUI::Limits[Deck.FrameLimit]) :
-                    FString(Deck.FrameLimit == 0 ? TEXT("Unlimited") : TEXT("System"))) :
-                    FString(DeckUI::Levels[Deck.Quality+1]);
-            }
+            if (Deck.Page == D::Video) Deck.DescribeVideo(I, Name, Value);
             if (Deck.Row == I) { Box(X+36,Top,744,41,Edge); Box(X+36,Top,3,41,Blue); }
             Label(Name,X+54,Top+20,Deck.Row == I ? White : Faint);
             Label(Value,X+758,Top+20,Deck.Row == I ? Blue : White,1);
@@ -822,6 +832,12 @@ void AFlightHUD::DrawDeck(const AFlightPilot& Pilot, float Scale)
             TEXT("Left / Right   Change     Y   Reset     B   Apply and close")};
         Guidance = PadHelp[Deck.Page];
     }
+    if (Deck.Page == D::Video && Deck.Row == D::CapRow)
+        Guidance = Deck.bTypingCap ? TEXT("0 to 1000 FPS    Enter   Accept    Esc   Cancel    Backspace   Delete") :
+            Pilot.Menu.Pad.bActive ? TEXT("Left / Right   One FPS    A   Presets    0   Unlimited") :
+            TEXT("Type 0 to 1000 FPS or press Enter for presets. Zero is unlimited.");
+    if (Deck.Page == D::Video && Deck.Row == D::SizeRow)
+        Guidance = TEXT("Choosing a resolution returns to windowed mode. Fullscreen uses the desktop.");
     if (Deck.bListening) Guidance = TEXT("Press a key to assign it. Escape cancels without changing the binding.");
     if (Deck.Drag.bMoving)
         Guidance = Hover == INDEX_NONE ? TEXT("Release over a slot to place it. Release elsewhere to cancel.") :
@@ -852,6 +868,16 @@ bool FDeckTest::RunTest(const FString& Parameters)
 {
     using D = FFlightDeck;
     D Deck;
+    const int32 Pick = Deck.Keys.Find(EKeys::LeftMouseButton);
+    const int32 Boost = Deck.Keys.Find(EKeys::LeftShift);
+    TestFalse(TEXT("Pointer cannot become thrust"), Deck.Bind(0, EKeys::LeftMouseButton));
+    TestFalse(TEXT("Nor via an indirect swap"), Deck.Bind(Pick, EKeys::W));
+    TestFalse(TEXT("Shift stays a modifier"), Deck.Bind(Boost, EKeys::W));
+    TestTrue(TEXT("A spare key can target"), Deck.Bind(Pick, EKeys::MiddleMouseButton));
+    TestTrue(TEXT("A spare key can boost"), Deck.Bind(Boost, EKeys::ThumbMouseButton2));
+    TestTrue(TEXT("Bindings resolve"), Deck.Key(EKeys::LeftShift) == EKeys::ThumbMouseButton2 &&
+        Deck.Key(EKeys::LeftMouseButton) == EKeys::MiddleMouseButton);
+    Deck.ResetPage();
     TestTrue(TEXT("Swap two bindings"), Deck.Bind(0,EKeys::S));
     TestTrue(TEXT("Swapping preserves reverse"), Deck.Key(EKeys::S) == EKeys::W);
     TestFalse(TEXT("Menus retain reserved keys"), Deck.Bind(0,EKeys::F7));
@@ -977,6 +1003,30 @@ bool FDeckTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Restore swapped controls, shortcuts and layout"), !Restored.bReadFailed &&
         Restored.Keys == Deck.Keys && Restored.Slots[9] == D::Repair && Restored.Hidden[D::Bar] &&
         Restored.bVertical && Restored.Offset[D::Bar].Equals(Deck.Offset[D::Bar]));
+    TestTrue(TEXT("Write legacy frame preset"), FFileHelper::SaveStringToFile(
+        TEXT("[Cockpit]\nFrameLimit=4\n"), *Deck.Path));
+    Restored.Load(MenuFile);
+    TestTrue(TEXT("Old presets retain their cap"), !Restored.bReadFailed && Restored.FrameLimit == 120);
+    Restored.Page = D::Video;
+    Restored.Row = D::CapRow;
+    Restored.AdjustVideo(1, false);
+    Restored.Row = D::SizeRow;
+    Restored.AdjustVideo(1, false);
+    Restored.Row = D::HUDRow;
+    Restored.AdjustVideo(1, false);
+    Restored.VSyncChoice = 1;
+    Restored.RenderIndex = 2;
+    Restored.Save();
+    Restored.Load(MenuFile);
+    TestTrue(TEXT("Custom cap and graphics round trip without applying a fixture"),
+        !Restored.bReadFailed && Restored.FrameLimit == 121 && Restored.WindowType == 0 &&
+        Restored.WindowPreset == 0 && Restored.VSyncChoice == 1 && Restored.RenderIndex == 2 &&
+        FMath::IsNearlyEqual(Restored.HudFactor(), 1.15f) && Restored.BarFactor() == 1.f);
+    TestTrue(TEXT("Write invalid video fields"), FFileHelper::SaveStringToFile(
+        TEXT("[Cockpit]\nFrameCap=1001\nWindowPreset=-2\nRenderIndex=4\nHudIndex=5\n"), *Deck.Path));
+    Restored.Load(MenuFile);
+    TestTrue(TEXT("Invalid video fields do not change defaults"), Restored.bReadFailed &&
+        Restored.FrameLimit == -1 && Restored.WindowPreset == -1 && Restored.RenderIndex == -1 && Restored.HudFactor() == 1.f);
     TestTrue(TEXT("Write unversioned cockpit"), FFileHelper::SaveStringToFile(
         TEXT("[Cockpit]\nX0=64\nY0=-256\nX2=-112\nY2=-304\nX3=64\nY3=-96\nHide2=True\n"), *Deck.Path));
     Restored.Load(MenuFile);

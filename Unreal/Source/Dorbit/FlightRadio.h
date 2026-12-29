@@ -37,6 +37,8 @@ struct FFlightRadio
     void Caption(FString Text, int32 Step, bool bReset);
     const FCaption* Caption() const { return Captions.IsEmpty() ? nullptr : &Captions[0]; }
     void ReadPage(int32 Rows, double Seconds);
+    void SetMaster(int32 Percent);
+    int32 Master = 100;
     int32 Level = 90;
 
 private:

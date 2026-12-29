@@ -266,7 +266,7 @@ class InstalledPackageTest(unittest.TestCase):
         with patch.dict(trial.os.environ, {"DORBIT_PILOT_FILE": str(file)}), patch.object(trial, "engine_dir") as engine:
             for installed in ([], ["--installed", self.installed]):
                 for mode, receipts in [
-                    ("accepted", ["DOCK ack=1", "REJOIN ack=4", "CLICK", "LASER", "DAMAGE", "BELL", "VOICE", "ACCEPTED_OK"]),
+                    ("accepted", ["DOCK ack=1", "REJOIN ack=4", "CLICK", "LASER", "DAMAGE", "DRIVE", "BELL", "SPACE", "MUSIC", "THREAT", "MUTED", "VOICE", "ACCEPTED_OK"]),
                     ("rejected", ["CLOSED", "CLOSED", "REJECTED_OK"]),
                 ]:
                     self.invoke("--issued", mode, "--endpoint", "127.0.0.1:8123", *installed)
@@ -285,7 +285,7 @@ class InstalledPackageTest(unittest.TestCase):
                 self.invoke("--issued", "accepted", task="check-pair")
             self.run_game.assert_not_called()
             log = "".join(f"LogIssuedFlight: Display: DORBIT_ISSUED_{s}\n"
-                          for s in ("DOCK", "REJOIN", "CLICK", "DAMAGE", "BELL", "VOICE", "ACCEPTED_OK"))
+                          for s in ("DOCK", "REJOIN", "CLICK", "DAMAGE", "DRIVE", "BELL", "SPACE", "MUSIC", "THREAT", "MUTED", "VOICE", "ACCEPTED_OK"))
             self.run_game.side_effect = lambda cmd, **kw: self.path_arg(cmd, "-abslog=").write_text(log)
             with self.assertRaisesRegex(SystemExit, "receipts"):
                 self.invoke("--issued", "accepted")
@@ -612,7 +612,7 @@ class TrialLauncherTest(unittest.TestCase):
 
             with patch.dict(trial.os.environ, {"DORBIT_PILOT_FILE": str(file)}), patch.object(trial, "run", side_effect=launch):
                 for mode, receipts in [
-                    ("accepted", ["DOCK ack=1", "REJOIN ack=4", "CLICK", "LASER", "DAMAGE", "BELL", "VOICE", "ACCEPTED_OK"]),
+                    ("accepted", ["DOCK ack=1", "REJOIN ack=4", "CLICK", "LASER", "DAMAGE", "DRIVE", "BELL", "SPACE", "MUSIC", "THREAT", "MUTED", "VOICE", "ACCEPTED_OK"]),
                     ("rejected", ["CLOSED", "CLOSED", "REJECTED_OK"]),
                 ]:
                     with patch.object(trial.sys, "argv", ["trial.py", "check", "--issued", mode, "--endpoint", "127.0.0.1:8123"]):
