@@ -364,7 +364,12 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
     case EStep::Inventory:
         if (Pilot.Action) return;
         if (!Purchased() || Fight.result != uint32(DorbitFlight::StationResult::Ok))
+        {
+            UE_LOG(LogMenuSession, Display, TEXT("Rejoin purchase request=%u handled=%u result=%u revision=%u credits=%u rounds=%d pulse=%u/%u/%u rockets=%u model=%u"),
+                Pilot.Request, Fight.handled, Fight.result, Fight.revision, Fight.credits, Fight.rounds,
+                Fight.pulse[0], Fight.pulse[1], Fight.pulse[2], Fight.rockets[0], Fight.yard.active);
             return Finish(TEXT("Pulse II inventory or debit mismatch"));
+        }
         UE_LOG(LogMenuSession, Display, TEXT("DORBIT_SESSION_PURCHASED"));
         Tap(EKeys::B, EStep::Plot);
         break;
@@ -559,13 +564,21 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
     case EStep::ReturnConfirm:
         if (!Pilot.Menu.bOpen || Pilot.Menu.ReturnUntil <= FPlatformTime::Seconds() ||
             Pilot.Action || Pilot.Drive.Ship.docked) return Finish(TEXT("Expected return confirmation"));
+        // Funded trade pilots start airborne. A standard issued pilot
+        // has already advanced one life by launching from the berth.
+        if (Ship.life != (bTrade ? 0u : 1u)) return Finish(TEXT("Unexpected life before return"));
         Tap(EKeys::Enter, EStep::Berth);
         break;
     case EStep::Berth:
         if (Menu.bReleasing || Pilot.Action) return;
-        if (!Link || !Link->Ready() || !Pilot.Drive.Ship.docked || Pilot.Drive.Ship.life != 2 ||
+        if (!Link || !Link->Ready() || !Ship.docked || Ship.life != (bTrade ? 1u : 2u) ||
             Pilot.FirstFlight.Stage != FFirstFlight::EStage::Ready)
+        {
+            UE_LOG(LogMenuSession, Display, TEXT("Berth request=%u handled=%u result=%u stage=%d docked=%u life=%u"),
+                Pilot.Request, Fight.handled, Fight.result, int32(Pilot.FirstFlight.Stage),
+                Pilot.Drive.Ship.docked, Pilot.Drive.Ship.life);
             return Finish(TEXT("Station return did not restore preflight"));
+        }
         Tap(EKeys::Gamepad_DPad_Up, EStep::TradeRow);
         break;
     case EStep::TradeRow:
