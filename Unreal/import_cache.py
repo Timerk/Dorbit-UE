@@ -33,7 +33,7 @@ def importer_keys(tools):
     def full_only():
         return digest([ast.dump(tree), shaders]), {}
 
-    if not {"build", "effect", "run_recipe"} <= functions.keys():
+    if not {"build", "effect", "material", "run_recipe"} <= functions.keys():
         return full_only()
     recipes = {name for name, f in functions.items()
                if any(isinstance(d, ast.Name) and d.id == "effect" for d in f.decorator_list)}
@@ -60,7 +60,17 @@ def importer_keys(tools):
             if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "material":
                 if not call.args:
                     return full_only()
-                core.append(ast.dump(call.args[0]))
+                # Mesh slots reference fixed package names. Only literals and
+                # unmodified factory parameters have a predictable identity.
+                name = call.args[0]
+                if isinstance(name, ast.Name):
+                    if (name.id not in {arg.arg for arg in node.args.args} or
+                            any(isinstance(n, ast.Name) and n.id == name.id and
+                                isinstance(n.ctx, ast.Store) for n in nodes)):
+                        return full_only()
+                elif not isinstance(name, ast.Constant):
+                    return full_only()
+                core.append((node.name, ast.dump(name)))
 
     def dependencies(name):
         found = set()
@@ -74,7 +84,7 @@ def importer_keys(tools):
 
     groups = {name: dependencies(name) for name in recipes}
     helpers = set().union(*groups.values())
-    shared = (functions.keys() - helpers) | dependencies("build") | {"effect"}
+    shared = (functions.keys() - helpers) | dependencies("build") | dependencies("material") | {"effect"}
     core.append({name: keys[name] for name in shared})
     # A new shader, or one without a known consumer, needs a full import.
     literals = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)}
@@ -85,7 +95,9 @@ def importer_keys(tools):
 def inputs(project, scene, engine):
     core, materials = importer_keys(project / "Tools")
     source = [project / "Dorbit.uproject", project / "Tools/export_scene.gd",
-              project / "import_cache.py", project.parent / "tools/export_scene.py",
+              project / "import_cache.py", project / "trial.py", project.parent / "tools/export_scene.py",
+              *(p for p in project.glob("Tools/**/*.py") if p.name != "import_trial.py"),
+              *project.glob("Tools/**/*.hlsli"), *project.glob("Tools/**/*.ush"),
               *project.glob("Config/**/*.ini"), *project.glob("Source/DorbitEditor/**/*"),
               *project.glob("Source/*.cs")]
     version = (engine / "Build/Build.version").read_text(encoding="utf-8-sig")

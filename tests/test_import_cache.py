@@ -119,11 +119,26 @@ class ImportCacheTest(unittest.TestCase):
             self.script.write_text(change, encoding="utf-8")
             self.assertNotEqual(base, import_cache.importer_keys(self.tools)[0])
 
+    def test_package_identity_changes_rebuild_mesh_slots(self):
+        source = self.script.read_text(encoding="utf-8")
+        for old, new in [('path = f"{DEST}/{name}"', 'path = f"{DEST}/V2_{name}"'),
+                         ('create_asset(name, DEST', 'create_asset("V2_" + name, DEST'),
+                         ('def surface(name, data):', 'def surface(name, data):\n    name += "_v2"')]:
+            with self.subTest(change=new):
+                self.script.write_text(source, encoding="utf-8")
+                trial.import_assets(self.engine, full=True)
+                self.editor.reset_mock()
+                self.script.write_text(source.replace(old, new), encoding="utf-8")
+                trial.import_assets(self.engine)
+                self.editor.assert_called_once()
+                self.assertNotIn("-DorbitRecipes", str(self.editor.call_args))
+
     def test_uncertain_state_requires_full_import(self):
         trial.import_assets(self.engine)
         for path in (self.version, self.scene / "Waymark.mesh", self.assets / "M_Orbit.uasset",
                      self.assets / "Data/map1.json", self.ready, self.cache,
-                     self.project / "Source/DorbitEditor/Decoder.cpp", self.tools / "unknown.hlsl"):
+                     self.project / "Source/DorbitEditor/Decoder.cpp", self.tools / "unknown.hlsl",
+                     self.project / "trial.py", self.tools / "shared.py", self.tools / "common.hlsli"):
             with self.subTest(path=path):
                 original = path.read_bytes() if path.exists() else None
                 path.write_bytes(b"X" * len(original) if original else b"new")
