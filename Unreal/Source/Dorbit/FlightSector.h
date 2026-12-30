@@ -35,6 +35,9 @@ class DORBIT_API AFlightSector : public AActor
 
 public:
     AFlightSector();
+#if WITH_EDITOR
+    static uint64 MenuPreviewRun();
+#endif
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaSeconds) override;
     FVector TargetPosition(uint32 Id) const;
@@ -69,6 +72,10 @@ public:
 private:
 #if WITH_EDITOR
     friend class FMenuSessionCheck;
+    friend class AFlightMode;
+    uint64 PreviewRun = 0;
+    TArray<FString> PreviewPages;
+    void TickMenuPreview();
 #endif
     UStaticMeshComponent* Model(const TCHAR* Name, const FVector& Position, double Scale);
     UStaticMeshComponent* Glow(const TCHAR* Shape, const FLinearColor& Color, const TCHAR* MaterialName = TEXT("M_Pulse"));
