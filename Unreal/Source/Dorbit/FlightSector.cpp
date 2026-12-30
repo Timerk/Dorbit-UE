@@ -1981,7 +1981,7 @@ void AFlightSector::CheckUpgrade()
         (bReturning || (View.rounds == 10000 - 2 * int(View.shots) && View.hits + View.missed == 1)) &&
         Hunt && Hunt->run == 3 && Hunt->progress == 1 &&
         View.credits >= 135 && !Ship.docked && View.pilotHull == 104000 && !View.pilotShield &&
-        (bReturning || (SmokeStep == 51 && View.credits == BeforeCargoSale + 50));
+        (bReturning || (SmokeStep == 52 && View.credits == BeforeCargoSale + 50));
     if (bDone || Pilot->bSaveError || JourneyTick > 3600 || (bReturning && JourneyTick > 120))
     {
         if (bDone && !Pilot->bSaveError)
@@ -2339,22 +2339,30 @@ void AFlightSector::CheckUpgrade()
         if (Pilot->Panel == EServicePanel::Shipyard && Pilot->ShipIndex == 0) Next(EKeys::One);
         break;
     case 46:
-        if (View.revision == 17 && View.yard.owns(0) && View.yard.active == DorbitFlight::Waymark) Next(EKeys::Tab);
+        // Some Shipyard layouts arm the purchase on the first press. Confirm
+        // only the unchanged Pinhole offer, never a new quote after a timeout.
+        if (View.revision == 17) ++SmokeStep;
+        else if (View.revision == 16 && Pilot->Panel == EServicePanel::Shipyard && Pilot->ShipIndex == 0 &&
+            Pilot->ServicePointer.confirmed(Pilot->ServicePointer.armed, Pilot->ServiceOffer(), FPlatformTime::Seconds()))
+            Next(EKeys::One);
         break;
     case 47:
+        if (View.revision == 17 && View.yard.owns(0) && View.yard.active == DorbitFlight::Waymark) Next(EKeys::Tab);
+        break;
+    case 48:
         // Store the second laser on Waymark, then fit that unit to Pinhole.
         if (Pilot->Panel == EServicePanel::Lasers && Pilot->LaserSlot == 1) Next(EKeys::Three);
         else { Key(EKeys::Tab); Waiting = 14; }
         break;
-    case 48:
+    case 49:
         if (View.revision != 18 || View.stored != 1) break;
         if (Pilot->Panel == EServicePanel::Shipyard) Next(EKeys::Two);
         else { Key(EKeys::Tab); Waiting = 14; }
         break;
-    case 49:
+    case 50:
         if (View.revision == 19 && View.yard.active == 0 && !View.lasers) Next(EKeys::Tab);
         break;
-    case 50:
+    case 51:
         if (Pilot->Panel == EServicePanel::Services) Next(EKeys::Three);
         break;
     }
