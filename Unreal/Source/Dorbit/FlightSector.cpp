@@ -428,10 +428,85 @@ void AFlightSector::BeginContactFrame(const DorbitFlight::EncounterView& View)
         {
             bReduceMotion = Pilot->Menu.bReducedMotion;
             PilotPosition = Pilot->Drive.Position();
+            if (!Pilot->Drive.Ship.docked && !View.rescue)
+                DrawCombatSignals(View, Pilot->Drive.Ship.id, Pilot->Link.IsValid());
         }
     }
     UpdateSites(View, PilotPosition);
     if (!LastContactId) ContactDrives.Flush(*ContactJets);
+}
+
+namespace
+{
+FLinearColor PulseTint(uint32 Ammo)
+{
+    switch (Ammo)
+    {
+    case 1: return FLinearColor(.14f, 1.65f, .73f);
+    case 2: return FLinearColor(1.95f, .98f, .13f);
+    case 3: return FLinearColor(1.51f, .33f, 2.25f);
+    default: return FLinearColor(.32f, .92f, 1.84f);
+    }
+}
+}
+
+void AFlightSector::DrawCombatSignals(const DorbitFlight::EncounterView& View, uint32 LocalId, bool bNetwork)
+{
+    const auto WorldPoint = [](DorbitFlight::Point P) { return FVector(P.x, P.y, P.z); };
+    const auto& Signals = View.signals;
+    // Dashed warning lanes stay fixed in world space while the pilot moves.
+    // Use the existing translucent contact batch with no collision or lights.
+    if (Signals.locked)
+    {
+        const auto& Threat = View.contacts[Signals.locked - 1];
+        const auto& Stats = DorbitFlight::ContactCatalog[uint32(Threat.species)];
+        const FVector Start = WorldPoint(Signals.origin);
+        const float Power = bReduceMotion ? .72f : 1.f - .5f * (Threat.warning / 24.f);
+        const FLinearColor Colour = FLinearColor(2.15f, .31f, .042f) * Power;
+        for (int32 Lane = 0; Lane < Stats.bolts; ++Lane)
+        {
+            const FVector Path = WorldPoint(Signals.ends[Lane]) - Start;
+            const int32 Count = FMath::Clamp(FMath::CeilToInt(Path.Size() / 1900.), 2, 28);
+            const FVector Step = Path / Count;
+            for (int32 I = 0; I < Count; ++I)
+            {
+                const FVector A = Start + Step * (I + .14);
+                const FVector B = Start + Step * (I + .86);
+                if (FMath::PointDistToSegmentSquared(ContactDrives.Camera, A, B) < 400. * 400.) continue;
+                ContactDrives.Connect(A, B, 65., Colour);
+            }
+        }
+    }
+    // The local muzzle and the guest escort use the tracked dual-bank rig.
+    // Remote beams must never evict a simultaneous local impact.
+    if (!bNetwork) return;
+    for (const auto& Source : Signals.weapons)
+    {
+        if (!Source.shooter || Source.shooter == LocalId) continue;
+        const auto& Pulse = Source.events[0];
+        if (Pulse.target)
+        {
+            const float Fade = 1.f - float(Signals.tick - Pulse.tick) / 11.f;
+            ContactDrives.Connect(WorldPoint(Pulse.muzzle), WorldPoint(Pulse.impact),
+                55., PulseTint(Pulse.ammo) * Fade);
+        }
+        for (uint32 Channel = 1; Channel < Source.events.size(); ++Channel)
+        {
+            const auto& Volley = Source.events[Channel];
+            if (!Volley.active) continue;
+            const auto& Unit = View.contacts[Volley.target - 1];
+            for (uint32 I = 0; I < Volley.count; ++I)
+            {
+                if (!(Volley.active & (1u << I))) continue;
+                const FVector Tip = WorldPoint(Source.rockets[(Channel == 2 ? 1 : 0) + I]);
+                if (FVector::DistSquared(Tip, ContactDrives.Camera) < 300. * 300.) continue;
+                const FVector Tail = (Tip - WorldPoint(Unit.position)).GetSafeNormal();
+                const FLinearColor GlowTint = Channel == 1 ? FLinearColor(.34f, 1.15f, 2.35f) :
+                    Volley.ammo == 4 ? FLinearColor(.12f, 1.8f, 1.4f) : FLinearColor(1.42f, .52f, 2.3f);
+                ContactDrives.Append(Tip, Tail, 24., 350., GlowTint);
+            }
+        }
+    }
 }
 
 void AFlightSector::UpdateContactDrive(const DorbitFlight::ContactView& Target, const FVector& Position, const FVector& Facing)
@@ -745,7 +820,7 @@ constexpr float ShieldBreachDelay = .09f;
 const FLinearColor HullFlashColor(1.f,.24f,.024f);
 }
 
-void AFlightSector::FireLaser(uint32 Id, const FVector& Start, const FVector& End, EFlightImpact Impact, bool bLocalShot)
+void AFlightSector::FireLaser(uint32 Id, const FVector& Start, const FVector& End, EFlightImpact Impact, bool bLocalShot, uint32 Ammo)
 {
     if (Motion.IsValidIndex(Id - 1) && Motion[Id - 1].bReturning) return;
     ClearCombatFX();
@@ -757,6 +832,13 @@ void AFlightSector::FireLaser(uint32 Id, const FVector& Start, const FVector& En
     const auto& Shape = DorbitFlight::AlienDrive::forModel(Model < std::size(DorbitFlight::ContactCatalog)
         ? DorbitFlight::Species(Model) : DorbitFlight::Species::Sentinel);
     bShowBeams = bLocalShot;
+    if (bShowBeams)
+    {
+        const FLinearColor Light = PulseTint(Ammo);
+        for (auto& Beam : Beams)
+            CastChecked<UMaterialInstanceDynamic>(Beam->GetMaterial(0))->SetVectorParameterValue(TEXT("Tint"), Light);
+        MuzzleLight->SetLightColor(Light);
+    }
     ImpactNormal = (Start - End).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
     LocalImpact = Pose.InverseTransformVectorNoScale(ImpactNormal);
     // Intersect the ray with the authored ellipsoid, then with the hull.
@@ -1030,6 +1112,7 @@ void AFlightSector::Tick(float DeltaSeconds)
     if (bTest) RunSmokeTest();
 #if !UE_BUILD_SHIPPING
     else if (bMenuCheck && FParse::Param(FCommandLine::Get(),TEXT("DorbitPreferences"))) CheckPreferences();
+    else if (bMenuCheck && FParse::Param(FCommandLine::Get(),TEXT("DorbitServices"))) CheckServices();
 #endif
     else if (bMenuCheck) CheckLaunchMenu();
     else if (bCrew) CheckCrew();
@@ -1099,8 +1182,12 @@ void AFlightSector::CheckLaunchMenu()
             int32(Pilot->Menu.Pad.bActive), int32(PC->bShowMouseCursor));
         Key(EKeys::Up);
         break;
-    case 5: Key(EKeys::Up, false); Key(EKeys::Zero); break;
-    case 6: Key(EKeys::Zero, false); Key(EKeys::Down); break;
+    case 5: Key(EKeys::Up, false); Key(EKeys::Gamepad_FaceButton_Left); break;
+    case 6:
+        bAssetsReady &= Pilot->Menu.Pad.bActive && Menu.Port == TEXT("0");
+        Key(EKeys::Gamepad_FaceButton_Left, false);
+        Key(EKeys::Down);
+        break;
     case 7: Key(EKeys::Down, false); Key(EKeys::Enter); break;
     case 8:
         bAssetsReady &= Menu.Page == Page::Address && Menu.Row == 1 && Menu.Port == TEXT("0") &&
@@ -1130,6 +1217,7 @@ void AFlightSector::CheckLaunchMenu()
     case 17: Key(EKeys::Gamepad_FaceButton_Bottom, false); break;
     case 18:
         bAssetsReady &= !Pilot->FirstFlight.InConsole() && !Pilot->Drive.Ship.docked && Pilot->FirstFlight.Showing;
+        bAssetsReady &= !Pilot->ShowRadar();
         Capture(TEXT("FirstFlight.png"));
         break;
     case 19: Key(EKeys::W); break;
@@ -1178,6 +1266,9 @@ void AFlightSector::CheckLaunchMenu()
     case 31: Key(EKeys::Escape, false); break;
     case 32:
         bAssetsReady &= !Pilot->Deck.bOpen && Pilot->Deck.Slots[0] == FFlightDeck::Pulse1;
+        // Opt the disposable profile in for the later Radar capture.
+        if (!Pilot->Deck.ShouldShow(FFlightDeck::Radar,Pilot->IntroductionStep()))
+            Pilot->Deck.Toggle(FFlightDeck::Radar);
         Key(EKeys::Gamepad_Special_Left);
         break;
     case 33:
@@ -1201,6 +1292,7 @@ void AFlightSector::CheckLaunchMenu()
     case 43:
         Key(EKeys::Enter, false);
         bAssetsReady &= !Pilot->Chart.bOpen && Pilot->DestinationIndex == 3 && Pilot->HasWaypoint();
+        bAssetsReady &= Pilot->ShowRadar();
         Capture(TEXT("Radar.png"));
         break;
     case 44: Key(EKeys::N); break;
@@ -1247,6 +1339,10 @@ void AFlightSector::CheckLaunchMenu()
     case 55: Key(EKeys::M, false); break;
     case 56:
     {
+        // The M4 choice survives the journal, chart pan, reset and closing
+        // without selecting a new marker.
+        bAssetsReady &= !Pilot->Chart.bOpen && Pilot->DestinationIndex == 3 && Pilot->HasWaypoint() &&
+            Pilot->Waypoint != FFlightChart::Dynamic && !Pilot->Combat.Selected;
         FVector2D Pixel;
         float Radius;
         if (Pilot->ProjectContact(*PC, 1, Pixel, Radius))
@@ -1256,20 +1352,29 @@ void AFlightSector::CheckLaunchMenu()
         break;
     }
     case 57:
-        bAssetsReady &= Pilot->Combat.Selected == 1;
+        bAssetsReady &= Pilot->Combat.Selected == 1 && Pilot->Waypoint == FFlightChart::Dynamic &&
+            Pilot->DestinationIndex == INDEX_NONE && !Pilot->Drive.Navigator.enabled() &&
+            Pilot->Chart.Selection.Key.kind == DorbitFlight::Navigation::Kind::Hostile &&
+            Pilot->Chart.Selection.Key.id == 1 && Pilot->Chart.Selection.Key.map == Pilot->Drive.Ship.map &&
+            Pilot->Chart.Selection.Key.life == Pilot->Combat.View.contacts[0].life &&
+            Pilot->Chart.Selection.Range == DorbitFlight::Navigation::ShipRange;
         Key(EKeys::Tab, false);
         Key(EKeys::SpaceBar);
         break;
     case 58: Key(EKeys::SpaceBar, false); Key(EKeys::Tab); break;
     case 59:
-        bAssetsReady &= Pilot->Combat.Selected == 1 && Pilot->Combat.bAuto;
+        bAssetsReady &= Pilot->Combat.Selected == 1 && Pilot->Combat.bAuto &&
+            Pilot->Waypoint == FFlightChart::Dynamic && Pilot->DestinationIndex == INDEX_NONE &&
+            Pilot->Chart.Selection.Key.id == 1 && Pilot->Chart.Selection.Key.life == Pilot->Combat.View.contacts[0].life;
         Key(EKeys::Tab, false);
         PC->SetMouseLocation(45, 490);
         Key(EKeys::LeftMouseButton);
         break;
     case 60:
         Key(EKeys::LeftMouseButton, false);
-        bAssetsReady &= !Pilot->Combat.Selected && !Pilot->Combat.bAuto && Pilot->DestinationIndex == 3;
+        bAssetsReady &= !Pilot->Combat.Selected && !Pilot->Combat.bAuto && !Pilot->HasWaypoint() &&
+            Pilot->DestinationIndex == INDEX_NONE && !Pilot->Drive.Navigator.enabled() &&
+            Pilot->Chart.Selection.Key.kind != DorbitFlight::Navigation::Kind::Hostile;
         bAssetsReady &= !Pilot->Chart.bOpen && Pilot->Chart.bRevealed && !Menu.Visible() &&
             !Pilot->Link && !Pilot->bSaveError && Pilot->CanResetGuest();
         Key(EKeys::F7);
@@ -2235,6 +2340,7 @@ void AFlightSector::CheckCrew()
     auto* Pilot = PC ? Cast<AFlightPilot>(PC->GetPawn()) : nullptr;
     if (!Pilot) return;
 #if !UE_BUILD_SHIPPING
+    if (Pilot->IsCockpitCheck()) return;
     if (FParse::Param(FCommandLine::Get(), TEXT("DorbitStoryCheck")))
     {
         bCrew = false;
@@ -2266,6 +2372,7 @@ void AFlightSector::CheckCrew()
         {
             Key(CrewKey, false);
             if (CrewKey == EKeys::N) Key(EKeys::LeftAlt, false);
+            if (bOutpost && SmokeStep == 3 && CrewKey == EKeys::Right) Key(EKeys::One,false);
             CrewKey = FKey();
         }
         --Waiting;
@@ -2274,6 +2381,9 @@ void AFlightSector::CheckCrew()
     const auto Press = [&](FKey Name)
     {
         if (Name == EKeys::N) Key(EKeys::LeftAlt, true);
+        // Request a permanent specialization on the same tick as changing
+        // the path. Only navigation should take effect. Step 3 buys it later.
+        if (bOutpost && SmokeStep == 2 && Name == EKeys::Right) Key(EKeys::One,true);
         Key(Name, true);
         CrewKey = Name;
         ++SmokeStep;
@@ -2461,13 +2571,34 @@ void AFlightSector::CheckCrew()
             Press(EKeys::PageUp);
             return;
         case 21:
-            if (Pilot->bStation) return;
+            if (!Pilot->bStation && !Pilot->HasWaypoint())
+            {
+                Key(EKeys::Gamepad_LeftShoulder, true);
+                Press(EKeys::Gamepad_FaceButton_Top);
+            }
+            return;
+        case 22:
+            Key(EKeys::Gamepad_LeftShoulder, false);
+            if (Pilot->Drive.Navigator.enabled() && Pilot->Waypoint == FFlightChart::Dynamic &&
+                Pilot->Chart.Selection.Key.kind == DorbitFlight::Navigation::Kind::Job)
+                Press(EKeys::P);
+            return;
+        case 23:
+            if (Pilot->Drive.Navigator.enabled()) return;
             DorbitFlight::SectorRoutes::place(Pilot->Drive.Ship, DorbitFlight::SectorRoutes::link(0, 1)->position);
             Press(EKeys::J);
             return;
-        case 22:
+        case 24:
             if (Pilot->Drive.Ship.map == 1 && VisibleSector == 1 && Pilot->Escort->ship.map == 1)
                 Capture(TEXT("CrewJump.png"));
+            return;
+        case 25:
+            Press(EKeys::Z);
+            return;
+        case 26:
+            if (Pilot->DestinationIndex != 0 || !Pilot->Drive.Navigator.enabled() || !Pilot->HasWaypoint()) return;
+            UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_GUIDANCE_OK pad_job=1 cancel=1 story_gate=1"));
+            Press(EKeys::Z);
             return;
         }
     }
@@ -2528,7 +2659,8 @@ void AFlightSector::CheckOutpost(AFlightPilot& Pilot, APlayerController* PC, TFu
         if (Pilot.Panel == EServicePanel::Engineering) Press(EKeys::Right);
         return;
     case 3:
-        if (Pilot.Workshop.alternate && !Grade && View.credits == 1518000) Press(EKeys::One);
+        if (Pilot.Workshop.alternate && !Grade && !View.revision && View.credits == 1518000 &&
+            Pilot.DisplayedUpgrade.ready && Pilot.DisplayedUpgrade.order[5] == Engineering::MaxLevel+1) Press(EKeys::One);
         return;
     case 4:
         if (bConfirmed && View.revision == 1 && View.credits == 1517750 &&
@@ -2846,6 +2978,30 @@ void AFlightSector::CheckArena(AFlightPilot* Pilot, APlayerController* PC)
         return;
     }
     if (Pilot->Action || Ship.jumpCooldown) return;
+    if (ArenaStep == 5 && Ship.map == Gates::Vashar && ArenaCruiseTick < 24)
+    {
+        const auto Key = [&](FKey Name, bool bDown)
+        {
+            PC->InputKey(FInputKeyEventArgs::CreateSimulated(Name, bDown ? IE_Pressed : IE_Released, bDown ? 1.f : 0.f));
+        };
+        if (Ship.cruising || Pilot->Menu.Pad.bCruise ||
+            (ArenaCruiseTick == 10 && Ship.velocity().squared() < 1.) ||
+            (ArenaCruiseTick == 16 && !Pilot->Menu.Pad.bActive))
+        {
+            UE_LOG(LogFlightTrial, Error, TEXT("Arena cruise check failed at tick %d"), ArenaCruiseTick);
+            JourneyTick = 1801;
+            return;
+        }
+        switch (ArenaCruiseTick++)
+        {
+        case 0: Key(EKeys::W,true); Key(EKeys::V,true); break;
+        case 10: Key(EKeys::V,false); break;
+        case 12: Key(EKeys::Gamepad_LeftThumbstick,true); break;
+        case 16: Key(EKeys::Gamepad_LeftThumbstick,false); break;
+        case 20: Key(EKeys::W,false); break;
+        }
+        return;
+    }
     const auto Press = [&](FKey Name)
     {
         PC->InputKey(FInputKeyEventArgs::CreateSimulated(Name, IE_Pressed, 1.f));
@@ -2896,7 +3052,7 @@ void AFlightSector::CheckArena(AFlightPilot* Pilot, APlayerController* PC)
             }
         }
         if (Active != 3) return;
-        UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_ARENA_OK map=%u wave=%u active=%d"), Ship.map, Run.wave, Active);
+        UE_LOG(LogFlightTrial, Display, TEXT("DORBIT_ARENA_OK map=%u wave=%u active=%d cruise_blocked=keyboard,pad"), Ship.map, Run.wave, Active);
         FScreenshotRequest::RequestScreenshot(
             FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Arena.png")), false, false);
         ++ArenaStep;

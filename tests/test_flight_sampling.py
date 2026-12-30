@@ -27,6 +27,104 @@ def peer_with(*packets):
 
 
 class TrafficTest(unittest.TestCase):
+    def test_controller_inventory(self):
+        with patch.multiple(wire, VERSION=0x20425244, SNAPSHOT_SIZE=12588):
+            data = packet(1, 0, 0)
+            self.assertEqual(wire.snapshot(peer_with(data), signals=True)[-1][1], {})
+            with self.assertRaisesRegex(ValueError, "No stored controller"):
+                wire.snapshot(peer_with(data), controllers=True)
+        data = packet(1, 0, 0)
+        counts = (1, 1, 0, 2, 0, 1, 1)
+        struct.pack_into("<3I", data, wire.VIEW_OFFSET + 628, 3, 0, 1)
+        struct.pack_into("<I", data, wire.YARD_OFFSET + 64 * 4, 1)
+        struct.pack_into("<4I", data, wire.UTILITIES_OFFSET, 0, 0, 4, 1)
+        struct.pack_into("<7I", data, 12588, *counts)
+        self.assertEqual(wire.snapshot(peer_with(data), controllers=True)[-1], counts)
+        for i in range(7):
+            bad = bytearray(data)
+            struct.pack_into("<I", bad, 12588 + 4*i, counts[i] + 1)
+            with self.assertRaisesRegex(ValueError, "controller counts"):
+                wire.snapshot(peer_with(bad))
+
+    def test_release_snapshot_boundaries(self):
+        for version, size in ((0x1E425244, 10404), (0x1F425244, 10428)):
+            with self.subTest(version=version), patch.multiple(wire, VERSION=version, SNAPSHOT_SIZE=size):
+                data = packet(1, 0, 0)
+                view = wire.snapshot(peer_with(data), drops=size == 10428)
+                self.assertEqual(len(view), 15 if size == 10428 else 14)
+                with self.assertRaises(ValueError):
+                    wire.snapshot(peer_with(data), signals=True)
+
+    def test_authority_weapon_events(self):
+        data = packet(1, 0, 0)
+        struct.pack_into("<3I", data, wire.CONTACT_OFFSET + 32, 1, 0, 4)
+        struct.pack_into("<I", data, 10428, 17)
+        struct.pack_into("<2I", data, 10788, 2, 0)
+        struct.pack_into("<3I4B", data, 10796, 7, 14, 4, 1, 3, 1, 0)
+        _, active = wire.snapshot(peer_with(data), signals=True)[-1]
+        self.assertEqual(active[2][1][0][:7], (7, 14, 4, 1, 3, 1, 0))
+        for pos, fmt, value in ((10512, "I", 9), (10516, "f", float("inf")), (10788, "I", 1),
+                                (10792, "I", 1), (10800, "I", 6), (10804, "I", 3), (10809, "B", 4),
+                                (10812, "f", float("nan")), (10916, "f", float("inf"))):
+            bad = bytearray(data)
+            struct.pack_into("<" + fmt, bad, pos, value)
+            with self.subTest(offset=pos), self.assertRaises(ValueError):
+                wire.snapshot(peer_with(bad))
+
+    def test_owner_pulse_survives_a_snapshot_gap(self):
+        data = packet(1, 0, 0)
+        struct.pack_into("<3I", data, wire.CONTACT_OFFSET + 32, 1, 0, 4)
+        struct.pack_into("<I", data, wire.SIGNAL_OFFSET, 200)
+        source = wire.SIGNAL_OFFSET + wire.SIGNALS.size
+        struct.pack_into("<2I", data, source, 1, 0)
+        struct.pack_into("<3I4B", data, source + wire.SOURCE.size, 7, 80, 4, 1, 2, 1, 0)
+        _, active = wire.snapshot(peer_with(data), signals=True)[-1]
+        self.assertEqual(active[1][1][0][4], 2)
+        struct.pack_into("<I", data, wire.SIGNAL_OFFSET, 201)
+        with self.assertRaisesRegex(ValueError, "weapon event"):
+            wire.snapshot(peer_with(data))
+
+    def test_owner_only_lane_and_concurrent_burst(self):
+        data = packet(2, 0, 0)
+        first = wire.CONTACT_OFFSET + 32
+        second = first + wire.CONTACT.size
+        struct.pack_into("<7I", data, first, 1, 2, 1, 0, 2, 2, 24)  # Heavy committed its fan.
+        struct.pack_into("<7I", data, second, 2, 11, 1, 0, 2, 2, 12)  # Custodian tracking burst.
+        lane = wire.SIGNAL_OFFSET + 21 * 4
+        struct.pack_into("<I", data, lane, 1)
+        self.assertEqual(wire.snapshot(peer_with(data), signals=True)[-1][0][21], 1)
+        for offset, value in ((lane, 0), (lane, 2), (first + 16, 1), (first + 24, 25),
+                              (first + 12, 1), (first + 4, 9), (second + 4, 0)):
+            bad = bytearray(data)
+            struct.pack_into("<I", bad, offset, value)
+            with self.subTest(offset=offset, value=value), self.assertRaises(ValueError):
+                wire.snapshot(peer_with(bad))
+
+    def test_docking_and_same_tick_weapon_events(self):
+        data = packet(1, 0, 0)
+        struct.pack_into("<3I", data, wire.CONTACT_OFFSET + 32, 1, 0, 4)
+        struct.pack_into("<I", data, wire.SIGNAL_OFFSET, 20)
+        source = wire.SIGNAL_OFFSET + wire.SIGNALS.size
+        for index in range(2):
+            slot = source + index * wire.SOURCE_SIZE
+            struct.pack_into("<2I", data, slot, index + 1, 0)
+            struct.pack_into("<3I4B", data, slot + wire.SOURCE.size, 1, 20, 4, 1, 0, 1, 0)
+        self.assertEqual(set(wire.snapshot(peer_with(data), signals=True)[-1][1]), {1, 2})
+        # A docked observer can still receive another pilot's launch.
+        struct.pack_into("<I", data, wire.HEADER.size + 19 * 4, 1)
+        with self.assertRaisesRegex(ValueError, "weapon source"):
+            wire.snapshot(peer_with(data))
+        data[source:source + wire.SOURCE_SIZE] = bytes(wire.SOURCE_SIZE)
+        rocket = source + wire.SOURCE_SIZE + wire.SOURCE.size + wire.EVENT.size
+        struct.pack_into("<3I4B", data, rocket, 2, 20, 4, 1, 0, 1, 1)
+        self.assertEqual(set(wire.snapshot(peer_with(data), signals=True)[-1][1]), {2})
+        # A same-tick kill leaves the launch flash but no active tip.
+        struct.pack_into("<I", data, wire.CONTACT_OFFSET + 44, 1)
+        with self.assertRaisesRegex(ValueError, "weapon event"):
+            wire.snapshot(peer_with(data))
+        data[rocket + 15] = 0
+        self.assertEqual(wire.snapshot(peer_with(data), signals=True)[-1][1][2][1][1][6], 0)
+
     def run_traffic(self, peers, deadline=None):
         player = MagicMock(returncode=0)
         player.poll.side_effect = [None, None, 0]
@@ -63,13 +161,13 @@ class TrafficTest(unittest.TestCase):
             with self.subTest(offset=pos), self.assertRaises(ValueError):
                 wire.snapshot(peer_with(bad))
 
-    def test_v31_record_boundaries_and_separate_locks(self):
+    def test_v33_record_boundaries_and_separate_locks(self):
         command = wire.command(bytes(16), wire.VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
                                encounter=7, target=2, rocket_target=3, rocket_life=9)
-        self.assertEqual((wire.VERSION, len(command)), (0x1F425244, 128))
+        self.assertEqual((wire.VERSION, len(command)), (0x21425244, 128))
         self.assertEqual(struct.unpack_from("<3I", command, 116), (2, 3, 9))
         data = packet(1, 1, 0)
-        self.assertEqual(len(data), 10428)
+        self.assertEqual(len(data), 12616)
         struct.pack_into("<3I", data, 1844, 4, 599, 59)  # Final engine reserve.
         struct.pack_into("<I", data, 1856 + 4 * 152 + 32, 5)
         struct.pack_into("<3I", data, 1856 + 6 * 152 + 32, 7, 10, 3)
@@ -311,7 +409,7 @@ class PairSamplingTest(unittest.TestCase):
                 for role, pilot in (("Player", 2), ("Wingman", 1)):
                     lines = ("Joined as pilot 11\n" if role == "Player" else "") + (
                         f"Joined as pilot {pilot}\nDORBIT_PAIR_OK pilot={pilot} pilots={pilots}\n"
-                        f"DORBIT_HUNT_OK pilot={pilot} share=750 shots=24 rounds=9952 pilots={pilots}\n")
+                        f"DORBIT_HUNT_OK pilot={pilot} share=750 shots=24 rounds=9952 pilots={pilots} remote_pulse=1 remote_rocket=1\n")
                     if role == "Player":
                         lines += ("DORBIT_RETURN_OK pilot=2\nDORBIT_PAIR_FPS 50.0 frames=500 mean_ms=20.0 "
                                   "p95_ms=25.0 p99_ms=40.0 worst_ms=55.0 hitches_gt50ms=1\n")
@@ -319,6 +417,8 @@ class PairSamplingTest(unittest.TestCase):
                 trial.check_pair_logs(session, 0, pilots, traffic)
                 original = player.read_text()
                 for bad in (original.replace("p99_ms", "missing"), original.replace("9952 pilots=", "9952 missing="),
+                            original.replace("remote_pulse=1", "remote_pulse=0"),
+                            original.replace("remote_rocket=1", "remote_rocket=0"),
                             original.replace("pilot=2", "pilot=1")):
                     player.write_text(bad)
                     with self.assertRaises(RuntimeError):

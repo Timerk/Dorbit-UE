@@ -12,7 +12,6 @@ namespace DorbitFlight::GalaxyGates
 // galaxy_gates.gd, sector_maps.gd and session_combat.gd at 8f50b76e.
 // Public IDs are arena map IDs. Only fixed-size Progress belongs in a save.
 using Id = std::uint32_t;
-constexpr Id Vashar = 4, Korrath = 5, Sylith = 6;
 constexpr unsigned MaxParts = 999, Lives = 3, EscortCount = 2, MaxEnemies = MaxContacts;
 constexpr Vector Exit{-65500, 0, 0}; // (0, 0, 700) from the sector origin, in local cm
 constexpr double ArenaRadius = 120000., JumpRadius = 5000.;

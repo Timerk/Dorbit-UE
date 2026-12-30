@@ -7,7 +7,7 @@ import struct
 import time
 
 
-VERSION = 0x1F425244
+VERSION = 0x21425244
 INPUT = struct.Struct("<IIbbbBffII")
 HEADER = struct.Struct("<III")
 SHIP = struct.Struct("<I10f13I")
@@ -49,7 +49,15 @@ PROJECTILE_OFFSET = UTILITIES_OFFSET + UTILITIES.size
 PREMIUM_OFFSET = PROJECTILE_OFFSET + 20 * PROJECTILE.size
 DROP_OFFSET = PREMIUM_OFFSET + 4
 DROPS = struct.Struct("<20BI")
-SNAPSHOT_SIZE = DROP_OFFSET + DROPS.size
+SIGNAL_OFFSET = DROP_OFFSET + DROPS.size
+SIGNALS = struct.Struct("<22I18f")  # Tick, warning serials, locked contact, origin and five lane ends.
+SOURCE = struct.Struct("<2I")
+EVENT = struct.Struct("<3I4B6f")
+ROCKET_TIPS = struct.Struct("<18f")
+SOURCE_SIZE = SOURCE.size + 3 * EVENT.size + ROCKET_TIPS.size
+CONTROLLER_OFFSET = SIGNAL_OFFSET + SIGNALS.size + CAPACITY * SOURCE_SIZE
+CONTROLLERS = struct.Struct("<7I")
+SNAPSHOT_SIZE = CONTROLLER_OFFSET + CONTROLLERS.size
 
 
 def command(key, *args, fire=0, encounter=0, life=0, action=0, request=0, transaction=0,
@@ -61,7 +69,61 @@ def command(key, *args, fire=0, encounter=0, life=0, action=0, request=0, transa
         encounter if rocket_life is None else rocket_life)
 
 
-def snapshot(peer, deadline=None, *, engineering=False, utilities=False, projectiles=False, premium=False, drops=False):
+def combat_signals(packet, contacts, owner):
+    fields = SIGNALS.unpack_from(packet, SIGNAL_OFFSET)
+    tick, locked = fields[0], fields[21]
+    # Species IDs from MapOneContacts.h. The Custodian tracks the pilot
+    # throughout its burst and can warn alongside a committed path.
+    path = 0
+    for index, unit in enumerate(contacts, 1):
+        species, life, respawn, target, phase, warning = unit[9:15]
+        if not warning:
+            continue
+        if (unit[8] != index or not life or respawn or unit[37] or target != owner or
+                phase not in (1, 2) or species in (9, 10, 12, 22) or species > 22):
+            raise ValueError("Invalid attack warning")
+        if phase == 2:
+            if warning > 24 or (species != 11 and path):
+                raise ValueError("Invalid locked warning")
+            if species != 11:
+                path = index
+    if locked != path or not all(math.isfinite(x) for x in fields[22:]):
+        raise ValueError("Invalid locked path")
+    active = {}
+    for slot in range(CAPACITY):
+        start = SIGNAL_OFFSET + SIGNALS.size + slot * SOURCE_SIZE
+        shooter, life = SOURCE.unpack_from(packet, start)
+        ship = SHIP.unpack_from(packet, HEADER.size + slot * SHIP.size)
+        if shooter and (shooter != ship[0] or life != ship[16] or ship[18] or ship[19]):
+            raise ValueError("Invalid weapon source")
+        start += SOURCE.size
+        events = []
+        for channel in range(3):
+            event = EVENT.unpack_from(packet, start)
+            start += EVENT.size
+            _, fired, encounter, target, ammo, count, mask = event[:7]
+            if not all(math.isfinite(x) for x in event[7:]):
+                raise ValueError("Invalid weapon path")
+            if target:
+                if (not shooter or target > len(contacts) or not encounter or contacts[target - 1][10] != encounter or
+                        contacts[target - 1][8] != target or contacts[target - 1][37] or (mask and contacts[target - 1][11]) or
+                        not 1 <= count <= (5 if channel == 2 else 1) or mask >= 1 << count or (not channel and mask) or
+                        ammo not in (range(4, 6) if channel == 2 else range(4)) or
+                        ((tick - fired) & 0xFFFFFFFF) > (480 if mask else 120 if shooter == owner and not channel else 10)):
+                    raise ValueError("Invalid weapon event")
+            elif count or mask:
+                raise ValueError("Missing weapon target")
+            events.append(event)
+        tips = ROCKET_TIPS.unpack_from(packet, start)
+        if not all(math.isfinite(x) for x in tips):
+            raise ValueError("Invalid rocket tips")
+        if shooter:
+            active[shooter] = life, events, tips
+    return fields, active
+
+
+def snapshot(peer, deadline=None, *, engineering=False, utilities=False, projectiles=False, premium=False,
+             drops=False, signals=False, controllers=False):
     packet = bytearray()
     while len(packet) < SNAPSHOT_SIZE:
         if deadline is not None and time.monotonic() >= deadline:
@@ -123,7 +185,7 @@ def snapshot(peer, deadline=None, *, engineering=False, utilities=False, project
     if flag > 1:
         raise ValueError("Invalid transport flag")
     # The release rehearsal also reads v30 stores through the old server.
-    if VERSION == 0x1F425244:
+    if VERSION >= 0x1F425244:
         parts = DROPS.unpack_from(packet, DROP_OFFSET)
         for i, mask in enumerate(parts[:-1]):
             if mask and (mask > 7 or ships[owner][20] not in (1, 2, 3) or i >= count or not contacts[i][36]):
@@ -132,6 +194,23 @@ def snapshot(peer, deadline=None, *, engineering=False, utilities=False, project
             raise ValueError("Invalid gate closure")
     elif drops:
         raise ValueError("No gate drop record on this protocol")
+    if VERSION >= 0x20425244:
+        combat = combat_signals(packet, contacts, owner)
+    elif signals:
+        raise ValueError("No combat signals on this protocol")
+    if VERSION >= 0x21425244:
+        stored = CONTROLLERS.unpack_from(packet, CONTROLLER_OFFSET)
+        amounts = UTILITIES.unpack_from(packet, UTILITIES_OFFSET)
+        # Active Watchdog ownership and fit, then twelve parked loadouts.
+        watchdogs, _, fitted = struct.unpack_from("<3I", packet, VIEW_OFFSET + 628)
+        parked = sum(yard[24 + 40::54])
+        fittings = amounts[4::4]
+        if (max(stored) > 2_000_000_000 or stored[0] + fitted + parked > watchdogs or
+                sum(stored[1:6]) + sum(bool(f & 4) for f in fittings) > amounts[2] or
+                stored[6] + sum(bool(f & 8) for f in fittings) > amounts[3]):
+            raise ValueError("Invalid stored controller counts")
+    elif controllers:
+        raise ValueError("No stored controller record on this protocol")
     result = owner, ack, ships, view, contacts, targets, yard, campaign, jobs, gate, hunts, trade, field, assault
     if engineering:
         result += (grades,)
@@ -143,6 +222,10 @@ def snapshot(peer, deadline=None, *, engineering=False, utilities=False, project
         result += (flag,)
     if drops:
         result += (parts,)
+    if signals:
+        result += (combat,)
+    if controllers:
+        result += (stored,)
     return result
 
 

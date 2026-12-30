@@ -8,7 +8,7 @@ using namespace DorbitFlight::FlightNetwork;
 
 namespace
 {
-struct State { Ship ship; unsigned ack; };
+struct State { Ship ship; unsigned ack; unsigned tick = 0; };
 
 bool apply(Monitor& monitor, Prediction& owner, double now, const State& frame, Field field = {})
 {
@@ -16,7 +16,7 @@ bool apply(Monitor& monitor, Prediction& owner, double now, const State& frame, 
     const auto before = owner.ship.position();
     const auto smoothed = before + owner.offset;
     if (!owner.reconcile(frame.ship, frame.ack, field)) return false;
-    monitor.accept(now, owner, continuous, before, smoothed);
+    monitor.accept(now, owner, continuous, before, smoothed, frame.tick);
     return true;
 }
 
@@ -78,6 +78,7 @@ Monitor run(Options options)
         simulate(authority.ship, buffer.consume(authority.ship), field);
         touched |= authority.ship.x == 2770.f;
         authority.ack = buffer.ack;
+        ++authority.tick;
         if (i < 750 && i % 3 == 2)
             REQUIRE(inbox.push(monitor.down.schedule(now, options), authority));
         State frame;
@@ -92,6 +93,164 @@ Monitor run(Options options)
         options.lag, options.jitter, options.stall, monitor.sumMs / monitor.samples, monitor.worstJitterMs,
         monitor.peakPending, monitor.largest);
     return monitor;
+}
+
+void burst()
+{
+    // One long frame at rest, then twelve catch-up inputs. The server
+    // receives up to eight commands per tick and simulates exactly one.
+    Monitor monitor;
+    Prediction owner;
+    State authority{Ship{1}, 0};
+    InputBuffer buffer;
+    Input commands[360]{};
+    unsigned delivered = 0;
+    double total = 0., offset = 0.;
+    unsigned trims = 0, previousTrim = 0;
+    REQUIRE(apply(monitor, owner, 0., authority));
+    for (unsigned tick = 1; tick <= 333; ++tick)
+    {
+        const double now = tick * TickSeconds;
+        const int steps = tick <= 21 || (tick > 43 && tick <= 331) ? 1 : tick == 43 ? 12 : 0;
+        for (int step = 0; step < steps; ++step)
+        {
+            Input input;
+            input.forward = tick > 43;
+            const auto sent = owner.predict(input, {});
+            commands[sent.sequence - 1] = sent;
+            monitor.record(now, sent.sequence, {});
+        }
+        for (int n = 0; n < 8 && delivered < owner.sequence && !buffer.full(); ++n)
+            REQUIRE(buffer.receive(commands[delivered++]));
+        simulate(authority.ship, buffer.consume(authority.ship), {});
+        if (buffer.ack > authority.ack + 1)
+        {
+            REQUIRE(buffer.ack == authority.ack + 2 && tick >= previousTrim + 8);
+            REQUIRE(tick >= 240 && buffer.size >= 2);
+            previousTrim = tick;
+            ++trims;
+        }
+        authority.ack = buffer.ack;
+        authority.tick = tick;
+        if (tick == 330) REQUIRE(buffer.size == 2);
+        if (tick % 3 == 0)
+        {
+            REQUIRE(apply(monitor, owner, now, authority));
+            total += monitor.correction;
+            offset = (std::max)(offset, std::abs(owner.offset.x) * .01);
+        }
+    }
+    // The former 6.15 m correction is distributed over nine snapshots.
+    REQUIRE(trims == 9 && !monitor.snaps && std::abs(monitor.largest - 41. / 60.) < .001);
+    REQUIRE(monitor.peak.tickDelta == 3 && monitor.peak.ackDelta == 4 && monitor.peak.speed == 41.);
+    REQUIRE(std::abs(total - 6.15) < .001 && offset < 1.2);
+    REQUIRE(!buffer.size && !owner.size && owner.acknowledged == owner.sequence && owner.ship.x == authority.ship.x);
+    std::printf("burst trims=%u max_m=%.3f total_m=%.3f offset_m=%.3f mean_ack_ms=%.2f\n",
+        trims, monitor.largest, total, offset, monitor.sumMs / monitor.samples);
+}
+
+void preserveInputs()
+{
+    InputBuffer buffer;
+    Ship ship{1};
+    // Fill the queue, then keep it full for two windows. The old trim
+    // discarded commands 121 through 129, starting with the dodge.
+    const auto command = [](unsigned seq)
+    {
+        Input input;
+        input.sequence = seq;
+        input.forward = 1;
+        if (seq == 121) input.evade = 1;
+        if (seq == 122) { input.action = Dock; input.request = 1; input.transaction = 1; }
+        if (seq == 123) { input.weapon = 1; input.press = 1; }
+        if (seq == 124) { input.fire = 1; input.target = 1; }
+        if (seq == 126) input.boost = 1;
+        if (seq == 128) input.cruise = 1;
+        if (seq >= 130 && seq < 180) input.request = seq;
+        if (seq >= 180 && seq <= 240) input.fire = seq % 2;
+        if (seq >= 241) input.life = 1;
+        return input;
+    };
+    for (int i = 0; i < InputBuffer::Depth; ++i) REQUIRE(buffer.receive(command(buffer.received + 1)));
+    REQUIRE(buffer.full() && !buffer.receive(command(buffer.received + 1)));
+    REQUIRE(buffer.received == InputBuffer::Depth && !buffer.ack);
+    for (unsigned tick = 1; tick <= 240; ++tick)
+    {
+        const auto input = buffer.consume(ship);
+        REQUIRE(input.sequence == tick && buffer.ack == tick);
+        simulate(ship, input, {});
+        if (tick == 121) REQUIRE(input.evade && ship.cooldown);
+        if (tick == 122) REQUIRE(input.action == Dock && input.request == 1 && input.transaction == 1);
+        if (tick == 123) REQUIRE(input.weapon == 1 && input.press == 1);
+        if (tick == 124) REQUIRE(input.fire && input.target == 1);
+        REQUIRE(buffer.receive(command(buffer.received + 1)));
+    }
+    // Stable intent becomes eligible again. A delivery gap then exhausts
+    // the reserve and must cancel any outstanding trims.
+    REQUIRE(buffer.consume(ship).sequence == 241 && buffer.ack == 242);
+    while (buffer.size) buffer.consume(ship);
+    REQUIRE(buffer.ack == buffer.received);
+    while (!buffer.full()) REQUIRE(buffer.receive(command(buffer.received + 1)));
+    const auto ack = buffer.ack;
+    for (int i = 1; i <= 20; ++i)
+    {
+        REQUIRE(buffer.consume(ship).sequence == ack + i && buffer.ack == ack + i);
+        REQUIRE(buffer.receive(command(buffer.received + 1)));
+    }
+}
+
+void turningStall(unsigned blocked, bool steer)
+{
+    // The pilot never stops sending. A stalled TCP uplink releases the
+    // whole backlog at once. The server still reads only eight per tick,
+    // stopping when the ring fills. Every input changes heading or thrust.
+    constexpr unsigned end = 1080;
+    Input commands[end]{};
+    InputBuffer buffer;
+    State authority{Ship{1}, 0};
+    Prediction owner;
+    Monitor monitor;
+    REQUIRE(apply(monitor, owner, 0., authority));
+    unsigned delivered = 0, trims = 0, previousTrim = 0;
+    double peakDuringDrain = 0.;
+    for (unsigned tick = 1; tick <= end; ++tick)
+    {
+        const auto now = tick * TickSeconds;
+        Input input;
+        input.forward = 1;
+        if (steer)
+        {
+            input.yaw = float(std::remainder(1.2 * tick, 360.));
+            input.pitch = float(20. * std::sin(.03 * tick));
+        }
+        else input.right = tick % 2;
+        commands[tick - 1] = owner.predict(input, {});
+        monitor.record(now, tick, {});
+        if (tick <= 60 || tick > 60 + blocked)
+            for (int n = 0; n < 8 && delivered < tick && !buffer.full(); ++n)
+                REQUIRE(buffer.receive(commands[delivered++]));
+        const auto applied = buffer.consume(authority.ship);
+        simulate(authority.ship, applied, {});
+        if (buffer.ack > authority.ack + 1)
+        {
+            REQUIRE(buffer.ack == authority.ack + 2 && tick >= previousTrim + 8);
+            REQUIRE(buffer.size >= 2 && applied.sequence == authority.ack + 1);
+            previousTrim = tick;
+            ++trims;
+        }
+        authority.ack = buffer.ack;
+        authority.tick = tick;
+        if (tick % 3 == 0)
+        {
+            REQUIRE(apply(monitor, owner, now, authority));
+            if (trims) peakDuringDrain = (std::max)(peakDuringDrain, monitor.correction);
+        }
+    }
+    REQUIRE(trims == blocked - 2 && buffer.size == 2 && delivered == end);
+    REQUIRE(owner.size == 2 && monitor.peakPending < Prediction::History && !monitor.snaps);
+    REQUIRE(peakDuringDrain < 3.);
+    std::printf("stall_ticks=%u steer=%d trims=%u last_trim_tick=%u pending=%d drain_peak_m=%.3f\n",
+        blocked, int(steer), trims, previousTrim, owner.size, peakDuringDrain);
 }
 
 void correction()
@@ -132,6 +291,11 @@ int main()
 {
     bounds();
     correction();
+    burst();
+    preserveInputs();
+    turningStall(30, true);
+    turningStall(90, true);
+    turningStall(90, false);
     const auto base = run({});
     const auto delayed = run({120, 30, 37});
     const auto repeated = run({120, 30, 37});

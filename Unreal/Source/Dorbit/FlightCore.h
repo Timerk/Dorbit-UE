@@ -35,6 +35,17 @@ inline bool protectedOnMapOne(Vector point)
         (point - OuterPatrolGate).squared() <= GateRadius * GateRadius;
 }
 
+// Map IDs are shared with the authority. Last Light follows the three arenas.
+namespace GalaxyGates
+{
+constexpr std::uint32_t Vashar = 4, Korrath = 5, Sylith = 6;
+}
+
+constexpr bool allowsCruise(std::uint32_t map)
+{
+    return map < GalaxyGates::Vashar || map > GalaxyGates::Sylith;
+}
+
 constexpr int Capacity = 10;
 constexpr std::uint32_t ContactCount = 5, MaxContacts = 20;
 constexpr double TickSeconds = 1. / 60.;
@@ -43,7 +54,7 @@ constexpr float PitchLimit = float(1.48 / Radians);
 constexpr float TurnLimit = 48.f; // 720 degrees/s plus 50 ms banked allowance.
 
 // Fixed records for the two little-endian x86-64 targets. TCP may split any record.
-constexpr std::uint32_t Version = 0x1f425244;
+constexpr std::uint32_t Version = 0x21425244;
 constexpr std::uint32_t Dock = 5, Launch = 6, Repair = 7;
 enum class StationAction : std::uint32_t
 {
@@ -78,7 +89,8 @@ enum class StationAction : std::uint32_t
     // Four consecutive models in Utilities::Catalog order, then explicit
     // settings. Replays can never invert a switch or cycle the Pulse tier.
     BuyUtility = 580, FitUtility = 584, StoreUtility = 588,
-    DisableAmmo = 592, EnableAmmo, DisableBoost, EnableBoost, SelectPulseI, SelectPulseII, SelectPulseIII
+    DisableAmmo = 592, EnableAmmo, DisableBoost, EnableBoost, SelectPulseI, SelectPulseII, SelectPulseIII,
+    FitController = 610 // Plus an exact Utilities::Controllers index.
 };
 
 constexpr bool acceptHunt(StationAction action)
@@ -121,7 +133,8 @@ inline bool collectorOrder(StationAction action)
 
 constexpr bool utilityOrder(StationAction action)
 {
-    return action >= StationAction::BuyUtility && action <= StationAction::SelectPulseIII;
+    return (action >= StationAction::BuyUtility && action <= StationAction::SelectPulseIII) ||
+        unsigned(action) - unsigned(StationAction::FitController) < Utilities::NoCopy;
 }
 
 constexpr bool engineeringOrder(StationAction action)
@@ -309,7 +322,7 @@ inline void simulate(Ship& ship, const Input& input, Field field, std::uint32_t 
         ship.cooldown = 150;
     }
     const bool driving = ship.cruising || ship.braking;
-    ship.cruising = input.cruise && !ship.locked && !input.fire && !input.boost && axes.squared() > .01;
+    ship.cruising = input.cruise && allowsCruise(ship.map) && !ship.locked && !input.fire && !input.boost && axes.squared() > .01;
     ship.braking = driving && !ship.cruising && velocity.squared() > (ship.speed + 1.) * (ship.speed + 1.);
     ship.boost = input.boost && !ship.braking && axes.squared() > .01 && ship.energy > 1.f;
     ship.energy = float(std::fmax(0., std::fmin(100., ship.energy + (ship.boost ? -28. : 18.) * TickSeconds)));

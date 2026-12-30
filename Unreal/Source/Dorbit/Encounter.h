@@ -41,13 +41,6 @@ inline bool clearSegment(Field field, Vector start, Vector end)
     return true;
 }
 
-struct Point
-{
-    float x = 0, y = 0, z = 0;
-    Point() = default;
-    Point(Vector v) : x(float(v.x)), y(float(v.y)), z(float(v.z)) {}
-};
-
 // In roster order. Health, posture and incoming fire are shared. Each owner
 // gets their warning, credit share and one drop per source, favoring parts.
 struct ContactView
@@ -121,6 +114,24 @@ struct RocketView
     }
 };
 
+struct WeaponView
+{
+    std::uint32_t shooter = 0, life = 0;
+    std::array<WeaponEvent, 3> events{};
+    Point rockets[6]{}; // Single, then up to five launcher rounds by original index.
+};
+
+struct CombatSignals
+{
+    std::uint32_t tick = 0;
+    std::array<std::uint32_t, MaxContacts> warnings{};
+    // threatened() permits one targeted path. A Custodian can warn at
+    // the same time but its burst follows the victim until cover breaks it.
+    std::uint32_t locked = 0;
+    Point origin, ends[MaxBolts]{};
+    std::array<WeaponView, Capacity> weapons{};
+};
+
 struct EncounterView
 {
     Point target{Vector{7150, -1150, 300}}, drop, bolt;
@@ -168,9 +179,62 @@ struct EncounterView
     std::array<RocketView, std::tuple_size_v<decltype(RocketWeapons::pending)>> projectiles{};
     std::uint32_t premium = 0;
     GalaxyGates::DropView drops{};
+    CombatSignals signals{};
+    Utilities::StoredControllers controllers{};
 
     unsigned contactCount(std::uint32_t map) const { return rosterSize(map, contacts[WorldContacts].id != 0); }
 };
+
+inline bool newWarning(const EncounterView& view, const EncounterView& old, unsigned index)
+{
+    const auto& unit = view.contacts[index];
+    const auto& last = old.contacts[index];
+    return unit.available() && unit.warning && (!last.warning || last.life != unit.life ||
+        last.phase != unit.phase || old.signals.warnings[index] != view.signals.warnings[index]);
+}
+
+inline bool newWeapon(const CombatSignals& now, const CombatSignals& old, unsigned slot, unsigned channel, bool own = false)
+{
+    const auto& source = now.weapons[slot];
+    const auto& previous = old.weapons[slot];
+    const auto& event = source.events[channel];
+    const auto& last = previous.events[channel];
+    return event.target && now.tick - event.tick <= (own && !channel ? 120u : 10u) && (source.shooter != previous.shooter ||
+        source.life != previous.life || event.sequence != last.sequence || event.tick != last.tick || !last.target);
+}
+
+inline bool validSignals(const EncounterView& view, unsigned count)
+{
+    const auto& signals = view.signals;
+    if (signals.locked > count || !finitePoint(signals.origin)) return false;
+    for (const auto& end : signals.ends) if (!finitePoint(end)) return false;
+    if (signals.locked)
+    {
+        const auto& unit = view.contacts[signals.locked - 1];
+        if (!unit.available() || !unit.warning || unit.phase != LancePhase::Locked ||
+            ContactCatalog[unsigned(unit.species)].attack == AttackKind::Burst) return false;
+    }
+    for (const auto& source : signals.weapons)
+    {
+        for (const auto& tip : source.rockets) if (!finitePoint(tip)) return false;
+        for (unsigned i = 0; i < source.events.size(); ++i)
+        {
+            const auto& event = source.events[i];
+            if (!finitePoint(event.muzzle) || !finitePoint(event.impact)) return false;
+            if (!event.target)
+            {
+                if (event.active || event.count) return false;
+                continue;
+            }
+            if (!source.shooter || event.target > count || !event.encounter ||
+                event.encounter != view.contacts[event.target - 1].life || !event.count ||
+                event.count > (i == 2 ? 5 : 1) || event.active >= (1u << event.count) ||
+                (!i && event.active) || (i == 2 ? event.ammo < FirstLauncherRound || event.ammo >= RocketCatalog.size() :
+                    event.ammo >= 4) || signals.tick - event.tick > (event.active ? 480u : !i ? 120u : 10u)) return false;
+        }
+    }
+    return true;
+}
 
 // Active projectiles belong to this map. Historical shot and hit counters
 // can still name the last target on the far side of a jump.
@@ -251,7 +315,7 @@ inline bool validRoster(const EncounterView& view, std::uint32_t map)
             unit.warning > std::uint32_t(home.stats().windUp)) return false;
         for (const auto& bolt : unit.bolts) if (!finitePoint(bolt)) return false;
     }
-    return map || (raiders == view.assault.left && drones == view.assault.escorts);
+    return validSignals(view, count) && (map || (raiders == view.assault.left && drones == view.assault.escorts));
 }
 
 inline EncounterView observe(const SentinelRules& fight, int slot)
@@ -279,6 +343,8 @@ inline EncounterView observe(const SentinelRules& fight, int slot)
     view.cargo = int(cargoUnits(self.cargo));
     view.shotTarget = self.shotTarget;
     view.hitTarget = self.hitTarget;
+    auto& signals = view.signals;
+    signals.tick = fight.combatTick;
     for (const auto& unit : fight.enemies)
     {
         auto& current = view.contacts[unit.id - 1];
@@ -294,6 +360,17 @@ inline EncounterView observe(const SentinelRules& fight, int slot)
         current.target = unit.target;
         current.phase = unit.phase;
         current.warning = unit.target == self.id && unit.aiming() ? unit.phaseTicks : 0;
+        if (current.warning)
+        {
+            signals.warnings[unit.id - 1] = unit.warningSequence;
+            if (unit.phase == LancePhase::Locked && unit.stats().attack != AttackKind::Burst)
+            {
+                signals.locked = unit.id;
+                signals.origin = unit.origin;
+                for (int lane = 0; lane < unit.stats().bolts; ++lane)
+                    signals.ends[lane] = unit.origin + fight.lane(unit, lane) * unit.span;
+            }
+        }
         current.share = self.shares[unit.id - 1];
         current.shots = unit.shots;
         for (std::size_t i = 0; i < MaxBolts; ++i)
@@ -302,6 +379,35 @@ inline EncounterView observe(const SentinelRules& fight, int slot)
             if (!bolt.remaining) continue;
             current.incoming |= 1u << i;
             current.bolts[i] = bolt.position;
+        }
+    }
+    for (int i = 0; i < Capacity; ++i)
+    {
+        const auto& pilot = fight.pilots[i];
+        if (!pilot.id || pilot.respawn || pilot.weaponLife != pilot.life) continue;
+        auto& source = signals.weapons[i];
+        for (unsigned j = 0; j < pilot.weapons.size(); ++j)
+        {
+            auto event = pilot.weapons[j];
+            if (!event.target || event.target > fight.enemies.size()) continue;
+            const auto& target = view.contacts[event.target - 1];
+            if (target.life != event.encounter || target.returning) continue;
+            const auto age = signals.tick - event.tick;
+            if (j && target.available())
+                for (unsigned k = 0; k < pilot.rockets.pendingCount; ++k)
+                {
+                    const auto& shot = pilot.rockets.pending[k];
+                    if (shot.age != age || shot.count != event.count || shot.index >= event.count ||
+                        shot.id + shot.count - 1 - shot.index != event.sequence) continue;
+                    event.active |= 1u << shot.index;
+                    source.rockets[(j == 2 ? 1 : 0) + shot.index] = shot.position;
+                }
+            // A frame hitch can span multiple snapshots. Keep the latest
+            // owner shot through the replay window, without extending remote beams.
+            if (!event.active && age > (i == slot && !j ? 120u : 10u)) continue;
+            source.shooter = pilot.id;
+            source.life = pilot.life;
+            source.events[j] = event;
         }
     }
     std::array<double, MaxContacts> nearest{};
@@ -374,6 +480,7 @@ struct Snapshot
     EncounterView encounter{};
 };
 static_assert(sizeof(Input) == 128 && sizeof(Ship) == 96 && sizeof(ContactView) == 152);
+static_assert(offsetof(EncounterView, kit) == 620);
 static_assert(offsetof(EncounterView, contacts) == 884 && offsetof(EncounterView, owned) == 3940);
 static_assert(offsetof(EncounterView, campaign) == 6628 && offsetof(CampaignView, intercept) == 11);
 static_assert(offsetof(EncounterView, jobs) == 6640);
@@ -387,7 +494,9 @@ static_assert(offsetof(EncounterView, utilities) == 8884);
 static_assert(sizeof(RocketView) == 24 && offsetof(EncounterView, projectiles) == 8948);
 static_assert(offsetof(EncounterView, premium) == 9428);
 static_assert(offsetof(EncounterView, drops) == 9432);
-static_assert(sizeof(EncounterView) == 9456 && sizeof(Snapshot) == 10428);
+static_assert(offsetof(EncounterView, signals) == 9456 && sizeof(WeaponEvent) == 40 && sizeof(WeaponView) == 200);
+static_assert(sizeof(CombatSignals) == 2160 && offsetof(EncounterView, controllers) == 11616);
+static_assert(sizeof(EncounterView) == 11644 && sizeof(Snapshot) == 12616);
 
 struct Encounter
 {

@@ -65,12 +65,14 @@ inline TradeResult stageTrade(TradeStore::Journal& journal, const TradeOffer (&o
         {
             const auto model = tradeModel(code);
             --tradeUnits(next, model);
+            if (code >= EndUpgrade) --next.controllers[code - EndUpgrade];
             if (auto grade = tradeGrade(code)) --next.engineering.stored[model - 1][grade - 1];
         }
         for (auto code : incoming.items) if (code)
         {
             const auto model = tradeModel(code);
             ++tradeUnits(next, model);
+            if (code >= EndUpgrade) ++next.controllers[code - EndUpgrade];
             if (auto grade = tradeGrade(code)) ++next.engineering.stored[model - 1][grade - 1];
         }
         // Net credits are final. Include newly affordable payouts in the

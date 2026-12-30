@@ -51,6 +51,22 @@ struct Bolt
     double remaining = 0.;
 };
 
+struct Point
+{
+    float x = 0, y = 0, z = 0;
+    Point() = default;
+    Point(Vector v) : x(float(v.x)), y(float(v.y)), z(float(v.z)) {}
+};
+
+// One record per firing channel (Pulse, single rocket, launcher). Only
+// accepted launches reach this buffer. It never contains a hit roll or stock.
+struct WeaponEvent
+{
+    std::uint32_t sequence = 0, tick = 0, encounter = 0;
+    std::uint8_t target = 0, ammo = 0, count = 0, active = 0;
+    Point muzzle, impact;
+};
+
 struct SentinelState
 {
     std::uint32_t id, life = 1, target = 0;
@@ -90,7 +106,7 @@ struct SentinelState
         return base.species == Species::Mothership || base.species == Species::Siegebreaker ||
             base.species == Species::Ascendant || commandHull > 0.;
     }
-    std::uint32_t shots = 0, launches = 0;
+    std::uint32_t shots = 0, launches = 0, warningSequence = 0;
 
     explicit SentinelState(std::uint32_t number) : SentinelState(number, MapOneContacts[number - 1]) {}
     SentinelState(std::uint32_t number, ContactHome patrol) : id(number), base(patrol), position(home().position),
@@ -116,6 +132,8 @@ struct SentinelPilot
     GeneratorStats baseStats{};
     Volley volley = Volley::Idle;
     std::uint32_t shots = 0, kills = 0, credits = 0;
+    std::array<WeaponEvent, 3> weapons{};
+    std::uint32_t weaponLife = 0;
     int share = 0;
     Vector position{};
     Cargo cargo{};
@@ -195,7 +213,7 @@ struct SentinelBox
 class SentinelRules
 {
 public:
-    std::uint32_t sector = 0;
+    std::uint32_t sector = 0, combatTick = 0;
     bool fleetPaused = false;
     bool livePatrols = false;
 
@@ -205,6 +223,19 @@ public:
     {
         return unit.mapOne() && (!livePatrols || unit.id > ContactCount);
     }
+
+    // Lock previews and launch consume the same committed direction,
+    // including the trial Heavy's vertical spread near the poles.
+    Vector lane(const SentinelState& enemy, int index) const
+    {
+        const auto aim = enemy.direction;
+        if (!index) return aim;
+        const auto side = scripted(enemy) && std::abs(aim.z) >= .97 ?
+            Vector{0., -aim.z, aim.y} * (1. / std::hypot(aim.z, aim.y)) : attackRight(aim);
+        const double angle = .12 * ((index + 1) / 2);
+        return aim * std::cos(angle) + side * (index % 2 ? std::sin(angle) : -std::sin(angle));
+    }
+
     std::vector<SentinelState> enemies{
         SentinelState(1), SentinelState(2), SentinelState(3), SentinelState(4), SentinelState(5)};
     SentinelPilot pilots[Capacity]{};
@@ -241,6 +272,7 @@ public:
     void step(const SentinelInput (&sampled)[Capacity], Clear&& clear, Field field = {}, bool gallery = false,
         SentinelPilot* home = nullptr)
     {
+        ++combatTick;
         SentinelInput inputs[Capacity];
         std::copy_n(sampled, Capacity, inputs);
         for (int i = 0; i < Capacity; ++i)
@@ -254,6 +286,10 @@ public:
         {
             auto& pilot = pilots[i];
             pilot.launched = false;
+            if (pilot.respawn || inputs[i].docked || pilot.life != pilot.weaponLife) pilot.weapons = {};
+            pilot.weaponLife = pilot.life;
+            for (auto& event : pilot.weapons)
+                if (event.target && combatTick - event.tick > 480) event = {};
             pilot.position = inputs[i].position;
             pilot.volley = Volley::Idle;
             if (!pilot.id) continue;
@@ -335,6 +371,8 @@ public:
             pilot.reload = 26; // ceil(0.42 s * 60), as in Godot's fixed step.
             ++pilot.shots;
             pilot.shotTarget = locked->id;
+            pilot.weapons[0] = {pilot.shots, combatTick, locked->life, std::uint8_t(locked->id),
+                std::uint8_t(type), 1, 0, pilot.position + inputs[i].forward * 70., locked->position};
             auto& reserve = pilot.boosts.groups[LaserBoost];
             const double damage = reserve.remaining ? LaserBay::damage(pilot.laserSlots, pilot.skills.bonus(Skill::Targeting), pilot.boosts, pilot.laserGrades) :
                 pilot.fittedDamage > 0. ? pilot.fittedDamage : double(TernDamage) * pilot.lasers;
@@ -596,6 +634,7 @@ private:
         // Only the director changes arena generations. Losing the last
         // target during rescue must not detach the survivor from its wave.
         enemy.life = GalaxyGates::find(sector) ? old.life : old.life + 1;
+        if (enemy.life == old.life) enemy.warningSequence = old.warningSequence;
         if (enemy.id > ContactCount && !GalaxyGates::find(sector))
         {
             // A retreat ends the life without a wreck or a patrol respawn.
@@ -691,7 +730,14 @@ private:
         rack.boosted = reserve.remaining;
         pilot.rocketResult = input.weapon <= 4 ? rack.fireSingle(frame, random) : rack.activate(frame, random);
         pilot.launched = pilot.rocketResult == RocketResult::Fired;
-        if (pilot.launched) reserve.consume(reserve.remaining - rack.boosted);
+        if (pilot.launched)
+        {
+            reserve.consume(reserve.remaining - rack.boosted);
+            const auto& last = rack.pending[rack.pendingCount - 1];
+            pilot.weapons[last.kind < FirstLauncherRound ? 1 : 2] = {last.id, combatTick, last.encounter,
+                std::uint8_t(last.target), std::uint8_t(last.kind), std::uint8_t(last.count), 0,
+                frame.position + frame.forward * 300., frame.targetPosition};
+        }
     }
 
     void award(SentinelState& enemy, SentinelPilot* home)
@@ -821,6 +867,7 @@ private:
 
     static void wind(SentinelState& enemy, const SentinelInput& pilot, int ticks)
     {
+        ++enemy.warningSequence;
         enemy.phase = LancePhase::WindUp;
         enemy.phaseTicks = ticks;
         enemy.course = pilot.velocity;
@@ -839,20 +886,8 @@ private:
         enemy.chargeHit = false;
         enemy.travel = std::fmax(enemy.travel, enemy.span);
         enemy.bolts[spec.shots - enemy.shotsLeft] = {enemy.origin, enemy.direction, enemy.span};
-        if (spec.attack == AttackKind::Fan)
-        {
-            const auto aim = enemy.direction;
-            // Preserve the trial Heavy's vertical spread at the poles.
-            const auto side = scripted(enemy) && std::abs(aim.z) >= .97 ?
-                Vector{0., -aim.z, aim.y} * (1. / std::hypot(aim.z, aim.y)) : attackRight(aim);
-            for (int pair = 1; pair <= spec.bolts / 2; ++pair)
-            {
-                const auto forward = aim * std::cos(.12 * pair);
-                const auto across = side * std::sin(.12 * pair);
-                enemy.bolts[2 * pair - 1] = {enemy.origin, forward + across, enemy.span};
-                enemy.bolts[2 * pair] = {enemy.origin, forward - across, enemy.span};
-            }
-        }
+        for (int i = 1; i < spec.bolts; ++i)
+            enemy.bolts[i] = {enemy.origin, lane(enemy, i), enemy.span};
         ++enemy.launches;
         // A Raider tracks the same pilot again for 0.45 s. Its first
         // lance keeps flying independently throughout the second aim.
@@ -933,6 +968,7 @@ private:
         enemy.direction = line * (1. / distance);
         if (!enemy.aiming())
         {
+            ++enemy.warningSequence;
             enemy.phase = LancePhase::WindUp;
             enemy.shotsLeft = spec.shots;
             enemy.phaseTicks = enemy.reload = spec.windUp;
@@ -944,6 +980,7 @@ private:
         if (--enemy.shotsLeft)
         {
             enemy.phase = LancePhase::Locked;
+            ++enemy.warningSequence;
             enemy.phaseTicks = enemy.reload = spec.interval;
         }
         else

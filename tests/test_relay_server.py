@@ -54,6 +54,40 @@ def send(peer, key, sequence=1, **options):
 
 @unittest.skipUnless(SERVER, "Set DORBIT_TEST_RELAY_SERVER to a local Linux DorbitServer executable")
 class RelayServerTest(unittest.TestCase):
+    def test_bulk_order_lost_reply_and_restart(self):
+        with tempfile.TemporaryDirectory() as work:
+            (Path(work) / "profiles" / "automation-only").mkdir(parents=True)
+            key = os.urandom(16)
+            with authority(work) as (peer, _):
+                # Buy four Vector I units. Wait only for the input acknowledgement,
+                # then discard the order result and shut down the authority.
+                peer.sendall(wire.command(key, wire.VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+                                          action=123, request=1, transaction=1, batches=4))
+                with peer.makefile("rb") as reply:
+                    version, _, ack = wire.HEADER.unpack(reply.read(wire.HEADER.size))
+                self.assertEqual((version, ack), (wire.VERSION, 1))
+
+            with authority(work) as (peer, _):
+                # A resubmission with a different quantity still names the
+                # committed revision. Neither buy again nor change the order.
+                owner, _, ships, view, *_ = send(peer, key, action=123, request=1, transaction=1, batches=2)
+                self.assertEqual((view[17], view[32:35], view[199]), (10000, (1, 1, 1), 4))
+                self.assertEqual((view[206:212], ships[owner][19]), ((0, 13, 14, 14, 14, 14), 4100))
+                for _ in range(3):
+                    wire.snapshot(peer)
+                # Fit one copy in slot three and retain three in storage.
+                _, _, ships, view, *_ = send(peer, key, 2, action=165, request=2, transaction=2)
+                for _ in range(12):
+                    if view[33] == 2:
+                        break
+                    _, _, ships, view, *_ = wire.snapshot(peer)
+                self.assertEqual((view[32:35], ships[owner][19]), ((2, 2, 0), 4300))
+
+            with authority(work) as (peer, _):
+                owner, _, ships, view, *_ = send(peer, key)
+                self.assertEqual((view[17], view[32], view[199]), (10000, 2, 4))
+                self.assertEqual((view[206:212], ships[owner][19]), ((0, 13, 7, 14, 14, 14), 4300))
+
     def test_private_store_cannot_switch_starting_balances(self):
         with tempfile.TemporaryDirectory() as work:
             args = [Path(SERVER).resolve(), "--map", COLLIDERS, "--port", "37777"]
@@ -96,7 +130,7 @@ class RelayServerTest(unittest.TestCase):
                 with socket.create_connection(endpoint, timeout=3) as observer:
                     observer.sendall(wire.command(os.urandom(16), wire.VERSION, 1, 0, 0, 0, 0, 0, 0, 0, 0))
                     self.assertFalse(any(wire.snapshot(observer, engineering=True)[-1]))
-            self.assertEqual(path.stat().st_size, 5504)
+            self.assertEqual(path.stat().st_size, 5532)
             with authority(work) as (peer, _):
                 owner, _, ships, view, *_ = send(peer, key, action=570, request=1, transaction=2, manifest=order)
                 self.assertNotEqual(view[34], 0)
@@ -145,6 +179,32 @@ class RelayServerTest(unittest.TestCase):
                 owner, _, ships, view, *_ = send(peer, key)
                 self.assertEqual((view[17], view[21], view[23], view[32]), (999000, 10999, 0, 6))
                 self.assertEqual((view[-6], view[-3], ships[owner][19]), (7, 6, 4920))
+                # Store the enabled Pulse I Quartermaster, leaving Regulator fitted.
+                send(peer, key, 2, action=590, request=1, transaction=7)
+                for _ in range(12):
+                    _, _, _, view, *_, utilities, stored = wire.snapshot(peer, utilities=True, controllers=True)
+                    if view[33] == 1:
+                        break
+                self.assertEqual(view[32:35], (7, 1, 0))
+                self.assertEqual(utilities[8:12], (8, 0, 8, 0))
+                self.assertEqual(stored, (0, 1, 0, 0, 0, 0, 0))
+            with authority(work) as (peer, _):
+                # A default copy cannot stand in for the configured one.
+                for sequence, action in enumerate((611, 614), 1):
+                    peer.sendall(wire.command(key, wire.VERSION, sequence, 0, 0, 0, 0, 0, 0, 0, 0,
+                                              action=action, request=sequence, transaction=8))
+                    for _ in range(12):
+                        _, _, _, view, *_, utilities, stored = wire.snapshot(peer, utilities=True, controllers=True)
+                        if view[33] == sequence:
+                            break
+                    if sequence == 1:
+                        self.assertEqual(view[32:35], (7, 1, 39))  # MissingExtra
+                        self.assertEqual(stored, (0, 1, 0, 0, 0, 0, 0))
+                        for _ in range(3):
+                            wire.snapshot(peer)
+                self.assertEqual(view[32:35], (8, 2, 0))
+                self.assertEqual(utilities[8:12], (12, 0, 12, 0))
+                self.assertEqual(stored, (0,) * 7)
 
     def test_overlapping_kite_and_rook(self):
         with tempfile.TemporaryDirectory() as work:
@@ -157,7 +217,7 @@ class RelayServerTest(unittest.TestCase):
             # fire through the same protocol as a connected flight.
             path, = profiles.glob("*.profile")
             data = bytearray(path.read_bytes())
-            self.assertEqual((len(data), struct.unpack_from("<I", data, 4)[0]), (5504, 21))
+            self.assertEqual((len(data), struct.unpack_from("<I", data, 4)[0]), (5532, 22))
             struct.pack_into("<I", data, 12, 650000)
             digest = 2166136261
             for byte in data[:-4]:
@@ -241,8 +301,8 @@ class RelayServerTest(unittest.TestCase):
                 send(peer, key)
             path, = profiles.glob("*.profile")
             data = bytearray(path.read_bytes())
-            self.assertEqual((len(data), data[:8]), (5504, b"DBRP\x15\0\0\0"))
-            struct.pack_into("<I", data, 3412, 20)  # v21 Vashar parts
+            self.assertEqual((len(data), data[:8]), (5532, b"DBRP\x16\0\0\0"))
+            struct.pack_into("<I", data, 3412, 20)  # v22 Vashar parts
             digest = 2166136261
             for byte in data[:-4]:
                 digest = ((digest ^ byte) * 16777619) & 0xffffffff
@@ -321,7 +381,7 @@ class RelayServerTest(unittest.TestCase):
             # test action, position override or profile upload on the socket.
             path, = (Path(work) / "profiles").glob("*.profile")
             data = bytearray(path.read_bytes())
-            self.assertEqual((len(data), struct.unpack_from("<I", data, 4)[0]), (5504, 21))
+            self.assertEqual((len(data), struct.unpack_from("<I", data, 4)[0]), (5532, 22))
             data[3400] = 22
             struct.pack_into("<I", data, 3548, 17)  # Only the builder has M1 and M5 memories.
             struct.pack_into("<3I", data, 3500, 15, 15, 6)

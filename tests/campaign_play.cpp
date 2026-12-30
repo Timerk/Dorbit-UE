@@ -101,7 +101,7 @@ struct Session
         for (unsigned i = 0; i < (m.type == Story::Type::Route ? m.required : 1u); ++i)
         {
             const auto goal = Story::marker(view(), ship);
-            REQUIRE(goal.name && goal.plot == (!m.site.speed && !m.site.drift));
+            REQUIRE(goal.name && goal.plot && goal.runUp == (m.site.speed > 0.));
             REQUIRE(pilot.campaign.progress == i);
             const auto ticks = m.type == Story::Type::Scan ? 60 * m.required : 1;
             for (unsigned t = 0; t < ticks; ++t)
@@ -425,10 +425,11 @@ void approach(Ship& ship, Field field, Story::State state, int from = -1)
     const auto& m = *state.current();
     FlightAutopilot route;
     constexpr int destination = 10000; // FlightPilot's journal waypoint.
-    route.start(ship, destination, false, std::fmin(2000., .6 * goal.radius));
+    route.start(ship, destination, false, goal.approachRange(), goal.moving);
     for (int t = 0; route.enabled() && t < 9000; ++t)
     {
-        const auto cmd = route.command(ship, field, destination, goal.position);
+        owner.campaign.tick = t;
+        const auto cmd = route.command(ship, field, destination, Story::marker(owner, ship).position);
         REQUIRE(cmd.valid());
         simulate(ship, cmd, field);
     }
@@ -437,6 +438,12 @@ void approach(Ship& ship, Field field, Story::State state, int from = -1)
             m.id, state.progress, from, int(route.status()), ship.x, ship.y, ship.z);
     REQUIRE(route.status() == FlightAutopilot::Status::Arrived);
 
+    if (m.site.speed)
+    {
+        REQUIRE(!Story::onSite(Story::site(state, m.map), m.map, ship, 0.));
+        REQUIRE((ship.position() - goal.position).squared() > goal.radius * goal.radius);
+        return;
+    }
     // The pilot still aims the scanner after the navigator stops.
     if (m.site.align || m.site.choice)
     {
@@ -448,7 +455,7 @@ void approach(Ship& ship, Field field, Story::State state, int from = -1)
         REQUIRE(aim.valid());
         for (int t = 0; t < 20; ++t) simulate(ship, aim, field);
     }
-    REQUIRE(Story::onSite(Story::site(state, m.map), m.map, ship, 0.));
+    REQUIRE(Story::onSite(Story::site(state, m.map, owner.campaign.tick), m.map, ship, 0.));
 }
 
 void navigation(const char* path)
@@ -475,7 +482,7 @@ void navigation(const char* path)
         for (int step = 0; step < Story::Count; ++step)
         {
             const auto& m = Story::Steps[step];
-            if (m.map != int(arrival.map) || !m.site.radius || m.site.speed || m.site.drift) continue;
+            if (m.map != int(arrival.map) || !m.site.radius) continue;
             Ship travelling = arrival;
             const auto points = m.type == Story::Type::Route ? m.required : 1u;
             for (unsigned i = 0; i < points; ++i)

@@ -10,6 +10,7 @@
 #include <arpa/inet.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 #include <cerrno>
 #include <cstdio>
@@ -137,6 +138,16 @@ struct Pilot
         if (++idle > (joined ? 15 : 60) * TicksPerSecond) return false;
         for (int i = 0; i < 8; ++i)
         {
+            // Leave overflow in TCP until the next tick. Never evict an
+            // unprocessed order. A backlog beyond the client's replay
+            // history can no longer reconcile, so end that session.
+            if (inputs.full())
+            {
+                int waiting = 0;
+                if (ioctl(socket, FIONREAD, &waiting) != 0 ||
+                    waiting > (Prediction::History - InputBuffer::Depth) * int(sizeof(Input))) return false;
+                break;
+            }
             const auto n = recv(socket, reinterpret_cast<char*>(&partial) + filled, sizeof(Input) - filled, 0);
             if (n < 0) return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
             if (n == 0) return false;

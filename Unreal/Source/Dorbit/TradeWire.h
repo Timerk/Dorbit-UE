@@ -30,18 +30,29 @@ constexpr unsigned TradeModels = TradeUtilities + unsigned(Utilities::Catalog.si
 // grade, never an index into a mutable inventory or a private item ID.
 constexpr unsigned FirstUpgrade = 32;
 constexpr unsigned EndUpgrade = FirstUpgrade + Engineering::Models * Engineering::Grades;
-static_assert(EndUpgrade <= 512);
+// Plain controller IDs keep their purchase defaults. The seven other
+// configurations follow the engineering range and use the same ninth bit.
+constexpr unsigned EndTrade = EndUpgrade + Utilities::NoCopy - Utilities::Defaults;
+static_assert(EndTrade <= 512);
+constexpr unsigned tradeController(unsigned code)
+{
+    if (code >= EndUpgrade && code < EndTrade) return Utilities::Defaults + code - EndUpgrade;
+    for (unsigned i = 0; i < Utilities::Defaults; ++i)
+        if (code == TradeExtras + 1 + Utilities::Controllers[i].extra) return i;
+    return Utilities::NoCopy;
+}
 constexpr unsigned tradeModel(unsigned code)
 {
+    if (code >= EndUpgrade && code < EndTrade) return TradeExtras + 1 + Utilities::Controllers[tradeController(code)].extra;
     return code < FirstUpgrade ? code : 1 + (code - FirstUpgrade) / Engineering::Grades;
 }
 constexpr unsigned tradeGrade(unsigned code)
 {
-    return code < FirstUpgrade ? 0 : 1 + (code - FirstUpgrade) % Engineering::Grades;
+    return code < FirstUpgrade || code >= EndUpgrade ? 0 : 1 + (code - FirstUpgrade) % Engineering::Grades;
 }
 constexpr bool tradeItem(unsigned code)
 {
-    return code <= TradeModels || (code >= FirstUpgrade && code < EndUpgrade);
+    return code <= TradeModels || (code >= FirstUpgrade && code < EndTrade);
 }
 
 // Sorted one-based model IDs, then zero padding. Repeated models require
@@ -103,6 +114,8 @@ inline std::uint32_t tradeStock(const ShipStock& stock, unsigned model)
 inline std::uint32_t tradeAvailable(const ShipStock& stock, const Engineering::State& grades, unsigned code)
 {
     if (!code || !tradeItem(code)) return 0;
+    const auto controller = tradeController(code);
+    if (controller != Utilities::NoCopy) return stock.controllers[controller];
     const auto model = tradeModel(code);
     const auto total = tradeStock(stock, model);
     return model <= Engineering::Models ? grades.count(model, tradeGrade(code), total) : total;

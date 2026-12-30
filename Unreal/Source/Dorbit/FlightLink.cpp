@@ -237,6 +237,12 @@ void FFlightLink::ReportNetwork()
 {
     if (!bNetStats || bReportedNetwork) return;
     bReportedNetwork = true;
+    if (Network.largest > 0.)
+    {
+        const auto& Peak = Network.peak;
+        UE_LOG(LogFlightLink, Display, TEXT("DORBIT_CORRECTION pilot=%u metres=%.3f tick=%u tick_delta=%u ack=%u ack_delta=%u pending=%d replay_speed_mps=%.2f"),
+            World.owner, Network.largest, Peak.tick, Peak.tickDelta, Peak.ack, Peak.ackDelta, Peak.pending, Peak.speed);
+    }
     UE_LOG(LogFlightLink, Display, TEXT("DORBIT_NETWORK pilot=%u lag=%d jitter=%d stall=%d snapshots=%u acks=%u mean_ack_ms=%.2f max_jitter_ms=%.2f peak_pending=%d max_correction_m=%.3f snaps=%u remote_samples=%u max_gap_m=%.3f stalls_up=%u stalls_down=%u"),
         World.owner, Simulation.lag, Simulation.jitter, Simulation.stall, Network.snapshots, Network.samples,
         Network.samples ? Network.sumMs / Network.samples : 0., Network.worstJitterMs, Network.peakPending,
@@ -258,6 +264,35 @@ bool FFlightLink::AcceptSnapshot(const DorbitFlight::Snapshot& Incoming, double 
         MapId = Ship.map;
     }
     if (!DorbitFlight::validRoster(Fight, MapId) || !Fight.trade.valid(Incoming.owner)) return false;
+    for (const auto& Unit : Fight.contacts)
+    {
+        if (!Unit.warning) continue;
+        if (!Unit.available() || Unit.target != Incoming.owner ||
+            (Unit.phase != DorbitFlight::LancePhase::WindUp && Unit.phase != DorbitFlight::LancePhase::Locked))
+            return false;
+        const auto Attack = DorbitFlight::ContactCatalog[uint32(Unit.species)].attack;
+        if (Attack == DorbitFlight::AttackKind::Laser) return false;
+        if (Unit.phase == DorbitFlight::LancePhase::Locked &&
+            (Unit.warning > 24 || (Attack != DorbitFlight::AttackKind::Burst && Fight.signals.locked != Unit.id)))
+            return false;
+    }
+    for (int32 I = 0; I < DorbitFlight::Capacity; ++I)
+    {
+        const auto& Source = Fight.signals.weapons[I];
+        const auto& Ship = Incoming.ships[I];
+        if (!Source.shooter) continue;
+        if (Source.shooter != Ship.id || Source.life != Ship.life || Ship.rescue || Ship.docked) return false;
+        const auto& Pulse = Source.events[0];
+        if (Pulse.target && Ship.id != Incoming.owner && Fight.signals.tick - Pulse.tick > 10) return false;
+        // A hit can retire a target in the firing tick. Keep the flash,
+        // but an active trajectory must still be tracking a live contact.
+        for (const auto& Event : Source.events)
+            if (Event.target)
+            {
+                const auto& Target = Fight.contacts[Event.target - 1];
+                if (Target.returning || (Event.active && !Target.available())) return false;
+            }
+    }
     if (Fight.repairing > 1 || !DorbitFlight::finitePoint(Fight.projectile) || Fight.inFlight > 20 || Fight.loaded > Fight.capacity || Fight.capacity > 5 ||
         !DorbitFlight::finitePoint(Fight.target) || !DorbitFlight::finitePoint(Fight.bolt) || !DorbitFlight::finitePoint(Fight.drop) ||
         !FMath::IsFinite(Fight.hull) || !FMath::IsFinite(Fight.shield) ||
@@ -296,6 +331,12 @@ bool FFlightLink::AcceptSnapshot(const DorbitFlight::Snapshot& Incoming, double 
         // Empty authority, wingman first. The player reconnects in slot one
         // before the launcher adds any traffic. Never substitute another ship.
         if (Self != &Incoming.ships[IsWingman() ? 0 : 1]) return false;
+        const auto& Partner = Fight.signals.weapons[IsWingman() ? 1 : 0];
+        if (Partner.shooter)
+        {
+            bSawPartnerPulse |= Partner.events[0].target == 1;
+            bSawPartnerRocket |= Partner.events[1].target == 1 && Partner.events[1].active;
+        }
         if (PairPassed && !IsWingman())
         {
             for (int32 I = 0; I < ExpectedPilots; ++I)
@@ -303,7 +344,7 @@ bool FFlightLink::AcceptSnapshot(const DorbitFlight::Snapshot& Incoming, double 
         }
     }
     if (!World.owner) UE_LOG(LogFlightLink, Display, TEXT("Joined as pilot %u"), Incoming.owner);
-    if (bNetStats) Network.accept(Now, Owner, bContinuous, Predicted, Smoothed);
+    if (bNetStats) Network.accept(Now, Owner, bContinuous, Predicted, Smoothed, Fight.campaign.tick);
     LastPacket = Now;
     World = Incoming;
     return true;
@@ -447,6 +488,8 @@ void FFlightLink::CaptureFormation(AFlightPilot& Pilot, const UStaticMeshCompone
         {
             bCaptured = true;
             UE_LOG(LogFlightLink, Display, TEXT("DORBIT_FORMATION_OK"));
+            UE_LOG(LogFlightLink, Display, TEXT("DORBIT_CAPTURE elapsed_ms=%.3f"),
+                (FPlatformTime::Seconds() - CaptureStarted) * 1000.);
             return;
         }
         UE_LOG(LogFlightLink, Warning, TEXT("Formation not visible yet, retrying before departure"));
@@ -461,6 +504,7 @@ void FFlightLink::CaptureFormation(AFlightPilot& Pilot, const UStaticMeshCompone
     if (++FormationFrames < 20) return;
     PlayerPixel = Local.IntPoint();
     WingmanPixel = Other.IntPoint();
+    CaptureStarted = FPlatformTime::Seconds();
     FScreenshotRequest::RequestScreenshot(Probe, false, false);
 }
 
@@ -532,8 +576,8 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
                 Drive.Target = DorbitFlight::Outpost01;
                 Drive.Navigator.start(Owner.ship, 0, true);
             }
-            UE_LOG(LogFlightLink, Display, TEXT("DORBIT_HUNT_OK pilot=%u share=%d shots=%u rounds=%d pilots=%d"),
-                World.owner, Fight.share, Fight.shots, Fight.rounds, Pilots);
+            UE_LOG(LogFlightLink, Display, TEXT("DORBIT_HUNT_OK pilot=%u share=%d shots=%u rounds=%d pilots=%d remote_pulse=%d remote_rocket=%d"),
+                World.owner, Fight.share, Fight.shots, Fight.rounds, Pilots, int32(bSawPartnerPulse), int32(bSawPartnerRocket));
         }
     }
     if (bIssued) FMemory::Memzero(Command.profile);
@@ -584,6 +628,13 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
         Disconnect(true);
         Drive = {};
         return;
+    }
+    // Report the rejoined player's startup separately. This includes the
+    // synchronous formation capture before both pilots have moved.
+    if (bPairTest && !PairPassed && !IsWingman())
+    {
+        if (LastFrame) FrameMs.Add((Now - LastFrame) * 1000.);
+        LastFrame = Now;
     }
     // Advance the presentation by at most one server tick between updates.
     const double Age = FMath::Clamp(Now - LastPacket, 0., .05);
@@ -680,6 +731,14 @@ void FFlightLink::Update(AFlightPilot& Pilot, UStaticMeshComponent& Hull, FWayma
     if (bPairTest && !PairPassed && Pilots == ExpectedPilots && bSelfMoved && bOtherMoved)
     {
         UE_LOG(LogFlightLink, Display, TEXT("DORBIT_PAIR_OK pilot=%u pilots=%d ack=%u previous=%u"), World.owner, Pilots, World.ack, PreviousPilot);
+        if (!IsWingman() && FrameMs.Num())
+        {
+            const auto Startup = DorbitFlight::summarizeTiming(FrameMs.GetData(), FrameMs.Num(), 50.);
+            UE_LOG(LogFlightLink, Display, TEXT("DORBIT_PAIR_START frames=%d mean_ms=%.3f p99_ms=%.3f worst_ms=%.3f hitches_gt50ms=%d"),
+                FrameMs.Num(), Startup.mean, Startup.p99, Startup.worst, Startup.over);
+            FrameMs.Reset();
+        }
+        LastFrame = 0.;
         PairPassed = Now;
     }
     // Keep the formation at full load through the player's confirmed return.

@@ -1,6 +1,7 @@
 // Standalone C++17 tests. Pass an optional absolute path to map1.colliders.
 #include "../Unreal/Source/Dorbit/FlightAutopilot.h"
 #include "../Unreal/Source/Dorbit/FlightTracking.h"
+#include "../Unreal/Source/Dorbit/FlightGamepadRules.h"
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -151,6 +152,33 @@ void lifecycle()
     REQUIRE(!assist.enabled());
     ship = at({});
     assist.start(ship, 1);
+    for (unsigned map = 0; map <= 7; ++map)
+    {
+        Ship pilot = at({});
+        pilot.map = map;
+        FlightAutopilot route;
+        route.start(pilot, 1);
+        const bool allowed = !GalaxyGates::find(map);
+        Input manual = route.command(pilot, {}, 1, {100000., 0., 0.});
+        REQUIRE(manual.forward && bool(manual.cruise) == allowed);
+        manual.cruise = 1;
+        Input pad = manual;
+        Gamepad::steer(pad, pilot, {.5, 0., 0.});
+        REQUIRE(bool(pad.cruise) == allowed);
+        for (int tick = 0; tick < 120; ++tick) simulate(pilot, manual, {});
+        REQUIRE(bool(pilot.cruising) == allowed && pilot.vx > 0.);
+        if (!allowed)
+        {
+            REQUIRE(pilot.vx <= pilot.speed);
+            manual.boost = 1;
+            simulate(pilot, manual, {});
+            REQUIRE(pilot.boost && pilot.vx > pilot.speed);
+            pilot.map = 0;
+            manual.boost = 0;
+            simulate(pilot, manual, {});
+            REQUIRE(pilot.cruising);
+        }
+    }
     const Vector farGoal{300000., 0., 0.};
     REQUIRE(assist.command(ship, {}, 1, farGoal).cruise);
     REQUIRE(!assist.command(ship, {}, 1, farGoal, true).cruise);
@@ -265,7 +293,7 @@ void tracking()
 
     // The target moves by several replanning thresholds during a rock detour.
     FlightAutopilot assist;
-    assist.start(self, 1);
+    assist.start(self, 1, false, ShipRange);
     const Field field{&Rock, 1};
     bool detour = false;
     for (int tick = 0; tick < 1200 && assist.enabled(); ++tick)
@@ -283,16 +311,67 @@ void tracking()
     }
     REQUIRE(detour && assist.status() == Status::Arrived);
     REQUIRE(length(fix - self.position()) <= 2101. && length(self.position() - Destination) > 2101.);
+    REQUIRE(length(fix - self.position()) >= ShipRange - 101. && length(self.velocity()) < 100.);
+    enemy.returning = 1;
+    REQUIRE(!find(lock));
+    enemy.returning = 0;
+    self.map = 1;
+    REQUIRE(!find(lock));
+    self.map = 0;
     enemy.respawn = 50;
     enemy.loot = 1;
     enemy.drop.z = 100.f;
     const Key cargo{Kind::Salvage, 0, 1, 24};
     REQUIRE(!find(lock) && find(cargo) && fix.z == 100.);
+    const auto* salvage = &Campaign::Steps[6];
+    REQUIRE(salvage->type == Campaign::Type::Collect);
+    REQUIRE(objectiveKind(false, salvage) == cargo.kind);
+    REQUIRE(objectiveKind(true, salvage) == Kind::Job);
+    REQUIRE(objectiveKind(false, &Campaign::Steps[3]) == Kind::Hostile);
+    REQUIRE(objectiveKind(false, nullptr) == Kind::Story);
     enemy.loot = 0;
+    REQUIRE(!find({objectiveKind(false, salvage), 0, 1, 24}));
     enemy.respawn = 0;
     ++enemy.life;
     REQUIRE(!find(cargo) && !find(lock));
     REQUIRE(find({Kind::Hostile, 0, 1, 25}));
+}
+
+void radiation()
+{
+    using Navigation::boundary;
+    for (const auto map : {0u, GalaxyGates::Vashar, GalaxyGates::Korrath, GalaxyGates::Sylith})
+    {
+        const double radius = map ? GalaxyGates::ArenaRadius : MapOneRadius;
+        Ship ship = at(MapOneOrigin);
+        ship.map = map;
+        REQUIRE(!boundary(ship, 0).warning());
+        ship.y = float(radius - 12001.);
+        REQUIRE(!boundary(ship, 0).warning());
+        for (double inside : {12000., 100., 0.})
+        {
+            ship.y = float(radius - inside);
+            const auto warning = boundary(ship, 0);
+            REQUIRE(warning.warning() && !warning.outside() && warning.remaining == inside);
+        }
+        ship.y = float(radius + 250.);
+        const auto danger = boundary(ship, 180);
+        REQUIRE(danger.warning() && danger.outside() && danger.remaining == -250.);
+        REQUIRE(boundary(ship, 0).percentPerSecond() == 1.);
+        REQUIRE(danger.seconds == 3. && danger.percentPerSecond() == 2.5);
+        REQUIRE(length(danger.safe - MapOneOrigin) == radius - 5000.);
+        REQUIRE(danger.safe.y == radius - 5000.);
+        REQUIRE(Navigation::bearing(danger.safe - ship.position(), 0.).x < 0.);
+        FlightAutopilot assist;
+        assist.start(ship, 42, false, Navigation::ShipRange);
+        assist.command(ship, {}, 42, Destination);
+        REQUIRE(assist.enabled() && std::abs(assist.goal().y - radius + 10000.) < .001);
+        ship.y = float(radius - 1.);
+        const auto back = boundary(ship, 180); // latest exposure snapshot may lag re-entry
+        REQUIRE(!back.outside() && !back.percentPerSecond() && !back.seconds);
+        assist.command(ship, {}, 42, Destination);
+        REQUIRE(assist.enabled() && std::abs(length(assist.goal() - Destination) - Navigation::ShipRange) < .001);
+    }
 }
 
 void movement()
@@ -360,6 +439,7 @@ int main(int argc, char** argv)
     routes();
     lifecycle();
     tracking();
+    radiation();
     movement();
     if (argc == 2) mapOne(argv[1]);
     std::puts("flight autopilot passed");

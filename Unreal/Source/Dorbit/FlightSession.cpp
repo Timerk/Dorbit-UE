@@ -25,7 +25,7 @@ void AFlightPilot::ResetSessionControls()
     Pulse = Kite = ShipIndex = GateIndex = 0;
     Rook = 4;
     Batches = OrderedBatches = EquipmentQuantity = RobotCount = CargoAmount = BoostAmount = 1;
-    UtilityIndex = CollectorIndex = ModuleIndex = SkillIndex = GeneratorIndex = 0;
+    StoredController = UtilityIndex = CollectorIndex = ModuleIndex = SkillIndex = GeneratorIndex = 0;
     ResourceIndex = CargoIndex = BoostIndex = LaserIndex = ForecastOre = 0;
     SlotIndex = 2;
     LaserSlot = 1;
@@ -34,8 +34,11 @@ void AFlightPilot::ResetSessionControls()
     Workshop = {};
     WorkshopOrder = {};
     Panel = EServicePanel::Services;
+    ServicePointer = {};
     ConfirmChapter = Waypoint = DestinationIndex = INDEX_NONE;
     Chart.Reset();
+    Deck.ClosePicker();
+    Deck.AlertUntil = 0.;
     Deck.bListening = Deck.bOpen = Deck.bReleasing = bBarClick = false;
     HuntBoard = {};
     JobBoard = {};
@@ -90,9 +93,10 @@ bool AFlightPilot::PollLaunch(APlayerController& PC, float Seconds)
     {
         if (!Menu.RequestsMainMenu(PC))
         {
-            if (!FirstFlight.InConsole() || bStation) return false;
+            if (!FirstFlight.InConsole() || bStation || Trade.open) return false;
             PollPreflight(PC);
-            return true;
+            // Give TradeInput exclusive control on the opening frame, including A or LT.
+            return !Menu.Pad.bTrade;
         }
         Menu.bOpen = Menu.bReleasing = false;
         MainMenu.Open(Page::Home);

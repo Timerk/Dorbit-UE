@@ -22,7 +22,7 @@ struct FFlightMenu
     enum ERow { Sensitivity, Invert, Volume, Ambience, MasterVolume, EngineVolume, MusicVolume,
         Mute, Night, ReduceMotion, SolidText, Performance, Palette, Symbols, MessageSize, SolidMessages, Shake, ReturnToStation, Resume, Count };
     enum class ECue { Click, Pulse, Damage, Rocket, Shield, Break, Blast, Engine,
-        Receiver, Latch, Crossing, Miss, Keel, Deck, Crown, Hollow, Hull, Contact, Confirm, Cargo, Part, Scan, Route,
+        Receiver, Latch, Crossing, Miss, Keel, Deck, Crown, Hollow, Hull, Contact, WindUp, Locked, Confirm, Cargo, Part, Scan, Route,
         Dock, Release, Jump, Space, Music };
 
     int32 LookPercent = 100;

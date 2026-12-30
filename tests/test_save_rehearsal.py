@@ -169,7 +169,7 @@ class ReaderTest(Copies):
         self.guest(returning())
         before = self.contents()
         rows = self.payload()
-        self.assertEqual(rows[0], ("rehearsal-v21", "guest", 7654321, 82, 0))
+        self.assertEqual(rows[0], ("rehearsal-v22", "guest", 7654321, 82, 0))
         self.assertIn(("expedition", 0xf002f, 0xf000f, 6, 0, 0, 0, 7, 0, 0, 0, 0, 1, 17), rows)
         self.assertIn(("story", 64, 0, 2), rows)
         self.assertIn(("jobs", 1, 2, 3, 4, 2, 0, 1), rows)
@@ -210,14 +210,25 @@ class ReaderTest(Copies):
         for key, changes in (("purchase-4", dict(ammo_type="x4")), ("purchase-4", dict(ammo_type=None)),
                              ("purchase-4", dict(enabled=1)), ("purchase-5", dict(ammo_type="x1")),
                              ("purchase-3", dict(enabled=True)), ("junction-little", dict(enabled=False)),
-                             ("spare-ammo-cpu", dict(ammo_type="x2")), ("spare-generator-cpu", dict(enabled=True)),
-                             ("repair-auto", dict(ship="", slot=""))):
+                             ("spare-ammo-cpu", dict(ammo_type="x4")), ("spare-generator-cpu", dict(enabled=1)),
+                             ("repair-auto", dict(ship="", slot="extra1"))):
             original = items[key]
             items[key] = original | changes
             self.guest(pilot)
             with self.subTest(key=key, changes=changes), self.assertRaises(save.Refused):
                 self.payload()
             items[key] = original
+
+    def test_stored_controller_variants(self):
+        pilot = returning()
+        items = pilot["equipment"]["items"]
+        items["spare-ammo-cpu"].update(enabled=True, ammo_type="x3")
+        items["spare-generator-cpu"].update(enabled=True)
+        items["repair-auto"].update(ship="", slot="")
+        self.guest(pilot)
+        rows = self.payload()
+        for model, enabled, pulse in (("ammo-cpu", 1, 2), ("generator-cpu", 1, 0), ("repair-auto", 0, 0)):
+            self.assertIn(("item", model, "-", "-", enabled, 0, "-", pulse), rows)
 
     def test_invalid_engineering_fields(self):
         for changes in (dict(level=1), dict(specialization="Power"),
@@ -513,8 +524,8 @@ class ProfileTest(Copies):
             subprocess.run(command, check=True, timeout=30)
             profile = output / kind / name
             original = profile.read_bytes()
-            self.assertEqual(len(original), 5504)
-            self.assertEqual(original[:8], b"DBRP\x15\0\0\0")
+            self.assertEqual(len(original), 5532)
+            self.assertEqual(original[:8], b"DBRP\x16\0\0\0")
             self.assertEqual(original[5448:5456], bytes((7, 5, 0, 1, 3, 33, 0, 0)))
             self.assertEqual(original[5480:5484], bytes((14, 12, 12, 2)))
             subprocess.run([*command, "--verify"], check=True, timeout=30)
@@ -546,6 +557,24 @@ class ProfileTest(Copies):
             self.assertEqual(int.from_bytes(data[660:664], "little"), 200070 - duration)
             self.assertEqual(int.from_bytes(data[664:668], "little"), 200070)
             save.rehearse(self.source, "guest", output, self.helper, verify=True)
+
+    def test_controller_inventory_and_previous_reader_input(self):
+        pilot = returning()
+        items = pilot["equipment"]["items"]
+        items["spare-ammo-cpu"].update(enabled=True, ammo_type="x3")
+        items["spare-generator-cpu"].update(enabled=True)
+        items["repair-auto"].update(ship="", slot="")
+        self.guest(pilot)
+        save.rehearse(self.source, "guest", self.output, self.helper)
+        data = (self.output / "guest/guest.profile").read_bytes()
+        counts = tuple(int.from_bytes(data[i:i+4], "little") for i in range(5500, 5528, 4))
+        self.assertEqual(counts, (1, 0, 0, 0, 0, 1, 1))
+        save.rehearse(self.source, "guest", self.output, self.helper, verify=True)
+        self.guest(returning())
+        old = "".join(" ".join(map(str, row)) + "\n" for row in self.payload())
+        old = old.replace("rehearsal-v22", "rehearsal-v21", 1)
+        subprocess.run([self.helper], input=old.encode("ascii"), cwd=self.root, check=True, timeout=30)
+        self.assertEqual((self.root / "converted.profile").stat().st_size, 5532)
 
     def test_expanded_slot_with_empty_base_slot(self):
         pilot = returning()

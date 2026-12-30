@@ -311,6 +311,14 @@ void FFlightRadio::Listen(TArray<FString> Lines)
     Manual = MoveTemp(Lines);
 }
 
+#if !UE_BUILD_SHIPPING
+bool FFlightRadio::QueuedBriefing(int32 Page) const
+{
+    return Page >= 0 && Page < DorbitFlight::Campaign::Count && !Manual.IsEmpty() &&
+        Manual[0] == FlightRadio::Mission(Page, TEXT("briefing"));
+}
+#endif
+
 void FFlightRadio::Replay(const DorbitFlight::EncounterView& View, int32 Page, bool bJob)
 {
     using namespace DorbitFlight;

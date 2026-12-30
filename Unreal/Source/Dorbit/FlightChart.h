@@ -14,6 +14,7 @@ struct FChartPin
     bool bManual = false;
     bool bStation = false;
     double Range = 2000.;
+    bool bMoving = false;
 };
 
 struct FFlightChart

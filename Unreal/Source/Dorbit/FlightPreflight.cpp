@@ -13,7 +13,7 @@
 namespace
 {
 constexpr float BerthX = 46, BerthWidth = 246, BerthY = 171, BerthPitch = 47;
-enum EBerthRow { Depart, Services, Yard, Logbook, Home, Companion };
+enum EBerthRow { Depart, Services, Yard, Logbook, Home, Companion, TradeRow = Companion };
 
 struct FLessonKeys
 {
@@ -82,7 +82,7 @@ void AFlightPilot::PollPreflight(APlayerController& PC)
 {
     if (Menu.Poll(PC, false)) return;
     const auto Pressed = [&](FKey Key) { return PC.WasInputKeyJustPressed(Key) || Menu.Pad.Navigate(Key); };
-    const int32 Count = Escort ? 6 : 5;
+    const int32 Count = (Escort || Link) ? 6 : 5;
     int32& Row = FirstFlight.Row;
     if (Pressed(EKeys::Up) || Pressed(EKeys::Down) || Pressed(EKeys::Tab))
     {
@@ -90,7 +90,8 @@ void AFlightPilot::PollPreflight(APlayerController& PC)
         return;
     }
     int32 Choice = INDEX_NONE;
-    if (Pressed(EKeys::LeftMouseButton))
+    if (Link && (Pressed(EKeys::F8) || Menu.Pad.Tap(DorbitFlight::Gamepad::LT))) Choice = TradeRow;
+    else if (Pressed(EKeys::LeftMouseButton))
     {
         int32 W = 0, H = 0;
         PC.GetViewportSize(W, H);
@@ -110,6 +111,16 @@ void AFlightPilot::PollPreflight(APlayerController& PC)
     else if (Pressed(EKeys::BackSpace) && Escort) Choice = Companion;
     else if (Pressed(EKeys::Escape)) Choice = Home;
     if (Choice == INDEX_NONE) return;
+    if (Choice == TradeRow && Link)
+    {
+        Row = TradeRow;
+        if (FirstFlight.CanTrade(Link->Ready(), Drive.Ship.docked != 0, Action || Weapon, Combat.View.rescue != 0))
+        {
+            Menu.Play(&PC, FFlightMenu::ECue::Click);
+            Menu.Pad.bTrade = true;
+        }
+        return;
+    }
     Menu.Play(&PC, FFlightMenu::ECue::Click);
     Row = Depart;
     if (Choice == Home) MainMenu.Open(FFlightLaunch::EPage::Home);
@@ -261,6 +272,20 @@ void AFlightHUD::DrawPreflight(const AFlightPilot& Pilot)
     Button(Home, TEXT("Main menu"), TEXT("F7"));
     if (Pilot.Escort)
         Button(Companion, Pilot.Escort->enabled ? TEXT("Wingman bot on") : TEXT("Wingman bot off"), TEXT("Backspace"));
+    else if (Pilot.Link)
+    {
+        const auto& Trade = Fight.trade;
+        const bool bInvite = Trade.partner && !Trade.invitation && !Trade.joined;
+        Button(TradeRow, bInvite ? TEXT("Review invitation") : TEXT("Player trade"), TEXT("F8"),
+            Visit.CanTrade(Pilot.Link->Ready(), Pilot.Drive.Ship.docked != 0, Pilot.Action || Pilot.Weapon, Fight.rescue != 0));
+        if (!Trade.partner && FPlatformTime::Seconds() < Pilot.TradeNoticeUntil)
+            Text(TradeMessage(Trade.result), 46, 438, 246, Ice, .51f);
+        else if (bInvite)
+            Text(FString::Printf(TEXT("Pilot %u    /    %s to review"), Trade.partner,
+                Pilot.Menu.Pad.bActive ? TEXT("LT") : TEXT("F8")), 46, 438, 246, Amber, .51f);
+        else if (Pilot.Menu.Pad.bActive)
+            Text(TEXT("LT    Open trade"), 46, 438, 246, Ice, .51f);
+    }
     Box(46, 450, 246, 1, Tile);
     Text(Pilot.Menu.Pad.bActive ? TEXT("D-pad    Select     A    Open") : TEXT("Up / Down    Select     Enter    Open"), 46, 469, 246, Soft);
     Text(Pilot.Menu.Pad.bActive ? TEXT("Start    Help and settings") : TEXT("F6    Help and settings"), 46, 491, 246, Soft);

@@ -504,14 +504,14 @@ void launchRoute()
     REQUIRE(t.view().gate.canMark(ship.map));
 }
 
-void abandoned()
+void abandoned(const G::Definition& gate)
 {
     Trial t;
     t.join(0, 1);
-    const auto& gate = G::Catalog[0];
-    t.world.pilot(0).gates.gates[0].parts = gate.cost * 2;
+    const auto index = gate.map - G::Vashar;
+    t.world.pilot(0).gates.gates[index].parts = gate.cost * 2;
     t.tick();
-    t.order(0, 533, S::Ok);
+    t.order(0, 533 + index, S::Ok);
     t.tick(G::AbandonTime - 2);
     REQUIRE(t.view().gate.openMap() == gate.map && !t.view().drops.closed);
     t.tick(5);
@@ -520,7 +520,9 @@ void abandoned()
     auto broken = t.view();
     broken.drops.closed = 3;
     REQUIRE(!validRoster(broken, 0));
-    t.order(0, 533, S::Ok);
+    REQUIRE(t.view().gate.progress.gates[index].parts == gate.cost);
+    t.order(0, 533 + index, S::Ok);
+    REQUIRE(!t.view().gate.progress.gates[index].parts);
     REQUIRE(t.view().gate.openMap() == gate.map && !t.view().drops.closed);
     broken = t.view();
     broken.drops.closed = G::DropView::Exhausted;
@@ -568,14 +570,14 @@ void returnToStation()
     REQUIRE(!ship.docked && !ship.map);
 }
 
-void retreatAndRescue()
+void retreatAndRescue(const G::Definition& gate)
 {
     Trial t;
     t.join(1, 2);
-    const auto& gate = G::Catalog[2];
-    t.world.pilot(1).gates.gates[2].parts = gate.cost;
+    const auto index = gate.map - G::Vashar;
+    t.world.pilot(1).gates.gates[index].parts = gate.cost;
     t.tick();
-    t.order(1, 535, S::Ok);
+    t.order(1, 533 + index, S::Ok);
     t.enter(1, gate);
     t.tick(t.view(1).gate.ticks);
     t.ships[1] = {};
@@ -621,13 +623,13 @@ int main(int argc, char** argv)
     {
         blockedFlagship(gate);
         completedRun(gate, snapshots);
+        abandoned(gate);
+        retreatAndRescue(gate);
     }
     sharedRescue(AfterRescue::Dock);
     sharedRescue(AfterRescue::Disconnect);
     sharedRescue(AfterRescue::SimultaneousKills);
     launchRoute();
-    abandoned();
     returnToStation();
-    retreatAndRescue();
     std::puts("Gate arena authority passed");
 }

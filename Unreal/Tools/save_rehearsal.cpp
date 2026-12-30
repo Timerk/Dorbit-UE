@@ -8,7 +8,7 @@
 namespace Rehearsal
 {
 using namespace DorbitFlight;
-static_assert(StationStorage::Record{}.version == 21);
+static_assert(StationStorage::Record{}.version == 22);
 
 struct Reader
 {
@@ -109,8 +109,7 @@ bool item(Reader& in, StationProfile& p, std::array<unsigned, ShipCatalog.size()
     if (!enabled && !spending && id != "repair-auto") return false;
     if (stored)
     {
-        const bool defaultEnabled = !spending;
-        if (slot != "-" || bool(enabled) != defaultEnabled || pulse) return false;
+        if (slot != "-") return false;
     }
     else if (!p.yard.owns(model)) return false;
     const auto ship = stored ? Waymark : model;
@@ -175,7 +174,11 @@ bool item(Reader& in, StationProfile& p, std::array<unsigned, ShipCatalog.size()
     const auto extra = unsigned(found - std::begin(models));
     if (extra < 3) ++p.kit.owned[extra];
     else ++p.utilities.owned[extra - 3];
-    if (stored) return true;
+    if (stored)
+    {
+        Utilities::store(p.controllers, extra, enabled, pulse);
+        return true;
+    }
     // Godot saves explicit slots, including holes. Junction can appear
     // after either occupant in the ledger. Validate capacity after all items.
     if (!slotIndex(slot, "extra", spec.extras + 2, index) || (extras[ship] & (1u << index))) return false;
@@ -228,8 +231,9 @@ const char* convert(std::istream& source, ProfileKind& kind, StationProfile& p)
 {
     Reader in{source};
     p = {};
-    std::string mode;
-    if (!in.tag("rehearsal-v21") || !(source >> mode) || (mode != "guest" && mode != "server") ||
+    std::string format, mode;
+    if (!(source >> format >> mode) || (format != "rehearsal-v22" && format != "rehearsal-v21") ||
+        (mode != "guest" && mode != "server") ||
         !in.number(p.credits) || !in.number(p.revision) || !in.number(p.premium) || p.premium > 1) return "pilot";
     kind = mode == "guest" ? ProfileKind::Offline : ProfileKind::Server;
     if (!in.tag("ammo") || !in.number(p.ammo) || !in.array(p.arms.pulse) ||

@@ -92,6 +92,94 @@ void ledger()
     assert(b.after.valid());
 }
 
+void controllerSubsets()
+{
+    // One of each configuration, in wire order. Every nonempty subset
+    // must be transferable without changing any copy left behind.
+    constexpr std::uint16_t codes[] = {24, 27, 28, 412, 413, 414, 415, 416, 417, 418};
+    static_assert(std::size(codes) == Utilities::NoCopy);
+    for (unsigned mask = 1; mask < (1u << std::size(codes)); ++mask)
+    {
+        Journal journal;
+        auto& a = journal.pilots[0];
+        auto& b = journal.pilots[1];
+        a.key = keys[0];
+        b.key = keys[1];
+        a.before.revision = 10;
+        a.before.kit.owned[2] = 2;
+        a.before.utilities.owned = {0, 0, 6, 2};
+        a.before.controllers.fill(1);
+        a.after = a.before;
+        TradeOffer offers[2]{};
+        auto& gift = offers[0];
+        for (unsigned i = 0; i < std::size(codes); ++i)
+            if (mask & (1u << i)) gift.items[gift.size()] = codes[i];
+        assert(TradeOffer::decode(gift.encode({}), gift.batches()) == gift);
+        assert(stageTrade(journal, offers, {10, 0}) == R::Ok);
+        journal.checksum = journal.digest();
+        assert(journal.valid());
+        ShipStock sender, recipient;
+        assert(sender.load(a.after) && recipient.load(b.after));
+        for (unsigned i = 0; i < std::size(codes); ++i)
+        {
+            const auto sent = (mask >> i) & 1u;
+            assert(recipient.controllers[i] == sent && sender.controllers[i] == 1 - sent);
+            auto p = sent ? b.after : a.after;
+            assert(applyStation(p, {}, {}, StationAction(610 + i), p.revision + 1) == StationResult::Ok);
+            const auto& c = Utilities::Controllers[i];
+            const auto& fit = p.utilities.hulls[Waymark];
+            if (c.bit == Utilities::Watchdog) assert(p.kit.controller && p.kit.enabled == c.enabled);
+            else assert((fit.fitted & c.bit) && bool(fit.enabled & c.bit) == bool(c.enabled) && fit.pulse == c.pulse);
+        }
+    }
+}
+
+void controllerGift()
+{
+    Journal journal;
+    auto& a = journal.pilots[0];
+    auto& b = journal.pilots[1];
+    a.key = keys[0];
+    b.key = keys[1];
+    auto& p = a.before;
+    p.revision = 2;
+    p.utilities.owned[2] = 2;
+    for (auto action : {586u, 593u, 598u, 590u})
+        assert(applyStation(p, {}, {}, StationAction(action), p.revision + 1) == StationResult::Ok);
+    a.after = a.before;
+    b.before.credits = 10000;
+    b.after = b.before;
+    const TradeOffer offers[2]{{0, {417}}, {}};
+    assert(TradeOffer::decode(offers[0].encode({}), offers[0].batches()) == offers[0]);
+    assert(checkOffer(p, {0, {417, 417}}) == R::NotStored);
+    assert(checkOffer(p, {0, {27, 27}}) == R::NotStored);
+    assert(checkOffer(p, {0, {27, 417}}) == R::Ok);
+    assert(checkOffer(p, {0, {419}}) == R::Invalid);
+    assert(stageTrade(journal, offers, {p.revision, 0}) == R::Ok);
+    assert(checkOffer(a.after, offers[0]) == R::NotStored && checkOffer(a.after, {0, {27}}) == R::Ok);
+    assert(checkOffer(b.after, offers[0]) == R::Ok && checkOffer(b.after, {0, {27}}) == R::NotStored);
+    Directory dir;
+    for (const auto& entry : journal.pilots)
+    {
+        const auto file = path(dir.name, entry.key);
+        assert((ProfileFile{file.c_str(), ProfileKind::Server}.create(entry.before) == StationResult::Ok));
+    }
+    {
+        Store writer(dir.name);
+        assert(writer.openAndRecover() && writer.prepare(journal));
+    }
+    {
+        Store restart(dir.name);
+        assert(restart.openAndRecover());
+    }
+    auto sender = dir.load(0), recipient = dir.load(1);
+    assert(same(sender, a.after) && same(recipient, b.after));
+    for (auto* profile : {&sender, &recipient})
+        assert(applyStation(*profile, {}, {}, StationAction(586), profile->revision + 1) == StationResult::Ok);
+    assert(!sender.utilities.hulls[Waymark].enabled);
+    assert(Utilities::supply(recipient) && !recipient.credits && !recipient.arms.pulse[0] && recipient.arms.pulse[1] == 10000);
+}
+
 void utilities()
 {
     Journal journal;
@@ -498,6 +586,8 @@ int main()
     ledger();
     utilities();
     starterSwaps();
+    controllerSubsets();
+    controllerGift();
     pendingPayout(false);
     pendingPayout(true);
     recovery();

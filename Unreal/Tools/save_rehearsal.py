@@ -363,7 +363,7 @@ def rows(pilot, version, kind):
     gear = pilot["equipment"]
     ships = gear["ships"]
     revision = whole(gear["revision"])
-    yield "rehearsal-v21", kind, pilot["credits"], revision, int(pilot.get("premium", False))
+    yield "rehearsal-v22", kind, pilot["credits"], revision, int(pilot.get("premium", False))
     yield "ammo", *ammo(pilot["ammo"])
     yield from progress(gear)
     yield "industry", int("skylab" in pilot)
@@ -400,7 +400,6 @@ def rows(pilot, version, kind):
         ship = item["ship"]
         if ship == "":
             require(item["slot"] == "", "invalid storage slot")
-            require(enabled == default_enabled and not pulse, "unsupported stored controller settings")
             location, slot = "-", "-"
         else:
             require(identifier(ship) in ships, "item fitted to missing ship")

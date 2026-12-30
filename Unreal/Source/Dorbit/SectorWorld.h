@@ -26,6 +26,7 @@ class SectorWorld
         auto& current = fight(slot);
         auto& arriving = sectors[next].fight.pilots[slot];
         arriving = current.pilots[slot];
+        arriving.weapons = {};
         arriving.contributed = 0;
         arriving.arenaContributed = 0;
         arriving.intercept = 0;

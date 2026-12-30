@@ -107,6 +107,104 @@ void fitting()
     assert(!fit.enabled && !fit.fitted && p.kit.controller && !p.kit.model);
 }
 
+void controllers()
+{
+    auto p = shop();
+    // Two copies. Put a spending controller and a disabled Watchdog in
+    // Junction slots, leaving the spare Quartermaster untouched.
+    for (auto action : {582u, 585u, 587u, 595u, 586u, 593u, 598u, 108u, 111u, 115u})
+        order(p, A(action));
+    auto& fit = p.utilities.hulls[Waymark];
+    assert(fit.expanded == (U::Watchdog | U::Ammo));
+    order(p, A(589));
+    order(p, A(591));
+    ShipStock stock;
+    assert(stock.load(p));
+    assert(stock.controllers[1] == 1 && stock.controllers[8] == 1 && stock.controllers[9] == 1);
+    assert(stock.controllers[3] == 1 && !stock.controllers[0]);
+    assert(stock.selectController(5) == 1 && stock.selectController(5, 1, true) == 8);
+    assert(stock.selectController(5, 8, true) == 1);
+    order(p, A(610), R::MissingExtra);
+    order(p, A(616), R::MissingExtra);
+    order(p, A(611));
+    assert(fit.fitted == U::Ammo && !fit.pulse && !fit.enabled);
+    order(p, A(619));
+    assert(fit.enabled == U::Boost);
+    order(p, A::BuyShip);
+    order(p, A::SwitchShip);
+    order(p, A(611), R::MissingExtra); // Default is parked.
+    order(p, A(613));
+    assert(p.kit.controller && !p.kit.enabled);
+    order(p, A(618), R::SlotOccupied);
+    order(p, A::StoreWatchdog);
+    assert(p.kit.enabled && p.controllers[0] == 1);
+    order(p, A(618));
+    assert(p.utilities.hulls[0].enabled == U::Ammo && p.utilities.hulls[0].pulse == 2);
+    assert(U::supply(p) && p.arms.pulse[1] == 10000 && !p.arms.pulse[0]);
+    order(p, A(590));
+    order(p, A(284));
+    order(p, A(590));
+    order(p, A(591));
+    PilotAccount account;
+    account.profile = p;
+    EncounterView view{};
+    account.describe(view);
+    assert(ownerProfile(view).controllers == p.controllers);
+    auto invalid = p;
+    invalid.controllers[1] = UINT32_MAX;
+    assert(!invalid.valid());
+    invalid.controllers[1] = 2;
+    assert(!invalid.valid()); // Three configured copies, two owned.
+    invalid.controllers[1] = 1;
+    assert(invalid.valid() && ProfileFile::checkChange(p, invalid) == R::Invalid);
+
+    // Every exact setting must survive a full fit and store, even while disabled.
+    for (unsigned i = 0; i < U::NoCopy; ++i)
+    {
+        auto copy = shop();
+        order(copy, A::BuyWatchdog);
+        if (i >= U::Defaults) copy.controllers[i - U::Defaults] = 1;
+        const auto expected = copy.controllers;
+        const auto& c = U::Controllers[i];
+        Input in;
+        in.action = unsigned(A::FitController) + i;
+        in.request = in.transaction = 1;
+        assert(in.valid());
+        order(copy, A(in.action));
+        assert(copy.controllers == U::StoredControllers{});
+        const auto& active = copy.utilities.hulls[Waymark];
+        if (c.bit == U::Watchdog) assert(copy.kit.controller && copy.kit.enabled == c.enabled);
+        else assert(unsigned(bool(active.enabled & c.bit)) == c.enabled && active.pulse == c.pulse);
+        order(copy, c.bit == U::Watchdog ? A::StoreWatchdog : A(588 + c.extra - 3));
+        assert(copy.controllers == expected);
+    }
+}
+
+void migrateControllers()
+{
+    StationStorage::Record old{}, saved{};
+    old.kind = ProfileKind::Server;
+    old.version = 21;
+    auto& p = old.profile;
+    p = shop();
+    for (auto action : {582u, 586u, 593u, 598u, 108u, 111u, 115u, 271u, 283u}) order(p, A(action));
+    p.premium = 1;
+    order(p, A::Dispatch, R::NoManifest);
+    assert(applyStation(p, {}, {}, A::Dispatch, p.revision + 1, 1, 800, {40}) == R::Ok);
+    unsigned char bytes[5504];
+    std::memcpy(bytes, &old, 5500);
+    const auto sum = StationStorage::digestBytes(bytes, 5500);
+    std::memcpy(bytes + 5500, &sum, sizeof(sum));
+    assert(StationStorage::decode(bytes, sizeof(bytes), saved) == R::Ok);
+    assert(saved.version == 22 && saved.checksum == saved.digest() && saved.profile.valid());
+    assert(!std::memcmp(&saved.profile, &p, sizeof(p)));
+    assert(saved.profile.shipment.arrival == 840);
+    order(saved.profile, A(611));
+    assert(!saved.profile.utilities.hulls[0].enabled && saved.profile.utilities.hulls[Waymark].pulse == 2);
+    bytes[5500] ^= 1;
+    assert(StationStorage::decode(bytes, sizeof(bytes), saved) == R::Corrupt);
+}
+
 void validation()
 {
     Input in;
@@ -277,6 +375,8 @@ int main()
 {
     fitting();
     validation();
+    controllers();
+    migrateControllers();
     automatic();
     persistence(ProfileKind::Offline);
     persistence(ProfileKind::Server);

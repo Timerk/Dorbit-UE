@@ -75,13 +75,14 @@ class IssuedPilot(trading.Pilot):
 
 
 PREVIOUS = os.getenv("DORBIT_TEST_PREVIOUS_SERVER")
-V30 = 0x1E425244
+BASELINES = {"30": (0x1E425244, 10404), "31": (0x1F425244, 10428), "32": (0x20425244, 12588)}
+CANDIDATE = wire.VERSION
 
 
 @unittest.skipUnless(PREVIOUS, "Set DORBIT_TEST_PREVIOUS_SERVER to the matching previous Linux binary")
 class IssuedRestore(access.PilotAccessTest):
     def login(self, file, *, premium=False):
-        if wire.VERSION != V30:
+        if wire.VERSION == CANDIDATE:
             return super().login(file, premium=premium)
         # The current game must reject an old challenge. Use the independent
         # reference client only for the previous release and its rollback.
@@ -93,9 +94,10 @@ class IssuedRestore(access.PilotAccessTest):
     def release(self, binary, store):
         executable = Path(binary).resolve()
         self.args[:3] = executable, "--map", executable.with_name("map1.colliders")
-        previous = binary == PREVIOUS
-        with patch.multiple(wire, VERSION=V30 if previous else wire.VERSION,
-                            SNAPSHOT_SIZE=10404 if previous else wire.SNAPSHOT_SIZE):
+        version, size = wire.VERSION, wire.SNAPSHOT_SIZE
+        if binary == PREVIOUS:
+            version, size = BASELINES[os.getenv("DORBIT_TEST_PREVIOUS_PROTOCOL", "30")]
+        with patch.multiple(wire, VERSION=version, SNAPSHOT_SIZE=size):
             with self.authority(store):
                 yield
 
@@ -163,7 +165,11 @@ class IssuedRestore(access.PilotAccessTest):
             b.close()
         with self.release(access.SERVER, candidate):
             self.assertEqual(self.balances(IssuedPilot(self, self.first), IssuedPilot(self, self.other)), changed)
-        self.assertEqual(len(list(candidate.glob("*.profile"))), 3)
+        upgraded = list(candidate.glob("*.profile"))
+        self.assertEqual(len(upgraded), 3)
+        for path in upgraded:
+            data = path.read_bytes()
+            self.assertEqual((len(data), data[:8]), (5532, b"DBRP\x16\0\0\0"))
         after = manifest(candidate)
         restored = shutil.copytree(checkpoint, self.work / "rollback")
         self.assertTrue(manifest(restored) == before)

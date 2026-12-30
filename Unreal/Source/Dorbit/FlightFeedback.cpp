@@ -162,6 +162,12 @@ void SynthesizeFlightCue(FFlightMenu::ECue Cue, float Pan, uint32 Variant, int32
             Sound = 1650.f * FMath::Sin(Phase) + (Variant < 8 ? 850.f * FMath::Sin(Phase * 1.501f) :
                 Pulse * (1600.f * FMath::Sin(Phase * 2.f) + 920.f * FMath::Sin(Phase * .5f)));
         }
+        else if (Cue == ECue::WindUp)
+            Sound = 5200.f * FMath::Sin(PhaseTime * (290.f + 2350.f * Time));
+        else if (Cue == ECue::Locked)
+            Sound = 5900.f * FMath::Sin(PhaseTime * 1360.f) + 2300.f * FMath::Sin(PhaseTime * 1860.f);
+        else if (bRocket)
+            Sound += 3000.f * FMath::Sin(PhaseTime * (110.f + 24.f * Variant + 270.f * Time));
         else if (Cue == ECue::Pulse)
             Sound += 3200.f * FMath::Sin(PhaseTime * (260.f + Variant * 114.f + 340.f * Tail));
         else if (Cue == ECue::Hull)
@@ -201,7 +207,8 @@ void FFlightMenu::Play(const UObject* Context, ECue Cue, float Pan, float Gain, 
     if (!VolumeFor(Cue) || Path.IsEmpty() || !FApp::CanEverRenderAudio()) return;
 
     const bool bBlast = Cue == ECue::Blast, bBreak = Cue == ECue::Break, bShield = Cue == ECue::Shield;
-    const bool bDirectional = bBlast || bBreak || bShield || Cue == ECue::Receiver || Cue == ECue::Hull || Cue == ECue::Contact;
+    const bool bDirectional = bBlast || bBreak || bShield || Cue == ECue::Receiver || Cue == ECue::Hull ||
+        Cue == ECue::Contact || Cue == ECue::WindUp || Cue == ECue::Locked || Cue == ECue::Pulse || Cue == ECue::Rocket;
     const int32 Channels = bDirectional ? 2 : 1;
 
     // Cache only deterministic, centered beds. QueueAudio copies the PCM into

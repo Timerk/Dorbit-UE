@@ -11,7 +11,11 @@ struct InputBuffer
     static constexpr int Depth = 12;
     Input queue[Depth]{}, last{};
     int first = 0, size = 0, starved = 0, window = 0, minimum = Depth;
+    int spacing = 0;
+    bool draining = false;
     std::uint32_t received = 0, ack = 0;
+
+    bool full() const { return size == Depth; }
 
     void discard()
     {
@@ -22,11 +26,23 @@ struct InputBuffer
 
     bool receive(Input input)
     {
-        if (!input.valid() || input.sequence != received + 1) return false;
+        if (full() || !input.valid() || input.sequence != received + 1) return false;
         received = input.sequence;
-        if (size == Depth) discard();
         queue[(first + size++) % Depth] = input;
         return true;
+    }
+
+    // Axes and absolute aim are sampled continuously, including analog
+    // thrust represented by alternating digital commands. Requiring exact
+    // repeats would keep an entire stall queued while the pilot steers.
+    // Keep the first sample of every mode change and all one-shot orders.
+    static bool sameMode(const Input& a, const Input& b)
+    {
+        return !a.evade && !b.evade && !a.action && !b.action && !a.weapon && !b.weapon &&
+            a.life == b.life && a.boost == b.boost && a.cruise == b.cruise &&
+            a.fire == b.fire && a.encounter == b.encounter && a.target == b.target && a.pulse == b.pulse &&
+            a.request == b.request && a.transaction == b.transaction && a.press == b.press &&
+            a.rocketTarget == b.rocketTarget && a.rocketLife == b.rocketLife;
     }
 
     Input consume(const Ship& ship)
@@ -44,13 +60,26 @@ struct InputBuffer
             last.yaw = ship.yaw;
             last.pitch = ship.pitch;
         }
+        // Once the backlog persists for a window, drain down to reserve,
+        // including samples still held in TCP. Coalesce at most one extra
+        // movement sample every eight ticks and simulate exactly one.
+        constexpr int reserve = 2;
+        if (spacing) --spacing;
         if (size < minimum) minimum = size;
         if (++window == 120)
         {
-            while (minimum-- > 2) discard();
+            draining = minimum > reserve;
             minimum = Depth;
             window = 0;
         }
+        if (size <= reserve) draining = false;
+        if (draining && !spacing && sameMode(last, queue[first]))
+        {
+            discard();
+            spacing = 8;
+            if (size == reserve) draining = false;
+        }
+        if (size < minimum) minimum = size;
         return last;
     }
 };

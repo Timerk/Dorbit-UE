@@ -11,6 +11,11 @@ struct FFirstFlight
     int Row = 0;
 
     bool InConsole() const { return Stage != EStage::Fresh && Stage != EStage::Flying; }
+    bool CanTrade(bool Connected, bool Docked, bool Busy, bool Rescue) const
+    {
+        return Stage == EStage::Ready && Connected && Docked && !Busy && !Rescue;
+    }
+
     bool Begin(bool Docked)
     {
         if (Stage != EStage::Fresh) return false;

@@ -93,6 +93,7 @@ private:
     double PairPassed = 0, LastFrame = 0;
     FString Capture;
     int32 FormationFrames = 0;
+    double CaptureStarted = 0.;
     FIntPoint PlayerPixel{}, WingmanPixel{};
     TArray<double> FrameMs;
     int32 ExpectedPilots = 2;
@@ -100,5 +101,6 @@ private:
     bool bTestRoute = false;
     bool bConnected = false;
     bool bPairTest = false;
+    bool bSawPartnerPulse = false, bSawPartnerRocket = false;
     int32 Pilots = 0;
 };

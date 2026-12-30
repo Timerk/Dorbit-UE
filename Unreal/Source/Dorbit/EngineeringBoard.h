@@ -75,6 +75,46 @@ struct Board
     }
 };
 
+// Remember the exact next step shown on the HUD, including the selected
+// copy count, permanent path, fee and recipe. Eligibility is checked again
+// against the current owner snapshot before issuing a station command.
+struct Offer
+{
+    Cargo order{};
+    unsigned life = 0, revision = 0;
+    Bill bill{};
+    bool ready = false;
+
+    bool accepts(const Offer& current) const
+    {
+        return ready && current.ready && order == current.order && life == current.life &&
+            revision == current.revision && bill.credits == current.bill.credits && bill.stock == current.bill.stock;
+    }
+};
+
+template<class Profile>
+Offer quote(const Profile& p, const Board& menu, unsigned life)
+{
+    const auto item = menu.find(p);
+    Offer out;
+    if (!item.model || level(item.grade) >= MaxLevel) return out;
+    out.order = item.order(menu.target(item));
+    out.life = life;
+    out.revision = p.revision;
+    out.ready = review(p,item,out.order[5],out.bill) == Result::Ok;
+    return out;
+}
+
+// A direction, plan change or digit change owns its input tick. Even if
+// Buy is also down, the new quote must be shown before it can be accepted.
+inline bool navigate(Board& menu, const Item& item, bool left, bool right, bool plan, bool digit)
+{
+    if (!item.grade && left != right) menu.alternate = right;
+    if (plan && level(item.grade) < MaxLevel)
+        menu.preview = menu.rank(item) == MaxLevel ? level(item.grade)+1 : menu.rank(item)+1;
+    return left || right || plan || digit;
+}
+
 // Ignore paused reserves on parked hulls. Show only the item's own
 // contribution in storage. Use the combat formulas for every projection.
 struct Metrics

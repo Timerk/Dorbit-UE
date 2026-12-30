@@ -11,16 +11,29 @@ namespace DorbitFlight { struct EncounterView; }
 struct FFlightDeck
 {
     enum EPage { Bindings, Shortcuts, Instruments, Video, Pages };
-    enum EInstrument { Speed, Target, Radar, Bar, Performance, Tips, InstrumentCount };
+    enum EInstrument { Speed, Target, Radar, Bar, Performance, Tips, Reticle, Destination, Objective, InstrumentCount };
     enum EShortcut { Empty, Pulse1, Pulse2, Pulse3, Pulse4, Kite1, Kite2, Kite3, Kite4,
-        RookS, RookH, Single, Launcher, Unload, Repair, Watchdog, ShortcutCount };
+        RookS, RookH, Single, Launcher, Unload, Repair, Watchdog, Quartermaster, Regulator, ShortcutCount };
 
     using FSlots = TArray<int32, TInlineAllocator<10>>;
     TArray<FKey> Keys;
     int32 Slots[10]{};
     FVector2D Offset[InstrumentCount]{};
-    bool Hidden[InstrumentCount]{};
+    bool Hidden[InstrumentCount]{}, Explicit[InstrumentCount]{}, bSnap = true;
+    int32 Percent[InstrumentCount]{};
+    FIntPoint Ratio[InstrumentCount]{};
+    int32 Introduction = 0;
+    FVector2D Nudges = FVector2D::ZeroVector;
     bool bCentreFPS = false;
+    bool bPicker = false;
+    int32 Assign = INDEX_NONE;
+    FString Alert;
+    double AlertUntil = 0.;
+    void ClosePicker() { bPicker = false; Assign = INDEX_NONE; }
+    EShortcut Shortcut(int32 Index, const FSlots& Shown);
+    bool BarHit(const FSlots& Shown, FVector2D Mouse, double W, double H) const;
+    EShortcut Choose(int32 Item);
+    EShortcut NoAmmo(int32 Item);
     bool bVertical = false, bCustom = false, bReadFailed = false;
     bool bOpen = false, bListening = false, bReleasing = false, bSaveFailed = false;
     int32 Page = Bindings, Row = 0;
@@ -35,7 +48,9 @@ struct FFlightDeck
     {
         int32 Item = INDEX_NONE, Slot = INDEX_NONE;
         FVector2D Start = FVector2D::ZeroVector;
-        bool bMoving = false;
+        bool bMoving = false, bResize = false;
+        int32 InitialPercent = 100;
+        FVector2D Corner = FVector2D::ZeroVector, Extent = FVector2D::ZeroVector;
     };
     FDrag Drag;
 
@@ -55,7 +70,7 @@ struct FFlightDeck
     void AdjustVideo(int32 Direction, bool bCycle);
     void DescribeVideo(int32 Index, FString& Name, FString& Value) const;
     float HudFactor() const;
-    float BarFactor() const
+    float DefaultBarFactor() const
     {
         // At 16:9 reserve the enlarged dial and an 8-unit gutter on both
         // sides of ten 86-unit slots. Draw and hit testing use the same scale.
@@ -63,8 +78,16 @@ struct FFlightDeck
         return bVertical ? FMath::Min(1.f, Zoom) :
             FMath::Min3(Zoom, 1.f, (1920.f - 988.f * Zoom) / 860.f);
     }
+    float BarFactor() const;
+    float Factor(EInstrument Id) const;
+    bool ShouldShow(EInstrument Id, int32 Story, bool bLocked = false) const;
+    void Toggle(EInstrument Id);
+    FBox2D LayoutBounds(EInstrument Id, double W, double H) const;
+    void MovePanel(EInstrument Id, FVector2D Corner, double W, double H);
+    void Resize(EInstrument Id, int32 Value);
+    bool LayoutPointer(FVector2D Mouse, double W, double H, bool bPressed, bool bDown, bool bReleased);
     FSlots VisibleSlots(const DorbitFlight::EncounterView& View, uint32 Pulse, uint32 Kite, bool bCampaign) const;
-    EShortcut Pressed(APlayerController& PC, const FSlots& Shown, bool bShowBar, bool& bClicked) const;
+    EShortcut Pressed(APlayerController& PC, const FSlots& Shown, bool bShowBar, bool& bClicked);
     FBox2D BarBounds(double W, double H, int32 Count) const;
     int32 HitSlot(const FSlots& Shown, FVector2D Mouse, double W, double H) const;
     FVector2D Position(EInstrument Id, FVector2D Anchor, FVector2D Size, double W, double H) const;

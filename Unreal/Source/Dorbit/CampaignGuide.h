@@ -72,6 +72,14 @@ struct Marker
     Vector position{};
     double radius = 0.;
     bool plot = false;
+    bool runUp = false, moving = false;
+
+    // Leave room for a manual run-up outside the speed checkpoint.
+    double approachRange(double limit = 2000.) const
+    {
+        if (moving) return .6 * radius;
+        return runUp ? radius + 4000. : std::fmin(limit, radius * .6);
+    }
 };
 
 inline Marker marker(const EncounterView& view, const Ship& ship)
@@ -82,7 +90,7 @@ inline Marker marker(const EncounterView& view, const Ship& ship)
     if (m->type == Type::Deliver) return {"Outpost 01", Outpost01, OutpostRadius, true};
     const auto target = site(story.state, int(ship.map), story.tick);
     if (target.mission)
-        return {m->site.name, target.position, target.radius, !m->site.speed && !m->site.drift};
+        return {m->site.name, target.position, target.radius, true, m->site.speed > 0., m->site.drift};
     if (m->type != Type::Kill && m->type != Type::Collect) return {};
     Marker nearest;
     for (const auto& unit : view.contacts)

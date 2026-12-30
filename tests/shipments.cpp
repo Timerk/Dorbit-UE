@@ -105,7 +105,7 @@ void previousProfile()
     };
     encode();
     REQUIRE(StationStorage::decode(bytes, sizeof(bytes), saved) == Result::Ok);
-    REQUIRE(saved.version == 21 && saved.checksum == saved.digest() && saved.kind == old.kind);
+    REQUIRE(saved.version == 22 && saved.checksum == saved.digest() && saved.kind == old.kind);
     REQUIRE(!saved.profile.premium && saved.profile.valid() && saved.profile.shipment.arrival == 180);
     REQUIRE(!std::memcmp(&old.profile, &saved.profile, sizeof(saved.profile)));
     bytes[10] ^= 1;

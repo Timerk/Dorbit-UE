@@ -1,6 +1,8 @@
 # Migration acceptance record
 
-Both phases are **open**. The baseline is [PR 33](https://github.com/Timerk/Dorbit-UE/pull/33)
+[Phase 1 software](#phase-1-candidate) was independently accepted at
+`7e9ebfa`. Human play checks and Phase 2 remain open.
+The baseline is [PR 33](https://github.com/Timerk/Dorbit-UE/pull/33)
 at `1c381bc`. It reproduced the tree of `f2f0d8a`. Its independent visual
 decision covered supervised testing of selected views. The 16 m pose
 demonstrated an arrival label only. Earlier completion claims are withdrawn.
@@ -25,9 +27,161 @@ a player can reach it through the ordinary interface.
 | Economy, progression, Foundry, fitting and trading | Staged packaged purchase, saved revision 20, engineering and utility purchases, Linux rules | The guest command test earns and spends from zero. Verify interface, reconnect, rollback and inventory reconciliation |
 | Hunt, survival, ships and encounters | Packaged hunt, shields, damage, death and rescue, twelve gallery ships | Ordinary journey, every roster, recovery and loss evidence |
 | Network, five sectors, gates and assaults | Seven staged jumps, arena, four-wave victory, defeat and relay jam | Each campaign path made 21 jumps. Verify all gate outcomes and reconnection away from home |
-| Offline, multiplayer, settings and audio | Guest saves and wingman, issued sessions on earlier builds, one rendered client in pair runs | Candidate persistence, settings, audio output, disconnect and rejoin, adverse network |
+| Offline, multiplayer, settings and audio | Guest saves and wingman, issued sessions on earlier builds, one rendered client in pair runs | PR 40 below covers saved preferences, mixer levels and delayed sockets. Verify remote reconnection and audible clarity. |
 | Install, update, rollback, migration and restoration | Synthetic baseline migration and restoration. At 07513dd all 41 files verified after update, rollback and reinstall on Windows. The reinstalled package passed all seven launches. Two v30 Linux builds with identical hashes passed issued pilot trade and restore. The import and rollback suites also passed in the emulated Linux guest with extra compiler time | Repeat with the next protocol and changed server. Keep the original profiles with their matching server for rollback |
 | Acceptance | PR-level reviews only | Independent full-phase decision on the tested candidate |
+
+### Phase 1 candidate
+
+**Opus 5.6 accepted the Phase 1 software at `7e9ebfa`.** Both conditions
+from the previous review were met. The [Linux discovery and asset job](https://github.com/Timerk/Dorbit-UE/actions/runs/52602011845/job/162770068120)
+and [flight server job](https://github.com/Timerk/Dorbit-UE/actions/runs/52602011762/job/162770067854)
+passed. The ten-client hunt also passed. After the Field Salvage change,
+the rebuilt Windows package passed update, rollback and reinstall from
+the earlier station services package, with 41 files verified per step.
+The installed copy passed all seven launches.
+
+The integrated gameplay revision is `f3bc0fa`. It includes the
+[station services work](https://github.com/Timerk/Dorbit-UE/pull/41)
+at `7e3cc00`. The table above records the earlier baseline. The checks
+below supersede it where they cover the same scenario. Subsequent
+revisions identify the specific checks repeated after changes.
+
+Use matched v33 binaries. A snapshot grew from 10,428 to 12,616 bytes
+including the combat cues and stored controller settings. At 20 Hz the
+increase is 43,760 bytes/s per pilot before transport overhead. Commands
+are still 128 bytes. A v22 profile takes 5,532 bytes. Keep the matching
+pre-update stores and binaries for rollback.
+
+- The [Godot comparison](MIGRATION.md) reproduced 508 samples. All 420
+  movement samples agreed on discrete states. The maximum forward position
+  difference was 1.321 mm. Of the other 88 samples, 86 agreed. The lifeboat
+  hold completed one tick earlier in C++ and a synthetic single-tick
+  teleport between bells advanced one tick later.
+- MSVC ran both campaign choices to mission 64, including a restart
+  after 46. Separate two-pilot tests cleared Vashar, Korrath and Sylith
+  on ticks 56,176, 72,480 and 77,225 with seed 701. All six veteran
+  profiles survived restart. These runs exercise simulated pilots.
+- With continuous steering, a 30-tick input stall drained to two queued
+  commands by tick 456 and a 90-tick stall by tick 1,056. The latter took
+  about 15 seconds after delivery resumed. The worst correction while
+  draining across the three stall tests was 1.187 m. A backlog beyond
+  the 120-command replay history can disconnect that pilot.
+- All 53 Linux **server build inputs** matched `f3bc0fa` byte for byte.
+  The VM test bundle had earlier copies of the steering and flight
+  sampling tests. Use CI for the complete committed Linux suite. The
+  emulated Linux server (`edac4c6daa34` SHA-256 prefix) passed seven
+  checks covering lost replies and restarts, exact Quartermaster refit,
+  ordered bursts, sender-only overflow, an M2 purchase and reconnect,
+  private trade and an issued upgrade from v31 (`1ef90b0`). The upgrade
+  traded an engineered launcher, restarted on v33 and restored the
+  original profiles with the v31 binary. A separate Linux journal test
+  exercised all 1,023 nonempty subsets of stored controller settings.
+  The utility test once timed out after 10 s waiting for a snapshot on
+  an earlier build. The cause is unknown. The isolated rerun and the
+  final binary passed with unchanged socket timeouts.
+- The [synthetic rehearsal](SAVE_REHEARSAL.md) imported one guest and
+  two server profiles, replayed two combat records and restored and
+  repeated the import without duplicate grants. The Windows build used
+  the existing local trial packages from `7e3cc00` with the same importer
+  and identical 201 radio files. No generated content went into Git.
+- All 17 Dorbit editor automation tests, flight, menu, crew and journey
+  passed on Windows. The crew used simulated LB+Y to follow a job,
+  cancelled it and selected the story route after jumping. The guest
+  saved the upgrade and returned with 177 credits, 9,906 rounds and
+  revision 20. Seven jumps completed. V and the simulated left stick
+  click both left cruise off in Vashar with three active enemies.
+- The Windows Development package passed the seven-launch check, both
+  campaign paths and the preferences check. Alpha and Bravo stopped at
+  45.98 m with 18.90 m minimum clearance. The defense test recorded all
+  four waves, a victory, defeat and a 600-tick jam. A private installation
+  from the archived Windows baseline (manifest SHA-256 prefix
+  `f717e170200c`) verified 41 files at each update, rollback and reinstall.
+- The [campaign cockpit check](README.md) captured 75 Full HD frames
+  per route across six launches. Both pilots earned missions 1–46,
+  resumed at 47, finished at 64 and reopened the final journal with
+  779,912 credits at revision 77. The script controls the flight and
+  requests journal entries and captions. This leaves an uninterrupted
+  playthrough using ordinary input and listening to the dialogue open.
+- The first station probe moved the pointer before the preview hull
+  began turning. Revision `74e337c` changes only the non-shipping
+  probe timing relative to the gameplay build. The rebuilt package
+  passed at both 1920 × 1080 and 1280 × 720, with 13 captures per size.
+  The on-disk guest had revision 11 and 20,000 credits after the laser
+  swap, hunt, utilities, resource boost and flight shortcuts.
+- The reinstalled gameplay package passed all seven launches. The
+  separate station probe build also passed the 41-file update, rollback
+  and reinstall from the local v31 station services package. Issued
+  logins passed, failed with the old credential after rotation and
+  passed again with its replacement. Both accepted launches decoded
+  201 radio lines and measured 8.09 s of active speech over a 9 s hold.
+- Editor-only tests corrected two assumptions. Funded trade pilots
+  start airborne at life zero. Standard issued pilots launch from the
+  berth and reach life one. Both advance one life on return. The
+  Waymark is hull 1. At `18deb9e`, accepted, rejected and lost sessions
+  recovered the parked guest. Two pilots cancelled an invitation and
+  an offer, then exercised preflight trading, changed terms, renewed
+  agreement, cancellation and partner departure. At `7d44f73` a pilot
+  bought 100 Pulse II rounds, travelled to M2, acquired a visible target
+  and disconnected holding W and Space. Rejoining in M1 retained the
+  stock and 17,950 credits without movement, firing or stale targeting.
+  Releasing the controls and applying fresh thrust moved the ship.
+- Windows discovery at `4fee3d6` passed 117 of the 228 discovered tests
+  and skipped 111, including the Linux-only rules. The updated test
+  clock separates a missing capture from a stale one on Windows.
+- Independent review by Opus 5.6 at `4fee3d6` found no blocking defect.
+  Software acceptance was conditional on the Linux suite and ten-client
+  check. The reviewer also identified a Field Salvage fallback to M1.
+  Revision `005c0a2` uses the nearest cargo pin and waits in the current
+  sector when there is none. The MSVC tracking test covered cargo,
+  removal of the pin, hunt targeting and a tracked job taking priority.
+- The first two-pilot runs overlapped other work. Both clients observed
+  remote Pulse and rocket fire, earned 750 credits each and saw no
+  position snaps. The server logged two over-budget ticks at baseline
+  and five under impairment, including a 52.55 ms tick with one pilot.
+  At full count the worst ticks were 22.51 ms and 9.34 ms respectively.
+
+#### Multiplayer measurements
+
+The ten-client test used one rendered player, one headless wingman
+and eight TCP traffic pilots. All eight moved at least 15 m during
+combat. Both combat clients saw remote Pulse and rocket fire, earned
+750 credits each and the player returned to station. This was a local
+emulated Linux server and a 1920 × 1080 client at 70% render scale.
+
+An editor session overlapped the first completed ten-client run. Of
+995 ticks at full count, seven exceeded the 60 Hz budget. The maximum
+was 24.54 ms. Across the whole run ten exceeded budget and the worst
+was 41.44 ms with one pilot. The measured 914 frames averaged 60.0 FPS,
+p99 was 17.26 ms and none exceeded 50 ms. Two earlier startup hitches
+peaked at 363.7 ms. The logs do not establish the cause of the overruns.
+
+Both two-pilot repeats on the rebuilt package passed. The baseline
+measured 1,017 frames at 60.0 FPS with 16.89 ms p99. With 120 ms delay,
+30 ms jitter and periodic ordered stalls, 927 frames averaged 56.2 FPS
+with 33.13 ms p99. Both peaked at 0.683 m correction with zero snaps.
+Neither measured flight window exceeded 50 ms per frame. Each startup
+had two hitches, peaking at 309.6 and 370.1 ms respectively.
+
+At full count the baseline had zero overruns in 1,136 ticks and a worst
+tick of 8.32 ms. The impaired run had three in 1,140, worst 22.55 ms.
+Whole-run counts were one and five respectively, with peaks of 26.14
+and 26.76 ms. Other work overlapped these runs. Use them as functional
+evidence and repeat on an idle host before drawing performance conclusions.
+
+#### Human acceptance
+
+- Play the campaign without scripted commands, starting from a fresh
+  installation and returning to a saved pilot. During Field Salvage,
+  press approach without a selection before and after a cargo drop.
+  Check that the ship stays in sector and then approaches the cargo.
+- Verify physical controller identity, feel, focus loss, unplug and
+  reconnect. Check that progression is possible using only the pad.
+- Listen to speech and attack warnings during combat. Check whether
+  the warning and visible lane give enough time to evade.
+
+These are separate from Phase 2, internet performance, ten rendered
+clients and the live release boundary below.
 
 ### Combined controller and campaign test build
 
@@ -85,7 +239,7 @@ M5 field log during a return visit in M1 with speech at zero.
 | Sectors, stations and arenas | M1, M2–M5, first Vashar wave, five Roll Call sites | Multiple angles and play distances across the full route and all arenas |
 | Ships and enemies | Mount and model inventory, twelve chase clips, combat samples | Multiple angles including underside, play distance, encounter and boss cues |
 | Weapons, engines, shields, damage and destruction | Volley, side, close breach, debris and ordinary flight samples | Continuous HUD-on motion, separation, timing, attachment, contrast and occlusion |
-| Performance | RX 590, 1920 × 1080 at 70% screen percentage, one rendered client, 60 FPS cap, headless wingman plus eight wire pilots for ten | Repeat two and ten, record percentiles, stalls and server tick overruns |
+| Performance | RX 590, 1920 × 1080 at 70% screen percentage, one rendered client, 60 FPS cap, headless wingman plus eight wire pilots for ten | See PR 40 below for short baseline and delayed runs. Measure the join and the subsequent flight separately on the final candidate. |
 | Acceptance | Focused independent sample review only. No continuous 1× interval viewed | Fresh blind impression, prompted comparison, playback intervals, fixes and separate full-phase decision |
 
 ### Multi-angle baseline
@@ -173,6 +327,55 @@ restoration of the pre-update checkpoint and rollback passed. The old
 server uses the reference login implementation. The v31 bridge correctly
 refused a v30 challenge in the first attempt. Verify the Windows swap
 and packaged login separately.
+
+### Flight settings and diagnostics
+
+[PR 40](https://github.com/Timerk/Dorbit-UE/pull/40) at `24e100e` passed
+17 editor tests, the editor flight, menu and crew, seven packaged
+launches and the two-launch packaged
+[preferences check](README.md#check-saved-flight-preferences). Windows
+test discovery ran 105 tests and skipped 102. The packaged guest accepted
+a W/H swap, mix changes, a 117 FPS limit and the 130% HUD. Reload verified
+the remapped controls in flight. The four Survey pictures then staged
+mission 2 on the frozen pawn with ten slots and 160% captions. At 115%
+and 130%, keyboard and controller hints appeared between the dial and
+target below all ten slots. In the 130% views a distant contact card sat
+inside the objective panel, in a gap between text. Recheck that area
+when changing individual instrument sizes.
+
+The reset test configured a transient Unreal settings object at 30 FPS,
+Low quality and 50% scale. Reset restored High, full render scale, no
+cap and VSync off without changing the window. A separate cockpit
+round trip verified that those choices survive reload. Both editor
+and packaged crew tests recorded the first local waypoint selected by
+Alt+N in the open flight journal. This used simulated keys.
+
+Issued login passed twice and rejection passed once on disposable accounts.
+Both accepted runs recorded the effects, drive, space, music and threat
+cues, silence while muted and 8.09 s of active speech after a 9 s hold.
+The radio bank decoded 201 entries. Verify speech by ear, hardware
+controller input and display-mode transitions separately.
+
+Use the [pair checks](README.md#compare-two-and-ten-pilots) with separate
+fresh servers. The v31 authority ran in a local Linux VM under emulation.
+Its 56 build inputs matched `1ef90b0`. One packaged client rendered
+1920 × 1080 at 70% screen percentage, nominally 1344 × 756, capped at
+60 FPS. Another was headless. Ten pilots included eight additional TCP
+peers. The pair runs had sound disabled. The impaired run included
+120 ms nominal delay, 30 ms jitter and periodic ordered stalls.
+
+| Pilots | Network | Frames | p99 ms | Mean ACK ms | Max correction m | Ticks at full count | Worst tick ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2 | Baseline | 1,021 | 16.89 | 73.21 | 5.467 | 1,142 | 11.43 |
+| 2 | Impaired | 1,063 | 16.86 | 280.42 | 1.367 | 1,210 | 5.56 |
+| 10 | Baseline | 1,013 | 16.88 | 75.35 | 6.150 | 1,088 | 12.36 |
+
+All three short windows measured 60 FPS with no frames above 50 ms
+and no snaps. Full-count ticks stayed within the 60 Hz budget. The full logs,
+including startup and departure, recorded 1, 1 and 0 overruns respectively. The earlier baseline at `5482f76` reached
+6.150 m of correction. Compare ACK advances against elapsed ticks before
+drawing conclusions about the smaller peak under impairment. These runs
+do not establish internet performance or multi-client rendering cost.
 
 ## Release boundary
 

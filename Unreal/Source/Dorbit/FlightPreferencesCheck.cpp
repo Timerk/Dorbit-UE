@@ -57,6 +57,7 @@ void AFlightSector::CheckPreferences()
         {EKeys::Right, TEXT("Vision.png")}, {EKeys::Escape},
         {EKeys::F5}, {EKeys::Enter}, {EKeys::H, TEXT("Bindings.png")}, // Swap Forward and Show HUD
         {EKeys::Tab}, {EKeys::Tab}, // Quickslots, HUD layout
+        {EKeys::Down}, {EKeys::Down}, {EKeys::Enter}, // Opt in to radar before the first survey
         {EKeys::Tab}, {EKeys::Right}, {EKeys::Down}, // Graphics quality, custom cap
         {EKeys::One}, {EKeys::One}, {EKeys::Seven}, {EKeys::Enter},
         {EKeys::Up}, {EKeys::Up}, {EKeys::Right}, {EKeys::Escape},
@@ -94,7 +95,8 @@ void AFlightSector::CheckPreferences()
             }
             if (Frame == 10)
             {
-                if (!Pilot->HasTarget() || Pilot->FlightSlots().Num() != 10 || Deck.Hidden[FFlightDeck::Tips] ||
+                if (!Pilot->HasTarget() || Deck.bPicker || Pilot->FlightSlots().Num() != 10 ||
+                    !Deck.ShouldShow(FFlightDeck::Tips, Pilot->IntroductionStep()) ||
                     !Pilot->Radio.Caption() || FScreenshotRequest::IsScreenshotRequested())
                     return Fail(TEXT("expected survey hint strip with lock, ten slots and caption"));
                 const auto Name = FString::Printf(TEXT("Survey%d%s.png"), Pose < 2 ? 115 : 130,
