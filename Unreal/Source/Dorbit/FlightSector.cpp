@@ -31,6 +31,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/PlatformProcess.h"
 #include "InputKeyEventArgs.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -1421,7 +1422,15 @@ void AFlightSector::CheckLaunchMenu()
         bAssetsReady &= Menu.Page == Page::ConfirmReset;
         break;
     case 67:
-        if (Menu.Page == Page::ConfirmReset) { --MenuStep; ++Waiting; break; }
+        if (Menu.Page == Page::ConfirmReset)
+        {
+            // The opaque menu can run much faster than the fixed-step clock.
+            // Pace this probe while testing the real five-second expiry.
+            FPlatformProcess::Sleep(1.f/60.f);
+            --MenuStep;
+            ++Waiting;
+            break;
+        }
         Waiting = 14;
         bAssetsReady &= Menu.Page == Page::Home && !Menu.Notice.IsEmpty() && Pilot->CanResetGuest();
         Key(EKeys::Up);

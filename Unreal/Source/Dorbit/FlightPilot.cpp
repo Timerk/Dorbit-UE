@@ -2435,8 +2435,7 @@ void AFlightHUD::DrawHUD()
 
     float Scale = FMath::Min(Canvas->SizeX / 1920.f, Canvas->SizeY / 1080.f);
     if (Scale <= 0.f) return;
-    if (Pilot->Menu.bOpen || Pilot->MainMenu.Visible() || Pilot->Trade.open ||
-        (Pilot->bStation && !Pilot->bHideHUD) || Pilot->FirstFlight.InConsole())
+    if (ShowsConsole(*Pilot))
     {
         DrawConsole(*Pilot,Scale);
         return;

@@ -319,6 +319,7 @@ class DORBIT_API AFlightHUD : public AHUD
 public:
     virtual void BeginPlay() override;
     virtual void DrawHUD() override;
+    bool CoversFlight(const AFlightPilot& Pilot) const;
 #if WITH_EDITOR
     bool bProbeBarDrawn = false;
     friend class AFlightSector;
@@ -326,6 +327,7 @@ public:
 #endif
 
 private:
+    bool ShowsConsole(const AFlightPilot& Pilot) const;
     UPROPERTY(Transient)
     TObjectPtr<UTexture2D> InstrumentMask;
     UPROPERTY(Transient)

@@ -963,6 +963,7 @@ def check_menu_gallery(engine):
         started = time.time()
         if width == 1920:
             (frames / "Switch").mkdir()
+            (frames / "Launch").mkdir()
         log = editor_job(engine, f"Console{width}", "-game", "-DorbitMenu", f"-DorbitMenuGallery={run_id}",
                          f"-DorbitJourneyId={run_id + width}", "-windowed", f"-ResX={width}", f"-ResY={height}",
                          "-ForceRes", "-UseFixedTimeStep", "-FPS=60", timeout=480)
@@ -981,6 +982,8 @@ def check_menu_gallery(engine):
             shots += [f"Orbit-{angle:03d}" for angle in range(0, 360, 45)]
             shots += ["Near", "Far", "Low", "Reduced"]
             shots += [f"Turn-{frame:03d}" for frame in range(30)]
+            for step in (0, 12, 20, 21, 26, 32, 44, 56, 80):
+                check_capture(frames / "Launch" / f"Door-{step:03d}.png", started)
         if (f"DORBIT_CONSOLE_OK run={run_id} width={width} shots={len(shots)}" not in log or
                 set(folder.iterdir()) != {folder / f"{shot}.png" for shot in shots}):
             sys.exit(f"Station console gallery incomplete. See {folder}")

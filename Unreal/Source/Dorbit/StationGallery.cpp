@@ -141,6 +141,7 @@ void AFlightSector::CheckMenuGallery(uint64 Run)
                         FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()));
                 return;
             }
+            if (CheckConsoleViewport(P,*PC,Run,Tick-4*Period)) return;
         }
         UE_LOG(LogTemp,Display,TEXT("DORBIT_CONSOLE_OK run=%llu width=%d shots=%d"),Run,W,Shot);
         bMenuCheck=false;

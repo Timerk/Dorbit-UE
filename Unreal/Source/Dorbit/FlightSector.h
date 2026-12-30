@@ -100,6 +100,8 @@ private:
     void CheckCatalog();
     void CheckHUDGallery();
     void CheckMenuGallery(uint64 Run);
+    bool CheckConsoleViewport(AFlightPilot& Pilot,APlayerController& PC,uint64 Run,int Tick);
+    double ConsoleFrameStart = 0.;
     bool bHUDGallery = false;
     void CheckSectorMotion();
     bool bSectorMotion = false;
