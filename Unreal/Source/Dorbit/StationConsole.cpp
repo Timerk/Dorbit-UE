@@ -37,6 +37,14 @@ void AFlightHUD::DrawConsole(AFlightPilot& P,float Scale)
     const int Id = P.ConsolePage();
     const bool Still = P.Menu.bReducedMotion;
     const double Now = Fx.now;
+    // A flight quickslot may have changed the active tier since the last
+    // purchase. The quote and the numbered order must use the same tier.
+    if (Id==int(EServicePanel::Armory))
+    {
+        if (Fx.ammo<4) Fx.ammo=P.Pulse;
+        else if (Fx.ammo<8) Fx.ammo=4+P.Kite;
+        else if (Fx.ammo>=10) Fx.ammo=6+P.Rook;
+    }
     const auto C = P.ConsoleControls();
     const bool Initial = Fx.page < 0;
     Fx.change(Id,Now);
@@ -71,14 +79,24 @@ void AFlightHUD::DrawConsole(AFlightPilot& P,float Scale)
             Fx.focus = Group;
             const auto Layout = P.ServiceLayout();
             const auto Offer = P.ServiceOffer();
+            const bool Alternate=Id==int(EServicePanel::Engineering) &&
+                P.Workshop.second(P.Workshop.find(DorbitFlight::ownerProfile(V)));
             for (int I=0;I<Layout.count;++I)
             {
                 const auto& B=Layout.buttons[I];
+                if (Id==int(EServicePanel::Engineering) && B.kind==S::UI::Kind::Command &&
+                    B.key==(Alternate ? S::UI::Key::Right : S::UI::Key::Left)) Fx.focus=S::ServiceBase+I;
                 if (B.kind==S::UI::Kind::Select && B.index==int(Offer[6])) Fx.focus = S::ServiceBase+I;
                 if (B.kind==S::UI::Kind::Slot && B.index==int(Offer[8]) && Fx.slotFocus) Fx.focus = S::ServiceBase+I;
             }
         }
         else Fx.focus = Group;
+        if (Id==S::Forecast) Fx.focus=Fx.slotFocus ? S::Hour+P.ForecastHour : S::Pick+P.ForecastOre;
+        if (Id==int(EServicePanel::Armory)) Fx.focus=S::Pick+Fx.ammo;
+        if (Id==int(EServicePanel::Extras) && !P.bUtilities) Fx.focus=S::Pick+Fx.repair;
+        if (Id==S::Robots) Fx.focus=S::Pick+P.CollectorIndex;
+        if (Id==int(EServicePanel::Foundry) && Fx.details && !C.find(Fx.focus).w)
+            Fx.focus=S::CloseModule;
     }
     const int Target = Fx.keyboard ? Fx.focus : Fx.hover;
     auto Dest=C.find(Target);
@@ -120,7 +138,7 @@ void AFlightHUD::DrawConsole(AFlightPilot& P,float Scale)
         UTF8_TO_TCHAR(DorbitFlight::ShipCatalog[P.DeliveryModel].name),P.DeliveredUnits);
     else if (V.handled && Real<P.MessageUntil) Notice=StationReply(P);
     K.Text(Notice,620,46,K.Amber,21,0,0,820);
-    if (!P.Link && !P.GuestWarning.IsEmpty()) K.Text(P.GuestWarning,620,72,K.Loss,18,0,0,820);
+    if (!P.Link && !P.GuestWarning.IsEmpty()) K.Text(P.GuestWarning,620,72,K.Loss,19,0,0,820);
     K.Box({0,94,264,986},K.Rail);
     K.Box({263,94,1,986},K.LineColor);
     for (auto& Row : S::Rail)
@@ -135,18 +153,18 @@ void AFlightHUD::DrawConsole(AFlightPilot& P,float Scale)
         K.Box({0,Y,4,56},K.Amber);
         for (int I=0;I<65;++I) K.Box({4.+I*4,Y,4,56},K.Amber.CopyWithNewOpacity(.24-.22*I/64.));
     }
-    K.Text(TEXT("SHIP"),41,124,K.Muted,17,0,4);
-    K.Text(TEXT("INDUSTRY"),41,389,K.Muted,17,0,4);
-    K.Text(TEXT("OPERATIONS"),41,597,K.Muted,17,0,4);
-    K.Text(TEXT("SYSTEM"),41,861,K.Muted,17,0,4);
-    if (C.find(S::Reset).w) K.Text(TEXT("RESET GUEST"),76,1010,K.Muted,17,0,1.5);
+    K.Text(TEXT("SHIP"),41,124,K.Muted,19,0,4);
+    K.Text(TEXT("INDUSTRY"),41,389,K.Muted,19,0,4);
+    K.Text(TEXT("OPERATIONS"),41,597,K.Muted,19,0,4);
+    K.Text(TEXT("SYSTEM"),41,861,K.Muted,19,0,4);
+    if (C.find(S::Reset).w) K.Text(TEXT("RESET GUEST"),76,1010,K.Muted,19,0,1.5);
     for (const auto& Row : S::Rail)
     {
         const bool Active=Row.id==Group, Exit=Row.id==S::Quit;
         const double Y=Row.y+S::railButton(Row).h*.5, N=Exit ? 22. : 31.;
         K.Image(UTF8_TO_TCHAR(Row.icon),{57-N*.5,Y-N*.5,N,N},Active ? K.Amber : K.Muted);
         K.Text(P.Link && Row.id==S::Connection ? TEXT("DISCONNECT") : UTF8_TO_TCHAR(Row.text),Exit ? 76 : 99,Y,Active || Row.id==Target ? K.Ink : K.Hex(0xb4c1cc),
-            Exit ? 17 : 22,0,1.5,Exit ? 168 : 151,Active || Row.id==Target || Home);
+            Exit ? 19 : 22,0,1.5,Exit ? 168 : 151,Active || Row.id==Target || Home);
         K.Box({0,Y+27,263,1},K.Hex(0x172229));
     }
     K.Shift=Entry.slide();
@@ -159,6 +177,16 @@ void AFlightHUD::DrawConsole(AFlightPilot& P,float Scale)
     {
         if (Yard) DrawShipyard(P,K);
         else if (Fitting) DrawFitting(P,K);
+        else if (Id==int(EServicePanel::Foundry)) DrawFoundry(P,K);
+        else if (Id==S::Forecast) DrawForecast(P,K);
+        else if (Id==S::Robots) DrawRobots(P,K);
+        else if (Id==int(EServicePanel::Cargo)) DrawCargo(P,K);
+        else if (Id==int(EServicePanel::Boosts)) DrawBoosts(P,K);
+        else if (Id==int(EServicePanel::Armory)) DrawArmory(P,K);
+        else if (Id==int(EServicePanel::Extras)) DrawExtras(P,K);
+        else if (Id==int(EServicePanel::Engineering)) DrawEngineering(P,K);
+        else if (Id==int(EServicePanel::Research)) DrawResearch(P,K);
+        else if (Id==int(EServicePanel::Shipping)) DrawShipping(P,K);
         else
         {
             DrawStationTables(&P,K);

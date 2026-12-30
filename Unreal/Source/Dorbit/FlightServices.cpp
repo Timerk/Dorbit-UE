@@ -153,7 +153,7 @@ FKey AFlightPilot::ClickService(APlayerController& Player, bool& bShift)
         {
         case EServicePanel::Lasers: LaserIndex = Row; EquipmentQuantity = 1; break;
         case EServicePanel::Generators: GeneratorIndex = Row; EquipmentQuantity = 1; break;
-        case EServicePanel::Foundry: ModuleIndex = Row; break;
+        case EServicePanel::Foundry: ModuleIndex = Row; Console.details=true; Console.navigating=false; break;
         case EServicePanel::Shipyard: ShipIndex = Row; break;
         case EServicePanel::Hunts: HuntBoard.selected = Row; break;
         case EServicePanel::Galaxy: GateIndex = Row; break;

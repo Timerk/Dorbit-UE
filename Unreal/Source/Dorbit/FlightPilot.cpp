@@ -10,7 +10,7 @@
 #include "CampaignGuide.h"
 #include "AssaultHUD.h"
 #include "RollCallHUD.h"
-#include "EngineeringHUD.h"
+#include "FoundryForecast.h"
 #include "StationComparisonHUD.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "GateNavigation.h"
@@ -693,8 +693,8 @@ void AFlightPilot::StationInput(APlayerController& Player)
     const bool bFireKite = Combat.SelectAmmo(Quick, Drive.Ship.map, Pulse, Kite);
     // Services reserve the number row for orders, even after a binding swap.
     const auto ArmoryKey = [&](FKey Key) { return bStation ? Key : Deck.Key(Key); };
-    if (PC.WasInputKeyJustPressed(ArmoryKey(EKeys::T))) Pulse = (Pulse + 1) % 4;
-    if (PC.WasInputKeyJustPressed(ArmoryKey(EKeys::K))) Kite = (Kite + 1) % 4;
+    if (PC.WasInputKeyJustPressed(ArmoryKey(EKeys::T))) { Pulse = (Pulse + 1) % 4; Console.ammo=Pulse; }
+    if (PC.WasInputKeyJustPressed(ArmoryKey(EKeys::K))) { Kite = (Kite + 1) % 4; Console.ammo=Kite+4; }
     if (Quick == QuickAction::Unload || PC.WasInputKeyJustPressed(ArmoryKey(EKeys::U)))
     {
         Weapon = 9;
@@ -705,6 +705,7 @@ void AFlightPilot::StationInput(APlayerController& Player)
     if (Quick == QuickAction::RookS || Quick == QuickAction::RookH || PC.WasInputKeyJustPressed(ArmoryKey(EKeys::O)))
     {
         Rook = Quick == QuickAction::RookS ? 4 : Quick == QuickAction::RookH ? 5 : Rook == 4 ? 5 : 4;
+        Console.ammo=Rook+6;
         Weapon = Rook + 3;
         Press = Combat.View.handledPress + 1;
         AimTarget = AimLife = 0;
@@ -1120,6 +1121,8 @@ void AFlightPilot::StationInput(APlayerController& Player)
         }
         else
         {
+            if (PC.WasInputKeyJustPressed(EKeys::Up) || PC.WasInputKeyJustPressed(EKeys::Down))
+                Console.details=true;
             if (PC.WasInputKeyJustPressed(EKeys::Up)) ModuleIndex = (ModuleIndex + 11) % 12;
             if (PC.WasInputKeyJustPressed(EKeys::Down)) ModuleIndex = (ModuleIndex + 1) % 12;
             if (PC.WasInputKeyJustPressed(EKeys::One)) Action = uint32(StationAction::Build) + ModuleIndex;

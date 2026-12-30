@@ -951,40 +951,63 @@ def check_outpost_result(log, captures, started, output=None):
         check_images(captures, ("AlphaSide.png", "BravoArrival.png", "BravoSide.png"), started, output)
 
 
-def check_menu_gallery(engine):
+STATION_PAGES = ("Foundry", "Upgrade", "Robots", "Shipping", "Forecast", "Cargo", "Boosts",
+                 "Armory", "Extras", "Utilities", "Engineering", "Research")
+PAGE_STATES = ("Hover", "Focus", "Disabled", "Empty", "Full")
+
+
+def check_menu_gallery(engine, page=None):
     require_assets()
     build(engine)
     run_id = time.time_ns()
     frames = SAVED / f"Console-{run_id}"
     main = ["Overview", "Shipyard", "Lasers", "Generators"]
-    for width, height in ((1920, 1080), (1280, 720), (2560, 1440)):
+    sizes = [(1920, 1080)] if page else [(1920, 1080), (1280, 720), (2560, 1440)]
+    index = STATION_PAGES.index(page) if page else -1
+    pages = [page] if page else STATION_PAGES
+    for width, height in sizes:
         folder = frames / str(width)
         folder.mkdir(parents=True)
         started = time.time()
-        if width == 1920:
-            (frames / "Switch").mkdir()
-            (frames / "Launch").mkdir()
-        log = editor_job(engine, f"Console{width}", "-game", "-DorbitMenu", f"-DorbitMenuGallery={run_id}",
-                         f"-DorbitJourneyId={run_id + width}", "-windowed", f"-ResX={width}", f"-ResY={height}",
-                         "-ForceRes", "-UseFixedTimeStep", "-FPS=60", timeout=480)
-        shots = [f"{page}-Hover" for page in main]
-        if width == 1920:
-            shots += [f"{page}-{state}" for state in ("Focus", "Disabled") for page in main]
+        common = ("-game", "-DorbitMenu", f"-DorbitMenuGallery={run_id}", "-windowed",
+                  f"-ResX={width}", f"-ResY={height}", "-ForceRes", "-UseFixedTimeStep", "-FPS=60")
+        shots = []
+        if not page:
+            if width == 1920:
+                (frames / "Switch").mkdir()
+                (frames / "Launch").mkdir()
+            log = editor_job(engine, f"Console{width}", *common, f"-DorbitJourneyId={run_id + width}", timeout=480)
+            shots += [f"{name}-Hover" for name in main]
+            shots += [f"{name}-{state}" for state in ("Focus", "Disabled") for name in main]
             shots += ["Services", "Armory", "Foundry", "Robots", "Forecast", "Research", "Extras", "Shipping",
                       "Cargo", "Boosts", "Campaign", "RollCall", "Hunts", "Galaxy", "Engineering", "Settings",
                       "Connection", "Quit", "Reset"]
             shots += [f"Hull-{name}" for name in FLEET]
             shots += ["Overview-ShipHint", "Shipyard-ShipHint"]
-            shots += [f"Frame-{frame:03d}" for frame in range(30)]
-            for i in range(12):
-                check_capture(frames / "Switch" / f"Hull-{i:02d}.png", started)
-            shots += [f"Hull-{i:02d}" for i in range(12)]
-            shots += [f"Orbit-{angle:03d}" for angle in range(0, 360, 45)]
-            shots += ["Near", "Far", "Low", "Reduced"]
-            shots += [f"Turn-{frame:03d}" for frame in range(30)]
-            for step in (0, 12, 20, 21, 26, 32, 44, 56, 80):
-                check_capture(frames / "Launch" / f"Door-{step:03d}.png", started)
-        if (f"DORBIT_CONSOLE_OK run={run_id} width={width} shots={len(shots)}" not in log or
+            if width == 1920:
+                shots += [f"Frame-{frame:03d}" for frame in range(30)]
+                for i in range(12):
+                    check_capture(frames / "Switch" / f"Hull-{i:02d}.png", started)
+                shots += [f"Hull-{i:02d}" for i in range(12)]
+                shots += [f"Orbit-{angle:03d}" for angle in range(0, 360, 45)]
+                shots += ["Near", "Far", "Low", "Reduced"]
+                shots += [f"Turn-{frame:03d}" for frame in range(30)]
+                for step in (0, 12, 20, 21, 26, 32, 44, 56, 80):
+                    check_capture(frames / "Launch" / f"Door-{step:03d}.png", started)
+            if f"DORBIT_CONSOLE_OK run={run_id} width={width} shots={len(shots)}" not in log:
+                sys.exit(f"Station console gallery incomplete. See {folder}")
+        # Keep the mutable service snapshots separate from the staged fleet
+        # and launch sequence. Both invocations have their own bounded probe.
+        log = editor_job(engine, f"Pages{width}", *common, "-DorbitPages", f"-DorbitPage={index}",
+                         f"-DorbitJourneyId={run_id + width + 1}", timeout=480)
+        if width == 1920:
+            for name in pages:
+                times = re.findall(rf"DORBIT_PAGE_GPU,{name},(\d+),([\d.]+)", log)
+                if [int(frame) for frame, _ in times] != list(range(30, 80)) or not all(float(ms) > 0 for _, ms in times):
+                    sys.exit(f"Missing GPU timings for {name}")
+        service_shots = [f"{name}-{state}" for name in pages for state in PAGE_STATES]
+        shots += service_shots
+        if (f"DORBIT_CONSOLE_OK run={run_id} width={width} shots={len(service_shots)}" not in log or
                 set(folder.iterdir()) != {folder / f"{shot}.png" for shot in shots}):
             sys.exit(f"Station console gallery incomplete. See {folder}")
         stills = set()
@@ -1362,6 +1385,7 @@ def main():
     checks.add_argument("--campaign-cockpit", action="store_true", help="Check campaign HUD, journal and saved endings")
     checks.add_argument("--campaign", action="store_true", help="Run both 64-mission campaign paths with check-package")
     checks.add_argument("--crew", action="store_true", help="Check hunts, campaign, Roll Call and escort in the editor")
+    checks.add_argument("--menu-page", choices=STATION_PAGES, help="Render one console page at 1080p")
     checks.add_argument("--menu-gallery", action="store_true", help="Capture the isolated station console at three sizes")
     checks.add_argument("--menu", action="store_true", help="Check launch, connection settings and guest resume")
     checks.add_argument("--issued", choices=("accepted", "rejected"),
@@ -1407,7 +1431,7 @@ def main():
         parser.error("--installed is only available for check-package")
     if args.issued and task not in ("check", "check-package"):
         parser.error("--issued is only available for check or check-package")
-    if task != "check" and (args.journey or args.route_motion or args.outpost or args.crew or args.menu or args.menu_gallery or
+    if task != "check" and (args.journey or args.route_motion or args.outpost or args.crew or args.menu or args.menu_gallery or args.menu_page or
                             args.session or args.motion or args.catalog or args.hud_gallery or args.sector_motion or args.fleet_motion or
                             args.haven_motion or args.contact_motion or args.banking or args.blast_motion or
                             args.salvo_motion or args.salvo_side):
@@ -1470,8 +1494,8 @@ def main():
     if args.motion or args.salvo_motion or args.salvo_side or args.blast_motion:
         check_motion(engine, args.salvo_motion or args.salvo_side, args.salvo_side, args.blast_motion)
         return
-    if args.menu_gallery:
-        check_menu_gallery(engine)
+    if args.menu_gallery or args.menu_page:
+        check_menu_gallery(engine, args.menu_page)
         return
     if args.menu:
         check_menu(engine)

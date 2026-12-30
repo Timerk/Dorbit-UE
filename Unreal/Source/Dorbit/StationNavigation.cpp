@@ -63,7 +63,8 @@ Station::Controls AFlightPilot::ConsoleControls() const
         landing(C);
         if (FlightReports::Pending() != FlightReports::Notice::None) C.add(Report,{310,110,740,84});
     }
-    else services(C,Panel,ServiceLayout());
+    else services(C,Panel,ServiceLayout(),{Id,Console.details,bUtilities,
+        Combat.View.foundry.finish[ModuleIndex]!=0,Panel==EServicePanel::Extras ? (bUtilities ? int(UtilityIndex) : Console.repair) : Console.ammo});
     return C;
 }
 
@@ -72,6 +73,7 @@ void AFlightPilot::OpenConsolePanel(int Id)
     bStation = true;
     Panel = Id == Station::Modules || Id == Station::Forecast || Id == Station::Robots ?
         EServicePanel::Foundry : EServicePanel(Id);
+    Console.details=false;
     bCollectors = Id == Station::Robots;
     bForecast = Id == Station::Forecast;
     ServicePointer = {};
@@ -135,6 +137,13 @@ int AFlightPilot::ConsoleInput(APlayerController& PC)
         return -2;
     }
     int Hit = Click ? S.hover : -1;
+    if (Id==int(EServicePanel::Foundry) && S.details && !S.navigating &&
+        (Pressed(EKeys::Escape) || Hit==Back))
+    {
+        S.details=false;
+        ServicePointer={};
+        return -2;
+    }
     if (S.navigating)
     {
         if (Pressed(EKeys::Escape)) { S.navigating = false; return -2; }
@@ -144,6 +153,37 @@ int AFlightPilot::ConsoleInput(APlayerController& PC)
         Hit = S.focus;
     }
     if (Click || Pressed(EKeys::Enter)) S.glow.pressed = S.now;
+    if (Id==Forecast && Hit>=Hour && Hit<Hour+25)
+    {
+        ForecastHour=Hit-Hour;
+        S.focus=Hit;
+        return -2;
+    }
+    if (Hit>=Pick && Hit<Hour)
+    {
+        const int I=Hit-Pick;
+        if (Id==int(EServicePanel::Armory))
+        {
+            S.ammo=I;
+            if (I<4) Pulse=I;
+            else if (I<8) Kite=I-4;
+            else if (I>=10) Rook=I-6;
+        }
+        if (Id==int(EServicePanel::Extras)) S.repair=I;
+        if (Id==Robots) CollectorIndex=I;
+        if (Id==Forecast) ForecastOre=I;
+        ServicePointer={};
+        S.focus=Hit;
+        return -2;
+    }
+    if (Hit==CloseModule || Hit==Refresh)
+    {
+        if (Hit==CloseModule) S.details=false;
+        else { S.refreshed=S.now; S.refreshForecast=true; }
+        S.navigating=false;
+        ServicePointer={};
+        return -2;
+    }
     if (Hit == Report || (Id == Overview && C.find(Report).w && (Pressed(EKeys::D) || Pad.Tap(G::X))))
     {
         FlightReports::Dismiss();

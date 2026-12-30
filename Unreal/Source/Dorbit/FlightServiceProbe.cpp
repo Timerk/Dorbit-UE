@@ -32,7 +32,7 @@ constexpr Event Inspection[] = {
     {130,224,0,0,nullptr,625,247}, {1180,380}, {411,752},
     {354,1050}, {326,1050}, {508,1050}, {481,1050},
     {1020,246,0,0,TEXT("Swap")},
-    {1750,407}, {1750,407}, {1750,407}, {1750,407}, {1750,407}, {1750,407},
+    {1710,600}, {1710,600}, {1710,600}, {1710,600}, {1710,600}, {1710,600},
     {132,165,0,0,TEXT("Plan"),500,920}
 };
 
@@ -48,17 +48,17 @@ constexpr Event Steps[] = {
     {450,339},                         // 8 Sentinel
     {1750,269},                        // 9 Accept
     {132,224,0,0,TEXT("Contract"),822,244},   // 10 Extras
-    {1750,223},                        // 11 Utilities
-    {462,294},                         // 12 Quartermaster
-    {1750,269}, {1750,269},            // 13-14 Buy and confirm
-    {1750,315},                        // 15 Fit
-    {1750,407}, {1750,407},            // 16-17 Enable and confirm
-    {462,325,0,0,TEXT("Automation")},  // 18 Regulator
-    {1750,269}, {1750,269},            // 19-20 Buy and confirm
-    {1750,315},                        // 21 Fit
-    {121,433,0,0,nullptr,625,130},                         // 22 Boosts
-    {1750,269},                        // 23 Quantity +1
-    {1750,499,0,0,TEXT("Preview")},    // 24 Apply Emberglass to lasers
+    {1715,323},                        // 11 Utilities
+    {1534,457},                         // 12 Quartermaster
+    {1576,955}, {1576,955},            // 13-14 Buy and confirm
+    {1152,955},                        // 15 Fit
+    {641,968}, {641,968},            // 16-17 Enable and confirm
+    {1747,457,0,0,TEXT("Automation")},  // 18 Regulator
+    {1576,955}, {1576,955},            // 19-20 Buy and confirm
+    {1152,955},                        // 21 Fit
+    {121,433,0,0,nullptr,625,245},     // 22 Boosts
+    {1525,522},                        // 23 Quantity +1
+    {1694,639,0,0,TEXT("Preview")},    // 24 Apply Emberglass to lasers
     {1810,1051},                        // 25 Back
     {1560,941,0,0,TEXT("Berth")},       // 26 Launch
     {-1,0},                            // 27 F5 opens editor

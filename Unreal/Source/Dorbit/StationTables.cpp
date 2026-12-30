@@ -2,24 +2,12 @@
 #include "StationKit.h"
 #include "CampaignGuide.h"
 #include "RollCallHUD.h"
-#include "EngineeringHUD.h"
 #include "CampaignCockpitCheck.h"
 #include "GateNavigation.h"
 #include "PilotAccount.h"
 #include "Engine/Canvas.h"
 #include "Engine/Font.h"
 #include "InputCoreTypes.h"
-
-namespace StationTables
-{
-FString ForecastTime(int Seconds)
-{
-    if (Seconds < 0) return TEXT("-");
-    if (!Seconds) return TEXT("now");
-    if (Seconds < 60) return FString::Printf(TEXT("%ds"), Seconds);
-    return FString::Printf(TEXT("%dh %02dm"), Seconds / 3600, Seconds / 60 % 60);
-}
-}
 
 const TCHAR* AFlightHUD::StationReply(const AFlightPilot& P) const
 {
@@ -118,7 +106,6 @@ const TCHAR* AFlightHUD::StationReply(const AFlightPilot& P) const
 // Keep unconverted services on the same coordinate system as their row hit targets.
 void AFlightHUD::DrawStationTables(AFlightPilot* Pilot,FStationKit& Kit)
 {
-    using StationTables::ForecastTime;
     using RoleColor = FFlightMenu::ERole;
     using G = DorbitFlight::Gamepad;
     namespace Galaxy = DorbitFlight::GalaxyGates;
@@ -130,9 +117,6 @@ void AFlightHUD::DrawStationTables(AFlightPilot* Pilot,FStationKit& Kit)
     const auto& GateRun = Fight.gate;
     const auto* Arena = Galaxy::find(Drive.Ship.map);
     const bool bExitSealed = Arena && GateRun.phase == Galaxy::Phase::Fighting;
-    const auto& ActiveHull = DorbitFlight::ShipCatalog[Fight.yard.active];
-    constexpr uint32 BoostResources[] = {DorbitFlight::FoundryBalance::Emberglass, DorbitFlight::FoundryBalance::Jadesteel,
-        DorbitFlight::FoundryBalance::Sunsteel, DorbitFlight::FoundryBalance::Violetite};
     const float Left = 54.f;
     const auto White = Kit.Ink, Ice = Kit.Ready, Amber = Kit.Amber, Muted = Kit.Muted;
     Station::Rect Bounds;
@@ -147,11 +131,6 @@ void AFlightHUD::DrawStationTables(AFlightPilot* Pilot,FStationKit& Kit)
         const auto R = Station::table(X,Y);
         const double Room = Align ? R.x-Bounds.x-12 : Bounds.x+Bounds.w-R.x-12;
         Kit.Text(Text,R.x,R.y,Color,17,Align,0,Width ? FMath::Min(Width*.859,Room) : Room,Font == KeyFont);
-    };
-    const auto Stroke = [&](FVector2D A,FVector2D B,FLinearColor Color,float Thickness)
-    {
-        const auto Start = Station::table(A.X,A.Y), End = Station::table(B.X,B.Y);
-        Kit.Line(Start.x,Start.y,End.x,End.y,Color,Thickness);
     };
     const auto KeyText = [&](FKey K)
     {
@@ -178,30 +157,9 @@ void AFlightHUD::DrawStationTables(AFlightPilot* Pilot,FStationKit& Kit)
     };
     const auto FlightHint = [&](FKey K) { return Pad.bActive ? KeyText(K) : Deck.Caption(K); };
     const auto RelayKey = [&]() { return Pad.bActive ? Pad.Label(G::Relay) : Deck.Caption(EKeys::J); };
-    static const TCHAR* const Tiers[] = {TEXT("I"), TEXT("II"), TEXT("III"), TEXT("IV")};
-    const TCHAR* const RookName = Pilot->Rook == 4 ? TEXT("S") : TEXT("H");
-    const auto Loaded = Fight.launcherType == Pilot->Rook ? Fight.loaded : 0u;
-    const auto Available = Fight.rockets[Pilot->Rook] - FMath::Min(Loaded, Fight.rockets[Pilot->Rook]);
-    const auto Inventory = Pilot->bStation ? DorbitFlight::ownerProfile(Fight) : DorbitFlight::StationProfile{};
-    DorbitFlight::ShipStock StoredGear;
-    if (Pilot->bStation) StoredGear.load(Inventory);
-    const auto DrawController = [&](uint32 Extra, float X, float Y)
-    {
-        const auto Index = StoredGear.selectController(Extra, Pilot->StoredController);
-        if (Index == DorbitFlight::Utilities::NoCopy) return;
-        const auto& Copy = DorbitFlight::Utilities::Controllers[Index];
-        Kit.Text(FString::Printf(TEXT("To fit    %s    x %u    /    Home or pad X    Next stored copy"),
-            UTF8_TO_TCHAR(Copy.name), StoredGear.controllers[Index]), Station::table(X,Y).x, Station::table(X,Y).y, Amber, 16., 0., 0., 1124.);
-    };
     namespace Hunts = DorbitFlight::Hunts;
     const auto* ActiveGate = Galaxy::find(GateRun.map);
-    if (Pilot->bStation && Pilot->Panel == EServicePanel::Engineering)
-    {
-        FlightPanel(Left - 18, 142, 1360, 642);
-        Pilot->DisplayedUpgrade = DorbitFlight::Engineering::quote(Inventory,Pilot->Workshop,Fight.life);
-        DorbitFlight::Engineering::DrawEngineering(Inventory, Pilot->Workshop, Left, LabelFont, KeyFont, Label);
-    }
-    else if (Pilot->bStation && Pilot->Panel == EServicePanel::Galaxy)
+    if (Pilot->bStation && Pilot->Panel == EServicePanel::Galaxy)
     {
         const float X = Left, Y = 166.f, Detail = X + 345.f;
         const auto Index = Pilot->GateIndex;
@@ -306,384 +264,6 @@ void AFlightHUD::DrawStationTables(AFlightPilot* Pilot,FStationKit& Kit)
             Left, 706, Ice, KeyFont);
         Label(TEXT("Damage the target to earn full hunt progress. Rewards pay automatically. Abandoning is free."),
             Left, 738, Muted, LabelFont);
-    }
-    else if (Pilot->bStation && Pilot->Panel == EServicePanel::Boosts)
-    {
-        const float X = Left, Y = 166.f;
-        const uint32 Selected = BoostResources[Pilot->BoostIndex], Amount = Pilot->BoostAmount;
-        const bool bEnough = Amount <= Fight.hold[Selected];
-        static const TCHAR* const Groups[] = {TEXT("Lasers"), TEXT("Rockets"), TEXT("Shields"), TEXT("Engines")};
-        FlightPanel(X - 18, Y - 24, 1280, 310);
-        Label(TEXT("RESOURCE BOOSTS    /    Up or Down to select cargo    /    Tab for shipyard"), X, Y, Ice, KeyFont);
-        for (uint32 I = 0; I < 4; ++I)
-        {
-            const uint32 Resource = BoostResources[I];
-            Label(FString::Printf(TEXT("%s %s    %u held"), Resource == Selected ? TEXT(">") : TEXT(" "),
-                UTF8_TO_TCHAR(DorbitFlight::FoundryResourceNames[Resource]), Fight.hold[Resource]),
-                X + 300.f * I, Y + 34, Resource == Selected ? Amber : White, LabelFont);
-        }
-        Label(FString::Printf(TEXT("Spend %u    /    Left or Right for 1, Shift for 10    /    Home for one, End for all%s"),
-            Amount, bEnough ? TEXT("") : TEXT("    /    Not enough cargo")), X, Y + 62, bEnough ? Ice : Amber, LabelFont);
-        for (uint32 I = 0; I < DorbitFlight::BoostCount; ++I)
-        {
-            const auto& Current = Fight.boosts.groups[I];
-            const uint32 Percent = DorbitFlight::boostPercent(I, Selected);
-            const bool bReplace = Current.remaining && Current.resource != Selected;
-            const uint64 Total = (bReplace ? 0u : Current.remaining) + uint64(Amount) * DorbitFlight::boostUnits(I);
-            const TCHAR* Unit = I < DorbitFlight::ShieldBoost ? TEXT("shots") : TEXT("s");
-            const float Row = Y + 100 + I * 29.f;
-            Label(FString::Printf(TEXT("%u  %s"), I + 1, Groups[I]), X, Row, Percent ? White : Muted, KeyFont);
-            Label(Current.remaining ? FString::Printf(TEXT("%s  +%u%%    %u %s"),
-                UTF8_TO_TCHAR(DorbitFlight::FoundryResourceNames[Current.resource]),
-                DorbitFlight::boostPercent(I, Current.resource), Current.remaining, Unit) : FString(TEXT("No reserve")),
-                X + 172, Row, Current.remaining ? White : Muted, LabelFont);
-            if (!Percent || Total > DorbitFlight::ProfileLimit)
-                Label(Percent ? TEXT("Reserve limit reached") : TEXT("Incompatible"), X + 640, Row, Muted, LabelFont);
-            else
-                Label(FString::Printf(TEXT("%s    +%u%%    %u %s total"),
-                    bReplace ? TEXT("Shift + key to replace") : TEXT("Apply"), Percent, uint32(Total), Unit),
-                    X + 640, Row, bReplace ? Amber : bEnough ? Ice : Muted, LabelFont);
-        }
-        Label(TEXT("Replacement discards the old reserve. Timers run while online, including at the station."),
-            X, Y + 224, Amber, LabelFont);
-        if (bEnough)
-            Label(FString::Printf(TEXT("After applying one boost    /    %u %s left in hold"),
-                Fight.hold[Selected] - Amount, UTF8_TO_TCHAR(DorbitFlight::FoundryResourceNames[Selected])),
-                X, Y + 253, Ice, LabelFont);
-    }
-    else if (Pilot->bStation && Pilot->Panel == EServicePanel::Cargo)
-    {
-        const float X = Left, Y = 166.f;
-        const uint32 Selected = Pilot->CargoIndex, Amount = Pilot->CargoAmount;
-        const uint32 Held = Fight.hold[Selected], Price = DorbitFlight::SalePrices[Selected];
-        const auto Recipe = DorbitFlight::shipRecipe(Selected);
-        const DorbitFlight::RefiningPlan Plan(Fight.hold, Selected, Amount);
-        FlightPanel(X - 18, Y - 24, 1200, 302);
-        Label(TEXT("CARGO    /    Up or Down to select    /    Left or Right for 1, Shift for 10    /    Tab for boosts"),
-            X, Y, Ice, KeyFont);
-        FString Ingredients;
-        for (uint32 I = 0; I < 8; ++I)
-        {
-            const FString Name = UTF8_TO_TCHAR(DorbitFlight::FoundryResourceNames[I]);
-            if (Recipe[I]) Ingredients += FString::Printf(TEXT("    %u %s"), Recipe[I] * Amount, *Name);
-            const float Col = X + (I / 4) * 584.f, Row = Y + 34 + (I % 4) * 26.f;
-            const FLinearColor Color = I == Selected ? Amber : White;
-            Label(FString::Printf(TEXT("%s %s"), I == Selected ? TEXT(">") : TEXT(" "), *Name), Col, Row, Color, LabelFont);
-            Label(FString::Printf(TEXT("%u held    %u CR each"), Fight.hold[I], DorbitFlight::SalePrices[I]),
-                Col + 132, Row, Color, LabelFont);
-            if (Plan.consumed[I] || Plan.intermediates[I])
-                Label(FString::Printf(TEXT("Use %u    Make %u"), Plan.consumed[I], Plan.intermediates[I]),
-                    Col + 344, Row, Plan.consumed[I] > Fight.hold[I] ? Amber : Ice, LabelFont);
-        }
-        Label(FString::Printf(TEXT("1  Sell %u    +%u CR"), Amount, Amount * Price), X, Y + 149,
-            Amount <= Held ? White : Muted, KeyFont);
-        Label(FString::Printf(TEXT("2  Sell all %s    +%u CR"), UTF8_TO_TCHAR(DorbitFlight::FoundryResourceNames[Selected]),
-            Held * Price), X + 365, Y + 149, Held ? White : Muted, KeyFont);
-        if (!Ingredients.IsEmpty())
-            Label(FString::Printf(TEXT("3  Refine %u    /    Requires%s    /    Can make %u"), Amount, *Ingredients,
-                DorbitFlight::maximumRefinable(Fight.hold, Selected)), X, Y + 183, Plan.possible ? Ice : Amber, KeyFont);
-        else
-            Label(TEXT("Select Emberglass, Jadesteel or Sunsteel to refine aboard ship."), X, Y + 183, Muted, LabelFont);
-        Label(TEXT("Home  One    /    End  Quantity held    /    Shift+End  Maximum to refine    /    Missing alloys use raw cargo"),
-            X, Y + 218, Muted, LabelFont);
-    }
-    else if (Pilot->bStation && Pilot->Panel == EServicePanel::Shipping)
-    {
-        const float X = Left, Y = 166.f;
-        const auto& Order = Fight.shipment;
-        const auto& Lab = Fight.foundry;
-        const uint32 Units = uint32(DorbitFlight::cargoUnits(Pilot->Manifest));
-        const bool bPower = Lab.power().admitted[DorbitFlight::FoundryBalance::Transport];
-        FlightPanel(X - 18, Y - 24, 1200, 302);
-        Label(TEXT("SHIPPING    /    Up or Down to select    /    Left or Right for 1, Shift for 10    /    Tab for cargo"),
-            X, Y, Ice, KeyFont);
-        for (uint32 I = 0; I < 8; ++I)
-        {
-            const bool bSelected = I == Pilot->ResourceIndex;
-            Label(FString::Printf(TEXT("%s %s    Stock %u    Send %u    In transit %u    Hold %u"),
-                bSelected ? TEXT(">") : TEXT(" "), UTF8_TO_TCHAR(DorbitFlight::FoundryResourceNames[I]),
-                Lab.stock[I], Pilot->Manifest[I], Order.manifest[I], Fight.hold[I]),
-                X + (I / 4) * 584.f, Y + 38 + (I % 4) * 28.f, bSelected ? Amber : White, LabelFont);
-        }
-        Label(FString::Printf(TEXT("Transport %s%s    /    %u units    /    %u s trip    /    To %s in %u s"),
-            bPower ? TEXT("online") : TEXT("offline"), Fight.premium ? TEXT(" (Premium)") : TEXT(""),
-            Units, Units ? DorbitFlight::Shipment::duration(Units, Fight.premium != 0) : 0u,
-            UTF8_TO_TCHAR(DorbitFlight::ShipCatalog[Order.sequence ? Fight.yard.recipient : Fight.yard.active].name),
-            Order.sequence ? Order.arrival - Lab.lastUtc : 0u), X, Y + 158, Ice, LabelFont);
-        Label(TEXT("Home clears all    /    End fills with selected ore    /    Express and finish each cost 125,000 CR"),
-            X, Y + 191, Muted, LabelFont);
-        Label(TEXT("1  Send    /    Shift+2  Express    /    Shift+3  Finish current delivery"), X, Y + 224, Ice, KeyFont);
-    }
-    else if (Pilot->bStation && Pilot->Panel == EServicePanel::Extras && Pilot->bUtilities)
-    {
-        namespace U = DorbitFlight::Utilities;
-        const auto& Fit = Fight.utilities.hulls[Fight.yard.active];
-        const float X = Left, Y = 166.f;
-        FlightPanel(X - 18, Y - 24, 1160, 382);
-        Label(FString::Printf(TEXT("UTILITIES    /    %u of %u slots    /    Up and Down select    /    Left or Right for repairs"),
-            U::count(Fit.occupied(Fight.kit.model, Fight.kit.controller)), Fit.capacity(ActiveHull.extras)), X, Y, Ice, KeyFont);
-        for (uint32 I = 0; I < U::Catalog.size(); ++I)
-        {
-            const auto& Spec = U::Catalog[I];
-            const uint32 Bit = 1u << I;
-            const bool bSelected = I == Pilot->UtilityIndex;
-            const float Row = Y + 40 + I * 30;
-            const auto Color = bSelected ? Amber : White;
-            Label(FString::Printf(TEXT("%s %s"), bSelected ? TEXT(">") : TEXT(" "), UTF8_TO_TCHAR(Spec.name)),
-                X, Row, Color, LabelFont);
-            Label(FString::Printf(TEXT("%u CR    /    %u owned    %u stored"), Spec.price, Fight.utilities.owned[I],
-                StoredGear.extras[3 + I]), X + 220, Row, Color, LabelFont);
-            Label(!(Fit.fitted & Bit) ? TEXT("UNFITTED") : I < 2 ? TEXT("FITTED") :
-                (Fit.enabled & Bit) ? TEXT("ON") : TEXT("OFF"), X + 650, Row, Color, LabelFont);
-            if (Fit.expanded & Bit) Label(TEXT("Junction slot"), X + 795, Row, Ice, LabelFont);
-        }
-        Label(TEXT("1  Buy (Shift for duplicates)    /    2  Fit    /    3  Store    /    4  Toggle selected controller"),
-            X, Y + 174, Ice, LabelFont);
-        Label(TEXT("Stowaway doubles cargo space. Junction adds two slots and occupies one."),
-            X, Y + 207, White, LabelFont);
-        const auto Added = U::count(Fit.expanded);
-        const TCHAR* Storage = Added == 0 ? TEXT("New controllers start off. Select a fitted controller and press 4 to enable it.") :
-            Added == 1 ? TEXT("Storing Junction also moves the item in its extra slot to storage.") :
-            TEXT("Storing Junction also moves both items in its extra slots to storage.");
-        Label(Storage, X, Y + 234, White, LabelFont);
-        Label(FString::Printf(TEXT("Quartermaster    /    5  Cycle Pulse %s    /    Below 1,000 buy 10,000 for %u CR"),
-            Tiers[Fit.pulse], U::refillPrice(Fit.pulse)), X, Y + 261, White, LabelFont);
-        Label(TEXT("Regulator spends one strongest ore per empty boost, shields before engines."),
-            X, Y + 288, White, LabelFont);
-        if (Pilot->UtilityIndex >= 2) DrawController(Pilot->UtilityIndex + 3, X, Y + 319);
-    }
-    else if (Pilot->bStation && Pilot->Panel == EServicePanel::Extras)
-    {
-        const auto& RepairKit = Fight.kit;
-        const float X = Left, Y = 166.f;
-        FlightPanel(X - 18, Y - 24, 1160, 310);
-        DrawController(2, X, Y + 244);
-        Label(FString::Printf(TEXT("REPAIRS    /    %u slots    /    Shift buys duplicates    /    Left or Right for utilities"),
-            Fight.utilities.hulls[Fight.yard.active].capacity(ActiveHull.extras)), X, Y, Ice, KeyFont);
-        const TCHAR* Names[] = {TEXT("Mender I"), TEXT("Mender II"), TEXT("Watchdog")};
-        for (uint32 I = 0; I < 3; ++I)
-        {
-            const bool bFitted = I < 2 ? RepairKit.model == I + 1 : RepairKit.controller != 0;
-            Label(FString::Printf(TEXT("%u  Buy %s    %u CR    /    %u owned    %u stored    /    %u  Fit    %s"),
-                I + 1, Names[I], RepairKit.Price[I], RepairKit.owned[I], StoredGear.extras[I], I + 4, bFitted ? TEXT("FITTED") : TEXT("")),
-                X, Y + 40 + I * 30, bFitted ? Ice : White, LabelFont);
-        }
-        Label(FString::Printf(TEXT("7  Store robot    /    8  Store Watchdog    /    9  Automation   %s"),
-            !RepairKit.controller ? TEXT("unfitted") : RepairKit.enabled ? TEXT("on") : TEXT("off")), X, Y + 144, Ice, LabelFont);
-        Label(FlightHint(EKeys::R) + TEXT(" in flight beyond 120 m starts or stops repair. Firing and damage interrupt it."), X, Y + 178, White, LabelFont);
-        Label(RepairKit.model ? FString::Printf(TEXT("Full repair with current fitting    %.1f s"),
-            RepairKit.seconds(Fight.skills.bonus(DorbitFlight::Skill::Repairs))) : TEXT("Fit a Mender to repair. Watchdog needs a robot."),
-            X, Y + 210, Muted, LabelFont);
-    }
-    else if (Pilot->bStation && Pilot->Panel == EServicePanel::Research)
-    {
-        const auto& Tree = Fight.skills;
-        const auto Index = Pilot->SkillIndex;
-        const auto& Spec = DorbitFlight::SkillCatalog[Index];
-        const uint32 Level = Tree.levels[Index];
-        const float X = Left, Y = 166.f;
-        FlightPanel(X - 18, Y - 24, 1250, 276);
-        Label(FString::Printf(TEXT("RESEARCH    /    %u RP available    /    %u of 30 spent    /    Up or Down to select    /    Tab for extras"),
-            Fight.points, Tree.spent()), X, Y, Ice, KeyFont);
-        for (uint32 I = 0; I < 11; ++I)
-        {
-            const auto& Entry = DorbitFlight::SkillCatalog[I];
-            const uint32 Row = I < 5 ? I : I < 8 ? I - 5 : I - 8;
-            const uint32 Column = I < 5 ? 0 : I < 8 ? 1 : 2;
-            const float ColumnX = X + Column * 380.f;
-            if (!Row)
-                Label(Column == 0 ? TEXT("Defense") : Column == 1 ? TEXT("Economy") : TEXT("Offense"),
-                    ColumnX, Y + 30, Ice, LabelFont);
-            Label(FString::Printf(TEXT("%s %s    %u/5"), I == Index ? TEXT(">") : TEXT(" "),
-                UTF8_TO_TCHAR(Entry.name), uint32(Tree.levels[I])), ColumnX, Y + 53.f + Row * 22.f,
-                I == Index ? Amber : White, LabelFont);
-        }
-        const auto& Stock = Fight.foundry.stock;
-        if (Level < 5)
-        {
-            const auto Cost = DorbitFlight::ResearchCosts[Level];
-            Label(FString::Printf(TEXT("1    Next total +%u %s     /     1 RP     Emberglass %u/%u    Jadesteel %u/%u    Sunsteel %u/%u    Violetite %u/%u"),
-                Spec.values[Level+1], UTF8_TO_TCHAR(Spec.effect), Stock[3], Cost.alloy, Stock[4], Cost.alloy,
-                Stock[6], Cost.sun, Stock[7], Cost.violet), X, Y + 176.f, Ice, LabelFont);
-        }
-        else Label(FString::Printf(TEXT("Complete    +%u %s"), Spec.values[Level], UTF8_TO_TCHAR(Spec.effect)), X, Y + 176.f, Ice, LabelFont);
-        Label(FString::Printf(TEXT("Shift + 2    Reset all skills for %u CR    /    Points refunded, materials spent"), Tree.price()),
-            X, Y + 210.f, Muted, LabelFont);
-    }
-    else if (Pilot->bStation && Pilot->Panel == EServicePanel::Foundry && Pilot->bCollectors)
-    {
-        using namespace DorbitFlight;
-        const auto& Lab = Fight.foundry;
-        const auto Rates = Lab.rates();
-        const float X = Left, Y = 166.f;
-        FlightPanel(X - 18, Y - 24, 1380, 268);
-        Label(TEXT("FOUNDRY    /    COLLECTOR ROBOTS    /    Up or Down to select     /     7 to return"), X, Y, Ice, KeyFont);
-        Label(TEXT("Collector"), X, Y + 34, Muted, LabelFont);
-        Label(TEXT("Active"), X + 230, Y + 34, Muted, LabelFont);
-        Label(TEXT("Bonus"), X + 366, Y + 34, Muted, LabelFont);
-        Label(TEXT("Per hour"), X + 488, Y + 34, Muted, LabelFont);
-        Label(TEXT("Next expiry"), X + 650, Y + 34, Muted, LabelFont);
-        Label(TEXT("Credit queued"), X + 864, Y + 34, Muted, LabelFont);
-        Label(TEXT("Advanced queued"), X + 1090, Y + 34, Muted, LabelFont);
-        for (uint32 I = 0; I < Lab.robots.size(); ++I)
-        {
-            const auto& Fleet = Lab.robots[I];
-            const bool bSelected = I == Pilot->CollectorIndex;
-            const auto Color = bSelected ? Amber : White;
-            const float Row = Y + 59 + 25 * I;
-            Label(FString::Printf(TEXT("%s %s"), bSelected ? TEXT(">") : TEXT(" "),
-                UTF8_TO_TCHAR(FoundryResourceNames[I])), X, Row, Color, LabelFont);
-            Label(FString::Printf(TEXT("%u / %u"), uint32(Fleet.count), CollectorRobots::Slots), X + 230, Row, Color, LabelFont);
-            Label(FString::Printf(TEXT("+%u%%"), Fleet.bonusPercent()), X + 366, Row, Color, LabelFont);
-            Label(FString::Printf(TEXT("%.1f"), Rates[FoundryBalance::CinderCollector + I] / 10.), X + 488, Row, Color, LabelFont);
-            Label(Fleet.count ? ForecastTime(int(Fleet.expires(0) - Lab.lastUtc)) : FString(TEXT("-")),
-                X + 650, Row, Color, LabelFont);
-            Label(FString::Printf(TEXT("%u"), Fleet.credit), X + 864, Row, Color, LabelFont);
-            Label(FString::Printf(TEXT("%u"), Fleet.advanced), X + 1090, Row, Color, LabelFont);
-        }
-        Label(TEXT("Active for 48 h, even without power. Queued robots start when a slot opens. Advanced robots go first."),
-            X, Y + 141, Muted, LabelFont);
-        const uint32 Count = Pilot->RobotCount;
-        Label(FString::Printf(TEXT("Order    %u     /     Left or Right to adjust     /     Shift for 100     /     Home for 1     /     End for 12"),
-            Count), X, Y + 177, White, LabelFont);
-        Label(FString::Printf(TEXT("1    Buy Credit (+1%% each)    %llu CR          2    Buy Advanced (+4%% each)    %llu CR"),
-            uint64(Count) * CollectorRobots::CreditPrice, uint64(Count) * CollectorRobots::AdvancedPrice), X, Y + 208, Ice, KeyFont);
-    }
-    else if (Pilot->bStation && Pilot->Panel == EServicePanel::Foundry && Pilot->bForecast)
-    {
-        using namespace DorbitFlight;
-        using namespace DorbitFlight::FoundryBalance;
-        const auto& Lab = Fight.foundry;
-        if (FMemory::Memcmp(&Lab, &ForecastSource, sizeof(Lab)))
-        {
-            ForecastSource = Lab;
-            bForecastReady = Forecast.calculate(Lab);
-        }
-        const float X = Left, Y = 166.f, Detail = X + 762.f;
-        FlightPanel(X - 18, Y - 24, 1570, 268);
-        Label(TEXT("FOUNDRY    /    NEXT 24 HOURS    /    Up or Down for resource    /    Left or Right for hour    /    6 to return"),
-            X, Y, Ice, KeyFont);
-        if (!bForecastReady)
-            Label(TEXT("No production estimate available"), X, Y + 40, Muted, LabelFont);
-        else
-        {
-            const uint32 Ore = Pilot->ForecastOre, Hour = Pilot->ForecastHour;
-            const auto& Selected = Forecast.rows[Ore];
-            Label(TEXT("Resource"), X, Y + 34, Muted, KeyFont);
-            Label(TEXT("Now"), X + 222, Y + 34, Muted, KeyFont, 1.f);
-            Label(TEXT("Made"), X + 332, Y + 34, Muted, KeyFont, 1.f);
-            Label(TEXT("Used"), X + 442, Y + 34, Muted, KeyFont, 1.f);
-            Label(TEXT("After 24h"), X + 564, Y + 34, Muted, KeyFont, 1.f);
-            Label(TEXT("Capacity"), X + 695, Y + 34, Muted, KeyFont, 1.f);
-            for (uint32 I = 0; I < Forecast.rows.size(); ++I)
-            {
-                const auto& Row = Forecast.rows[I];
-                const float LineY = Y + 59 + 24.f * I;
-                const auto Color = I == Ore ? Amber : White;
-                Label(FString::Printf(TEXT("%s %s"), I == Ore ? TEXT(">") : TEXT(" "), UTF8_TO_TCHAR(FoundryResourceNames[I])),
-                    X, LineY, Color, LabelFont);
-                const auto Number = [&](uint32 Value, float Column)
-                {
-                    Label(FString::Printf(TEXT("%u"), Value), X + Column, LineY, Color, LabelFont, 1.f);
-                };
-                Number(Row.hourly[0], 222);
-                Number(Row.made, 332);
-                Number(Row.used, 442);
-                Number(Row.hourly.back(), 564);
-                Number(Forecast.finalCapacity[I], 695);
-            }
-
-            const float ChartX = Detail + 10, Step = 30.f, FloorY = Y + 123;
-            const auto Peak = *std::max_element(Selected.hourly.begin(), Selected.hourly.end());
-            const auto PointAt = [&](uint32 HIndex)
-            {
-                return FVector2D(ChartX + HIndex * Step, FloorY - 62.f * Selected.hourly[HIndex] / FMath::Max(1u, Peak));
-            };
-            Label(FString::Printf(TEXT("%s    /    +%u h    %u in stock    /    Peak %u"), UTF8_TO_TCHAR(FoundryResourceNames[Ore]),
-                Hour, Selected.hourly[Hour], Peak), Detail, Y + 34, Amber, KeyFont);
-            Stroke({ChartX, FloorY}, {ChartX + Forecast.Hours * Step, FloorY}, Muted, 1.f);
-            for (uint32 I = 0; I <= Forecast.Hours; ++I)
-            {
-                if (!(I % 6)) Label(FString::Printf(TEXT("%uh"), I), ChartX + I * Step, FloorY + 13, Muted, LabelFont, .5f);
-                if (I) Stroke(PointAt(I - 1), PointAt(I), Ice, 2.f);
-            }
-            const auto Focus = PointAt(Hour);
-            Stroke({Focus.X, FloorY - 66}, {Focus.X, FloorY}, Amber, 1.f);
-            Kit.Box(Station::table(Focus.X-3,Focus.Y-3,6,6),Amber);
-            Label(FString::Printf(TEXT("First full   %s      Below batch   %s      Empty   %s"), *ForecastTime(Selected.full),
-                *ForecastTime(Selected.low), *ForecastTime(Selected.empty)), Detail, Y + 162, White, LabelFont);
-            TArray<FString> Inputs, Outputs;
-            for (uint32 I = 0; I < Forecast.rows.size(); ++I)
-            {
-                if (const auto Amount = Forecast.Recipes[Ore][I])
-                    Inputs.Add(FString::Printf(TEXT("%u %s"), Amount, I == Chalksalt ? TEXT("catalyst") : UTF8_TO_TCHAR(FoundryResourceNames[I])));
-                if (Forecast.Recipes[I][Ore]) Outputs.Add(UTF8_TO_TCHAR(FoundryResourceNames[I]));
-            }
-            FString Recipe = Inputs.IsEmpty() ? (Ore == Chalksalt ? TEXT("Stored only") : TEXT("Direct collection")) :
-                FString::Join(Inputs, TEXT(" + "));
-            if (!Outputs.IsEmpty()) Recipe += TEXT("    /    Feeds ") + FString::Join(Outputs, TEXT(" and "));
-            if (Ore == Chalksalt || Ore == Sunsteel)
-                Recipe += FString::Printf(TEXT("    /    Catalyst used   %u virtual, %u stored"), Forecast.virtualUsed, Forecast.rows[Chalksalt].used);
-            Label(Recipe, Detail, Y + 191, White, LabelFont);
-            const auto Advice = Forecast.advice(Lab, Ore);
-            Label(UTF8_TO_TCHAR(Advice.c_str()), Detail, Y + 221, Ice, KeyFont);
-        }
-    }
-    else if (Pilot->bStation && Pilot->Panel == EServicePanel::Foundry)
-    {
-        const auto& Lab = Fight.foundry;
-        const auto Grid = Lab.power();
-        const auto Caps = Lab.capacities();
-        const auto Index = Pilot->ModuleIndex;
-        const auto Cost = Lab.cost(Index);
-        const float X = Left, Y = 166.f;
-        FlightPanel(X - 18, Y - 24, 1330, 276);
-        Label(FString::Printf(TEXT("FOUNDRY    /    Power %u of %u    /    Demand %u    /    Up or Down to select    /    Tab for research"),
-            Grid.used, Grid.capacity, Grid.demand), X, Y, Ice, KeyFont);
-        for (uint32 I = 0; I < 12; ++I)
-        {
-            const FString Name(UTF8_TO_TCHAR(DorbitFlight::FoundryModuleNames[I]));
-            const FString Mode = Lab.finish[I] ? FString::Printf(TEXT("%u s"), Lab.finish[I] - Lab.lastUtc) :
-                !Lab.enabled[I] ? TEXT("Off") : !Grid.admitted[I] ? TEXT("No power") : TEXT("On");
-            Label(FString::Printf(TEXT("%s %s    L%u    %s"), I == Index ? TEXT(">") : TEXT(" "),
-                *Name, uint32(Lab.level[I]), *Mode), X + (I / 6) * 396.f, Y + 32.f + (I % 6) * 23.f,
-                I == Index ? Amber : White, LabelFont);
-        }
-        for (uint32 I = 0; I < 8; ++I)
-        {
-            Label(FString::Printf(TEXT("%s    %u / %u"), UTF8_TO_TCHAR(DorbitFlight::FoundryResourceNames[I]),
-                Lab.stock[I], Caps[I]), X + 840.f, Y + 32.f + I * 23.f, White, LabelFont);
-        }
-        if (Lab.finish[Index])
-            Label(FString::Printf(TEXT("3    Finish now for %u CR      5    Cancel and forfeit payment"),
-                Lab.rushCost(Index)), X, Y + 180.f, Ice, LabelFont);
-        else if (Cost.seconds)
-            Label(FString::Printf(TEXT("1    Upgrade    %u CR + %u of each raw ore, %u s      2    Instant    %u CR + ore"),
-                Cost.credits, Cost.ore, Cost.seconds, Cost.credits * 2), X, Y + 180.f, Ice, LabelFont);
-        else Label(TEXT("No further upgrades"), X, Y + 180.f, Muted, LabelFont);
-        Label(TEXT("4    Toggle power     /     6    24h forecast     /     7    Collector robots"), X, Y + 212.f, Ice, LabelFont);
-    }
-    else if (Pilot->bStation && Pilot->Panel == EServicePanel::Armory)
-    {
-        const float X = Left, Y = 166.f;
-        const uint32 Batches = Pilot->Batches;
-        FlightPanel(X - 18, Y - 24, 730, 310);
-        Label(TEXT("ARMORY    /    Tab for Foundry    /    B to close"), X, Y, Ice, KeyFont);
-        const uint32 PulsePrices[] = {10, 50, 100, 0};
-        Label(Pilot->Pulse == 3 ? FString(TEXT("T    Pulse IV    /    Reward only")) :
-            FString::Printf(TEXT("1    T    Pulse %s    x%u    %u CR"), Tiers[Pilot->Pulse], Batches * 100, PulsePrices[Pilot->Pulse] * Batches),
-            X, Y + 36, White, LabelFont);
-        Label(FString::Printf(TEXT("2    K    Kite %s    x%u    %u CR    /    %u held"), Tiers[Pilot->Kite], Batches * 100,
-            DorbitFlight::RocketCatalog[Pilot->Kite].price * Batches, Fight.rockets[Pilot->Kite]), X, Y + 66, White, LabelFont);
-        Label(FString::Printf(TEXT("3    O    Rook %s    x%u    %u CR    /    %u free"), RookName, Batches * 100,
-            DorbitFlight::RocketCatalog[Pilot->Rook].price * Batches, Available), X, Y + 96, White, LabelFont);
-        Label(FString::Printf(TEXT("4    Rook I launcher    500,000 CR    /    %u owned    %u stored"), Fight.racks[0], StoredGear.racks[0]), X, Y + 126, White, LabelFont);
-        Label(FString::Printf(TEXT("5    Rook II launcher    1,500,000 CR    /    %u owned    %u stored"), Fight.racks[1], StoredGear.racks[1]), X, Y + 156, White, LabelFont);
-        Label(FString::Printf(TEXT("6  Fit Rook I    7  Fit Rook II    8  Store    /    Fitted    %s"),
-            Fight.capacity == 3 ? TEXT("Rook I") : Fight.capacity == 5 ? TEXT("Rook II") : TEXT("None")), X, Y + 186, White, LabelFont);
-        Label(TEXT("Arrows change quantity    /    Home resets    /    End selects maximum"), X, Y + 212, Muted, LabelFont);
-        if (Fight.racks[0] || Fight.racks[1])
-            Label(TEXT("Hold Shift to buy another launcher of a type you own."), X, Y + 236, Amber, LabelFont);
     }
     else if (Pilot->bStation && Pilot->Panel == EServicePanel::Services)
     {

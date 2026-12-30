@@ -1,4 +1,5 @@
 #include "StationKit.h"
+#include "FoundryBalance.h"
 #include "CanvasItem.h"
 #include "Engine/Canvas.h"
 #include "Engine/Font.h"
@@ -47,6 +48,16 @@ FLinearColor FStationKit::Rank(int Tier)
 {
     constexpr uint32 Colors[] = {0xa7b9cc,0x68ddad,0x56bcff,0xbc95ff,0xff8761,0xffce58};
     return Hex(Colors[Tier-1]);
+}
+
+namespace StationArt
+{
+bool Decode(const FString& Path,FImage& Image)
+{
+    TArray64<uint8> Bytes;
+    return FFileHelper::LoadFileToArray(Bytes,*Path) &&
+        FImageUtils::DecompressImage(Bytes.GetData(),Bytes.Num(),Image);
+}
 }
 
 void FStationKit::LoadArt()
@@ -154,7 +165,7 @@ void FStationKit::Line(double X,double Y,double X2,double Y2,Color Tint,double W
     // Canvas line items force opaque blending. Use two textured triangles so
     // the frame and its halo really follow the tween's fractional opacity.
     const FVector2D A(X+Shift,Y), B(X2+Shift,Y2);
-    const FVector2D Normal=FVector2D(Y-Y2,X2-X).GetSafeNormal()*(Width*.5);
+    const FVector2D Normal=FVector2D(Y-Y2,X2-X).GetSafeNormal()*(FMath::Max(Width,1./Scale)*.5);
     FCanvasTriangleItem Shape(FCanvasUVTri{},Mask->GetResource());
     Shape.TriangleList.Reset(2);
     for (const double Sign : {1.,-1.})
@@ -280,7 +291,7 @@ void FStationKit::Hint(Rect R,const FString& Key,const FString& Description) con
 {
     const double W = Description.IsEmpty() ? R.w-3. : 17.+Key.Len()*9.;
     Plate({R.x,R.y+4,W,25},Field,Hex(0x4a5a64),1.);
-    Text(Key,R.x+W*.5,R.y+17,Muted,16,.5,0,W-6);
+    Text(Key,R.x+W*.5,R.y+17,Muted,19,.5,0,W-6);
     Text(Description,R.x+W+8,R.y+17,Muted,19,0,0,R.w-W-8);
 }
 
@@ -322,13 +333,14 @@ void FStationKit::Button(Rect R,const FString& Value,bool Primary,bool Enabled,c
         Hot ? Hex(State.glow.flash(State.now,Reduced)>.4 ? 0xe97600 : 0xffa32b) : Amber;
     const Color Face = Enabled ? Primary ? Black : Ink : Disabled;
     Plate(R,Fill,Primary && Enabled ? Fill : LineColor,Primary ? 16 : 7);
-    const double Mid = R.y+R.h*.5, X = R.x+R.w*.5-(Key.IsEmpty()?0.:20.);
+    const double Cap=Key.Len()>1 ? 14.+11*Key.Len() : 24.;
+    const double Mid = R.y+R.h*.5, X = R.x+R.w*.5-(Key.IsEmpty()?0.:8.+Cap*.5);
     const double Width = Text(Primary ? Value.ToUpper() : Value,X,Mid,Face,Primary ? 32 : 21,.5,
-        Primary ? 4 : 0,R.w-(Key.IsEmpty()?18:64),Primary);
+        Primary ? 4 : 0,R.w-(Key.IsEmpty()?18:40+Cap),Primary);
     if (!Key.IsEmpty())
     {
-        Plate({X+Width*.5+15,Mid-12,24,24},Fill,Face.CopyWithNewOpacity(.45f),1);
-        Text(Key,X+Width*.5+27,Mid,Face,16,.5);
+        Plate({X+Width*.5+15,Mid-12,Cap,24},Fill,Face.CopyWithNewOpacity(.45f),1);
+        Text(Key,X+Width*.5+15+Cap*.5,Mid,Face,19,.5);
     }
 }
 
@@ -373,4 +385,66 @@ void FStationKit::Focus() const
             Line(A,B,A+X*11,B,Hex(0x84f4ff,Alpha),3);
             Line(A,B,A,B+Y*11,Hex(0x84f4ff,Alpha),3);
         }
+}
+
+// Full-size station painting, bounded textures for the small transparent cutouts.
+// Load only the pages visited and cache them on the HUD.
+void FStationKit::Picture(const FString& Name,Rect Area,Color Tint) const
+{
+    if (!Art.Contains(Name))
+    {
+        const auto Path=FPaths::ProjectContentDir()/TEXT("Trial/Data/Console")/(Name+TEXT(".png"));
+        UTexture2D* Texture=nullptr;
+        FImage Source, Raster;
+        if (StationArt::Decode(Path,Source))
+        {
+            if (Name==TEXT("station"))
+            {
+                Source.CopyTo(Raster,ERawImageFormat::BGRA8,EGammaSpace::sRGB);
+                // Godot foundry_rings.gdshader, evaluated once in painting UVs.
+                // Match only the blue and green emissive pixels, retaining metal.
+                auto Pixels=Raster.AsBGRA8();
+                for (int Y=int(.36*Raster.SizeY);Y<.62*Raster.SizeY;++Y)
+                    for (int X=int(.65*Raster.SizeX);X<.70*Raster.SizeX;++X)
+                    {
+                        auto& Pixel=Pixels[Y*Raster.SizeX+X];
+                        const auto C=Color::FromSRGBColor(Pixel);
+                        const bool Upper=Y<.49*Raster.SizeY;
+                        const float Glow=Upper ? C.B-C.R : C.G-FMath::Max(C.R,C.B);
+                        auto Ring=OreColor(Upper ? 4 : 6)*FMath::Max(C.G,C.B);
+                        Ring.A=C.A;
+                        Pixel=FMath::Lerp(C,Ring,FMath::SmoothStep(.035f,.15f,Glow)).ToFColorSRGB();
+                    }
+            }
+            else FImageCore::ResizeImageAllocDest(Source,Raster,384,384,ERawImageFormat::BGRA8,EGammaSpace::sRGB);
+            Texture=UTexture2D::CreateTransient(Raster.SizeX,Raster.SizeY,PF_B8G8R8A8,NAME_None,Raster.RawData);
+            Texture->UpdateResource();
+        }
+        Art.Add(Name,Texture);
+    }
+    Image(Name,Area,Tint);
+}
+
+FString FStationKit::OreName(int I) { return UTF8_TO_TCHAR(DorbitFlight::FoundryResourceNames[I]); }
+FStationKit::Color FStationKit::OreColor(int I)
+{
+    constexpr uint32 Colors[]={0xef704b,0xb4d7e9,0xd6df56,0xf6a5d5,0x7be3b0,0xeee8d8,0xffc55d,0xab83ff};
+    return Hex(Colors[I]);
+}
+void FStationKit::Ore(int I,Rect Area) const
+{
+    const TCHAR* Names[]={TEXT("prometium"),TEXT("endurium"),TEXT("terbium"),TEXT("prometid"),
+        TEXT("duranium"),TEXT("xenomit"),TEXT("promerium"),TEXT("seprom")};
+    Picture(Names[I],Area);
+}
+void FStationKit::Meter(Rect R,double Used,double Limit,Color Tint) const
+{
+    Box(R,Hex(0x1c2a33));
+    if (Limit>0 && Used>0) Box({R.x,R.y,FMath::Clamp(R.w*Used/Limit,2.,R.w),R.h},Tint);
+}
+void FStationKit::Stat(const FString& Name,const FString& Value,double X,double Y,double Right,Color Tint) const
+{
+    Text(Name,X,Y,Muted,22,0,0,(Right-X)*.54);
+    Text(Value,Right,Y,Tint,23,1,0,(Right-X)*.45,true);
+    Box({X,Y+20,Right-X,1},LineColor);
 }

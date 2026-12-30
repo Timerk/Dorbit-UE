@@ -496,7 +496,8 @@ bool FHangarBay::NeedsUpdate(const AFlightPilot& P) const
 bool FHangarBay::Show(AFlightPilot& P)
 {
     using namespace Hangar;
-    const bool Fitting=P.ViewerPage==int(EServicePanel::Lasers) || P.ViewerPage==int(EServicePanel::Generators);
+    const bool Fitting=P.ViewerPage==int(EServicePanel::Lasers) || P.ViewerPage==int(EServicePanel::Generators) ||
+        P.ViewerPage==int(EServicePanel::Extras);
     if (!Fitting
 #if WITH_EDITOR
         || P.bGalleryBareHull

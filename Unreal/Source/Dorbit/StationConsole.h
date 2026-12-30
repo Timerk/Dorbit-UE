@@ -42,13 +42,13 @@ inline Rect viewport(int page)
 {
     if (page == Overview) return {670,190,1010,605};
     if (page == int(Panel::Shipyard)) return {312,115,994,720};
-    if (page == int(Panel::Lasers) || page == int(Panel::Generators)) return {330,300,620,370};
+    if (page == int(Panel::Lasers) || page == int(Panel::Generators) || page == int(Panel::Extras)) return {330,300,620,370};
     return {};
 }
 
-inline int command(int target) { return target>=200 ? target-200 : target; }
+inline int command(int target) { return target>=200 && target<300 ? target-200 : target; }
 
-struct Target { int id; Rect box; };
+struct Target { int id; Rect box; Rect subject{}; };
 struct Controls
 {
     std::array<Target,112> targets{};
@@ -57,6 +57,8 @@ struct Controls
     int hit(double x,double y) const
     {
         for (int i=count-1;i>=0;--i) if (targets[i].box.contains(x,y)) return targets[i].id;
+        for (int i=0;i<count;++i)
+            if (targets[i].subject.w && targets[i].subject.contains(x,y)) return targets[i].id;
         return -1;
     }
     Rect find(int id) const
@@ -79,13 +81,55 @@ inline void landing(Controls& c)
     c.add(int(Panel::Services),{291,876,1075,149});
 }
 
+// Local selections do not issue station orders. Order IDs are derived from
+// ServiceControls so pointer, keyboard and pad share prices and confirmation.
+enum Local { CloseModule=300, Refresh, Pick=320, Hour=360 };
+struct PageState
+{
+    int id=-1;
+    bool details=false, utilities=false, building=false;
+    int item=0;
+};
+struct LayoutMap
+{
+    Controls& controls;
+    const UI::Layout& layout;
+    PageState state;
+    int index(UI::Kind kind,int n) const
+    {
+        for (int i=0;i<layout.count;++i)
+            if (layout.buttons[i].kind==kind &&
+                (kind==UI::Kind::Command ? n--==0 : layout.buttons[i].index==n)) return i;
+        return -1;
+    }
+    void add(int id,Rect box) const { controls.add(id,box); }
+    void order(int n,Rect box) const
+    {
+        const int i=index(UI::Kind::Command,n);
+        if (i>=0) add(ServiceBase+i,box);
+    }
+    void select(int n,Rect box) const
+    {
+        const int i=index(UI::Kind::Select,n);
+        if (i>=0) add(ServiceBase+i,box);
+    }
+    void quantity(int first,double x,double y) const
+    {
+        constexpr int widths[]={42,42,58,58,79,71};
+        for (int i=0;i<6;++i) { order(first+i,{x,y,double(widths[i]),42}); x+=widths[i]+6; }
+    }
+};
+void foundryControls(LayoutMap map);
+void robotControls(LayoutMap map);
+bool pageControls(LayoutMap map);
+
 // Coordinates for transitional service tables are shared with their legacy labels.
 inline Rect table(double x,double y,double w = 0,double h = 0)
 {
     return {269.+x*.859,165.+(y-142.)*1.04,w*.859,h*1.04};
 }
 
-inline void services(Controls& c,Panel page,const UI::Layout& layout)
+inline void services(Controls& c,Panel page,const UI::Layout& layout,PageState state)
 {
     using K = UI::Kind;
     const bool laser = page == Panel::Lasers;
@@ -95,12 +139,12 @@ inline void services(Controls& c,Panel page,const UI::Layout& layout)
     {
         int i = 0;
         for (auto tab : {Panel::Lasers,Panel::Generators,Panel::Extras,Panel::Engineering})
-            c.add(int(tab)+200,{312.+211*i++,equipment ? 222. : 108.,204,48});
+            c.add(int(tab)+200,{312.+211*i++,222.,204,48});
     }
     if (group(int(page)) == int(Panel::Cargo))
     {
-        c.add(200+int(Panel::Cargo),{312,108,204,48});
-        c.add(200+int(Panel::Boosts),{523,108,204,48});
+        c.add(200+int(Panel::Cargo),{312,222,204,48});
+        c.add(200+int(Panel::Boosts),{523,222,204,48});
     }
     if (group(int(page)) == int(Panel::Foundry))
     {
@@ -108,6 +152,12 @@ inline void services(Controls& c,Panel page,const UI::Layout& layout)
         c.add(Robots,{523,108,204,48});
         c.add(200+int(Panel::Shipping),{734,108,204,48});
         c.add(Forecast,{945,108,204,48});
+    }
+    const LayoutMap map{c,layout,state};
+    if (pageControls(map))
+    {
+        c.add(Back,{1752,1033,120,35});
+        return;
     }
     if (yard || equipment)
     {
@@ -167,6 +217,9 @@ struct State
     double mouseX = -1, mouseY = -1, changed = -1., now = 0., hold = 0., lastClick = -1.;
     double launch = -2.;
     int shot = -1;
+    bool details=false, refreshForecast=false;
+    int repair=0, ammo=0;
+    double refreshed=-3.;
     void change(int id,double time)
     {
         if (page == id) return;

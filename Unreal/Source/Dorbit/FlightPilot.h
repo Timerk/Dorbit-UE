@@ -137,6 +137,7 @@ public:
 
 private:
     friend class AFlightHUD;
+    friend struct FStationPage;
     friend class AFlightSector;
     friend struct FHangarBay;
     TSharedPtr<struct FHangarBay> Hangar;
@@ -360,6 +361,16 @@ private:
     void DrawDoors(AFlightPilot& Pilot);
     void DrawConsole(AFlightPilot& Pilot,float Scale);
     void DrawOverview(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawFoundry(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawRobots(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawShipping(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawForecast(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawCargo(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawBoosts(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawArmory(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawExtras(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawEngineering(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawResearch(AFlightPilot& Pilot,FStationKit& Kit);
     void DrawFitting(AFlightPilot& Pilot,FStationKit& Kit);
     void DrawShipyard(AFlightPilot& Pilot,FStationKit& Kit);
     void DrawConsoleShip(AFlightPilot& Pilot,FStationKit& Kit);

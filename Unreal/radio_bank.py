@@ -92,7 +92,17 @@ CONSOLE = BANK.parent / "Console"
 ICONS = ("overview hangar hull damage cargo skylab research hunter quests shield gates "
          "settings connection quit wallet speed").split()
 ART = ["equipment-atlas.png", "menu/hangar-background.png", *(f"menu/{icon}.svg" for icon in ICONS)]
-ART_DIGEST = "15d623cae9bc769579cc937746359d4a6afa62dfbe3343aabef1dc45780805a6"
+for directory, names in {
+    "ammo": "x1 x2 x3 x4",
+    "rockets": "eco-10 hst-1 hst-2 hstrm-01 plt-2021 plt-2026 plt-3030 r-310",
+    "extras": "ammo-cpu cargo-expander generator-cpu rep-1 rep-2 repair-auto slot-cpu-1",
+    "resources": "duranium endurium promerium prometid prometium seprom terbium xenomit",
+    "skylab": "station robot-advanced robot-standard",
+    "research": ("bounty_claims cargo_compression composite_armor field_repairs guidance_systems "
+                 "reinforced_plating salvage_drones shield_capacitors shield_harmonics warhead_tuning xeno_targeting"),
+}.items():
+    ART.extend(f"{directory}/{name}.png" for name in names.split())
+ART_DIGEST = "020de3ad907ef978bfc819ae9ddd8fe80f7892485a175164b923a57d9e6c95eb"
 
 
 def console_ready(folder=CONSOLE):

@@ -31,6 +31,12 @@ struct FStationKit
     static int Tier(int Model,bool Laser);
     static Color Rank(int Tier);
     void LoadArt();
+    void Picture(const FString& Name,Rect Area,Color Tint = FLinearColor::White) const;
+    static FString OreName(int Index);
+    static Color OreColor(int Index);
+    void Ore(int Index,Rect Area) const;
+    void Meter(Rect Area,double Used,double Limit,Color Tint) const;
+    void Stat(const FString& Name,const FString& Value,double X,double Y,double Right,Color Tint=Ink) const;
     void Image(const FString& Name,Rect Area,Color Tint = FLinearColor::White) const;
     void Gear(int Model,bool Laser,Rect Area,float Alpha = 1.f);
     void Box(Rect R,Color Fill) const;

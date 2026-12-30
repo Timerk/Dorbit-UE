@@ -49,7 +49,14 @@ bool FStationConsoleTest::RunTest(const FString& Parameters)
             Controls C;
             for (const auto& Entry : Rail) C.add(Entry.id,railButton(Entry));
             const Station::UI::Layout Layout(Panel(Page),D);
-            services(C,Panel(Page),Layout);
+            const auto StateFor=[&](int Id)
+            {
+                if (Id==int(Panel::Foundry) && D.collectors) Id=Robots;
+                if (Id==int(Panel::Foundry) && D.forecast) Id=Forecast;
+                return PageState{Id,false,D.utilities,false,Id==int(Panel::Extras) && D.utilities ? D.utility : 0};
+            };
+            const auto State=StateFor(Page);
+            services(C,Panel(Page),Layout,State);
             // Start at Overview and follow an actual rail target, then a
             // child tab where required. Resolving a group alone is insufficient.
             Controls Root;
@@ -79,25 +86,119 @@ bool FStationConsoleTest::RunTest(const FString& Parameters)
             {
                 TestTrue(TEXT("Root rail entry"),Reach(Root,Parent));
                 Controls Tabs;
-                services(Tabs,Panel(Parent),Station::UI::Layout(Panel(Parent),D));
+                services(Tabs,Panel(Parent),Station::UI::Layout(Panel(Parent),D),StateFor(Parent));
                 TestTrue(TEXT("Rail child tab"),Reach(Tabs,Page));
             }
-            int Id=-1;
-            for (int I=0;I<C.count;++I)
+            // Orders that share a primary button are reached by selecting
+            // their item first. Validate every state, including construction.
+            bool Visible[80]={};
+            const int Choices=Page==int(Panel::Armory) ? 12 : Page==int(Panel::Extras) && !D.utilities ? 3 :
+                State.id==int(Panel::Foundry) ? 3 : 1;
+            for (int Choice=0;Choice<Choices;++Choice)
             {
-                const auto& T=C.targets[I];
-                Id=C.next(Id,1);
-                TestEqual(TEXT("Keyboard and pad focus order"),Id,T.id);
-                TestEqual(TEXT("Mouse uses same target"),C.hit(T.box.x+T.box.w/2,T.box.y+T.box.h/2),Id);
-                TestEqual(TEXT("Reverse wraps"),C.next(Id,-1),C.targets[(I+C.count-1)%C.count].id);
+                auto View=State;
+                if (View.id==int(Panel::Foundry))
+                {
+                    View.details=Choice>0;
+                    View.building=Choice==2;
+                }
+                else if (Choices>1)
+                {
+                    TestTrue(TEXT("Model reachable from catalog"),Reach(C,Pick+Choice));
+                    View.item=Choice;
+                }
+                Controls Map;
+                for (const auto& Entry : Rail) Map.add(Entry.id,railButton(Entry));
+                services(Map,Panel(Page),Layout,View);
+                int Id=-1;
+                for (int I=0;I<Map.count;++I)
+                {
+                    const auto& T=Map.targets[I];
+                    Id=Map.next(Id,1);
+                    TestEqual(TEXT("Keyboard and pad focus order"),Id,T.id);
+                    TestEqual(TEXT("Mouse uses same target"),Map.hit(T.box.x+T.box.w/2,T.box.y+T.box.h/2),Id);
+                    TestEqual(TEXT("Reverse wraps"),Map.next(Id,-1),Map.targets[(I+Map.count-1)%Map.count].id);
+                    if (Id>=ServiceBase && Id<ServiceBase+Layout.count) Visible[Id-ServiceBase]=true;
+                }
             }
             for (int I=0;I<Layout.count;++I)
             {
                 const auto& B=Layout.buttons[I];
                 if (B.kind==Station::UI::Kind::Command && B.key!=Station::UI::Key::None)
-                    TestTrue(TEXT("Every available order has a focusable button"),C.find(ServiceBase+I).w>0);
+                    TestTrue(TEXT("Every available order has a focusable button"),Visible[I]);
             }
         }
+    }
+    // A module, its label and both construction states share one service
+    // order list. Exercise the geometry the game actually uses in each state.
+    Station::UI::Details Details;
+    const Station::UI::Layout FoundryLayout(Panel::Foundry,Details);
+    Controls Maps[3];
+    for (int Mode=0;Mode<3;++Mode)
+    {
+        auto& Map=Maps[Mode];
+        services(Map,Panel::Foundry,FoundryLayout,{int(Panel::Foundry),Mode!=0,false,Mode==2});
+        for (int I=0;I<Map.count;++I)
+        {
+            const auto& T=Map.targets[I];
+            const auto B=T.box;
+            TestEqual(TEXT("Station target and focus agree"),Map.hit(B.x+B.w*.5,B.y+B.h*.5),T.id);
+            const auto A=T.subject;
+            if (A.w)
+                TestEqual(TEXT("The painting opens the same detail as the card"),Map.hit(A.x+A.w*.5,A.y+A.h*.5),T.id);
+        }
+    }
+    for (int I=0;I<FoundryLayout.count;++I)
+    {
+        const auto Kind=FoundryLayout.buttons[I].kind;
+        if (Kind==Station::UI::Kind::Select || Kind==Station::UI::Kind::Command)
+            TestTrue(TEXT("Station and its details expose all orders"),Maps[0].find(ServiceBase+I).w ||
+                Maps[1].find(ServiceBase+I).w || Maps[2].find(ServiceBase+I).w);
+    }
+    // Dynamic pages replace orders as the selection changes. Walk the real
+    // controls for each state, then require coverage of the entire command set.
+    const auto CheckPage=[&](Panel Page, int Id, Station::UI::Details Options, int Choices)
+    {
+        const Station::UI::Layout Layout(Page,Options);
+        bool Visible[80]={};
+        for (int Choice=0;Choice<Choices;++Choice)
+        {
+            Controls Map;
+            for (const auto& Entry : Rail) Map.add(Entry.id,railButton(Entry));
+            services(Map,Page,Layout,{Id,false,Options.utilities,false,Options.utilities ? int(Options.utility) : Choice});
+            int Cursor=-1;
+            for (int I=0;I<Map.count;++I)
+            {
+                const auto& T=Map.targets[I];
+                Cursor=Map.next(Cursor,1);
+                TestEqual(TEXT("Page keyboard and pad order"),Cursor,T.id);
+                TestEqual(TEXT("Page reverse order"),Map.next(Cursor,-1),Map.targets[(I+Map.count-1)%Map.count].id);
+                TestEqual(TEXT("Page pointer and focus agree"),Map.hit(T.box.x+T.box.w*.5,T.box.y+T.box.h*.5),T.id);
+                TestTrue(TEXT("Entire target visible"),T.box.w>0 && T.box.h>0 && T.box.x>=0 && T.box.y>=0 &&
+                    T.box.x+T.box.w<=1920 && T.box.y+T.box.h<=1080);
+                if (T.id>=ServiceBase && T.id<ServiceBase+Layout.count) Visible[T.id-ServiceBase]=true;
+            }
+            if (Choices>1) TestTrue(TEXT("Every model selectable"),Map.find(Pick+Choice).w>0);
+            if (Id==Forecast) for (int H=0;H<=24;++H) TestTrue(TEXT("Every hour selectable"),Map.find(Hour+H).w>0);
+        }
+        for (int I=0;I<Layout.count;++I)
+            if (Layout.buttons[I].kind==Station::UI::Kind::Command || Layout.buttons[I].kind==Station::UI::Kind::Select)
+                TestTrue(FString::Printf(TEXT("Page %d exposes order %d"),Id,I),Visible[I]);
+    };
+    for (auto Page : {Panel::Armory,Panel::Extras,Panel::Research,Panel::Engineering,
+        Panel::Shipping,Panel::Cargo,Panel::Boosts})
+        CheckPage(Page,int(Page),Details,Page==Panel::Armory ? 12 : Page==Panel::Extras ? 3 : 1);
+    Details.collectors=true;
+    CheckPage(Panel::Foundry,Robots,Details,3);
+    Details.collectors=false;
+    Details.forecast=true;
+    CheckPage(Panel::Foundry,Forecast,Details,8);
+    Details.utilities=true;
+    for (int Variant=0;Variant<8;++Variant)
+    {
+        Details.utility=Variant%4;
+        Details.active=Variant>=4;
+        CheckPage(Panel::Extras,int(Panel::Extras),Details,1);
     }
     return true;
 }
