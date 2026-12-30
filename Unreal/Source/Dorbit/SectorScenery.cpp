@@ -36,7 +36,7 @@ FSectorSky SectorSky(uint32 Id)
     case 2: return {{-1830,570,-4290}, 865, Axis(-43,-4), {.12f,.032f,.012f}};
     case 3: return {{-4450,935,-920}, 1350, Axis(-13,144), {.058f,.059f,.073f}};
     case 4: return {{-1250,830,-3600}, 840, Axis(-15,35), {.094f,.018f,.16f}};
-    case 5: return {{1750,640,-3900}, 1550, Axis(-30,-25), {.16f,.046f,.008f}};
+    case 5: return {{1750,640,-3900}, 1550, Axis(-30,-25), {.088f,.0253f,.0044f}};
     case 6: return {{-950,640,-3950}, 740, Axis(-18,20), {.015f,.13f,.12f}};
     case 7: return {{-2327.5,855,-3610}, 1615, Axis(-29,103), {.012f,.092f,.065f}};
     default: return {{-1900,1050,-3400}, 1300, FVector(-.414,-.792,.45).GetSafeNormal(), {}};
@@ -849,7 +849,15 @@ void AFlightSector::BuildDestination(uint32 MapId)
         const double Radius = I % 23 ? 5.5 + 59.5 * FMath::Square(Stream.FRand()) : Stream.FRandRange(90.f, 138.f);
         const double Scale = ExitGate ? 10. : SkyScale;
         const FVector Cut = MapId == DorbitFlight::GalaxyGates::Vashar ? FVector(.59,.62,1.43) : FVector::OneVector;
-        Horizon.Add(Basalt[I % 3], MapPoint(Location * Scale), Cut*(2. * Radius * Scale), Stream.VRand().Rotation().Quaternion());
+        const FQuat Turn = Stream.VRand().Rotation().Quaternion();
+        // Korrath's belt lies beyond its planet. The sky material keeps the
+        // lighting of rocks behind it, so leave out the ones it should hide.
+        if (MapId == DorbitFlight::GalaxyGates::Korrath)
+        {
+            const double Apart = FMath::Acos(FVector::DotProduct(Location.GetSafeNormal(), Theme.Planet.GetSafeNormal()));
+            if (Apart < FMath::Asin(Theme.Radius / Theme.Planet.Size()) + Radius / Range + .09) continue;
+        }
+        Horizon.Add(Basalt[I % 3], MapPoint(Location * Scale), Cut*(2. * Radius * Scale), Turn);
     }
     // No solar shadow passes for the distant belt or arena backdrop.
     TArray<UInstancedStaticMeshComponent*> DistantParts;
@@ -869,7 +877,8 @@ void AFlightSector::BuildDestination(uint32 MapId)
         auto* Cloud = Shell->CreateDynamicMaterialInstance(0, CloudMaterial);
         Cloud->SetVectorParameterValue(TEXT("Centre"), AsColor(Centre));
         Cloud->SetVectorParameterValue(TEXT("Radii"), AsColor(Radii));
-        Cloud->SetVectorParameterValue(TEXT("Tint"), Theme.DustTint);
+        // Frontier's banks belong to the violet gas. Its bounce light stays icy.
+        Cloud->SetVectorParameterValue(TEXT("Tint"), MapId == 3 ? FLinearColor(.021f,.014f,.052f) : Theme.DustTint);
     }
 }
 

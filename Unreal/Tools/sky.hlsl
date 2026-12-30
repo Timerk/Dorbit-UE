@@ -136,7 +136,10 @@ float3 horizontal = normalize(cross(float3(0,0,1),sun));
 float2 star = float2(dot(ray,horizontal), dot(ray,cross(sun,horizontal)));
 float spoke = atan2(star.y,star.x);
 float corona = .84 + .07*cos(17.*spoke) + .09*cos(43.*spoke+sin(23.*spoke));
-if (!riftHole && !pulsar) sky += float3(1.,.74,.47) * (.16*pow(mu,8.) + corona*2.7*pow(mu,420.) +
+// Frontier's cold sun keeps a tight halo so the violet gas stays violet.
+bool frontier = region == 3;
+float3 sunHue = frontier ? float3(.76,.88,1.) : float3(1.,.74,.47);
+if (!riftHole && !pulsar) sky += sunHue * ((frontier ? .022 : .16)*pow(mu,8.) + corona*2.7*pow(mu,420.) +
         48.*smoothstep(.99989,.99993,mu) + .6*exp(-abs(star.y)*170.)*pow(mu,53.));
 
 // The two open arenas have no colony or moon. Project onto the tangent
@@ -219,7 +222,7 @@ float3 radial = along*ray - center;
 float altitude = length(radial) - radius;
 float dusk = smoothstep(-.21,.48,dot(radial/radius,sun));
 float3 air = (region == 0 ? float3(.065,.42,.89) : scatter*.74) * (.042+dusk);
-if (region == 1 || giant || forge) air *= .26;
+if (region == 1 || region == 2 || giant || forge) air *= .26;
 if (along>0 && altitude<240.)
 {
     if (altitude<0.)
@@ -247,8 +250,8 @@ if (along>0 && altitude<240.)
             }
             float relief = dot(mineral,float3(.3,.57,.13));
             float3 land = region == 1 ? float3(.61,.35,.15) :
-                          region == 2 ? float3(.49,.19,.12) :
-                          forge ? float3(.24,.058,.015) : float3(.43,.44,.47);
+                          region == 2 ? float3(.52,.17,.075) :
+                          forge ? float3(.115,.034,.014) : float3(.43,.44,.47);
             float3 rock = land*(.18+relief*3.1);
             float field = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,uv*float2(12.,6.),mip+.8).r;
             float3 emission = 0.;
@@ -289,7 +292,8 @@ if (along>0 && altitude<240.)
                 float lava = (.27+field*field*2.7)*(.48+relief*3.);
                 rock *= 1.-.81*basin;
                 // Compress the broad heat bloom separately from the thin seams.
-                emission = float3(.32,.048,.002)*basin*lava/(1.+.82*lava)
+                // Keep the bloom dark enough for a copper Husk to cross it.
+                emission = float3(.095,.013,.001)*basin*lava/(1.+.82*lava)
                          + float3(.98,.19,.018)*cracks*(.56+relief);
             }
             else
@@ -324,15 +328,17 @@ if (along>0 && altitude<240.)
                 rock = lerp(rock,float3(.64,.74,.82)*(.4+crest*.48),frost);
             }
             float lambert = saturate(dot(n,sun)+.21*(relief-.16));
-            if (region == 1 || giant || forge)
+            if (region == 1 || region == 2 || giant || forge)
             {
                 // Targets and white beams often cross the day side.
                 // Compress highlights without lifting the night side.
                 float terminator = dot(n,sun)+.09*(relief-.16);
                 lambert = smoothstep(-.05,.15,terminator)*saturate(terminator);
                 rock *= (giant ? .37 : .29)/(1.+.82*max(rock.r,max(rock.g,rock.b)));
+                if (region == 2) rock *= .17+2.6*relief; // Deep rust veins.
                 if (!forge) emission *= .45;
             }
+            else if (frontier) rock *= .62; // Hold HUD text over the ice.
             float3 bounce = float3(.002,.004,.009)+scatter*.012;
             sky = emission + bounce + rock*(.022+1.04*lambert) + air*pow(1.-grazing,3.);
         }

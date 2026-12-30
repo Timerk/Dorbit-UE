@@ -285,6 +285,7 @@ void AFlightSector::BuildField()
         Cloud->SetVectorParameterValue(TEXT("Centre"), FLinearColor(Centre.X, Centre.Y, Centre.Z));
         Cloud->SetVectorParameterValue(TEXT("Radii"), FLinearColor(Radii.X, Radii.Y, Radii.Z));
         Cloud->SetVectorParameterValue(TEXT("Tint"), FLinearColor(.009f,.042f,.096f) * Density);
+        Cloud->SetScalarParameterValue(TEXT("Veil"), .42f);
     }
     bAssetsReady &= Rocks.Num() == 24 && Runs.Num() == 10 && Rings.Num() == 3 && !GateCenter.IsNearlyZero();
     UE_LOG(LogMapOne, Display, TEXT("Map One: %d placements, %d solid asteroids, %d active sleds"),

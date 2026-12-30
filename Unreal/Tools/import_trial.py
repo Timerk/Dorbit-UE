@@ -774,7 +774,7 @@ def basalt(name, data, solid=False):
     channels["BASE_COLOR"] = custom(mat, -520, code + """
         float fade = smoothstep(.22,2.9,reach);
         int id = (int)round(Region);
-        if (id == 0) return stone * lerp(1.,.31,fade);
+        if (id == 0) return stone * lerp(1.,.62,fade);
         // Mineral deposits follow the cut strata and the packed cavity mask.
         float cut = saturate(.18 + .78*Detail.y - .37*Detail.w);
         float3 rock = id == 1 ? lerp(float3(.29,.145,.05),float3(.67,.44,.19),cut)
@@ -789,15 +789,20 @@ def basalt(name, data, solid=False):
     channels["ROUGHNESS"] = custom(mat, 110, """
         int id = (int)round(Region);
         float polish = id == 4 ? .48 : id == 3 ? .31 : id == 6 ? .23 : 0.;
-        return max(.23,Detail.z-polish*(1.-Detail.w));
-    """, 1, Detail=detail, Region=region)
+        float rough = max(.23,Detail.z-polish*(1.-Detail.w));
+        if (id != 4) return rough;
+        // Widen Vashar's highlights where a pixel spans several facets.
+        float3 dx = ddx(N), dy = ddy(N);
+        float spread = min(.36,.5*(dot(dx,dx)+dot(dy,dy)));
+        return saturate(sqrt(sqrt(pow(rough,4.)+spread)));
+    """, 1, Detail=detail, Region=region, N=node(mat, "PixelNormalWS", -1550, 1300))
     channels["EMISSIVE_COLOR"] = custom(mat, -160, """
         float d = distance(PositionCM,Eye) * .00001;
         int id = (int)round(Region);
         float3 haze = id == 1 ? float3(.031,.016,.005) : id == 2 ? float3(.024,.006,.004)
                     : id == 3 ? float3(.022,.031,.04) : id == 4 ? float3(.022,.004,.043)
                     : id == 5 ? float3(.013,.004,.002) : id == 6 ? float3(.002,.03,.017)
-                    : id == 7 ? float3(.002,.014,.011) : float3(.007,.021,.039);
+                    : id == 7 ? float3(.002,.014,.011) : float3(.002,.006,.012);
         float3 scatter = haze * (1.-exp2(-max(d-.11,0.)*1.17));
         float rim = pow(1.-saturate(dot(N,ViewDir)),4.)*(1.-Detail.w);
         if (id == 4) scatter += float3(.16,.008,.14)*rim;
@@ -989,7 +994,10 @@ def skies():
             float depth = saturate(1.-dot(p,p));
             column += depth*depth * (.28+1.5*n*w);
         }
-        return Tint.rgb * column * (end-start)*.26;
+        // Additive gas cannot darken what it covers. Thin it over solid
+        // bodies so distant rock keeps its outline against the bank.
+        float solid = 1.-smoothstep(1000000.,1200000.,Opaque);
+        return Tint.rgb * column * (end-start)*.26 * lerp(1.,Veil,solid);
     """
     fog = custom(mat, 0, code, Eye=node(mat, "CameraPositionWS", -1100, -680),
                  Side=node(mat, "TwoSidedSign", -1100, -890),
@@ -999,6 +1007,7 @@ def skies():
                  Radii=node(mat, "VectorParameter", -1100, 240, parameter_name="Radii",
                             default_value=ue.LinearColor(1,1,1,1)),
                  Tint=node(mat, "VectorParameter", -1100, 450, parameter_name="Tint"),
+                 Veil=node(mat, "ScalarParameter", -1100, 590, parameter_name="Veil", default_value=1.),
                  Vapour=map_texture(mat, SCENE / "vapour.png", 680, "MASKS"))
     finish(mat, EMISSIVE_COLOR=fog)
 
