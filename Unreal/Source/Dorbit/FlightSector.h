@@ -10,6 +10,7 @@
 class UMaterialInstanceDynamic;
 class UPointLightComponent;
 class UDirectionalLightComponent;
+class USkyLightComponent;
 class UStaticMeshComponent;
 class AFlightPilot;
 enum class EFlightImpact;
@@ -89,6 +90,8 @@ private:
     void GateEffects(const FTransform& Gate);
     void SetBackdrop(uint32 MapId);
     void SetBounce(FLinearColor DustTint, uint32 MapId);
+    void LightSector(uint32 MapId);
+    void LightWorks(uint32 MapId);
     void UpdateField();
     void CheckField();
     void BuildDust();
@@ -158,6 +161,8 @@ private:
     TObjectPtr<UDirectionalLightComponent> Sun;
     UPROPERTY()
     TObjectPtr<UDirectionalLightComponent> Bounce;
+    UPROPERTY()
+    TObjectPtr<USkyLightComponent> Fill;
     struct FFreightRun
     {
         UStaticMeshComponent* Sled;

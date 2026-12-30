@@ -72,7 +72,10 @@ float3 horizontal = normalize(cross(float3(0,0,1),sun));
 float2 star = float2(dot(ray,horizontal), dot(ray,cross(sun,horizontal)));
 float spoke = atan2(star.y,star.x);
 float corona = .84 + .07*cos(17.*spoke) + .09*cos(43.*spoke+sin(23.*spoke));
-if (!riftHole && !pulsar) sky += float3(1.,.74,.47) * (.16*pow(mu,8.) + corona*2.7*pow(mu,420.) +
+// Frontier's cold sun keeps a tight halo so the violet gas stays violet.
+bool frontier = region == 3;
+float3 sunHue = frontier ? float3(.76,.88,1.) : float3(1.,.74,.47);
+if (!riftHole && !pulsar) sky += sunHue * ((frontier ? .022 : .16)*pow(mu,8.) + corona*2.7*pow(mu,420.) +
         48.*smoothstep(.99989,.99993,mu) + .6*exp(-abs(star.y)*170.)*pow(mu,53.));
 
 // The two open arenas have no colony or moon. Project onto the tangent

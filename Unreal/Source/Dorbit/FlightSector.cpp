@@ -226,10 +226,12 @@ void AFlightSector::SetBounce(FLinearColor DustTint, uint32 MapId)
     // Keep a cool component even in the hot sectors so steel reads as steel.
     const FLinearColor Blue(.37f,.64f,1.f);
     const float Peak = FMath::Max3(DustTint.R, DustTint.G, DustTint.B);
-    const float Mix = MapId && Peak > 0.f ? .36f : 0.f;
+    const float Mix = MapId && Peak > 0.f ? .62f : 0.f;
     Bounce->SetLightColor(FMath::Lerp(Blue, DustTint / FMath::Max(.01f, Peak), Mix));
-    const FVector Rim = MapId ? -Sun->GetForwardVector() + FVector(.15, .12, -.18)
-                              : FVector(.71, -.67, -.24);
+    // Light travels along the forward vector. Lift the reflected light
+    // from below the flight plane, leaving solar shadows on the top deck.
+    const FVector Rim = MapId ? -Sun->GetForwardVector() + FVector(.15, .12, .02)
+                              : FVector(.71, -.67, .32);
     Bounce->SetWorldRotation(Rim.Rotation());
 }
 
@@ -245,22 +247,20 @@ void AFlightSector::BuildSky()
     Colony->SetMaterial(0, SkySurface);
     Sun = NewObject<UDirectionalLightComponent>(this);
     Bounce = NewObject<UDirectionalLightComponent>(this);
+    Fill = NewObject<USkyLightComponent>(this);
     SetBackdrop(0);
-    Sun->SetLightColor(FLinearColor(1.f,.828f,.658f));
-    Sun->SetIntensity(6.6f);
     Sun->SetForwardShadingPriority(1);
     Sun->SetLightSourceAngle(1.65f);
     Sun->RegisterComponent();
 
-    auto* Fill = NewObject<USkyLightComponent>(this);
-    Fill->SetIntensity(1.72f);
-    Fill->SetLowerHemisphereColor(FLinearColor(.035f,.055f,.092f));
+    // Capture the sky once. Each sector tints it on arrival. The lower half
+    // stands in for light off the belt, so only downward faces gain detail.
+    Fill->SetLowerHemisphereColor(FLinearColor(.082f,.112f,.155f));
     Fill->RegisterComponent();
     Fill->RecaptureSky();
 
     // Broad cool bounce picks out the fractured faces on the shadow side of
     // the basalt. Keep the primary shadow direction fixed to the solar disc.
-    Bounce->SetIntensity(1.74f);
     Bounce->SetLightSourceAngle(14.f);
     Bounce->SetCastShadows(false);
     Bounce->RegisterComponent();
