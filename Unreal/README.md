@@ -2086,6 +2086,83 @@ inside the queue. Direct `trial.py export` still forces a fresh export.
 After changing the exporter, validate a clean export before updating
 `EXPORT_KEY` and `SCENE_HASH` in [scene_cache.py](../tools/scene_cache.py).
 
+### Short feedback cycles
+
+Use the smallest check that covers the edit. Keep the regular `check`,
+packaged and visual acceptance runs before sign-off. The quick modes do
+not validate a complete flight.
+
+| Task | What runs | Prerequisites |
+| --- | --- | --- |
+| `check --logic` | First flight, service controls, station comparison, generators and station rules in a temporary directory | C++17 compiler only |
+| `check --headless` | Editor build and the normal Dorbit automation report with NullRHI, stopping before the rendered flight | Prepared checkout |
+| `check --preview` | Services, Shipyard, Generators and Lasers in one 1280 × 720 editor launch | Editor build tools and GPU |
+| `check --menu-pages Cargo Extras Forecast` | Selected station pages in one launch, in the order given | Editor build tools and GPU |
+
+Run `py -3.12 Unreal/trial.py check --logic` for one serial compiler job
+without Unreal. On Windows it can find VS Build Tools through vswhere.
+Use the workstation queue for editor tasks. For example, with
+`DORBIT_LANE` set as above, run
+`py -3.12 tools/trial_queue.py layout check --menu-pages Shipyard Armory Lasers`.
+See `py -3.12 Unreal/trial.py check --help` for page names.
+
+The editor preview needs no imported scene. It uses an in-memory pilot,
+skips the scenery, ship mesh and flight icons, and freezes flight input.
+Check the PNGs in `Unreal/Saved/Preview-<run>/` for layout. Use the full
+menu and service checks to exercise navigation, save behavior and the
+normal background. A preview never changes player graphics settings.
+
+### Running independent jobs together
+
+Use [trial_wave.py](../tools/trial_wave.py) for a planned batch across
+trusted, independent worktrees. It submits one group at a time through
+the same FIFO. Existing agents can continue using their current launcher.
+Keep each named checkout idle and unchanged until the plan finishes.
+Use absolute paths and save the plan outside the checkouts.
+
+```json
+{
+  "jobs": [
+    ["C:/work/hud", "check", "--menu-pages", "Cargo", "Boosts"],
+    ["C:/work/rules", "check", "--logic"],
+    ["C:/work/tools", "python", "test_import_cache"],
+    ["C:/work/hud", "check", "--headless"]
+  ]
+}
+```
+
+```powershell
+py -3.12 tools/trial_wave.py --dry-run C:/work/jobs.json
+py -3.12 tools/trial_wave.py C:/work/jobs.json
+```
+
+The dry run estimates the next group. Admission uses a fresh CPU and RAM
+sample after acquiring the slot. The Windows scheduler reserves two logical
+processors and 6,000 MiB for other work. It admits up to four jobs, one per
+checkout, with at most one renderer, one headless editor, one explicit
+build, one serial logic suite and three small Python suites. The latter
+are `test_import_cache`, `test_agent_workloads`, `test_service_probe` and
+`test_unreal_trial`. Unreal builds retain their normal build mutex.
+Preparation, full checks, packaging and unclassified trial options run
+alone. Exit 75 means the slot or requested resources were unavailable.
+If a job fails, its peers finish and later groups are cancelled.
+
+The scheduler sets `DORBIT_WORKERS` per child to limit build actions and
+shader workers. Set a smaller positive value in your shell to lower the
+ceiling. Direct runs leave the engine defaults alone unless you set it.
+Admission estimates and worker limits cannot guarantee peak memory use.
+Keep the existing FIFO's game and editor exclusions in place.
+
+For repeated checks of a committed revision, dedicate one or more idle
+worktrees to a pool. Prepare each once with the normal queued `prepare`
+task. Add a top-level `"pool": ["C:/work/warm-a", "C:/work/warm-b"]`
+to the plan and use `["@pool", "check", "--headless"]` for a job.
+Only clean pool entries at the launcher's HEAD with current import
+fingerprints qualify. Use an explicit path to test uncommitted edits.
+The scheduler never resets branches, copies packages or changes checkouts.
+Keep pools private to one FIFO and refresh each entry after changing its
+revision. Each consumes a separate checkout's build and import space.
+
 ### Iterating on materials
 
 Run `py -3.12 Unreal/trial.py prepare` after each batch of edits. It compares

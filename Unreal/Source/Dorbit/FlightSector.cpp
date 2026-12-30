@@ -81,6 +81,17 @@ void AFlightMode::StartPlay()
     AFlightSector* Sector = GetWorld()->SpawnActor<AFlightSector>();
     Super::StartPlay();
 #if WITH_EDITOR
+    if (Sector && Sector->PreviewRun)
+    {
+        // The preview drives the HUD directly. Never tick a flight against an empty sector.
+        if (auto* PC = GetWorld()->GetFirstPlayerController())
+            if (APawn* Pawn = PC->GetPawn())
+            {
+                Pawn->SetActorTickEnabled(false);
+                Pawn->SetActorHiddenInGame(true);
+            }
+        return;
+    }
     // On a fresh import the editor can defer shaders until first use. A
     // material can still be deferred after FinishAllCompilation. Include
     // the pilot and collect the parent of each dynamic material just once.
@@ -296,6 +307,14 @@ void AFlightSector::BeginPlay()
     FString Server;
     const bool bOffline = !FParse::Value(FCommandLine::Get(), TEXT("FlightServer="), Server);
 #if WITH_EDITOR
+    PreviewRun = MenuPreviewRun();
+    if (PreviewRun)
+    {
+        FString Pages;
+        FParse::Value(FCommandLine::Get(), TEXT("DorbitPages="), Pages);
+        Pages.ParseIntoArray(PreviewPages, TEXT("+"), true);
+        return;
+    }
     bCatalog = bOffline && bTest && FApp::IsUnattended() &&
         FParse::Value(FCommandLine::Get(), TEXT("DorbitCatalog="), MotionRun) && MotionRun > 0;
     bFleetMotion = bOffline && bTest && FApp::IsUnattended() &&
@@ -644,6 +663,9 @@ void AFlightSector::RefreshContactModels()
 
 void AFlightSector::ResetTargets()
 {
+#if WITH_EDITOR
+    if (PreviewRun) return;
+#endif
     Motion.Reset();
     ContactJets->ClearInstances();
     ClearSites();
@@ -1077,6 +1099,9 @@ void AFlightSector::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
     TimeInFlight += DeltaSeconds;
+#if WITH_EDITOR
+    if (PreviewRun) return TickMenuPreview();
+#endif
     if (VisibleSector == 0)
     {
         UpdateField();
