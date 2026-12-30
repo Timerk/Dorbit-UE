@@ -1557,6 +1557,19 @@ near Outpost 01.
 | M4 Frontier | M2, M3, M5 | Ravager, Overlord |
 | M5 Last Light | M4 | Needle, Grafter, Custodian |
 
+### Light a sector
+
+`SectorLighting.cpp` holds one light profile for each sector and rift. Arrival
+sets the sun, sky fill, bounce, haze on the rock and tint of hull reflections
+together. Haze and reflections reach the materials through the generated
+`SectorLight` collection, so an older import needs `prepare` again.
+M2 to M5 also have up to eight shadowless work lamps on their structures.
+The rifts have none.
+
+After changing a profile, run `check --catalog` and compare the contact
+chase views and sector places with an earlier set. The stills show colour
+and contrast. They do not measure frame rate.
+
 ### Check a route
 
 Run `py -3.12 Unreal/trial.py check-package` on a fresh package. After
