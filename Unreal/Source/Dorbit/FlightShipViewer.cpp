@@ -1,4 +1,5 @@
 #include "FlightPilot.h"
+#include "HangarBay.h"
 
 #include "Components/SceneCaptureComponent2D.h"
 #include "Components/PointLightComponent.h"
@@ -39,6 +40,7 @@ void AFlightPilot::UpdateShipViewer(APlayerController& PC)
     const uint32 Model = Yard ? ShipIndex : Combat.View.yard.active;
     if (!Area.w || !FApp::CanEverRender())
     {
+        FHangarBay::Clear(*this);
         for (const auto& Light : ViewerLights) Light->DestroyComponent();
         ViewerLights.Reset();
         if (ViewerCamera) ViewerCamera->DestroyComponent();
@@ -95,7 +97,7 @@ void AFlightPilot::UpdateShipViewer(APlayerController& PC)
     const auto ResetView = [&]()
     {
         ViewerYaw = Overview ? 86. : Yard ? 143. : 140.;
-        ViewerPitch = Overview ? -13. : -31.;
+        ViewerPitch = Overview ? -13. : Yard ? -31. : FHangarBay::RestPitch(Model);
         ViewerZoom = 1.;
         Console.zoom = {1.,1.,Now};
         bTurningHull = false;
@@ -173,7 +175,9 @@ void AFlightPilot::UpdateShipViewer(APlayerController& PC)
         ViewerYaw += FMath::RadiansToDegrees(Overview || Yard ? Delta*.09 :
             .12*(FMath::Sin(Now*.46)-FMath::Sin((Now-Delta)*.46)));
     ViewerYaw = FMath::Fmod(ViewerYaw,360.);
-    ViewerPitch = FMath::Clamp(ViewerPitch,-80.,80.);
+    ViewerPitch = FMath::Clamp(ViewerPitch,-80.,Overview || Yard ? 80. : -6.);
+    // The hoist and desk lights continue during the pause after a drag.
+    if (Hangar && Hangar->NeedsUpdate(*this)) ViewerWarmUntil = FMath::Max(ViewerWarmUntil,Now);
     ViewerZoom = FMath::Clamp(ViewerZoom,.65,2.1);
     const FVector Pose(ViewerYaw,ViewerPitch,ViewerZoom);
     const UStaticMesh* Mesh = ViewerHull->GetStaticMesh();
@@ -183,6 +187,7 @@ void AFlightPilot::UpdateShipViewer(APlayerController& PC)
     if (!Mesh || (Now>ViewerWarmUntil && !bNew && Pose.Equals(ViewerPose) && Mips==ViewerPaintMips)) return;
     ViewerPaintMips=Mips;
     ViewerPose = Pose;
+    if (FHangarBay::Show(*this)) return;
     const auto Bounds = Mesh->GetBounds();
     const FVector Centre(0.,0.,500000.);
     ViewerHull->SetWorldLocation(Centre - Bounds.Origin);

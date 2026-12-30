@@ -169,7 +169,7 @@ def validate_assets(files):
                 "M_Strike.uasset", "M_Tracer.uasset", "M_BlastSpark.uasset", "M_Spall.uasset", "M_RocketWake.uasset",
                 "ChartM1.uasset", "ChartM2.uasset", "ChartM3.uasset", "ChartM4.uasset", "ChartM5.uasset",
                 "ChartVG.uasset", "ChartKG.uasset", "ChartSG.uasset", "HudWaymark.uasset", "HudPulse4.uasset", "HudRocket6.uasset",
-                "HullFin.uasset", "HullWedge.uasset", "HullKeel.uasset",
+                "HullFin.uasset", "HullWedge.uasset", "HullKeel.uasset", "M_Hangar.uasset", "LiftSector.uasset",
                 "Pinhole.uasset", "Custodian.uasset", "Wisp.uasset"}
     if not radio_bank.ready() or not radio_bank.fonts_ready() or not radio_bank.console_ready() or not required.issubset(files) or not all(
             (TRIAL / name).is_file() for name in [*files, "Data/collision.json", "Data/map1.json"]):
@@ -185,7 +185,7 @@ def check(engine):
     results = json.loads((report / "index.json").read_text(encoding="utf-8-sig"))
     expected = {"Dorbit.Flight.Replay", "Dorbit.Flight.Waymark", "Dorbit.Flight.Sentinel", "Dorbit.Flight.MapOne",
                 "Dorbit.Flight.Wingman", "Dorbit.Flight.Navigation", "Dorbit.Flight.Menu", "Dorbit.Flight.Console", "Dorbit.Flight.Gamepad", "Dorbit.Flight.LessonBindings",
-                "Dorbit.Flight.FleetArt", "Dorbit.Flight.Cockpit", "Dorbit.Flight.ContactOverlay",
+                "Dorbit.Flight.HangarBay", "Dorbit.Flight.FleetArt", "Dorbit.Flight.Cockpit", "Dorbit.Flight.ContactOverlay",
                 "Dorbit.Flight.ArenaScenery", "Dorbit.Flight.AssaultProjectors", "Dorbit.Flight.Breakup",
                 "Dorbit.Flight.Exhaust", "Dorbit.Flight.EquipmentFX", "Dorbit.Flight.Radio",
                 "Dorbit.Flight.GraphicsReset", "Dorbit.Trial.MeshDecode"}
@@ -961,6 +961,8 @@ def check_menu_gallery(engine):
         folder = frames / str(width)
         folder.mkdir(parents=True)
         started = time.time()
+        if width == 1920:
+            (frames / "Switch").mkdir()
         log = editor_job(engine, f"Console{width}", "-game", "-DorbitMenu", f"-DorbitMenuGallery={run_id}",
                          f"-DorbitJourneyId={run_id + width}", "-windowed", f"-ResX={width}", f"-ResY={height}",
                          "-ForceRes", "-UseFixedTimeStep", "-FPS=60", timeout=480)
@@ -973,6 +975,12 @@ def check_menu_gallery(engine):
             shots += [f"Hull-{name}" for name in FLEET]
             shots += ["Overview-ShipHint", "Shipyard-ShipHint"]
             shots += [f"Frame-{frame:03d}" for frame in range(30)]
+            for i in range(12):
+                check_capture(frames / "Switch" / f"Hull-{i:02d}.png", started)
+            shots += [f"Hull-{i:02d}" for i in range(12)]
+            shots += [f"Orbit-{angle:03d}" for angle in range(0, 360, 45)]
+            shots += ["Near", "Far", "Low", "Reduced"]
+            shots += [f"Turn-{frame:03d}" for frame in range(30)]
         if (f"DORBIT_CONSOLE_OK run={run_id} width={width} shots={len(shots)}" not in log or
                 set(folder.iterdir()) != {folder / f"{shot}.png" for shot in shots}):
             sys.exit(f"Station console gallery incomplete. See {folder}")

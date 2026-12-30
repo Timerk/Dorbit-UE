@@ -91,6 +91,11 @@ void AFlightHUD::DrawConsoleShip(AFlightPilot& P,FStationKit& K)
             TEXT("/Game/Trial/M_ConsoleShip.M_ConsoleShip")),this);
     if (!ConsoleShip) return;
     ConsoleShip->SetTextureParameterValue(TEXT("Capture"),P.ViewerImage);
+    if (P.Hangar)
+    {
+        DrawMaterial(ConsoleShip,(313.+K.Shift)*K.Scale,285.*K.Scale,658.*K.Scale,398.*K.Scale,0,0,1,1);
+        return;
+    }
     const bool Home=P.ConsolePage()==Station::Overview;
     const bool Yard=P.ConsolePage()==int(EServicePanel::Shipyard);
     const double W=Home ? 1020 : Yard ? 1000 : 594;

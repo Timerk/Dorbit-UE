@@ -782,7 +782,7 @@ class TrialLauncherTest(unittest.TestCase):
                     trial.require_assets()
                 files = ["Outpost.uasset", "Waymark.uasset", "M_ConsoleShip.uasset", "M_ConsoleReflection.uasset", "M_Vent.uasset", "M_Solid_BasaltWedge.uasset",
                          "M_ShieldCell.uasset", "M_Strike.uasset", "M_Tracer.uasset", "M_BlastSpark.uasset", "M_Spall.uasset",
-                         "HullFin.uasset", "HullWedge.uasset", "HullKeel.uasset",
+                         "HullFin.uasset", "HullWedge.uasset", "HullKeel.uasset", "M_Hangar.uasset", "LiftSector.uasset",
                          "Pinhole.uasset", "Custodian.uasset", "Wisp.uasset", "M_AlienDrive.uasset",
                          "M_RocketWake.uasset", "ChartM1.uasset", "ChartM2.uasset", "ChartM3.uasset",
                          "ChartM4.uasset", "ChartM5.uasset", "ChartVG.uasset", "ChartKG.uasset", "ChartSG.uasset", "HudWaymark.uasset",

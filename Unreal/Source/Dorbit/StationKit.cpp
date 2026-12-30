@@ -4,6 +4,10 @@
 #include "Engine/Font.h"
 #include "Engine/Texture2D.h"
 #include "GameFramework/HUD.h"
+// A preceding Windows header in a unity build can redirect ImageUtils::LoadImage.
+#ifdef LoadImage
+#undef LoadImage
+#endif
 #include "ImageUtils.h"
 #include "Misc/FileHelper.h"
 #include "OrbitalHUD.h"

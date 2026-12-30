@@ -1441,6 +1441,87 @@ def exhaust():
 
 
 @effect
+def hangar():
+    mat = material("M_Hangar")
+    mat.set_editor_property("two_sided", False)
+    MAT.set_base_material_usage(mat, ue.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
+    def triplet(index):
+        values = node(mat, "PerInstanceCustomData3Vector", -1610, index * 75, data_index=index)
+        pin = node(mat, "VertexInterpolator", -1200, index * 75)
+        connect(values, pin, "")
+        return pin
+
+    paint, finish_data = triplet(0), triplet(3)
+    detail = custom(mat, -740, Path(__file__).with_name("hangar.hlsl").read_text(encoding="utf-8"), 4,
+                    Paint=paint, Finish=finish_data, LocalCM=local_position(mat, False),
+                    PositionCM=node(mat, "WorldPosition", -1440, -350),
+                    Feet=(node(mat, "VectorParameter", -1450, -120, parameter_name="Feet"), "RGBA"),
+                    Weather=map_texture(mat, SECTOR / "surfaces/weather.png", 440, "MASKS"))
+    base = custom(mat, -430, "return Surface.rgb;", Surface=detail)
+    rough = custom(mat, -240, "return Surface.w;", 1, Surface=detail)
+    metal = custom(mat, -60, "return Finish.y;", 1, Finish=finish_data)
+    # A low, fixed ambient term and a broad strip reflected in the steel.
+    # No reflection capture or screen tracing in the preview.
+    emission = custom(mat, 200, """
+        float3 r = reflect(-Eye,N);
+        float3 p = (PositionCM-float3(0,0,500000))*.01;
+        float radius = length(p.xy);
+        float wall = smoothstep(5.,7.6,radius);
+        float strip = pow(saturate(1.-abs(r.z-.52)),16.);
+        float spec = Finish.y*(1.-Surface.w)*(.075+.41*strip);
+        float sky = .5+.5*N.z;
+        float3 indirect = Surface.rgb*(.43+.46*sky+max(0.,Finish.z));
+        float3 ambient = float3(.009,.010,.013)+wall*float3(.011,.010,.010);
+        float azimuth = atan2(p.y,p.x)*3.819719-9.33333;
+        float across = abs(frac(azimuth+.5)-.5)*2.22;
+        float lamp = exp2(-4.6*across-3.1*abs(p.z-1.84))*.17;
+        float tread = exp2(-4.*abs(across-1.1)-2.9*abs(radius-8.19)-2.*abs(p.z))*.35;
+        float3 spill = float3(1.,.37,.092)*(wall*lamp+tread);
+        // Keep the shadows under the belly dense. The back wall picks up
+        // narrow warm pools from the sconces, even when the rim is off.
+        return indirect + ambient + spec*float3(.82,.86,1.) + spill;
+    """, Surface=detail, Finish=finish_data, PositionCM=node(mat, "WorldPosition", -1440, 570),
+                      Eye=node(mat, "CameraVectorWS", -1100, 900),
+                      N=node(mat, "PixelNormalWS", -1100, 700))
+    finish(mat, BASE_COLOR=base, ROUGHNESS=rough, METALLIC=metal, EMISSIVE_COLOR=emission)
+
+
+def lift_sector():
+    # Build one watertight 30 degree sector per side of the open trench.
+    # DRB2 expects Godot axes, metres and one normal per corner.
+    import math
+    import struct
+    import tempfile
+    vertices, indices = [], []
+    def point(radius, angle, height):
+        return (radius * math.sin(angle), height, -radius * math.cos(angle))
+
+    def quad(points, normal):
+        start = len(vertices)
+        for p in points:
+            vertices.append(struct.pack("<14f", *p, *normal, 0, 0, 1, 1, 1, 1, 0, 0))
+        indices.extend(start + i for i in (0, 1, 2, 0, 2, 3))
+
+    for inner, outer in ((.001, 3.60), (3.98, 9.2)):
+        for i in range(10):
+            a, b = math.radians(3*i), math.radians(3*i+3)
+            for z, up in ((0, 1), (-.45, -1)):
+                quad([point(r, t, z) for r, t in ((inner, a), (outer, a), (outer, b), (inner, b))], (0, up, 0))
+            for r, sign in ((inner, -1), (outer, 1)):
+                quad([point(r, t, z) for t, z in ((a, 0), (b, 0), (b, -.45), (a, -.45))],
+                     point(sign, (a+b)*.5, 0))
+        for t, sign in ((0, -1), (math.pi/6, 1)):
+            quad([point(r, t, z) for r, z in ((inner, 0), (outer, 0), (outer, -.45), (inner, -.45))],
+                 point(sign, t+math.pi/2, 0))
+    with tempfile.TemporaryDirectory() as folder:
+        mesh = Path(folder) / "Lift.mesh"
+        mesh.write_bytes(struct.pack("<4I", 0x44524232, 1, len(vertices), len(indices)) +
+                         b"".join(vertices) + struct.pack(f"<{len(indices)}I", *indices))
+        if not ue.DorbitMeshLibrary.import_trial_mesh(str(mesh), "LiftSector", [LIB.load_asset(f"{DEST}/M_Hangar")], False):
+            raise RuntimeError("Failed to build hangar lift")
+
+
+@effect
 def console_ship():
     # SceneColor HDR stores inverse opacity. Composite just the live hull
     # onto the painted deck and compress highlights from the flight lights.
@@ -1492,6 +1573,9 @@ def build():
     groups = json.loads((SCENE / "map1.json").read_text(encoding="utf-8"))["groups"]
     opaque_rocks = {g["mesh"].removesuffix("Far") for g in groups if g["kind"] in {"physical", "belt"}}
     console_ship()
+    hangar()
+    if not RECIPES:
+        lift_sector()
     orbit()
     skies()
     vent()

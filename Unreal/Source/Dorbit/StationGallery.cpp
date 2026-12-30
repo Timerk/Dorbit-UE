@@ -2,6 +2,7 @@
 
 #if WITH_EDITOR
 #include "FlightPilot.h"
+#include "HangarBay.h"
 #include "PilotAccount.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/Texture2D.h"
@@ -9,6 +10,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Misc/App.h"
 #include "UnrealClient.h"
+#include "DynamicRHI.h"
 #include "TextureResource.h"
 
 void AFlightSector::CheckMenuGallery(uint64 Run)
@@ -50,8 +52,6 @@ void AFlightSector::CheckMenuGallery(uint64 Run)
         P.SlotIndex=2;
     }
     const auto& V=P.Combat.View;
-    if (!P.Solo || !P.Guest || V.credits!=3482650 || V.lasers!=3 || V.yard.active!=DorbitFlight::Waymark ||
-        V.bay.owned[2]!=1 || V.revision!=12) return FailProbe(TEXT("Gallery account"));
     static const TCHAR* Names[]={TEXT("Overview"),TEXT("Shipyard"),TEXT("Lasers"),TEXT("Generators")};
     static const TCHAR* Modes[]={TEXT("Hover"),TEXT("Focus"),TEXT("Disabled")};
     static const TCHAR* Pages[]={TEXT("Services"),TEXT("Armory"),TEXT("Foundry"),TEXT("Robots"),TEXT("Forecast"),
@@ -66,9 +66,82 @@ void AFlightSector::CheckMenuGallery(uint64 Run)
     constexpr int HintFirst=HullFirst+DorbitFlight::ShipCatalog.size();
     constexpr int Stills=HintFirst+2;
     const int Shot=MenuStep;
-    if (Shot==(W==1920 ? Stills+30 : 4))
+    // Continue the same isolated fitting page after the regular console pass.
+    // Vary only the displayed model, never the pilot's stored fleet or loadout.
+    constexpr int BayStart=Stills+30, Turn=24, BayCount=Turn+30;
+    const int Displayed=Shot-BayStart-(MotionTick==0 ? 1 : 0);
+    const uint32 Previous=Displayed>=0 && Displayed<12 ? uint32(Displayed) : DorbitFlight::Waymark;
+    if (!P.Solo || !P.Guest || V.credits!=3482650 || V.lasers!=3 ||
+        V.yard.active!=Previous || V.bay.owned[2]!=1 || V.revision!=12)
+        return FailProbe(TEXT("Gallery account"));
+    if (W==1920 && Shot>=BayStart && Shot<BayStart+BayCount)
+    {
+        const int Bay=Shot-BayStart;
+        const int Tick=MotionTick++;
+        auto& Fx=P.Console;
+        Fx.shot=Shot;
+        Fx.now=JourneyTick/60.;
+        Fx.hover=-1;
+        if (!Bay && !Tick)
+        {
+            P.bStation=false;
+            P.OpenConsolePanel(int(Panel::Lasers));
+            P.LaserSlot=0;
+        }
+        const uint32 Model=Bay<12 ? uint32(Bay) : DorbitFlight::Waymark;
+        P.Combat.View.yard.active=Model;
+        P.Deck.Quality=Bay==22 ? 0 : -1;
+        P.Menu.bReducedMotion=Bay==23;
+        if (Bay>=12)
+        {
+            P.ViewerYaw=140.+(Bay<20 ? (Bay-12)*45. : Bay>=Turn ? (Bay-Turn)*.10 : 0.);
+            P.ViewerPitch=Bay==20 ? -10. : FHangarBay::RestPitch(Model);
+            const double Zoom=Bay==20 ? 2.1 : Bay==21 ? .65 : 1.;
+            Fx.zoom={Zoom,Zoom,Fx.now};
+        }
+        P.UpdateShipViewer(*PC);
+        if (Bay<12 && !Tick)
+        {
+            // Capture the switch itself as well as the settled pose below.
+            if (!P.ViewerPaint || P.ViewerPaint->GetNumResidentMips()!=P.ViewerPaint->GetNumMips() ||
+                FScreenshotRequest::IsScreenshotRequested()) return FailProbe(TEXT("First hangar paint frame"));
+            const FString First=FString::Printf(TEXT("Console-%llu/Switch/Hull-%02d.png"),Run,Bay);
+            FScreenshotRequest::RequestScreenshot(FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/First),false,false);
+        }
+        if (Tick<(Bay>Turn ? 1 : 16)) return;
+        if (!P.Hangar || P.ViewerModel!=Model || !P.ViewerImage || FScreenshotRequest::IsScreenshotRequested())
+            return FailProbe(TEXT("Hangar capture state"));
+        const FString Name=Bay<12 ? FString::Printf(TEXT("Hull-%02d"),Bay) :
+            Bay<20 ? FString::Printf(TEXT("Orbit-%03d"),(Bay-12)*45) :
+            Bay==20 ? TEXT("Near") : Bay==21 ? TEXT("Far") : Bay==22 ? TEXT("Low") :
+            Bay==23 ? TEXT("Reduced") : FString::Printf(TEXT("Turn-%03d"),Bay-Turn);
+        const FString File=FString::Printf(TEXT("Console-%llu/1920/%s.png"),Run,*Name);
+        FScreenshotRequest::RequestScreenshot(FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/File),false,false);
+        ++MenuStep;
+        MotionTick=0;
+        return;
+    }
+    if (Shot==(W==1920 ? BayStart+BayCount : 4))
     {
         if (FScreenshotRequest::IsScreenshotRequested()) return;
+        if (W==1920)
+        {
+            // Alternating uncaptured runs, identical pose sequence and HUD.
+            // Exclude warmup, shadow setup and delayed readbacks at each switch.
+            constexpr int Period=90;
+            const int Tick=MotionTick++, Block=Tick/Period, Phase=Tick%Period;
+            if (Block<4)
+            {
+                P.Console.now=JourneyTick/60.;
+                P.bGalleryBareHull=(Block%2)==0;
+                P.ViewerYaw=140.+.05*Phase;
+                P.UpdateShipViewer(*PC);
+                if (Phase>=30)
+                    UE_LOG(LogTemp,Display,TEXT("DORBIT_BAY_GPU block=%d ms=%.4f"),Block,
+                        FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()));
+                return;
+            }
+        }
         UE_LOG(LogTemp,Display,TEXT("DORBIT_CONSOLE_OK run=%llu width=%d shots=%d"),Run,W,Shot);
         bMenuCheck=false;
         FPlatformMisc::RequestExit(false);
@@ -134,7 +207,7 @@ void AFlightSector::CheckMenuGallery(uint64 Run)
         // even when a mesh and render target were successfully allocated.
         TArray<FColor> Centre;
         auto* Resource=P.ViewerImage->GameThread_GetRenderTargetResource();
-        if (!Resource || !Resource->ReadPixels(Centre,FReadSurfaceDataFlags(),FIntRect(340,220,860,600)) ||
+        if (!Resource || !Resource->ReadPixels(Centre,FReadSurfaceDataFlags(),FIntRect(340,220,800,540)) ||
             !Centre.ContainsByPredicate([](FColor Sample){ return Sample.A<64 && (Sample.R>16 || Sample.G>16 || Sample.B>16); }))
             return FailProbe(TEXT("Empty console hull capture"));
     }

@@ -138,6 +138,8 @@ public:
 private:
     friend class AFlightHUD;
     friend class AFlightSector;
+    friend struct FHangarBay;
+    TSharedPtr<struct FHangarBay> Hangar;
 #if !UE_BUILD_SHIPPING
     friend class FIssuedFlightCheck;
     friend class FCampaignCockpitCheck;
@@ -148,6 +150,7 @@ private:
     friend class FMenuSessionCheck;
     TSharedPtr<class FMenuSessionCheck> SessionCheck;
     bool bGalleryProbe = false;
+    bool bGalleryBareHull = false;
 #endif
     TSharedPtr<FFlightLink> Link;
     TSharedPtr<class FFlightEquipmentFX> EquipmentFX;
