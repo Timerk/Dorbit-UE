@@ -1855,6 +1855,43 @@ Preparation then builds the C++ editor target. The first run imports the
 scene into `Unreal/Content/Trial/`. Allow time for shader compilation.
 Keep manual work elsewhere. Run `build` separately after C++ changes.
 
+### Sharing a workstation
+
+Give each agent its own worktree. If the team uses a shared Python FIFO
+launcher, point `DORBIT_LANE` at that same trusted script in every shell.
+It must accept `label -- command [args...]`, hold the machine slot until
+the command finishes and return its exit code. The launcher owns the lock,
+process checks, memory limits and queue. The helper requires this launcher
+and never starts a second queue.
+
+```powershell
+$env:DORBIT_LANE = 'C:\path\to\lane.py'
+py -3.12 tools/trial_queue.py --dry-run world prepare --then check --then check --catalog
+py -3.12 tools/trial_queue.py world prepare --then check --then check --catalog
+```
+
+Each `--then` releases the slot and takes a new place at the back of the
+queue. Other worktrees can run between stages. Keep this checkout unchanged
+until the batch finishes. A failure cancels the remaining submissions.
+Supported tasks are `prepare`, `build`, `check`, `package`, `check-package` and
+`check-pair`. The usual trial launcher still controls private desktop runs
+and timeouts. Submit the batch directly, outside any existing queue slot.
+
+To share the tested Map One export, run `py -3.12 tools/scene_cache.py seed`
+once in a prepared checkout. This uses about 655 MiB under
+`%LOCALAPPDATA%\Dorbit\Scenes`. Queued `prepare` tries to restore this scene
+before normal preparation. For a new checkout without a queue, run
+`py -3.12 tools/scene_cache.py restore` before the usual `trial.py prepare`.
+Each copy has independent files. Existing destinations are left alone.
+No Unreal packages or editor state enter the shared cache.
+
+Both operations check the exporter version, marker, inventory and a pinned
+SHA-256 digest of file paths and contents before publishing the copy.
+An unavailable or incompatible cache falls back to normal preparation
+inside the queue. Direct `trial.py export` still forces a fresh export.
+After changing the exporter, validate a clean export before updating
+`EXPORT_KEY` and `SCENE_HASH` in [scene_cache.py](../tools/scene_cache.py).
+
 ### Iterating on materials
 
 Run `py -3.12 Unreal/trial.py prepare` after each batch of edits. It compares
