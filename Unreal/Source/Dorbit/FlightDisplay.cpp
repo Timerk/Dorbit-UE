@@ -169,7 +169,7 @@ void FFlightDeck::DescribeVideo(int32 Index, FString& Name, FString& Value) cons
 
 float FFlightDeck::HudFactor() const
 {
-    return .01f * FlightDisplay::HudSteps[HudIndex];
+    return FMath::Min(ScaleLimit,AutoScale*(.01f * FlightDisplay::HudSteps[HudIndex]));
 }
 
 #if WITH_DEV_AUTOMATION_TESTS

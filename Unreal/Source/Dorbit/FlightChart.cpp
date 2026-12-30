@@ -1,4 +1,5 @@
 #include "FlightChart.h"
+#include "OrbitalHUD.h"
 #include "InstrumentRules.h"
 
 #include "FlightPilot.h"
@@ -28,7 +29,7 @@ const FBox2D ChartArea({467.,255.}, Plot.Max);
 const FBox2D ResetButton({1425.,66.}, {1572.,114.});
 const FBox2D Back({1587.,66.}, {1866.,114.});
 const FBox2D Tabs[] = {{{54.,148.},{244.,193.}}, {{244.,148.},{468.,193.}}, {{468.,148.},{724.,193.}}};
-const FBox2D RangeButtons[] = {{{1.,2.},{31.,33.}},{{37.,2.},{67.,33.}}};
+const FBox2D RangeButtons[] = {{{1.,2.},{32.,33.}},{{37.,2.},{68.,33.}}};
 const FBox2D ListenButton({975.,900.},{1334.,989.});
 const FBox2D Navigate({1350.,900.},{1866.,989.});
 FBox2D PageButton(int32 I) { return {{65.,225.+I*80.},{439.,295.+I*80.}}; }
@@ -396,8 +397,9 @@ bool AFlightPilot::PollChart(APlayerController& PC)
             if (!bRadar || !bLeft || !bMouse || bSteering || Deck.bPicker) return false;
             const auto Radar = Chart.Radar(Deck, Width/Unit, Height/Unit);
             if (!Radar.IsInside(Mouse)) return false;
-            const double BarScale = FMath::Min(Width / 1920., Height / 1080.) * Deck.BarFactor();
-            if (!Deck.Hidden[FFlightDeck::Bar] && Deck.BarHit(FlightSlots(), Pixel / BarScale,
+            const auto Shown = FlightSlots();
+            const double BarScale = FMath::Min(Width / 1920., Height / 1080.) * Deck.BarFactor(Shown.Num());
+            if (!Deck.Hidden[FFlightDeck::Bar] && Deck.BarHit(Shown, Pixel / BarScale,
                 Width / BarScale, Height / BarScale)) return false;
             for (int32 I = 0; I < 2; ++I)
                 if (RangeButtons[I].IsInside(Mouse-Radar.Min))
@@ -742,38 +744,49 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
     };
     if (!Chart.bOpen)
     {
-        const auto Corner = Chart.Radar(Pilot.Deck,Screen.X,Screen.Y).Min;
-        const auto C = Corner+FVector2D(230.,129.);
+        constexpr double Unit = 1.2;
+        const auto Corner = Chart.Radar(Pilot.Deck,Screen.X,Screen.Y).Min/Unit;
+        Scale *= float(Unit);
+        const FOrbitalHUD Art{*this,*Canvas,Scale,InstrumentMask,LabelFont,KeyFont,Pilot.Menu.bSolidText};
+        const auto C = Corner+FVector2D(192.,107.5);
+        const auto Rail = Corner+FVector2D(1.,2.);
         const int32 Metres = Chart.Ranges[Chart.RangeIndex];
-        Fill(Corner,FVector2D(101.,256.),Ink.CopyWithNewOpacity(.90f));
+        Art.Shade(Rail,{84.,210.},.78f);
+        const auto Key = [&](FBox2D Box, const FString& Name)
+        {
+            Art.Plate(Box.Min,Box.GetSize(),6.,Art.Shadow,Art.Line);
+            Art.Type(Name,Box.GetCenter(),Art.Ink,15.,.5,0.,Box.GetSize().X-6.,false);
+        };
         for (int32 I=0; I<2; ++I)
-            Button({Corner+RangeButtons[I].Min,Corner+RangeButtons[I].Max},I ? TEXT("+") : TEXT("-"));
-        Text(Code(Current)+TEXT("  RADAR"),Corner+FVector2D(3.,50.),Silver,97.,13.,0.,true);
-        Text(Distance(Metres*100.),Corner+FVector2D(3.,72.),White,97.,18.,0.,true);
-        Line(Corner+FVector2D(3.,87.),Corner+FVector2D(99.,87.),Grid);
-        Button({Corner+FVector2D(1.,216.),Corner+FVector2D(100.,256.)},TEXT("Map [M]"));
-        Circle(C,115.,Ink.CopyWithNewOpacity(.86f));
-        Circle(C,115.,Silver,1.5);
-        Circle(C,119.,Grid,1.);
-        Circle(C,109.,Amber.CopyWithNewOpacity(.075f),0.,-2.38,-.76);
+            Key({Corner+RangeButtons[I].Min/Unit,Corner+RangeButtons[I].Max/Unit},I ? TEXT("+") : TEXT("-"));
+        Art.Type(Code(Current)+TEXT("  RADAR"),Rail+FVector2D(2.,40.),Art.Muted,13.,0.,0.,82.,false);
+        Art.Type(Distance(Metres*100.),Rail+FVector2D(2.,59.),Art.Ink,17.);
+        Art.Stroke(Rail+FVector2D(2.,70.),Rail+FVector2D(82.,70.),Art.Line);
+        const FString MapKey = Pilot.Menu.Pad.bActive ? Pilot.Menu.Pad.Label(DorbitFlight::Gamepad::Map) : TEXT("M");
+        Key({Rail+FVector2D(0.,178.),Rail+FVector2D(84.,212.)},TEXT("Map [")+MapKey+TEXT("]"));
+        Art.Mask(0,C,FVector2D(99.),Art.Shadow.CopyWithNewOpacity(.89f));
+        Art.Arc(C,96.,0.,2*UE_DOUBLE_PI,Art.Muted,1.3);
+        Art.Arc(C,100.,0.,2*UE_DOUBLE_PI,Art.Line);
+        Circle(C,92.,Art.Amber.CopyWithNewOpacity(.075f),0.,-2.38,-.76);
         for (int32 I=0; I<4; ++I)
         {
             const double T = (I+.5)*UE_DOUBLE_PI*.5;
-            Circle(C,119.,Amber,3.,T-.16,T+.16);
+            Art.Arc(C,100.,T-.16,.32,Art.Amber,3.);
         }
         for (int32 I=0; I<24; ++I)
         {
             const auto V = DirectionAt(I*UE_DOUBLE_PI/12.);
-            Line(C+V*(I%6 ? 106. : 101.), C+V*109., Silver);
+            Art.Stroke(C+V*(I%6 ? 88. : 84.), C+V*91., Art.Line);
         }
-        for (double R : {36.,73.}) Circle(C,R,Grid,1.);
-        Line(C-FVector2D(108.,0.),C+FVector2D(108.,0.),Grid);
-        Line(C-FVector2D(0.,108.),C+FVector2D(0.,108.),Grid);
-        for (double X : {-9.,9.}) Line(C+FVector2D(X,-122.),C+FVector2D(0.,-129.),White,2.);
-        Triangle(C+FVector2D(-5.,122.),C+FVector2D(5.,122.),C+FVector2D(0.,114.),Amber);
-        const double Sweep = FPlatformTime::Seconds()*1.7;
-        Circle(C,108.,Ice.CopyWithNewOpacity(.03f),0.,Sweep-.62,Sweep);
-        Line(C,C+DirectionAt(Sweep)*108.,Shade(0x23575e));
+        const auto GridTint = Art.Line.CopyWithNewOpacity(.58f);
+        for (double R : {30.,61.}) Art.Arc(C,R,0.,2*UE_DOUBLE_PI,GridTint);
+        Art.Stroke(C-FVector2D(90.,0.),C+FVector2D(90.,0.),GridTint);
+        Art.Stroke(C-FVector2D(0.,90.),C+FVector2D(0.,90.),GridTint);
+        for (double X : {-7.,7.}) Art.Stroke(C+FVector2D(X,-100.),C+FVector2D(0.,-106.),Art.Ink,2.);
+        Triangle(C+FVector2D(-5.,103.),C+FVector2D(5.,103.),C+FVector2D(0.,96.),Art.Amber);
+        const double Sweep = Pilot.Menu.bReducedMotion ? -1.4 : GetWorld()->GetTimeSeconds()*1.7;
+        Circle(C,92.,Ice.CopyWithNewOpacity(.04f),0.,Sweep-.62,Sweep);
+        Art.Stroke(C,C+DirectionAt(Sweep)*92.,Shade(0x39767c));
         int32 Counts[2]{};
         // Preserve the leader and the original ship-relative projection.
         // Lock, waypoint, then other contacts. Draw the lock brackets last.
@@ -793,24 +806,40 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
                 const auto Direction = Flat.GetSafeNormal();
                 if (V.squared() > Span*Span)
                 {
-                    if (bActive) Arrow(C+Direction*98.,Direction*9.,TintFor(Pin));
+                    if (bActive) Arrow(C+Direction*81.,Direction*9.,TintFor(Pin));
                     continue;
                 }
                 if (Pin.Key.kind == Kind::Hostile) ++Counts[0];
                 if (Pin.Key.kind == Kind::Pilot) ++Counts[1];
-                const auto Foot = Direction*(101.*FMath::Loge(1.+63.*Flat.Size()/Span)/FMath::Loge(64.));
-                const auto Point = Foot-FVector2D(0.,FMath::Clamp(V.z/Span*101.,-28.,28.));
-                const auto Anchor = Point.GetSafeNormal()*FMath::Min(Point.Size(),101.);
+                const auto Foot = Direction*(84.*FMath::Loge(1.+63.*Flat.Size()/Span)/FMath::Loge(64.));
+                const auto Point = Foot-FVector2D(0.,FMath::Clamp(V.z/Span*84.,-28.,28.));
+                const auto Anchor = Point.GetSafeNormal()*FMath::Min(Point.Size(),84.);
                 const auto Spot = DorbitFlight::Instruments::separate({Anchor.X,Anchor.Y}, bActive,
                     Occupied.GetData(), Occupied.Num());
                 Occupied.Add(Spot);
                 const auto At = C + FVector2D(Spot.x,Spot.y);
                 Line(C+Foot,At,TintFor(Pin)*.45f);
-                Mark(At,Pin,5.5);
+                if (FMath::Abs(V.z) > Span*.06)
+                {
+                    const double Side = V.z > 0. ? -1. : 1.;
+                    for (double X : {-3.5,3.5})
+                        Art.Stroke(At+FVector2D(X,Side*7.),At+FVector2D(0.,Side*10.),TintFor(Pin),1.35);
+                }
+                const auto Axis = (At-C).GetSafeNormal();
+                const double Echo = FVector2D::DotProduct(Axis,DirectionAt(Sweep));
+                if (!Pilot.Menu.bReducedMotion && Echo > .91)
+                    Art.Mask(2,At,FVector2D(18.),TintFor(Pin).CopyWithNewOpacity((Echo-.91)*5.));
+                if (bActive) Art.Mask(2,At,FVector2D(19.),Art.Amber.CopyWithNewOpacity(.45f));
+                Mark(At,Pin,4.5);
                 if (bActive) Locks.Add(At);
             }
         }
-        for (const auto& At : Locks) Brackets(At,10.);
+        for (const auto& At : Locks)
+            for (double X : {-9.,9.}) for (double Y : {-9.,9.})
+            {
+                Art.Stroke(At+FVector2D(X,Y),At+FVector2D(X*.45,Y),Art.Amber,1.6);
+                Art.Stroke(At+FVector2D(X,Y),At+FVector2D(X,Y*.45),Art.Amber,1.6);
+            }
         Arrow(C,{0.,-11.},White);
         const auto Hazard = boundary(Ship, Pilot.Combat.View.exposure);
         if (Hazard.outside())
@@ -821,17 +850,17 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
             if (Flat.SizeSquared() > Inward.squared() * .0001)
             {
                 const auto Inbound = Flat.GetSafeNormal();
-                Arrow(C+Inbound*97., Inbound*11., EnemyColor);
-                Arrow(C+Inbound*97., Inbound*6., White);
+                Arrow(C+Inbound*81., Inbound*11., EnemyColor);
+                Arrow(C+Inbound*81., Inbound*6., White);
             }
         }
         for (int32 I=0; I<2; ++I)
         {
-            const auto At = Corner+FVector2D(10.,118.+I*51.);
-            const auto Tint = Counts[I] ? (I ? FriendColor : EnemyColor) : Silver;
-            if (I) Circle(At,4.,Tint); else Diamond(At,5.,false);
-            Text(I ? TEXT("ALLIES") : TEXT("HOSTILES"),At+FVector2D(14.,0.),Tint,76.,13.);
-            Text(Number(Counts[I]),At+FVector2D(14.,23.),Tint,76.,19.,0.,true);
+            const auto At = Rail+FVector2D(8.,95.+I*43.);
+            const auto Tint = I ? Art.Muted : EnemyColor;
+            if (I) Art.Mask(0,At,FVector2D(3.5),Tint); else Diamond(At,4.,false);
+            Art.Type(I ? TEXT("ALLIES") : TEXT("HOSTILES"),At+FVector2D(12.,0.),Tint,13.,0.,0.,64.,false);
+            Art.Type(Number(Counts[I]),At+FVector2D(12.,21.),Tint,18.);
         }
         return;
     }

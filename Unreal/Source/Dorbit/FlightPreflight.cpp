@@ -12,7 +12,6 @@
 
 namespace
 {
-constexpr float BerthX = 46, BerthWidth = 246, BerthY = 171, BerthPitch = 47;
 enum EBerthRow { Depart, Services, Yard, Logbook, Home, Companion, TradeRow = Companion };
 
 struct FLessonKeys
@@ -84,26 +83,16 @@ void AFlightPilot::PollPreflight(APlayerController& PC)
     const auto Pressed = [&](FKey Key) { return PC.WasInputKeyJustPressed(Key) || Menu.Pad.Navigate(Key); };
     const int32 Count = (Escort || Link) ? 6 : 5;
     int32& Row = FirstFlight.Row;
-    if (Pressed(EKeys::Up) || Pressed(EKeys::Down) || Pressed(EKeys::Tab))
+    if (ConsoleHit < 0 && (Pressed(EKeys::Up) || Pressed(EKeys::Down) || Pressed(EKeys::Tab)))
     {
         Row = (Row + Count + (Pressed(EKeys::Up) ? -1 : 1)) % Count;
         return;
     }
     int32 Choice = INDEX_NONE;
     if (Link && (Pressed(EKeys::F8) || Menu.Pad.Tap(DorbitFlight::Gamepad::LT))) Choice = TradeRow;
-    else if (Pressed(EKeys::LeftMouseButton))
-    {
-        int32 W = 0, H = 0;
-        PC.GetViewportSize(W, H);
-        const FFlightMenuLayout Layout(W, H);
-        FVector2D Mouse;
-        if (Layout.Scale <= 0 || !PC.GetMousePosition(Mouse.X, Mouse.Y)) return;
-        const auto Point = (Mouse - Layout.Offset) / Layout.Scale;
-        const int32 Index = FMath::RoundToInt((Point.Y - BerthY) / BerthPitch);
-        if (Index < 0 || Index >= Count || Point.X < BerthX || Point.X > BerthX + BerthWidth ||
-            FMath::Abs(Point.Y - BerthY - Index * BerthPitch) > 20.f) return;
-        Choice = Index;
-    }
+    else if (ConsoleHit == Station::Start) Choice = Depart;
+    else if (ConsoleHit == Station::Partner) Choice = Companion;
+    else if (ConsoleHit >= 0) return;
     else if (Pressed(EKeys::Enter)) Choice = Row;
     else if (Pressed(EKeys::B) || Pressed(EKeys::I)) Choice = Services;
     else if (Pressed(EKeys::Seven)) Choice = Yard;
@@ -209,122 +198,6 @@ void AFlightPilot::CoachFlight(APlayerController& PC, float Seconds)
             Used |= FFirstFlight::Bit(I);
     }
     FirstFlight.Teach(Fight.campaign.state.step, Eligible, Used, Seconds);
-}
-
-void AFlightHUD::DrawPreflight(const AFlightPilot& Pilot)
-{
-    using Stage = FFirstFlight::EStage;
-    const auto& Visit = Pilot.FirstFlight;
-    const auto& Fight = Pilot.Combat.View;
-    const auto& Model = DorbitFlight::ShipCatalog[Fight.yard.active];
-    const auto* Mission = Fight.campaign.state.current();
-    const FFlightMenuLayout Layout(Canvas->SizeX, Canvas->SizeY);
-    const float S = Layout.Scale;
-    const FLinearColor Ink(.006f, .014f, .025f, .97f), Tile(.023f, .047f, .068f), Ice(.2f, .81f, 1.f);
-    const FLinearColor Amber(1.f, .43f, .045f), White(.94f, .97f, 1.f), Soft(.54f, .70f, .78f);
-    const auto Box = [&](float X, float Y, float W, float H, FLinearColor Color)
-    {
-        DrawRect(Color, Layout.Offset.X + X * S, Layout.Offset.Y + Y * S, W * S, H * S);
-    };
-    const auto Text = [&](const FString& Run, float X, float Y, float Room, FLinearColor Color,
-                          float Size = .58f, bool bTitle = false)
-    {
-        UFont* Face = bTitle ? SpeedFont.Get() : MenuFont.Get();
-        float W = 0.f, H = 0.f;
-        Canvas->TextSize(Face, Run, W, H);
-        Size = FMath::Min(Size, Room / FMath::Max(W, 1.f));
-        const auto Point = Layout.Offset + FVector2D(X, Y - H * Size * .5f) * S;
-        FCanvasTextItem Item(FVector2D(FMath::RoundToFloat(Point.X), FMath::RoundToFloat(Point.Y)),
-            FText::FromString(Run), Face, Color);
-        Item.Scale = FVector2D(Size * S);
-        Canvas->DrawItem(Item);
-    };
-    const bool bAvailable = Visit.Stage == Stage::Ready && !Pilot.Action && !Pilot.Weapon &&
-        !Pilot.bSaveError && !Fight.rescue;
-    const bool bAway = Visit.Stage == Stage::Unavailable;
-    const auto Button = [&](int32 Index, const TCHAR* Name, const TCHAR* Key, bool bEnabled = true)
-    {
-        const float Y = BerthY + Index * BerthPitch;
-        const bool bFocus = Visit.Row == Index;
-        Box(BerthX, Y - 20, BerthWidth, 40, bFocus && bEnabled ? Amber : Tile);
-        if (bFocus) Box(BerthX, Y - 20, 3, 40, Amber);
-        Text(Name, BerthX + 12, Y, 163, !bEnabled ? Soft : bFocus ? Ink : White, .70f);
-        Text(Pilot.Menu.Pad.bActive ? (bFocus ? TEXT("A") : TEXT("")) : Key, BerthX + 183, Y, 55, bFocus && bEnabled ? Ink : Ice, .51f);
-    };
-
-    // Leave the active hull framed in the centre of the live camera view.
-    Box(26, 26, 286, 488, Ink);
-    Box(26, 26, 286, 3, Amber);
-    if (!Pilot.Link && !Pilot.GuestWarning.IsEmpty())
-        Text(Pilot.GuestWarning, 46, 60, 246, Amber);
-    else Text(Pilot.Link ? TEXT("PRIVATE MULTIPLAYER") : TEXT("OFFLINE GUEST   /   LOCAL SAVE"), 46, 60, 246, Ice);
-    Text(TEXT("PREFLIGHT"), 46, 94, 246, White, .92f, true);
-    Text(Pilot.bSaveError ? TEXT("Save failed. Flight paused.") :
-        bAway ? TEXT("Dock unavailable. Return to flight.") :
-        Fight.rescue ? TEXT("Awaiting rescue at Outpost 01") :
-        Visit.Stage == Stage::Departing ? TEXT("Waiting for launch clearance") :
-        Visit.Stage == Stage::Berthing ? TEXT("Requesting a berth") :
-        bAvailable ? TEXT("OUTPOST 01   /   DOCKED") : TEXT("Waiting for station"), 46, 125, 246, Amber);
-    Button(Depart, bAway ? TEXT("Continue flight") : TEXT("Launch"), TEXT("Enter"), bAvailable || bAway);
-    Button(Services, TEXT("Station services"), TEXT("B"), bAvailable);
-    Button(Yard, TEXT("Shipyard"), TEXT("7"), bAvailable);
-    Button(Logbook, TEXT("Campaign journal"), TEXT("L"), bAvailable);
-    Button(Home, TEXT("Main menu"), TEXT("F7"));
-    if (Pilot.Escort)
-        Button(Companion, Pilot.Escort->enabled ? TEXT("Wingman bot on") : TEXT("Wingman bot off"), TEXT("Backspace"));
-    else if (Pilot.Link)
-    {
-        const auto& Trade = Fight.trade;
-        const bool bInvite = Trade.partner && !Trade.invitation && !Trade.joined;
-        Button(TradeRow, bInvite ? TEXT("Review invitation") : TEXT("Player trade"), TEXT("F8"),
-            Visit.CanTrade(Pilot.Link->Ready(), Pilot.Drive.Ship.docked != 0, Pilot.Action || Pilot.Weapon, Fight.rescue != 0));
-        if (!Trade.partner && FPlatformTime::Seconds() < Pilot.TradeNoticeUntil)
-            Text(TradeMessage(Trade.result), 46, 438, 246, Ice, .51f);
-        else if (bInvite)
-            Text(FString::Printf(TEXT("Pilot %u    /    %s to review"), Trade.partner,
-                Pilot.Menu.Pad.bActive ? TEXT("LT") : TEXT("F8")), 46, 438, 246, Amber, .51f);
-        else if (Pilot.Menu.Pad.bActive)
-            Text(TEXT("LT    Open trade"), 46, 438, 246, Ice, .51f);
-    }
-    Box(46, 450, 246, 1, Tile);
-    Text(Pilot.Menu.Pad.bActive ? TEXT("D-pad    Select     A    Open") : TEXT("Up / Down    Select     Enter    Open"), 46, 469, 246, Soft);
-    Text(Pilot.Menu.Pad.bActive ? TEXT("Start    Help and settings") : TEXT("F6    Help and settings"), 46, 491, 246, Soft);
-
-    Box(648, 26, 286, 245, Ink);
-    Box(648, 26, 286, 3, Ice);
-    Text(TEXT("ACTIVE SHIP"), 668, 57, 246, Ice);
-    Text(UTF8_TO_TCHAR(Model.name), 668, 90, 246, White, .82f, true);
-    const float Maximum = Fight.skills.hull(Model.hull);
-    Text(FString::Printf(TEXT("Hull   %.0f / %.0f     Shield   %.0f"), Fight.pilotHull, Maximum,
-        Fight.pilotShield), 668, 125, 246, White);
-    Box(668, 141, 246, 4, Tile);
-    Box(668, 141, 246 * FMath::Clamp(Fight.pilotHull / Maximum, 0.f, 1.f), 4, Ice);
-    Text(FString::Printf(TEXT("Lasers   %d     Rounds   %d"), Fight.lasers, Fight.rounds), 668, 172, 246, Soft);
-    Text(FString::Printf(TEXT("Cargo   %d / %u"), Fight.cargo, DorbitFlight::shipHold(Fight)), 668, 198, 246, Soft);
-    Box(668, 218, 246, 1, Tile);
-    Text(FString::Printf(TEXT("%u CR"), Fight.credits), 668, 242, 246, Amber, .75f);
-
-    Box(648, 291, 286, 223, Ink);
-    Box(648, 291, 286, 3, Amber);
-    Text(!Mission ? TEXT("CAMPAIGN COMPLETE") : !Fight.campaign.state.step ?
-        TEXT("FIRST FLIGHT") : TEXT("RESUME MISSION"), 668, 322, 246, Amber);
-    Text(Mission ? UTF8_TO_TCHAR(Mission->title) : TEXT("Free flight"), 668, 354, 246, White, .78f);
-    FString Goal = Mission ? UTF8_TO_TCHAR(Mission->objective) : TEXT("Explore the sectors and hunt with your crew.");
-    for (int32 Line = 0; Line < 3 && !Goal.IsEmpty(); ++Line)
-    {
-        int32 Cut = Goal.Len();
-        if (Cut > 32 && Line != 2)
-        {
-            Cut = 32;
-            while (Cut > 0 && Goal[Cut] != ' ') --Cut;
-            if (!Cut) Cut = 32;
-        }
-        Text(Goal.Left(Cut), 668, 385 + 22 * Line, 246, Soft);
-        Goal.RightChopInline(Cut);
-        Goal.TrimStartInline();
-    }
-    Box(668, 456, 246, 1, Tile);
-    Text(Pilot.Menu.Pad.bActive ? TEXT("In flight    /    Start    Controls and HUD") : TEXT("In flight    /    F5    Controls and HUD"), 668, 485, 246, Ice);
 }
 
 void AFlightHUD::DrawLesson(const AFlightPilot& Pilot, float Scale, float W, float H)

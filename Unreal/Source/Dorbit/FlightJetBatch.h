@@ -17,6 +17,23 @@ struct FFlightJetBatch
 
     bool IsEmpty() const { return Poses.IsEmpty(); }
 
+    // Keep the hostile ribbon on the flight line and its hot head facing
+    // the camera. Negative red selects the bolt profiles in M_AlienDrive.
+    void Bolt(FVector Source, FVector Tip, float Fade)
+    {
+        const FVector View = Camera - Tip;
+        const double Width = FMath::Clamp(.033 * View.Size(), 85., 255.);
+        const FVector Delta = (Tip - Source).GetClampedToMaxSize(11000.);
+        if (Delta.SizeSquared() > 1.)
+        {
+            Poses.Emplace(FRotationMatrix::MakeFromXZ(Delta, View).ToQuat(),
+                Tip - Delta*.5, FVector(Delta.Size()*.01, Width*.01, 1.));
+            Colours.Append({-1.f, Fade, 0.f});
+        }
+        Poses.Emplace(FRotationMatrix::MakeFromZ(View).ToQuat(), Tip, FVector(Width*.012));
+        Colours.Append({-1.f, Fade, 1.f});
+    }
+
     void Append(const FVector& Origin, const FVector& Axis, double Radius, double Length, const FLinearColor& Light)
     {
         const FVector Eye = (Camera - Origin).GetSafeNormal();

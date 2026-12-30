@@ -297,7 +297,7 @@ void FMenuSessionCheck::Tick(AFlightPilot& Pilot, APlayerController& PC)
         }
         if (!bTrade && !bRejoin && !Pilot.Drive.Ship.docked) return Finish(TEXT("Expected docked issued pilot"));
         Attempt.Reset();
-        Tap(EKeys::Enter, PreviousOwner ? EStep::Held : EStep::Entered);
+        Tap(Pilot.Drive.Ship.docked ? EKeys::Right : EKeys::Enter, PreviousOwner ? EStep::Held : EStep::Entered);
         break;
     case EStep::Entered:
         if (Menu.Visible() || !Link || !Link->Ready()) return Finish(TEXT("Enter flight failed"));

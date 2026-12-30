@@ -49,7 +49,7 @@ void AFlightSector::CheckPreferences()
 
     struct FTap { FKey Key; const TCHAR* Capture = nullptr; int32 FlightScale = 0; };
     static const FTap Edit[] = {
-        {EKeys::Enter}, {EKeys::B}, {EKeys::Five}, {EKeys::Escape}, {EKeys::Enter}, // Accept Sentinel, launch
+        {EKeys::Right}, {EKeys::B}, {EKeys::Five}, {EKeys::Escape}, {EKeys::Enter}, // Accept Sentinel, launch
         {EKeys::F6}, {EKeys::Down}, {EKeys::Down}, {EKeys::Left}, // Effects
         {EKeys::Down}, {EKeys::Right}, {EKeys::Down}, {EKeys::Left}, // Ambience, master
         {EKeys::Down}, {EKeys::Right}, {EKeys::Down}, {EKeys::Right, TEXT("Mixer.png")},
@@ -65,7 +65,7 @@ void AFlightSector::CheckPreferences()
         {EKeys::F5}, {EKeys::Right, TEXT("Graphics.png")}, {EKeys::Escape}
     };
     static const FTap Replay[] = {
-        {EKeys::Enter}, {EKeys::Enter}, {EKeys::W}, {EKeys::W}, {EKeys::H},
+        {EKeys::Right}, {EKeys::Enter}, {EKeys::W}, {EKeys::W}, {EKeys::H},
         {EKeys::Tab, TEXT("HUD130.png"), 130}
     };
     if (Menu.bSaveFailed || Deck.bSaveFailed || Deck.bReadFailed) return Fail(TEXT("settings I/O"));

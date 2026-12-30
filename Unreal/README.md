@@ -108,6 +108,20 @@ log records camera poses and lens angles. These staged stills support
 visual review. Gameplay reachability, material fidelity, real-time motion
 and approval need separate evidence.
 
+Run `py -3.12 Unreal/trial.py check --sector-motion` for two moving
+chase views each of M2, M3, M4, M5, Vashar, Korrath and Sylith, in that
+order. The private editor check writes 840 Full HD PNGs to
+`Unreal/Saved/SectorMotion-*/`. Play `Frame-000.png` through `Frame-839.png`
+at 30 FPS. Each 120-frame block starts high on the catalog approach and
+cuts after 60 frames to a closer pass beneath the hub or arena exit.
+The log records the chase camera pose, lens and range for every frame.
+
+The isolated gallery moves the Waymark along scripted paths at 60 Hz
+with the ordinary camera, HUD and scenery. Review silhouette, lighting,
+occlusion and shimmer within each take. The cuts omit setup and warmup.
+These staged passes cannot establish route accessibility, input response,
+combat readability or real-time performance.
+
 For a motion review, run `py -3.12 Unreal/trial.py check --motion`.
 The private editor flight writes 300 numbered Full HD PNG frames under
 `Unreal/Saved/Motion-*/`. Allow about 1 GB per run. View the sequence
@@ -122,6 +136,37 @@ Play them at 30 FPS to check launch separation, convergence and wake decay.
 The check also verifies ammunition, four outcomes and smoke expiry.
 Repeat with `check --salvo-side` to look down on the same Scouts from
 above the patrol. Each run creates a separate capture directory.
+
+Run `py -3.12 Unreal/trial.py check --banking` for left and right chase
+views of all 12 player hulls. The private editor stages each start and
+Sentinel lock in the unsaved gallery. It holds Shift with A or D at 60 Hz
+and triggers laser fire after reaching full boost for the single Ward I
+fitting. Inspect the 24 Full HD stills in `Unreal/Saved/Banking-*/` for
+hull and exhaust clearance above the quickbar and a readable lock during
+the pulse. The log records speed, roll, lens and target pixel. These
+samples do not measure motion quality or frame pacing.
+
+Run `py -3.12 Unreal/trial.py check --haven-motion` for a continuous
+Havenframe departure from slot 1, the second berth in the first row.
+The private editor gallery stages the hull, berth and opening cue.
+The pilot runs the normal 4.25 s departure and returns to chase view.
+Play `Unreal/Saved/Haven-*/Launch-000.png` through `Launch-149.png` at
+30 FPS. Check the pad lift, the built-in exterior cut at frame 063,
+roof clearance near 102 and the quickbar below the rear pods from 128.
+The probe checks the camera and quickbar draw path at 60 Hz. Visual
+clearance still needs review. This clip does not test buying the ship,
+requesting launch or multiplayer synchronization.
+
+Run `py -3.12 Unreal/trial.py check --contact-motion` to record the M2
+Skirmisher and Vashar Shardling (catalog 075 and 120). Play the 240 Full HD
+PNGs in `Unreal/Saved/ContactMotion-*/` at 30 FPS. The two four-second
+takes stage a Waymark 279 m away, then use strafe, Tab and Space with the
+ordinary HUD and combat rules. Arena setup skips the first wave countdown.
+Compare the planet and starfield views before lock, at lock, on first hit,
+shield break, hull hit and destruction. The corresponding frame numbers are
+000/014/024/037/050/063 and 120/134/144/170/183/209. Inspect the complete
+clips for readability through glare. Fixed-step capture cannot measure
+real-time performance.
 
 Run `py -3.12 Unreal/trial.py check --fleet-motion` to compare all twelve
 player hulls on the same departure. The private editor flight uses the

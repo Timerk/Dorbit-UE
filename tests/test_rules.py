@@ -56,6 +56,9 @@ class GameRulesTest(unittest.TestCase):
     def test_drive_visuals(self):
         self.run_rules("drive_visuals")
 
+    def test_sector_inspection(self):
+        self.run_rules("sector_inspection")
+
     def test_first_flight(self):
         self.run_rules("first_flight")
 

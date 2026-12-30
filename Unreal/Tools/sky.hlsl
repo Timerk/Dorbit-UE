@@ -1,36 +1,5 @@
 // UE material Custom expression. Directions use X forward and Z up.
-// Sample the wrap seam with explicit derivatives so the nebula keeps its detail.
 float3 ray = normalize(-ViewDir);
-float2 pano = float2(atan2(ray.y, ray.x) * 0.15915494 + 0.5, acos(clamp(ray.z,-1,1)) * 0.31830989);
-float2 dx = ddx(pano), dy = ddy(pano);
-dx.x -= round(dx.x);
-dy.x -= round(dy.x);
-float3 gas = Texture2DSampleGrad(Nebula, NebulaSampler, pano, dx, dy).rgb;
-// A tilted galactic plane. Use different projections for the luminous band
-// and its cold foreground dust, so no panorama seam cuts through the rift.
-float height = dot(ray,normalize(float3(.12,-.56,1.)));
-float2 p = float2(.89*ray.y+.44*ray.z-.26*ray.x,height);
-float warpX = Texture2DSample(NoiseMap,NoiseMapSampler,p*.55+.37).r-.5;
-float warpY = Texture2DSample(NoiseMap,NoiseMapSampler,p.yx*.72-.21).r-.5;
-float2 q = p+float2(warpX,warpY)*.18;
-float cloud = Texture2DSample(NoiseMap,NoiseMapSampler,q*1.4).r;
-float fold = Texture2DSample(NoiseMap,NoiseMapSampler,q.yx*3.1+.095*cloud).r;
-float tip = Texture2DSample(NoiseMap,NoiseMapSampler,q*7.3+.06*fold).r;
-float dust = Texture2DSample(NoiseMap,NoiseMapSampler,q.yx*17.+.049*tip).r;
-float grit = Texture2DSample(NoiseMap,NoiseMapSampler,q*43.+.035*dust).r;
-float density = dot(float4(cloud,fold,tip,dust),float4(.48,.27,.15,.07))+.03*grit;
-float ridge = height+.24*warpY+.088*(fold-.5)+.028*(tip-.5);
-float milky = exp2(-9.*abs(ridge))*(.2+1.65*density);
-float rift = smoothstep(.28,.65,density)*exp2(-24.*abs(ridge-.02));
-float veil = 1.-.94*rift;
-float hot = pow(saturate(density+.085),4.) * milky;
-float3 tint = lerp(float3(.008,.066,.115),float3(.113,.058,.049),smoothstep(.15,.62,ray.z+warpX*.7));
-float3 sky = float3(.0015,.0029,.007) + gas*float3(.065,.067,.054);
-sky += tint * (milky*.57 + hot*2.7) + float3(.068,.123,.15)*hot*dust;
-sky = sky*veil + float3(.004,.006,.012)*rift;
-
-// Separate the diffuse nebula from the stars. Warm mining dust, the
-// ashen belt and the three rifts follow SectorBackdrop's colour families.
 int region = (int)round(SectorId);
 bool riftHole = region == 4;
 bool pulsar = region == 6;
@@ -42,10 +11,105 @@ float3 scatter = region == 1 ? float3(1.,.60,.22) :
                  riftHole ? float3(.61,.19,1.) :
                  forge ? float3(1.,.23,.07) :
                  pulsar ? float3(.12,.95,.82) : float3(.16,.88,.61);
-if (region != 0)
+
+bool mining = region >= 1 && region <= 3;
+float3 gasRay = ray;
+if (mining)
 {
-    float haze = dot(sky,float3(.24,.58,.18));
-    sky = lerp(sky,haze*(scatter*1.35+.08),region == 3 ? .78 : .67);
+    // Rotate the painting in world space. Bearing, elevation and roll
+    // place bright fronts beside the approach and patrol directions.
+    float3x3 frame;
+    if (region == 1) // Outer Patrol (-167, -45, -159 degrees)
+        frame = float3x3(-.688984,-.159064,-.707107,
+                           .036900, .966656,-.253404,
+                           .723837,-.200684,-.660141);
+    else if (region == 2) // Debris Fields (65, -27, 155)
+        frame = float3x3( .376556, .807526,-.453990,
+                           .902479,-.209134, .376556,
+                           .209134,-.551511,-.807526);
+    else // Frontier (138, 47, 48)
+        frame = float3x3(-.506824, .456346, .731354,
+                          -.043835,-.860935, .506824,
+                           .860935, .224811, .456346);
+    gasRay = mul(frame,ray);
+}
+
+// Take the short longitude derivative across the panorama seam.
+float2 pano = float2(atan2(gasRay.y,gasRay.x)*.15915494+.5,acos(clamp(gasRay.z,-1,1))*.31830989);
+float2 dx = ddx(pano), dy = ddy(pano);
+dx.x -= round(dx.x);
+dy.x -= round(dy.x);
+float3 sky;
+float milky, veil;
+[branch] if (mining)
+{
+    // Crossfade the overlapping ends of the painting without mirroring its ridges.
+    float2 uv = float2(.02+.96*pano.x,pano.y);
+    dx.x *= .96;
+    dy.x *= .96;
+    float3 face = Texture2DSampleGrad(Nebula,NebulaSampler,uv,dx,dy).rgb;
+    float3 bank = Texture2DSampleLevel(Nebula,NebulaSampler,uv,4.6).rgb;
+    float edge = min(pano.x,1.-pano.x);
+    [branch] if (edge < .018)
+    {
+        uv.x += pano.x < .5 ? .96 : -.96;
+        float blend = .5*(1.-smoothstep(0.,.018,edge));
+        face = lerp(face,Texture2DSampleGrad(Nebula,NebulaSampler,uv,dx,dy).rgb,blend);
+        bank = lerp(bank,Texture2DSampleLevel(Nebula,NebulaSampler,uv,4.6).rgb,blend);
+    }
+    // Blue carries the extended gas, green the hot fronts. Dark knots
+    // in front of a bright bank absorb the light behind them.
+    float gas = dot(face,float3(.09,.32,.59));
+    float glow = dot(bank,float3(.09,.32,.59));
+    // Break up the long soft edges in the painting. Project in world
+    // space so the fine structure continues across the longitude wrap.
+    float2 flow = gasRay.xy+gasRay.z*float2(.35,-.73);
+    float curl = Texture2DSample(NoiseMap,NoiseMapSampler,flow*2.7+.26*glow).r-.5;
+    float wisp = Texture2DSample(NoiseMap,NoiseMapSampler,flow.yx*9.3+.32*curl).r-.5;
+    gas *= 1.+(.52*curl+.27*wisp)*(1.-.4*gas);
+    float front = max(0.,gas-glow);
+    veil = 1.-.86*smoothstep(.018,.245,glow-gas);
+    milky = glow*.48;
+    float body = gas*(.23+.72*gas)+glow*.15;
+    float3 tint = region == 1 ? float3(.62,.27,.046) :
+                  region == 2 ? float3(.47,.092,.047) : float3(.135,.084,.344);
+    float3 rim = region == 1 ? float3(.47,.263,.077) :
+                 region == 2 ? float3(.39,.149,.087) : float3(.173,.127,.326);
+    float aim = max(ray.x,abs(dot(ray,float3(.49,-.706,.51))));
+    float light = (1.-.76*smoothstep(.83,.988,aim))/(1.+.47*glow);
+    float poles = smoothstep(0.,.06,min(pano.y,1.-pano.y));
+    sky = float3(.0006,.0007,.0011)+(tint*body+rim*front)*light*poles*veil;
+}
+else
+{
+    float3 gas = Texture2DSampleGrad(Nebula, NebulaSampler, pano, dx, dy).rgb;
+    // A tilted galactic plane. Use different projections for the luminous band
+    // and its cold foreground dust, so no panorama seam cuts through the rift.
+    float height = dot(ray,normalize(float3(.12,-.56,1.)));
+    float2 p = float2(.89*ray.y+.44*ray.z-.26*ray.x,height);
+    float warpX = Texture2DSample(NoiseMap,NoiseMapSampler,p*.55+.37).r-.5;
+    float warpY = Texture2DSample(NoiseMap,NoiseMapSampler,p.yx*.72-.21).r-.5;
+    float2 q = p+float2(warpX,warpY)*.18;
+    float cloud = Texture2DSample(NoiseMap,NoiseMapSampler,q*1.4).r;
+    float fold = Texture2DSample(NoiseMap,NoiseMapSampler,q.yx*3.1+.095*cloud).r;
+    float tip = Texture2DSample(NoiseMap,NoiseMapSampler,q*7.3+.06*fold).r;
+    float dust = Texture2DSample(NoiseMap,NoiseMapSampler,q.yx*17.+.049*tip).r;
+    float grit = Texture2DSample(NoiseMap,NoiseMapSampler,q*43.+.035*dust).r;
+    float density = dot(float4(cloud,fold,tip,dust),float4(.48,.27,.15,.07))+.03*grit;
+    float ridge = height+.24*warpY+.088*(fold-.5)+.028*(tip-.5);
+    milky = exp2(-9.*abs(ridge))*(.2+1.65*density);
+    float rift = smoothstep(.28,.65,density)*exp2(-24.*abs(ridge-.02));
+    veil = 1.-.94*rift;
+    float hot = pow(saturate(density+.085),4.) * milky;
+    float3 tint = lerp(float3(.008,.066,.115),float3(.113,.058,.049),smoothstep(.15,.62,ray.z+warpX*.7));
+    sky = float3(.0015,.0029,.007) + gas*float3(.065,.067,.054);
+    sky += tint * (milky*.57 + hot*2.7) + float3(.068,.123,.15)*hot*dust;
+    sky = sky*veil + float3(.004,.006,.012)*rift;
+    if (region != 0)
+    {
+        float haze = dot(sky,float3(.24,.58,.18));
+        sky = lerp(sky,haze*(scatter*1.35+.08),.67);
+    }
 }
 
 // Subpixel stars fade with the pixel footprint. Vary luminosity and temperature independently.
@@ -125,8 +189,10 @@ if (!riftHole && !pulsar) sky += float3(1.,.74,.47) * (.16*pow(mu,8.) + corona*2
         float jet = abs(disc.x)/(.063+abs(disc.y)*.048);
         float stream = exp2(-jet*jet)*exp2(-abs(disc.y)*.7);
         float core = exp2(-9.*r*r);
-        sky += float3(.11,.78,.85)*(gap+exp2(-r*1.8)) +
-               float3(.6,2.,2.4)*stream + float3(6.,9.,10.)*core;
+        // Reserve white for the unresolved pulsar, keeping the belt and
+        // outflows behind the silhouettes crossing them.
+        sky += float3(.036,.24,.21)*(gap+exp2(-r*1.8)) +
+               float3(.14,.49,.43)*stream + float3(1.,2.,1.8)*core*core*core;
     }
     return sky;
 }
@@ -153,6 +219,7 @@ float3 radial = along*ray - center;
 float altitude = length(radial) - radius;
 float dusk = smoothstep(-.21,.48,dot(radial/radius,sun));
 float3 air = (region == 0 ? float3(.065,.42,.89) : scatter*.74) * (.042+dusk);
+if (region == 1 || giant || forge) air *= .26;
 if (along>0 && altitude<240.)
 {
     if (altitude<0.)
@@ -170,10 +237,18 @@ if (along>0 && altitude<240.)
             float edge = min(stoneUV.x,1.-stoneUV.x);
             float3 seam = Texture2DSampleLevel(Moon,MoonSampler,float2(1.-stoneUV.x,stoneUV.y),mip).rgb;
             mineral = lerp(mineral,seam,.5*(1.-smoothstep(0.,.018,edge)));
+            if (forge)
+            {
+                // The scan contains two terraced mines at (.10,.58) and
+                // (.90,.54). Blend in unworked crust over both on Korrath.
+                float pit = length(float2(edge-.10,(stoneUV.y-.56)*.5));
+                float3 crust = Texture2DSampleLevel(Moon,MoonSampler,stoneUV+float2(.35,0.),mip).rgb;
+                mineral = lerp(crust,mineral,smoothstep(.058,.088,pit));
+            }
             float relief = dot(mineral,float3(.3,.57,.13));
             float3 land = region == 1 ? float3(.61,.35,.15) :
                           region == 2 ? float3(.49,.19,.12) :
-                          forge ? float3(.24,.086,.047) : float3(.43,.44,.47);
+                          forge ? float3(.24,.058,.015) : float3(.43,.44,.47);
             float3 rock = land*(.18+relief*3.1);
             float field = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,uv*float2(12.,6.),mip+.8).r;
             float3 emission = 0.;
@@ -210,10 +285,12 @@ if (along>0 && altitude<240.)
                 // through the crust. Convert Godot's breach to UE axes.
                 float crater = length(n-normalize(float3(-.725,-.62,.30)));
                 float basin = 1.-smoothstep(.24,.51,crater+.18*(field-.5));
-                float cracks = exp2(-95.*abs(field-.54+.096*(relief-.16)));
-                float lava = (basin*(.27+field*field*2.7)+cracks*.7)*(.48+relief*3.);
-                rock *= 1.-basin;
-                emission = float3(2.1,.37,.025)*lava;
+                float cracks = exp2(-115.*abs(field-.54+.096*(relief-.16)));
+                float lava = (.27+field*field*2.7)*(.48+relief*3.);
+                rock *= 1.-.81*basin;
+                // Compress the broad heat bloom separately from the thin seams.
+                emission = float3(.32,.048,.002)*basin*lava/(1.+.82*lava)
+                         + float3(.98,.19,.018)*cracks*(.56+relief);
             }
             else
             {
@@ -221,22 +298,41 @@ if (along>0 && altitude<240.)
                 // faces the arrival gate, a quarter turn from the others.
                 float2 site = region==3 ? n.xz : n.yz;
                 float facing = region==3 ? n.y : -n.x;
+                float2 bed = stoneUV*float2(9.,5.)+region*2.3;
+                float shelf = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,bed,mip).r;
                 float pit = length((site-float2(-.12,.08))*float2(1.,1.4));
+                pit *= 1.+.14*(field-.5)+.10*(shelf-.5);
                 float pixel = footprint*along/radius/max(.1,grazing);
                 float cut = (1.-smoothstep(.11,.125,pit))*step(0.,facing)*(region==2 ? .8 : 1.);
                 float steps = .5+.5*sin(pit*974.)*(1.-smoothstep(.002,.007,pixel));
-                float2 bed = stoneUV*float2(9.,5.)+region*2.3;
-                float shelf = Texture2DSampleLevel(NoiseMap,NoiseMapSampler,bed,mip).r;
                 float crest = 1.-abs(2.*Texture2DSampleLevel(NoiseMap,NoiseMapSampler,bed*4.+field*.38,mip+.7).r-1.);
                 rock *= .48+.7*shelf+.42*crest;
+                if (region == 1)
+                {
+                    // Wind-stripped bands curve around the same pole as
+                    // the dust ring. Keep the mineral scan in the ridges.
+                    float latitude = dot(n,normalize(float3(-.234,.238,.943)))+.038*field+.018*shelf;
+                    float band = .5+.27*sin(23.*latitude)+.14*sin(49.*latitude+.6)+.08*sin(92.*latitude);
+                    rock *= lerp(float3(.45,.30,.24),float3(1.05,.94,.84),band);
+                }
                 rock = lerp(rock,land*(.13+.47*steps)*(.35+6.*pit),cut);
                 // Work lights trace the rim through the terminator.
                 float lamps = .5+.5*cos(32.*atan2(site.y-.08,site.x+.12));
-                emission = float3(.95,.49,.11)*cut*lamps*smoothstep(.096,.11,pit);
+                float night = 1.-smoothstep(0.,.28,dot(n,sun));
+                emission = float3(.95,.49,.11)*cut*lamps*night*smoothstep(.096,.11,pit);
                 float frost = region==3 ? smoothstep(.5,.84,abs(n.z)+.24*(shelf-.5)) : 0.;
                 rock = lerp(rock,float3(.64,.74,.82)*(.4+crest*.48),frost);
             }
             float lambert = saturate(dot(n,sun)+.21*(relief-.16));
+            if (region == 1 || giant || forge)
+            {
+                // Targets and white beams often cross the day side.
+                // Compress highlights without lifting the night side.
+                float terminator = dot(n,sun)+.09*(relief-.16);
+                lambert = smoothstep(-.05,.15,terminator)*saturate(terminator);
+                rock *= (giant ? .37 : .29)/(1.+.82*max(rock.r,max(rock.g,rock.b)));
+                if (!forge) emission *= .45;
+            }
             float3 bounce = float3(.002,.004,.009)+scatter*.012;
             sky = emission + bounce + rock*(.022+1.04*lambert) + air*pow(1.-grazing,3.);
         }
@@ -297,7 +393,7 @@ if (along>0 && altitude<240.)
             float edges = smoothstep(.68,.74,r)*(1.-smoothstep(.94,.99,r));
             float side = dot(disk,sun);
             float lit = side>0. ? 1. : smoothstep(.60,.65,length(disk-sun*side));
-            float3 dustLight = float3(.51,.36,.19)*(.48+.82*bands)*(.09+.91*lit);
+            float3 dustLight = float3(.23,.135,.048)*(.48+.82*bands)*(.09+.91*lit);
             sky = lerp(sky,dustLight,edges*bands*.77);
         }
     }

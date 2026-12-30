@@ -2,6 +2,7 @@
 
 #include "FlightLink.h"
 #include "FlightPilot.h"
+#include "StationKit.h"
 #include "CanvasItem.h"
 #include "Engine/Canvas.h"
 #include "Engine/Font.h"
@@ -166,7 +167,7 @@ bool FFlightMenu::RequestsMainMenu(APlayerController& PC) const
     if (!bOpen || bReleasing || !PC.WasInputKeyJustPressed(EKeys::LeftMouseButton)) return false;
     int32 W = 0, H = 0;
     PC.GetViewportSize(W, H);
-    const FFlightMenuLayout Layout(W, H);
+    const FFlightMenuLayout Layout(W, H,true);
     FVector2D Mouse;
     if (Layout.Scale <= 0 || !PC.GetMousePosition(Mouse.X, Mouse.Y)) return false;
     const auto P = (Mouse - Layout.Offset) / Layout.Scale;
@@ -230,7 +231,7 @@ bool FFlightMenu::Poll(APlayerController& PC, bool bEscapeOpens)
         {
             int32 W = 0, H = 0;
             PC.GetViewportSize(W, H);
-            const FFlightMenuLayout Layout(W, H);
+            const FFlightMenuLayout Layout(W, H,true);
             FVector2D Mouse;
             if (Layout.Scale > 0 && PC.GetMousePosition(Mouse.X, Mouse.Y))
             {
@@ -268,10 +269,10 @@ bool FFlightMenu::Poll(APlayerController& PC, bool bEscapeOpens)
 void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
 {
     const auto& Menu = Pilot.Menu;
-    const FFlightMenuLayout Layout(Canvas->SizeX, Canvas->SizeY);
+    const FFlightMenuLayout Layout(Canvas->SizeX, Canvas->SizeY,true);
     const float S = Layout.Scale;
-    const FLinearColor White(.89f, .96f, 1.f), Soft(.54f, .72f, .82f), Ice(.18f, .85f, 1.f);
-    const FLinearColor Amber(1.f, .61f, .19f), Navy(.006f, .019f, .038f), Tile(.015f, .045f, .076f);
+    const auto White = FStationKit::Ink, Soft = FStationKit::Muted, Ice = FStationKit::Amber;
+    const auto Amber = FStationKit::Amber, Navy = FStationKit::Header, Tile = FStationKit::Field;
     const auto Box = [&](float X, float Y, float Width, float Height, FLinearColor Color)
     {
         DrawRect(Color, Layout.Offset.X + X * S, Layout.Offset.Y + Y * S, Width * S, Height * S);
@@ -288,7 +289,6 @@ void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
         Item.Scale = FVector2D(Size * S);
         Canvas->DrawItem(Item);
     };
-    DrawRect(FLinearColor(0, .003f, .008f, .68f), 0, 0, Canvas->SizeX, Canvas->SizeY);
     Box(28, 17, 904, 506, Navy);
     Box(28, 17, 904, 3, Ice);
     const auto& Pad = Menu.Pad;

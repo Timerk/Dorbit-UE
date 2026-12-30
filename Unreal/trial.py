@@ -83,7 +83,7 @@ def checked_log(log):
     content = log.read_text(encoding="utf-8-sig", errors="replace")
     if any(item in content for item in ("Fatal error:", "LogPython: Error:", "LogFlightTrial: Error:", "LogFlightLink: Error:",
                                         "LogFlightCatalog: Error:", "LogMapOne: Error:", "LogIssuedFlight: Error:", "LogMenuSession: Error:",
-                                        "LogShaderCompilers: Error:", "LogMaterial: Error:", "Failed to compile Material",
+                                        "LogEnhancedInput: Error:", "LogShaderCompilers: Error:", "LogMaterial: Error:", "Failed to compile Material",
                                         "Default Material will be used", "Missing bUsedWith", "missing usage flag")):
         sys.exit(f"Errors in {log}")
     return content
@@ -124,6 +124,8 @@ def sign_files(thumbprint, files):
 def prepare(engine, full=False):
     export("--reuse")
     radio_bank.prepare()
+    radio_bank.prepare_fonts()
+    radio_bank.prepare_console()
     build(engine)
     import_assets(engine, full)
 
@@ -163,13 +165,13 @@ def require_assets():
 def validate_assets(files):
     # Earlier Map One imports have a valid file list but lack the effects
     # and opaque belt material referenced by the flight scene.
-    required = {"M_Vent.uasset", "M_Solid_BasaltWedge.uasset", "M_ShieldCell.uasset", "M_AlienDrive.uasset",
-                "M_Strike.uasset", "M_Tracer.uasset", "M_Spall.uasset", "M_RocketWake.uasset",
+    required = {"M_ConsoleShip.uasset", "M_ConsoleReflection.uasset", "M_Vent.uasset", "M_Solid_BasaltWedge.uasset", "M_ShieldCell.uasset", "M_AlienDrive.uasset",
+                "M_Strike.uasset", "M_Tracer.uasset", "M_BlastSpark.uasset", "M_Spall.uasset", "M_RocketWake.uasset",
                 "ChartM1.uasset", "ChartM2.uasset", "ChartM3.uasset", "ChartM4.uasset", "ChartM5.uasset",
                 "ChartVG.uasset", "ChartKG.uasset", "ChartSG.uasset", "HudWaymark.uasset", "HudPulse4.uasset", "HudRocket6.uasset",
                 "HullFin.uasset", "HullWedge.uasset", "HullKeel.uasset",
                 "Pinhole.uasset", "Custodian.uasset", "Wisp.uasset"}
-    if not radio_bank.ready() or not required.issubset(files) or not all(
+    if not radio_bank.ready() or not radio_bank.fonts_ready() or not radio_bank.console_ready() or not required.issubset(files) or not all(
             (TRIAL / name).is_file() for name in [*files, "Data/collision.json", "Data/map1.json"]):
         sys.exit("Run the prepare task first. The trial asset import is incomplete or out of date.")
 
@@ -182,8 +184,9 @@ def check(engine):
                "-TestExit=Automation Test Queue Empty", f"-ReportExportPath={report}")
     results = json.loads((report / "index.json").read_text(encoding="utf-8-sig"))
     expected = {"Dorbit.Flight.Replay", "Dorbit.Flight.Waymark", "Dorbit.Flight.Sentinel", "Dorbit.Flight.MapOne",
-                "Dorbit.Flight.Wingman", "Dorbit.Flight.Navigation", "Dorbit.Flight.Menu", "Dorbit.Flight.Gamepad", "Dorbit.Flight.LessonBindings",
+                "Dorbit.Flight.Wingman", "Dorbit.Flight.Navigation", "Dorbit.Flight.Menu", "Dorbit.Flight.Console", "Dorbit.Flight.Gamepad", "Dorbit.Flight.LessonBindings",
                 "Dorbit.Flight.FleetArt", "Dorbit.Flight.Cockpit", "Dorbit.Flight.ContactOverlay",
+                "Dorbit.Flight.ArenaScenery", "Dorbit.Flight.AssaultProjectors", "Dorbit.Flight.Breakup",
                 "Dorbit.Flight.Exhaust", "Dorbit.Flight.EquipmentFX", "Dorbit.Flight.Radio",
                 "Dorbit.Flight.GraphicsReset", "Dorbit.Trial.MeshDecode"}
     passed = {test["fullTestPath"] for test in results["tests"] if test["state"] == "Success"}
@@ -195,12 +198,14 @@ def check(engine):
     check_flight(log, SAVED, started)
 
 
-def check_motion(engine, salvo=False, side=False):
+def check_motion(engine, salvo=False, side=False, blast=False):
     require_assets()
     build(engine)
     run_id = time.time_ns()
     folder, option, count, receipt = ("Salvo", "SalvoMotion", 120, "DORBIT_SALVO_OK frames=120") if salvo else (
         "Motion", "Motion", 300, "DORBIT_TRIAL_SMOKE_OK")
+    if blast:
+        folder, option, count, receipt = "Blast", "BlastMotion", 390, "DORBIT_BLAST_OK frames=390 hud=1"
     frames = SAVED / f"{folder}-{run_id}"
     frames.mkdir(parents=True)
     started = time.time()
@@ -209,6 +214,10 @@ def check_motion(engine, salvo=False, side=False):
                      "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60")
     if receipt not in log:
         sys.exit("Motion flight did not complete")
+    if blast:
+        check_catalog_images(frames, [f"Frame-{i:03d}.png" for i in range(count)], started)
+        print(count, "staged 1080p combat frames at 30 Hz in", frames)
+        return
     for frame in range(count):
         check_capture(frames / f"Frame-{frame:03d}.png", started)
     print(count, "frames at 30 frames per second in", frames)
@@ -249,7 +258,59 @@ def catalog_shots():
             number += 1
 
 
-def check_catalog(engine):
+def select_views(text, count):
+    """Turn a list like 5,175-190 into sorted catalog numbers."""
+    numbers = set()
+    for part in text.split(","):
+        match = re.fullmatch(r"(\d+)(?:-(\d+))?", part)
+        first, last = (int(match[1]), int(match[2] or match[1])) if match else (1, 0)
+        if first > last or last >= count:
+            sys.exit(f"Select catalog views from 0 to {count - 1}, such as 5,175-190")
+        numbers.update(range(first, last + 1))
+    return sorted(numbers)
+
+
+HUD_VARIANTS = {
+    "720": (1280, 720, ()), "1440": (2560, 1440, ()),
+    "115": (1920, 1080, ("-Hud115", "-HudKeys")),
+    "130": (1920, 1080, ("-Hud130", "-HudKeys", "-HudPad")),
+    "reduced": (1920, 1080, ("-HudReduced", "-HudVision")),
+    "motion": (1920, 1080, ("-HudMotion",)),
+}
+
+
+def check_hud_gallery(engine, variant=None):
+    require_assets()
+    build(engine)
+    run_id = time.time_ns()
+    report = SAVED / f"HUDTests-{run_id}"
+    tests = ["Dorbit.Flight.ContactOverlay", "Dorbit.Flight.Cockpit"]
+    editor_job(engine, "HUDTests", "-nullrhi", f"-ExecCmds=Automation RunTests {'+'.join(tests)}; Quit",
+               "-TestExit=Automation Test Queue Empty", f"-ReportExportPath={report}")
+    results = json.loads((report / "index.json").read_text(encoding="utf-8-sig"))
+    passed = {test["fullTestPath"] for test in results["tests"] if test["state"] == "Success"}
+    if results["failed"] or not passed.issuperset(tests):
+        sys.exit(f"Missing or failed cockpit tests. See {report}")
+    frames = SAVED / f"HUDGallery-{run_id}"
+    frames.mkdir(parents=True)
+    started = time.time()
+    width, height, flags = HUD_VARIANTS.get(variant, (1920, 1080, ()))
+    log = editor_job(engine, "HUDGallery", "-game", "-DorbitSmoke", f"-DorbitHUDGallery={run_id}",
+                     "-windowed", f"-ResX={width}", f"-ResY={height}", *flags, "-UseFixedTimeStep", "-FPS=60", timeout=360)
+    shots = (["Calm", "Combat", "Critical", "Boss", "Hunt", "Entrance", "Rescue"] if variant != "motion" else
+             [f"Frame-{frame:03d}" for frame in range(98)])
+    if f"DORBIT_HUD_OK run={run_id} shots={len(shots)}" not in log:
+        sys.exit("HUD gallery did not finish")
+    check_catalog_images(frames, [f"{name}.png" for name in shots], started, size=(width, height))
+    print("Cockpit tests passed and HUD stills captured in", frames)
+
+
+def check_catalog(engine, views=None):
+    shots = list(catalog_shots())
+    selection = ()
+    if views:
+        shots = [shots[number] for number in select_views(views, len(shots))]
+        selection = (f"-DorbitCatalogViews={views}",)
     require_assets()
     build(engine)
     run_id = time.time_ns()
@@ -257,30 +318,113 @@ def check_catalog(engine):
     frames.mkdir(parents=True)
     started = time.time()
     log = editor_job(engine, "Catalog", "-game", "-DorbitSmoke", f"-DorbitCatalog={run_id}",
-                     "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60", timeout=900)
-    shots = list(catalog_shots())
+                     *selection, "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60", timeout=900)
     receipts = [f"DORBIT_CATALOG_SHOT {stem} map={sector} mesh={mesh} paint={paint} hud={hud}"
                 for stem, sector, mesh, paint, hud in shots]
     receipts.append(f"DORBIT_CATALOG_OK run={run_id} shots={len(shots)}")
     if re.findall(r"DORBIT_CATALOG_(?:SHOT|OK)\b[^\r\n]*", log) != receipts:
         sys.exit("Catalog poses, meshes, HUD states or completion receipt missing or out of order")
-    expected = [f"{shot[0]}.png" for shot in shots]
+    check_catalog_images(frames, [f"{shot[0]}.png" for shot in shots], started)
+    print(len(shots), "staged 1080p catalog views in", frames)
+
+
+def check_sector_motion(engine):
+    require_assets()
+    build(engine)
+    run_id = time.time_ns()
+    frames = SAVED / f"SectorMotion-{run_id}"
+    frames.mkdir(parents=True)
+    started = time.time()
+    log = editor_job(engine, "SectorMotion", "-game", "-DorbitSmoke", f"-DorbitSectorMotion={run_id}",
+                     "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60", timeout=1200)
+    receipts = []
+    for site, sector in CATALOG_SITES[1:]:
+        for view in ("Approach", "Reverse"):
+            for tick in range(0, 120, 2):
+                receipts.append(f"DORBIT_SECTOR_FRAME {len(receipts):03d} {site} {view} map={sector} tick={tick} hud=1")
+    count = len(receipts)
+    receipts.append(f"DORBIT_SECTOR_OK run={run_id} takes=14 frames={count}")
+    if re.findall(r"DORBIT_SECTOR_(?:FRAME|OK)\b[^\r\n]*", log) != receipts:
+        sys.exit("Sector motion frames or completion receipt missing or out of order")
+    check_catalog_images(frames, [f"Frame-{i:03d}.png" for i in range(count)], started)
+    print(count, "staged 1080p sector frames at 30 Hz in", frames)
+
+
+def check_catalog_images(frames, expected, started, *, distinct=None, size=(1920, 1080)):
     errors = {path.name for path in frames.iterdir()} ^ set(expected)
     if errors:
         sys.exit(f"Unexpected or missing catalog files in {frames}: {sorted(errors)[:5]}")
     seen = {}
     for name in expected:
         path = frames / name
-        check_capture(path, started)
+        check_capture(path, started, *size)
         data = path.read_bytes()
         if not data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR") or not data.endswith(
                 b"\x00\x00\x00\x00IEND\xaeB\x60\x82"):
             sys.exit(f"Incomplete catalog PNG: {path}")
+        if distinct is not None and name not in distinct:
+            continue
         digest = hashlib.sha256(data).hexdigest()
         if digest in seen:
             sys.exit(f"Duplicate catalog image: {path} matches {seen[digest]}")
         seen[digest] = name
-    print(len(shots), "staged 1080p views of 12 hulls, 23 roles and eight destinations in", frames)
+
+
+def gallery_probe(engine, option, folder, timeout):
+    require_assets()
+    build(engine)
+    run_id = time.time_ns()
+    frames = SAVED / f"{folder}-{run_id}"
+    frames.mkdir(parents=True)
+    started = time.time()
+    log = editor_job(engine, option, "-game", "-DorbitSmoke", f"-Dorbit{option}={run_id}",
+                     "-windowed", *FULL_HD, "-UseFixedTimeStep", "-FPS=60", timeout=timeout)
+    return run_id, frames, started, log
+
+
+# Completed frames after acquisition, first hit, shield loss, hull hit and kill.
+CONTACT_CUES = (
+    ("Skirmisher", ((0, 0, 1200, 2500), (14, 0, 1200, 2500), (24, 1, 304, 2276),
+                    (37, 2, 0, 1460), (50, 3, 0, 340), (63, 4, 0, 0))),
+    ("Shardling", ((120, 0, 2000, 4000), (134, 0, 2000, 4000), (144, 1, 1104, 3776),
+                   (170, 3, 0, 2640), (183, 4, 0, 1520), (209, 6, 0, 0))),
+)
+
+
+def check_contact_motion(engine):
+    run_id, frames, started, log = gallery_probe(engine, "ContactMotion", "ContactMotion", 900)
+    stages = ("Free", "Lock", "Shield", "Break", "Hull", "Kill")
+    receipts = [f"DORBIT_CONTACT_CUE frame={frame:03d} {name} {stage} shots={shots} shield={shield} hull={hull}"
+                for name, cues in CONTACT_CUES for stage, (frame, shots, shield, hull) in zip(stages, cues, strict=True)]
+    receipts.append(f"DORBIT_CONTACT_OK run={run_id} frames=240")
+    if re.findall(r"DORBIT_CONTACT_(?:CUE|OK)\b[^\r\n]*", log) != receipts:
+        sys.exit("Contact motion cues or receipt missing, incorrect or out of order")
+    check_catalog_images(frames, [f"Frame-{i:03d}.png" for i in range(240)], started)
+    print("Skirmisher and Shardling encounters at 30 FPS in", frames)
+
+
+def check_banking(engine):
+    run_id, frames, started, log = gallery_probe(engine, "Banking", "Banking", 900)
+    stems = [f"{i*2+j:02d}-{hull}-{side}" for i, hull in enumerate(FLEET)
+             for j, side in enumerate(("Left", "Right"))]
+    receipts = [f"DORBIT_BANK_SHOT {stem} boost=1 fire=1 bar=1" for stem in stems]
+    receipts.append(f"DORBIT_BANK_OK run={run_id} shots={len(stems)}")
+    if re.findall(r"DORBIT_BANK_(?:SHOT|OK)\b[^\r\n]*", log) != receipts:
+        sys.exit("Banking passes, HUD or completion receipt missing or out of order")
+    check_catalog_images(frames, [f"{stem}.png" for stem in stems], started)
+    print("Both banks at full boost with live laser fire for each hull in", frames)
+
+
+def check_haven_motion(engine):
+    run_id, frames, started, log = gallery_probe(engine, "HavenMotion", "Haven", 600)
+    receipts = [f"DORBIT_HAVEN_FRAME {n:03d} tick={n * 2} bar={int(n >= 128)}" for n in range(150)]
+    receipts.append(f"DORBIT_HAVEN_OK run={run_id} model=Havenframe slot=1 frames=150")
+    if re.findall(r"DORBIT_HAVEN_(?:FRAME|OK)\b[^\r\n]*", log) != receipts:
+        sys.exit("Havenframe launch, hotbar transition or completion receipt missing or out of order")
+    names = [f"Launch-{n:03d}.png" for n in range(150)]
+    # The pad and the chase hold can legitimately render repeated images.
+    check_catalog_images(frames, names, started, distinct=set(names[4:129]))
+    print("Staged Havenframe launch from berth 1 and HUD return at 30 FPS in", frames)
 
 
 def check_fleet_motion(engine):
@@ -807,6 +951,43 @@ def check_outpost_result(log, captures, started, output=None):
         check_images(captures, ("AlphaSide.png", "BravoArrival.png", "BravoSide.png"), started, output)
 
 
+def check_menu_gallery(engine):
+    require_assets()
+    build(engine)
+    run_id = time.time_ns()
+    frames = SAVED / f"Console-{run_id}"
+    main = ["Overview", "Shipyard", "Lasers", "Generators"]
+    for width, height in ((1920, 1080), (1280, 720), (2560, 1440)):
+        folder = frames / str(width)
+        folder.mkdir(parents=True)
+        started = time.time()
+        log = editor_job(engine, f"Console{width}", "-game", "-DorbitMenu", f"-DorbitMenuGallery={run_id}",
+                         f"-DorbitJourneyId={run_id + width}", "-windowed", f"-ResX={width}", f"-ResY={height}",
+                         "-ForceRes", "-UseFixedTimeStep", "-FPS=60", timeout=480)
+        shots = [f"{page}-Hover" for page in main]
+        if width == 1920:
+            shots += [f"{page}-{state}" for state in ("Focus", "Disabled") for page in main]
+            shots += ["Services", "Armory", "Foundry", "Robots", "Forecast", "Research", "Extras", "Shipping",
+                      "Cargo", "Boosts", "Campaign", "RollCall", "Hunts", "Galaxy", "Engineering", "Settings",
+                      "Connection", "Quit", "Reset"]
+            shots += [f"Hull-{name}" for name in FLEET]
+            shots += ["Overview-ShipHint", "Shipyard-ShipHint"]
+            shots += [f"Frame-{frame:03d}" for frame in range(30)]
+        if (f"DORBIT_CONSOLE_OK run={run_id} width={width} shots={len(shots)}" not in log or
+                set(folder.iterdir()) != {folder / f"{shot}.png" for shot in shots}):
+            sys.exit(f"Station console gallery incomplete. See {folder}")
+        stills = set()
+        for shot in shots:
+            path = folder / f"{shot}.png"
+            check_capture(path, started, width, height)
+            data = path.read_bytes()
+            if not data.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82") or (not shot.startswith("Frame-") and data in stills):
+                sys.exit(f"Incomplete or repeated console image: {path}")
+            if not shot.startswith("Frame-"):
+                stills.add(data)
+    print("Station console gallery:", frames)
+
+
 def check_menu(engine):
     require_assets()
     build(engine)
@@ -1145,12 +1326,20 @@ def main():
     parser.add_argument("--network", choices=PAIR_NETWORK, help="Measure the two check-pair clients on loopback")
     parser.add_argument("--certificate", help="Signing certificate thumbprint for sign or sign-package")
     parser.add_argument("--small", action="store_true", help="Play at 1152 x 648")
+    parser.add_argument("--hud-variant", choices=HUD_VARIANTS, help="Extra flight HUD capture profile or motion at 30 Hz")
+    parser.add_argument("--views", metavar="NUMBERS", help="Limit check --catalog to numbered views, such as 5,175-190")
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--boss-motion", action="store_true", help="Record a staged Harbinger battle with check-package")
     checks.add_argument("--motion", action="store_true", help="Capture ten seconds of the 1080p hunt at 30 Hz")
     checks.add_argument("--salvo-motion", action="store_true", help="Capture two overlapping launches in the gallery")
+    checks.add_argument("--blast-motion", action="store_true", help="Stage damage, overlapping kills and the Harbinger barrier at 30 Hz")
     checks.add_argument("--salvo-side", action="store_true", help="Repeat the two launches above the Scout patrol")
+    checks.add_argument("--hud-gallery", action="store_true", help="Run cockpit tests and capture the flight HUD")
     checks.add_argument("--catalog", action="store_true", help="Capture fleet, contact and sector review stills")
+    checks.add_argument("--sector-motion", action="store_true", help="Stage two moving chase views of M2-M5 and each arena")
+    checks.add_argument("--haven-motion", action="store_true", help="Stage a Havenframe bay launch and HUD return")
+    checks.add_argument("--contact-motion", action="store_true", help="Capture live Skirmisher and Shardling combat")
+    checks.add_argument("--banking", action="store_true", help="Sample both banks at full boost with laser fire for every hull")
     checks.add_argument("--fleet-motion", action="store_true", help="Capture a 1080p flight clip of each player hull")
     checks.add_argument("--journey", action="store_true", help="Check guest restart and gate travel in the editor")
     checks.add_argument("--route-motion", action="store_true", help="Run the journey with five 30 Hz arrival clips")
@@ -1162,6 +1351,7 @@ def main():
     checks.add_argument("--campaign-cockpit", action="store_true", help="Check campaign HUD, journal and saved endings")
     checks.add_argument("--campaign", action="store_true", help="Run both 64-mission campaign paths with check-package")
     checks.add_argument("--crew", action="store_true", help="Check hunts, campaign, Roll Call and escort in the editor")
+    checks.add_argument("--menu-gallery", action="store_true", help="Capture the isolated station console at three sizes")
     checks.add_argument("--menu", action="store_true", help="Check launch, connection settings and guest resume")
     checks.add_argument("--issued", choices=("accepted", "rejected"),
                         help="Check a disposable loopback issued pilot with check or check-package")
@@ -1171,6 +1361,10 @@ def main():
     if args.full and args.task != "prepare":
         parser.error("--full is only available for prepare")
     task = args.task
+    if args.hud_variant and not args.hud_gallery:
+        parser.error("--hud-variant requires check --hud-gallery")
+    if args.views and not args.catalog:
+        parser.error("--views is only available with check --catalog")
     if args.preferences:
         if task != "check-package" or args.installed is not None or args.pilots is not None or args.network:
             parser.error("Use check-package --preferences without --installed, --network or --pilots")
@@ -1202,9 +1396,12 @@ def main():
         parser.error("--installed is only available for check-package")
     if args.issued and task not in ("check", "check-package"):
         parser.error("--issued is only available for check or check-package")
-    if task != "check" and (args.journey or args.route_motion or args.outpost or args.crew or args.menu or
-                            args.session or args.motion or args.catalog or args.fleet_motion or args.salvo_motion or args.salvo_side):
-        parser.error("--journey, --route-motion, --outpost, --crew, --menu, --motion, --salvo-motion, --salvo-side, --fleet-motion, --catalog and --session "
+    if task != "check" and (args.journey or args.route_motion or args.outpost or args.crew or args.menu or args.menu_gallery or
+                            args.session or args.motion or args.catalog or args.hud_gallery or args.sector_motion or args.fleet_motion or
+                            args.haven_motion or args.contact_motion or args.banking or args.blast_motion or
+                            args.salvo_motion or args.salvo_side):
+        parser.error("--journey, --route-motion, --outpost, --crew, --menu, --menu-gallery, --motion, --salvo-motion, --salvo-side, --fleet-motion, "
+                     "--banking, --contact-motion, --haven-motion, --sector-motion, --blast-motion, --catalog, --hud-gallery and --session "
                      "are only available for check")
     if args.pilots is not None and task != "check-pair":
         parser.error("--pilots is only available for check-pair")
@@ -1235,17 +1432,35 @@ def main():
         export()
         return
     engine = engine_dir()
+    if args.hud_gallery:
+        check_hud_gallery(engine, args.hud_variant)
+        return
     if task == "prepare":
         prepare(engine, full=args.full)
         return
     if args.catalog:
-        check_catalog(engine)
+        check_catalog(engine, args.views)
+        return
+    if args.sector_motion:
+        check_sector_motion(engine)
+        return
+    if args.haven_motion:
+        check_haven_motion(engine)
+        return
+    if args.contact_motion:
+        check_contact_motion(engine)
+        return
+    if args.banking:
+        check_banking(engine)
         return
     if args.fleet_motion:
         check_fleet_motion(engine)
         return
-    if args.motion or args.salvo_motion or args.salvo_side:
-        check_motion(engine, args.salvo_motion or args.salvo_side, args.salvo_side)
+    if args.motion or args.salvo_motion or args.salvo_side or args.blast_motion:
+        check_motion(engine, args.salvo_motion or args.salvo_side, args.salvo_side, args.blast_motion)
+        return
+    if args.menu_gallery:
+        check_menu_gallery(engine)
         return
     if args.menu:
         check_menu(engine)

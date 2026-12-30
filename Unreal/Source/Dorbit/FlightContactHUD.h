@@ -106,14 +106,63 @@ struct FTag
     ESymbol Icon;
     FLinearColor Tint;
     int32 Priority;
-    bool bDistant;
+    bool bFocus;
 };
+
+inline double LockProgress(double Age, bool bReducedMotion)
+{
+    if (bReducedMotion || Age >= .4) return 1.;
+    return 1.-FMath::Pow(1.-FMath::Max(0.,Age)/.4,1./.35);
+}
+
+// A caption must clear the full reticle. Bracket corners can occupy its
+// empty interior, including when a Scout is centred on the crosshair.
+inline bool ClearCorner(FVector2D At, FVector2D Half, const FBounds& Reserved, int32 Sight, double AimScale)
+{
+    const FBox2D Rect(At-Half,At+Half);
+    for (int32 I=0; I<Reserved.Num(); ++I)
+    {
+        if (!Reserved[I].Intersect(Rect)) continue;
+        if (I != Sight) return false;
+        const auto Delta = (At-Reserved[I].GetCenter()).GetAbs();
+        if (Delta.Size()+Half.GetMax() > 61.*AimScale || (Delta-Half).GetMax()<14.*AimScale) return false;
+    }
+    return true;
+}
 
 // The Harbinger's raised spine and outer rails extend beyond its aiming
 // brackets. Give captions room for that silhouette without changing locks.
 inline double CaptionRadius(DorbitFlight::Species Species, double Bracket)
 {
     return Species == DorbitFlight::Species::Harbinger ? Bracket * 1.75 : Bracket;
+}
+
+// Work in shared HUD units. The leader attaches to the near end of the
+// title rule. Prefer a horizontal run, then step above and below the lock.
+inline bool Readout(FVector2D Centre, double Radius, FVector2D Size, FVector2D Screen,
+    const FBounds& Reserved, FVector2D& Corner, FVector2D& Start, FVector2D& End, int32 PreferredSide = 0,
+    double Bracket = 0.)
+{
+    const FVector2D Half = Size * .5;
+    const double Inset = 14.;
+    if (Size.X + 2*Inset > Screen.X || Size.Y + 2*Inset > Screen.Y) return false;
+    const double First = PreferredSide < 0 ? -1. : 1.;
+    for (double Rise : {0., -1., 1., -2., 2.})
+        for (double Side : {First, -First})
+        {
+            const double X = Centre.X + Side * (Radius + 36. + Half.X);
+            const double Y = Centre.Y + Rise * (Half.Y + 14.);
+            const FVector2D At(FMath::Clamp(X, Inset + Half.X, Screen.X - Inset - Half.X),
+                FMath::Clamp(Y, Inset + Half.Y, Screen.Y - Inset - Half.Y));
+            if ((At.X - Centre.X) * Side < Half.X + Radius + 18. ||
+                !Clear(At, Half + FVector2D(5.), Reserved)) continue;
+            Corner = At - Half;
+            End = Corner + FVector2D(Side > 0. ? 0. : Size.X, Size.Y * .25);
+            // Join the side tick even when the hull needs a wider caption margin.
+            Start = Centre + FVector2D(Side * ((Bracket > 0. ? Bracket : Radius) + 9.), 0.);
+            return true;
+        }
+    return false;
 }
 
 // Compute every bracket first. A caption cannot cover another contact that

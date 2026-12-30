@@ -1,4 +1,5 @@
 #include "FlightPilot.h"
+#include "StationKit.h"
 
 #include "FlightLink.h"
 #include "PilotAccount.h"
@@ -171,17 +172,16 @@ void AFlightHUD::DrawTrade(AFlightPilot& Pilot, float Scale)
     using namespace DorbitFlight;
     const auto& Draft = Pilot.Trade;
     const auto& View = Pilot.Combat.View.trade;
-    const float X = (Canvas->SizeX - 1330.f * Scale) * .5f;
+    const float X = 425.f * Scale;
     const float Y = (Canvas->SizeY - 800.f * Scale) * .5f;
-    const FLinearColor White(.87f, .95f, 1.f), Muted(.56f, .72f, .81f);
-    const FLinearColor Ice(.20f, .81f, .96f), Amber(1.f, .54f, .17f);
+    const auto White = FStationKit::Ink, Muted = FStationKit::Muted;
+    const auto Ice = FStationKit::Amber, Amber = FStationKit::Amber;
     const auto Line = [&](const FString& Text, float Left, float Top, FLinearColor Color, bool bBold = false)
     {
         DrawText(Text, Color, X + Left * Scale, Y + Top * Scale,
             bBold ? KeyFont.Get() : LabelFont.Get(), Scale * 1.18f);
     };
-    DrawRect(FLinearColor(0, 0, 0, .48f), 0, 0, Canvas->SizeX, Canvas->SizeY);
-    DrawRect(FLinearColor(.006f, .022f, .035f, .98f), X, Y, 1330 * Scale, 800 * Scale);
+    DrawRect(FStationKit::Header, X, Y, 1330 * Scale, 800 * Scale);
     DrawRect(Ice, X, Y, 1330 * Scale, 3 * Scale);
     Line(FString::Printf(TEXT("PILOT TRADE    /    Pilot %u    /    Wallet   %u CR"),
         Pilot.Link->Snapshot().owner, Pilot.Combat.View.credits), 40, 30, Ice, true);

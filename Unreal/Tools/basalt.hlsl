@@ -27,4 +27,4 @@ float facet = smoothstep(.055,.108,strata);
 float chips = smoothstep(.059,.102,grain);
 float tone = (.40+.33*facet+.18*chips) * (1.-.56*fracture);
 float rough = clamp(surface.g + .13*fracture - .12*chips, .64, .93);
-return float3(grain*tone, facet, rough);
+return float4(grain*tone, facet, rough, fracture);
