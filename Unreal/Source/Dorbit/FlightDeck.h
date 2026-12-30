@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "InputCoreTypes.h"
+#include "StationConsole.h"
 
 class APlayerController;
 namespace DorbitFlight { struct EncounterView; }
@@ -11,6 +12,8 @@ namespace DorbitFlight { struct EncounterView; }
 struct FFlightDeck
 {
     enum EPage { Bindings, Shortcuts, Instruments, Video, Pages };
+    // Animation identities only. The saved cockpit page range ends at Pages.
+    enum EPanel { PickerPanel = Pages, CrewPanel, InvitePanel, TradePanel, OptionsPanel, ControllerPanel };
     enum EInstrument { Speed, Target, Radar, Bar, Performance, Tips, Reticle, Destination, Objective, InstrumentCount };
     enum EShortcut { Empty, Pulse1, Pulse2, Pulse3, Pulse4, Kite1, Kite2, Kite3, Kite4,
         RookS, RookH, Single, Launcher, Unload, Repair, Watchdog, Quartermaster, Regulator, ShortcutCount };
@@ -23,6 +26,7 @@ struct FFlightDeck
     int32 Percent[InstrumentCount]{};
     FIntPoint Ratio[InstrumentCount]{};
     int32 Introduction = 0;
+    mutable Station::State Panels; // Motion only, never persisted.
     // Transient placement for this lock, independent of the saved instrument.
     uint32 ReadoutContact = 0;
     int32 ReadoutSide = 0;
@@ -96,6 +100,7 @@ struct FFlightDeck
     EShortcut Pressed(APlayerController& PC, const FSlots& Shown, bool bShowBar, bool& bClicked);
     FBox2D BarBounds(double W, double H, int32 Count, bool bPreview = false) const;
     FBox2D BarFootprint(double W, double H, int32 Count) const;
+    FBox2D PickerBounds(double W, double H, int32 Count) const;
     int32 HitSlot(const FSlots& Shown, FVector2D Mouse, double W, double H) const;
     FVector2D Position(EInstrument Id, FVector2D Anchor, FVector2D Size, double W, double H) const;
 };

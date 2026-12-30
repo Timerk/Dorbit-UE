@@ -2430,7 +2430,12 @@ void AFlightHUD::DrawHUD()
     if (const double Age = GetWorld()->GetTimeSeconds()-Pilot->Console.launch; !Pilot->Menu.bReducedMotion && Age < .95)
     {
         DrawDoors(*Pilot);
-        if (Age < .35) Feedback.bFlying = false;
+        // Both shutters have cleared the image once the eased opening reaches .75.
+        if (Station::doors(Age,false) < .75)
+        {
+            Feedback.bFlying = false;
+            return;
+        }
     }
     if (Pilot->DepartureShot.Active()) return;
     if (Pilot->Menu.bOpen || Pilot->Deck.bOpen || Pilot->Trade.open || Pilot->Chart.bOpen || Pilot->bHideHUD)
@@ -2604,6 +2609,7 @@ void AFlightHUD::DrawHUD()
     };
 
     const float BarRatio = Deck.HudFactor() / Deck.BarFactor(SlotCount);
+    FBox2D Picker(ForceInit);
     if (!Pilot->bTrial && !Pilot->bStation && !Pilot->FirstFlight.InConsole() && !Pilot->Drive.Ship.docked && !Pilot->Combat.View.rescue)
     {
         if (!Deck.bPicker)
@@ -2619,6 +2625,11 @@ void AFlightHUD::DrawHUD()
         {
             const auto Bounds = Deck.BarFootprint(W * BarRatio, H * BarRatio, SlotCount);
             Labels.Emplace(Bounds.Min / BarRatio, Bounds.Max / BarRatio);
+            if (Deck.bPicker)
+            {
+                const auto Popup=Deck.PickerBounds(W*BarRatio,H*BarRatio,SlotCount);
+                Picker=FBox2D(Popup.Min/BarRatio,Popup.Max/BarRatio);
+            }
         }
     }
     ON_SCOPE_EXIT
@@ -3226,7 +3237,13 @@ void AFlightHUD::DrawHUD()
             DorbitFlight::Hunts::count(Fight) > 0;
         const auto ObjectiveCorner = [&](float Multiple)
         {
-            return Deck.Position(FFlightDeck::Objective,{Left-20,26},{520,370},W/Multiple,H/Multiple);
+            auto Corner=Deck.Position(FFlightDeck::Objective,{Left-20,26},{520,370},W/Multiple,H/Multiple);
+            // At enlarged HUD sizes the live picker can cover the right end
+            // of a story line. Move only the default card, only while open.
+            if (Picker.bIsValid && !Deck.Placed(FFlightDeck::Objective) && Picker.Min.Y<Corner.Y*Multiple &&
+                Picker.Max.X>Corner.X*Multiple && Picker.Min.X<(Corner.X+520)*Multiple)
+                Corner.Y=Picker.Max.Y/Multiple+8.;
+            return Corner;
         };
         // A kill can advance the campaign while the ship is still combat-locked.
         // Show the new objective and radio together once the target is gone.
@@ -3259,6 +3276,15 @@ void AFlightHUD::DrawHUD()
             if (bAway && bDamaged && bCompactMission && Pilot->bCampaign && !Arena && !Fight.campaign.scanning &&
                 !Pilot->bStation && !Deck.Hidden[FFlightDeck::Objective])
                 RepairNotice = MoveTemp(Hint);
+            else if (bAway && bDamaged && !Pilot->bStation && !Hint.IsEmpty())
+            {
+                const FVector2D Size(366.,44.);
+                const FVector2D At(Right-Size.X,Base-(bLargeHUD ? 173. : 188.));
+                FPanelReveal Slide(Art,Feedback.Settle(FX::Repair),At+Size*.5,true);
+                Art.Notice(At,Size,Art.Amber);
+                Art.Type(Hint,At+FVector2D(18.,21.),Art.Ink,19.,0.,0.,Size.X-36.,false);
+                Labels.Emplace(At,At+Size);
+            }
             else if (!Hint.IsEmpty())
                 Label(Hint, InfoX, Pilot->bStation ? 102.f : Base - (bLargeHUD ? 151 : 166),
                     Pilot->bStation ? White : Amber, KeyFont, AlignInfo, false, 0.f, !Pilot->bStation);
@@ -3479,19 +3505,25 @@ void AFlightHUD::DrawHUD()
                 TGuardValue<float> Shift(PanelShift,float(Corner.Y-26));
                 const float X = Corner.X+20;
                 const double Width = Current ? 506. : 340.;
-                FlightPanel(X-20,26,Width,Current ? 216.f : 48.f);
-                Art.Glass(Corner,{Width,Current ? 216. : 48.},Current ? .69f : .45f);
+                const FString Task(UTF8_TO_TCHAR(Objective.c_str())), HelpText(UTF8_TO_TCHAR(Guide.c_str()));
+                const bool bDetail = Fight.campaign.scanning || Goal.name || (Current && Current->type == Story::Type::Kill &&
+                    int32(Drive.Ship.map) == Story::destination(*Current));
+                const double Footer = 90.+(Current ? 24.*(Wrap(Task,472).Num()+Wrap(HelpText,472).Num()) : 0.)+
+                    (bDetail ? 34. : 0.);
+                const double Height = Current ? Footer-26.+(Pad.bActive ? 0. : 20.) : 48.;
+                FlightPanel(X-20,26,Width,Height);
+                Art.Glass(Corner,{Width,Height},Current ? .69f : .45f);
                 Art.Mission(Corner,Current ? FString(UTF8_TO_TCHAR(Current->title)).ToUpper() :
                     bHuntsOnly ? TEXT("HUNTING CONTRACTS") : TEXT("CAMPAIGN COMPLETE"),
                     Current ? FString::Printf(TEXT("%02d / %d"),int32(State.step)+1,Story::Count) : FString(),Width-6.);
-                ContractY = Current ? 224. : 54.;
+                ContractY = Height+6.;
 #if !UE_BUILD_SHIPPING
                 if (Pilot->CockpitCheck) Pilot->CockpitCheck->Objective = State.step;
 #endif
                 if (Current)
                 {
-                    float Row = Lines(UTF8_TO_TCHAR(Objective.c_str()), X, 86, 472, White);
-                    Row = Lines(UTF8_TO_TCHAR(Guide.c_str()), X, Row + 4, 472, Muted);
+                    float Row = Lines(Task, X, 86, 472, White);
+                    Row = Lines(HelpText, X, Row + 4, 472, Muted);
                     if (Fight.campaign.scanning)
                     {
                         const auto Channel = Fight.campaign.channel;
@@ -3523,7 +3555,7 @@ void AFlightHUD::DrawHUD()
                         Label(TEXT("Quarantine    /    Spores aboard"), X, 330, Gold, KeyFont);
                 }
                 if (Current && !Pad.bActive)
-                    Label(TEXT("L   Radio log       PgUp   Roll Call"), X, 226, Side::Tint, LabelFont);
+                    Label(TEXT("L   Radio log       PgUp   Roll Call"), X, Footer, Side::Tint, LabelFont);
             }
             // World markers remain independent of the objective card.
             if (!Pilot->bStation && Jobs.tracked < 0 && Current && Goal.name && !Drive.Ship.docked && !Fight.rescue)
@@ -3874,6 +3906,8 @@ void AFlightHUD::DrawHUD()
 
     // Keep captions off the other hulls and instruments. Give warnings,
     // locks and active threats first choice of space.
+    // A bracket touching the picker still needs its caption outside it.
+    if (Picker.bIsValid) Labels.Add(Picker);
     for (const auto& Tag : ContactTags)
     {
         const FVector2D Half(Tag.Radius + 3.);
@@ -3976,6 +4010,14 @@ void AFlightHUD::DrawHUD()
         FVector2D At;
         if (FlightContactHUD::Place(Tag.Centre, Tag.Radius, Half, {W,H}, Labels, At))
             Card(Text, At, Half, Tag.Icon, Tag.Tint);
+        else if (Picker.bIsValid && Tag.Name.StartsWith(TEXT("HOSTILE ")))
+        {
+            // In the narrow gap between the picker and a large story card,
+            // keep the hostile glyph and distance if the full name won't fit.
+            const auto ShortHalf=CardHalf(Tag.Range);
+            if (FlightContactHUD::Place(Tag.Centre,Tag.Radius,ShortHalf,{W,H},Labels,At))
+                Card(Tag.Range,At,ShortHalf,Tag.Icon,Tag.Tint);
+        }
     }
 
     for (const auto& Mark : Marks)

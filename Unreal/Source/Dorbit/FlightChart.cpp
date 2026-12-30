@@ -3,6 +3,7 @@
 #include "InstrumentRules.h"
 
 #include "FlightPilot.h"
+#include "StationKit.h"
 #include "FlightLink.h"
 #include "CampaignGuide.h"
 #include "GateNavigation.h"
@@ -571,8 +572,8 @@ FLinearColor Shade(uint32 Rgb)
 {
     return FLinearColor::FromSRGBColor(FColor(Rgb>>16, (Rgb>>8)&255, Rgb&255));
 }
-const auto Ink = Shade(0x080c10), Panel = Shade(0x0d1216), Grid = Shade(0x34454f);
-const auto White = Shade(0xe4eef7), Silver = Shade(0x9caebd), Amber = Shade(0xff8a00);
+const auto Ink = Shade(0x091015), Panel = Shade(0x0c1217), Grid = Shade(0x34434b);
+const auto White = Shade(0xe0e5ec), Silver = Shade(0x93a5b5), Amber = Shade(0xff880b);
 const auto Coral = Shade(0xff8074), Mint = Shade(0x68e6c1), Ice = Shade(0x62e3ee);
 const FLinearColor Gold = Shade(0xffcd63);
 const FLinearColor GateTints[] = {Shade(0xc86bff),Shade(0xff8a3d),Shade(0x4fe3d2)};
@@ -645,9 +646,12 @@ void AFlightHUD::DrawChart(AFlightPilot& Pilot, float Scale)
             Last = Next;
         }
     };
+    const FStationKit ChartType{*this,*Canvas,InstrumentMask,LabelFont,KeyFont,ConsoleArt,Pilot.Console,Scale,Pilot.Menu.bReducedMotion};
     const auto Text = [&](const FString& Label, FVector2D At, FLinearColor Tint, double Width, double Size = 18.,
         double Align = 0., bool bBold = false)
     {
+        if (Chart.bOpen)
+            return ChartType.Text(Label,At.X+Offset.X,At.Y+Offset.Y,Tint,Size,Align,bBold && Size>=23. ? 1.5 : 0.,Width,bBold);
         UFont* Face = bBold ? (Size >= 23. ? SpeedFont.Get() : Size >= 19. ? GaugeFont.Get() : KeyFont.Get()) :
             (Size >= 19. ? MenuFont.Get() : LabelFont.Get());
         float W, H;

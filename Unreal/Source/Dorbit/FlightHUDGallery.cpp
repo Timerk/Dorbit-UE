@@ -11,6 +11,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "UnrealClient.h"
+#include "HAL/FileManager.h"
 
 void AFlightSector::CheckHUDGallery()
 {
@@ -34,6 +35,157 @@ void AFlightSector::CheckHUDGallery()
     const bool bCalm = SmokeStep == 0 || bEntrance || bRescue, bCritical = SmokeStep == 2, bBoss = SmokeStep == 3, bWing = SmokeStep == 4;
     auto& Combat = Pilot->Combat;
     auto& View = Combat.View;
+    // Separate folder keeps the seven flight frames independently verifiable.
+    // These are local presentation fixtures. No link, input dispatch or save.
+    constexpr int32 FlightCount=UE_ARRAY_COUNT(Shots);
+    if (SmokeStep>=FlightCount)
+    {
+        enum EScreen { Air, Rail, Controller, Keys, Slots, Layout, Graphics, Picker, Partners, Invite, Offers,
+            Lesson, SectorMap, NetworkMap, Journal };
+        static constexpr const TCHAR* Pages[]={TEXT("Flight"),TEXT("Settings"),TEXT("Controller"),TEXT("Bindings"),
+            TEXT("Slots"),TEXT("Layout"),TEXT("Video"),TEXT("Picker"),TEXT("Pilots"),TEXT("Invite"),TEXT("Offers"),
+            TEXT("Lesson"),TEXT("Sector"),TEXT("Network"),TEXT("Journal")};
+        static constexpr const TCHAR* States[]={TEXT("Default"),TEXT("Hover"),TEXT("Focus"),TEXT("Alternate")};
+        constexpr int Count=Lesson*4+UE_ARRAY_COUNT(Pages)-Lesson+1;
+        const int Index=SmokeStep-FlightCount;
+        if (Index==Count)
+        {
+            UE_LOG(LogTemp,Display,TEXT("DORBIT_FLIGHT_MENUS_OK run=%lld shots=%d"),MotionRun,Count);
+            UE_LOG(LogTemp,Display,TEXT("DORBIT_HUD_OK run=%lld shots=%d"),MotionRun,FlightCount);
+            bTest=false;
+            UKismetSystemLibrary::QuitGame(this,PC,EQuitPreference::Quit,true);
+            return;
+        }
+        const int AfterTabs=Index-Lesson*4;
+        const int Screen=AfterTabs<0 ? Index/4 : Lesson+FMath::Max(0,AfterTabs-1);
+        const int Mode=AfterTabs<0 ? Index%4 : AfterTabs==1 ? 3 : 0;
+        const bool Alternate=Mode==3;
+        const bool Glide=Screen==Keys && Mode==2;
+        auto& P=*Pilot;
+        auto& Ship=P.Drive.Ship;
+        auto& Menu=P.Menu;
+        auto& Deck=P.Deck;
+        auto& Fx=P.Console;
+        auto& Trade=View.trade;
+        const double Now=GetWorld()->GetTimeSeconds();
+        if (!Tick)
+        {
+            HUD->Feedback={};
+            HUD->Feedback.bFlying=true;
+            HUD->Feedback.Intro=1.2f;
+            P.HullMesh->SetVisibility(true);
+            View.rescue=Ship.rescue=0;
+            View.pilotHull=116000;
+            View.pilotShield=620;
+            View.credits=287450;
+            View.rounds=Alternate ? 0 : 10000;
+            P.MainMenu.Page=FFlightLaunch::EPage::Closed;
+            P.MainMenu.bEnabled=true;
+            P.bStation=Screen==Rail;
+            Ship.docked=P.bStation;
+            Menu.bOpen=Screen<=Controller;
+            Menu.bCanReturn=Screen==Air;
+            Menu.bReducedMotion=Alternate || FParse::Param(FCommandLine::Get(),TEXT("HudReduced"));
+            Menu.Row=Alternate ? FFlightMenu::Shake : Mode==2 ? FFlightMenu::MusicVolume : FFlightMenu::Sensitivity;
+            Menu.Pad.bActive=FParse::Param(FCommandLine::Get(),TEXT("HudPad")) || (Alternate && Screen>=Partners);
+            Menu.Pad.bSettings=Screen==Controller;
+            Menu.Pad.bCapture=Alternate && Menu.Pad.bSettings;
+            Menu.Pad.Row=Mode>=2 ? 5 : 0;
+            Deck.bOpen=Screen>=Keys && Screen<=Graphics;
+            Deck.bPicker=Screen==Picker;
+            Deck.Assign=Deck.bPicker && Mode==2 ? 2 : INDEX_NONE;
+            Deck.Page=Deck.bOpen ? Screen-Keys : 0;
+            Deck.Row=Mode==2 && !Glide ? 4 : 0;
+            Deck.bListening=Alternate && Screen==Keys;
+            Deck.Hidden[FFlightDeck::Radar]=Alternate && Screen==Layout;
+            Deck.bTypingCap=Alternate && Screen==Graphics;
+            if (Deck.bTypingCap) { Deck.Row=FFlightDeck::CapRow; Deck.TypedCap=TEXT("2"); }
+            Deck.Panels={};
+            Deck.Panels.shot=Mode;
+            P.FirstFlight.Showing=Screen==Lesson ? 7 : 0;
+            P.FirstFlight.Practised=Screen==Lesson && Alternate ? 3 : 0;
+            P.Chart.bOpen=Screen>=SectorMap;
+            P.Chart.bNetwork=Screen==NetworkMap;
+            P.Chart.bJournal=Screen==Journal;
+            P.Trade={};
+            Trade={};
+            if (Screen>=Partners && Screen<=Offers)
+            {
+                if (Screen==Partners)
+                {
+                    if (!Alternate) Trade.candidates={7,19,23};
+                }
+                else
+                {
+                    Trade.partner=7;
+                    Trade.seconds=84;
+                    Trade.token={1,2,3,4};
+                    if (Screen==Invite) Trade.invitation=Alternate;
+                    else
+                    {
+                        Trade.joined=Trade.version=1;
+                        Trade.own.credits=24000;
+                        Trade.other.items={1,1,2,4};
+                        Trade.confirmed=Alternate;
+                    }
+                }
+                if (!Trade.valid(Ship.id)) return FailProbe(TEXT("Invalid offline partner fixture"));
+                P.Trade.refresh(Trade);
+                P.Trade.open=true;
+                if (Screen==Offers && Mode==2) P.Trade.model=1;
+                if (Screen==Offers && Mode==1) P.Trade.offer.credits+=500;
+                if (P.Trade.canConfirm(Trade)) return FailProbe(TEXT("Unpresented trade offer"));
+            }
+            Fx={};
+            Fx.page=P.ConsolePage();
+            Fx.changed=Now-1.;
+            Fx.shot=Mode;
+            Fx.keyboard=Mode==2;
+            if (Menu.bOpen)
+            {
+                Fx.focus=Station::SettingBase+(Menu.Pad.bSettings ? Menu.Pad.Row : Menu.VisibleIndex()-Menu.FirstRow());
+                if (Mode==1) Fx.hover=Station::SettingBase+2;
+            }
+            P.RefreshChart();
+            if (P.Chart.bOpen && !P.Chart.Pins.IsEmpty()) P.Chart.Focus=P.Chart.Pins[0].Key;
+        }
+        Fx.now=Now;
+        // Observe the actual entrance, keyboard glide and press flash, then the
+        // settled focus. Under Reduce motion every sample snaps immediately.
+        const int Still=Glide ? 23 : 11;
+        if (Glide)
+        {
+            if (Tick==8)
+            {
+                Deck.Row=4;
+                if (!Menu.bReducedMotion) Deck.Panels.glow.pressed=Now;
+            }
+            if (Tick==1 || Tick==5 || Tick==8 || Tick==11 || Tick==15 || Tick==19)
+            {
+                const FString FrameFile=FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/
+                    FString::Printf(TEXT("FlightMenus-%lld/Motion/Focus-%02d.png"),MotionRun,Tick));
+                if (Tick==1) IFileManager::Get().MakeDirectory(*FPaths::GetPath(FrameFile),true);
+                FScreenshotRequest::RequestScreenshot(FrameFile,false,false);
+            }
+            const auto& Glow=Deck.Panels.glow;
+            if (Tick==12 && (!Glow.to.w || (Glow.at(Now,Menu.bReducedMotion)==Glow.to)!=Menu.bReducedMotion))
+                return FailProbe(TEXT("Cockpit focus transition"));
+        }
+        if (Tick<Still) return;
+        const FString File=FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/
+            FString::Printf(TEXT("FlightMenus-%lld/Menus/%s-%s.png"),MotionRun,Pages[Screen],States[Mode]));
+        if (Tick==Still)
+        {
+            if (!Index) IFileManager::Get().MakeDirectory(*FPaths::GetPath(File),true);
+            FScreenshotRequest::RequestScreenshot(File,false,false);
+        }
+        if (Tick<Still+3) return;
+        if (IFileManager::Get().FileSize(*File)<4096 || (Screen==Offers && P.Trade.canConfirm(Trade)!=(!Alternate && Mode!=1)))
+            return FailProbe(TEXT("Flight menu capture or confirmation state"));
+        MotionTick=0;
+        ++SmokeStep;
+        return;
+    }
     if (!Tick)
     {
         if (!SmokeStep)
@@ -269,9 +421,6 @@ void AFlightSector::CheckHUDGallery()
     }
     if (Tick != 33) return;
     MotionTick = 0;
-    if (++SmokeStep < int32(UE_ARRAY_COUNT(Shots))) return;
-    UE_LOG(LogTemp,Display,TEXT("DORBIT_HUD_OK run=%lld shots=%d"),MotionRun,SmokeStep);
-    bTest = false;
-    UKismetSystemLibrary::QuitGame(this,PC,EQuitPreference::Quit,true);
+    ++SmokeStep;
 }
 #endif

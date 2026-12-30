@@ -1,4 +1,5 @@
 #include "FlightPilot.h"
+#include "StationKit.h"
 
 #include "FlightLink.h"
 #include "GateNavigation.h"
@@ -204,22 +205,13 @@ void AFlightHUD::DrawLesson(const AFlightPilot& Pilot, float Scale, float W, flo
 {
     const auto& Lesson = Pilot.FirstFlight;
     const float X = .5f * W - 330.f, Y = H - 290.f;
-    const FLinearColor Ice(.20f, .81f, .96f), Ink(.003f, .012f, .023f, .93f), White(.87f, .95f, 1.f);
+    const auto& Fx=Pilot.Console;
+    FStationKit K{*this,*Canvas,InstrumentMask,LabelFont,KeyFont,ConsoleArt,Fx,Scale,Pilot.Menu.bReducedMotion};
     int32 Count = 0;
     for (int32 I = 0; I < FFirstFlight::Count; ++I)
         if (Lesson.Showing & FFirstFlight::Bit(I)) ++Count;
     if (!Count) return;
     const float Span = 660.f / Count;
-    const auto Caption = [&](const FString& Value, float Left, float Top, FLinearColor Color, UFont* Face)
-    {
-        float Width = 0, Height = 0;
-        Canvas->TextSize(Face, Value, Width, Height);
-        const float Size = FMath::Min(.88f, (Span - 18) / FMath::Max(1.f, Width));
-        FCanvasTextItem Item(FVector2D((Left + (Span - Width * Size) * .5f) * Scale,
-            (Top - Height * Size * .5f) * Scale), FText::FromString(Value), Face, Color);
-        Item.Scale = FVector2D(Size * Scale);
-        Canvas->DrawItem(Item);
-    };
     int32 Slot = 0;
     for (int32 I = 0; I < FFirstFlight::Count; ++I)
     {
@@ -227,14 +219,14 @@ void AFlightHUD::DrawLesson(const AFlightPilot& Pilot, float Scale, float W, flo
         const FString Keys = LessonLabel(I, Pilot.Deck, Pilot.Menu.Pad);
         const float Left = X + Span * Slot++;
         const bool bUsed = (Lesson.Practised & FFirstFlight::Bit(I)) != 0;
-        const FLinearColor Tint = bUsed ? Ice : FLinearColor(1.f, .54f, .17f);
-        DrawRect(Ink, Left * Scale, Y * Scale, (Span - 2) * Scale, 52 * Scale);
-        DrawRect(Tint, Left * Scale, Y * Scale, (Span - 2) * Scale, 2 * Scale);
-        Caption(Keys, Left, Y + 16, Tint, KeyFont);
+        const auto Tint=bUsed ? K.Ready : K.Amber;
+        K.Plate({Left,Y,Span-5,52},K.Header.CopyWithNewOpacity(.96f),K.LineColor,9);
+        K.Box({Left,Y+4,3,44},Tint);
+        K.Text(Keys,Left+Span*.5,Y+15,Tint,19,.5,1,Span-23,true);
         FString Instruction = UTF8_TO_TCHAR(DorbitFlight::Campaign::Controls[I].text);
         if (Pilot.Menu.Pad.bActive && I == FFirstFlight::Steer) Instruction = TEXT("Move stick to steer");
         if (Pilot.Menu.Pad.bActive && I == FFirstFlight::Cruise) Instruction = TEXT("Toggle cruise while thrusting");
-        Caption(Instruction, Left, Y + 37, White, LabelFont);
+        K.Text(Instruction,Left+Span*.5,Y+37,K.Ink,17,.5,0,Span-23);
     }
 }
 
