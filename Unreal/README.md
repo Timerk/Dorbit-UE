@@ -2108,6 +2108,9 @@ See `py -3.12 Unreal/trial.py check --help` for page names.
 
 The editor preview needs no imported scene. It uses an in-memory pilot,
 skips the scenery, ship mesh and flight icons, and freezes flight input.
+The pilot has a running foundry with stock, active robots and queued orders.
+The Forecast capture requires the HUD to have calculated production for
+the selected resource.
 Check the PNGs in `Unreal/Saved/Preview-<run>/` for layout. Use the full
 menu and service checks to exercise navigation, save behavior and the
 normal background. A preview never changes player graphics settings.
@@ -2144,12 +2147,22 @@ build, one serial logic suite and three small Python suites. The latter
 are `test_import_cache`, `test_agent_workloads`, `test_service_probe` and
 `test_unreal_trial`. Unreal builds retain their normal build mutex.
 Preparation, full checks, packaging and unclassified trial options run
-alone. Exit 75 means the slot or requested resources were unavailable.
-If the first job cannot fit, both dry runs and queued runs print its
-requirements and the available resources after reserves. A headless
-editor and a renderer together require 18,288 MiB free including the
-reserve. On a 16 GiB workstation, run them in separate slots.
-If a job fails, its peers finish and later groups are cancelled.
+alone. A headless editor and a renderer together require 18,288 MiB
+free including the reserve. On a 16 GiB workstation, run them in
+separate slots.
+
+Both modes check that every requested Python suite exists before
+starting. A dry run samples capacity once. If the first job cannot fit
+in a live run, the scheduler waits one second and resamples, up to two
+more times in the same slot. If it still cannot start, it reports the
+shortfall, prints the remaining plan to standard error and exits 75.
+Save that JSON to a new file and run it to skip completed groups.
+The original plan always starts from the beginning.
+
+Each job prints its checkout, arguments and exit code when it finishes.
+If a job fails, its peers finish and later groups are cancelled. The
+scheduler returns the first failing code in plan order. It never retries
+a job that has already started, even if the job itself exits 75.
 
 The scheduler sets `DORBIT_WORKERS` per child to limit build actions and
 shader workers. Set a smaller positive value in your shell to lower the

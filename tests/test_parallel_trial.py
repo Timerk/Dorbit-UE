@@ -117,16 +117,49 @@ class QuickCheckTests(unittest.TestCase):
 class WaveTests(unittest.TestCase):
     def test_insufficient_capacity_explains_the_first_job_without_launching(self):
         with tempfile.TemporaryDirectory() as work, patch.object(wave, "capacity", return_value=(4, 1024)), \
-                patch.object(wave, "launch") as launch, patch("sys.stderr", io.StringIO()) as errors:
+                patch.object(wave.time, "sleep") as pause, patch.object(wave, "launch") as launch, \
+                patch("sys.stderr", io.StringIO()) as errors:
             path = Path(work) / "plan.json"
             original = json.dumps({"jobs": [[str(wave.ROOT), "check", "--headless"]]})
             path.write_text(original)
             self.assertEqual(wave.wave(path), 75)
+            self.assertEqual(pause.call_count, 2)
             launch.assert_not_called()
             self.assertEqual(path.read_text(), original)
             self.assertIn("headless", errors.getvalue())
             self.assertIn("5120 MiB", errors.getvalue())
             self.assertIn("1024 MiB", errors.getvalue())
+
+    def test_capacity_retries_preserve_progress_and_print_a_resumable_plan(self):
+        jobs = [[str(wave.ROOT), "build"], [str(wave.ROOT), "check", "--preview"]]
+        plan = {"jobs": jobs, "pool": [str(wave.ROOT)]}
+        with tempfile.TemporaryDirectory() as work, patch.object(wave.time, "sleep"), \
+                patch.object(wave, "capacity", side_effect=[(0, 0), (8, 20000)] + [(1, 2000)] * 3), \
+                patch.object(wave, "launch", return_value=0) as launch, patch("sys.stderr", io.StringIO()) as errors:
+            path = Path(work) / "remaining.json"
+            path.write_text(json.dumps(plan))
+            self.assertEqual(wave.wave(path), 0)
+            self.assertEqual(wave.wave(path), 75)
+            self.assertEqual(launch.call_count, 1)
+            self.assertEqual(launch.call_args.args[0], jobs[0])
+            remaining = json.loads(errors.getvalue().split("\n", 2)[2])
+            self.assertEqual(remaining, dict(plan, jobs=jobs[1:]))
+            self.assertEqual(wave.resolve(remaining), jobs[1:])
+
+    def test_missing_suite_rejected_before_dry_run_or_queue_submission(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(wave.subprocess, "run") as run:
+            root = Path(work)
+            (root / "Unreal").mkdir()
+            (root / "Unreal/trial.py").touch()
+            (root / "Unreal/quick_checks.py").touch()
+            path = root / "plan.json"
+            path.write_text(json.dumps({"jobs": [[str(wave.ROOT), "build"], [work, "python", "test_import_cache"]]}))
+            for options in (["--dry-run"], ["--lane", str(path)]):
+                with patch("sys.stderr", io.StringIO()) as errors, self.assertRaises(SystemExit) as failure:
+                    wave.main([str(path), *options])
+                self.assertEqual(failure.exception.code, 2)
+                self.assertIn("test_import_cache.py", errors.getvalue())
+            run.assert_not_called()
 
     def test_schedule_reserves_and_exclusivity(self):
         jobs = [["a", "check", "--preview"], ["b", "check", "--menu-pages", "Lasers"],
@@ -146,13 +179,16 @@ class WaveTests(unittest.TestCase):
         barrier = threading.Barrier(2)
         def run(job, workers):
             barrier.wait(timeout=5)
-            return 7 if job[0] == "a" else 0
+            return 7 if job[0] == "a" else 75
         jobs = [["a", "check", "--preview"], ["b", "check", "--headless"], ["c", "package"]]
         with tempfile.TemporaryDirectory() as work, patch.object(wave, "resolve", return_value=jobs), \
                 patch.object(wave, "capacity", return_value=(8, 17000)), patch.object(wave, "launch", side_effect=run):
             state = Path(work) / "state"
             state.write_text(json.dumps({"jobs": jobs}))
-            self.assertEqual(wave.wave(state), 7)
+            with patch("sys.stdout", io.StringIO()) as output:
+                self.assertEqual(wave.wave(state), 7)
+            self.assertIn("[a] ['check', '--preview'] exit=7", output.getvalue())
+            self.assertIn("[b] ['check', '--headless'] exit=75", output.getvalue())
             self.assertEqual(json.loads(state.read_text())["jobs"], jobs)
 
     def test_worker_runs_real_children_in_distinct_directories_then_yields(self):

@@ -8,6 +8,21 @@
 #include "Misc/App.h"
 #include "UnrealClient.h"
 
+static bool SeedPreviewFoundry(DorbitFlight::StationProfile& Profile)
+{
+    using namespace DorbitFlight;
+    using namespace DorbitFlight::FoundryBalance;
+    // Keep the 24-hour projection and robot expiry labels independent of wall time.
+    constexpr uint32 Now = 1'700'000'040;
+    auto& Lab = Profile.foundry;
+    if (!Lab.advance(Now)) return false;
+    Lab.stock = {1800, 3400, 2600, 145, 210, 36, 24, 8};
+    return Lab.buyRobots(CinderCollector, RobotKind::Credit, 6, Profile.credits, Now) == FoundryResult::Ok &&
+        Lab.buyRobots(FrostCollector, RobotKind::Advanced, 14, Profile.credits, Now) == FoundryResult::Ok &&
+        Lab.buyRobots(LimeCollector, RobotKind::Credit, 15, Profile.credits, Now) == FoundryResult::Ok &&
+        Lab.valid();
+}
+
 uint64 AFlightSector::MenuPreviewRun()
 {
     const TCHAR* Args = FCommandLine::Get();
@@ -67,6 +82,14 @@ void AFlightSector::TickMenuPreview()
             // Populate the standard station view once from memory, without opening a guest store.
             P->Guest = MakeShared<DorbitFlight::PilotAccount>();
             P->Guest->profile.credits = 3500000;
+            if (!SeedPreviewFoundry(P->Guest->profile))
+            {
+                UE_LOG(LogTemp, Error, TEXT("Cannot initialize the station preview foundry"));
+                FPlatformMisc::RequestExit(false);
+                return;
+            }
+            // Mirror PilotAccount::open: describe() publishes the live production state.
+            P->Guest->production = P->Guest->profile.foundry;
             P->ResetFlight();
             P->Guest.Reset();
             P->MainMenu.Open(FFlightLaunch::EPage::Closed);
@@ -82,6 +105,16 @@ void AFlightSector::TickMenuPreview()
         return;
     }
     if (--Waiting) return;
+    if (P->bForecast)
+    {
+        const auto* HUD = Cast<AFlightHUD>(PC->GetHUD());
+        if (!HUD || !HUD->HasPreviewForecast(P->ForecastOre))
+        {
+            UE_LOG(LogTemp, Error, TEXT("Missing production forecast in station preview"));
+            FPlatformMisc::RequestExit(false);
+            return;
+        }
+    }
     const FString Folder = FString::Printf(TEXT("Preview-%llu"), PreviewRun);
     const FString Path = FPaths::ProjectSavedDir() / Folder / (Name + TEXT(".png"));
     FScreenshotRequest::RequestScreenshot(FPaths::ConvertRelativePathToFull(Path), false, false);

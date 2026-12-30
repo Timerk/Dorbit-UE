@@ -118,7 +118,7 @@ def resolve(plan):
         if not isinstance(job, list) or len(job) < 2 or not all(isinstance(s, str) and s for s in job):
             raise ValueError("Expected [worktree, task, ...] per job")
         root, *args = job
-        classify(args)
+        role = classify(args)
         if root == "@pool":
             if args[0] != "check":
                 raise ValueError("Pool entries can only run check")
@@ -133,6 +133,10 @@ def resolve(plan):
             root = Path(root).resolve(strict=True)
         if not (root / "Unreal/trial.py").is_file() or not (root / "Unreal/quick_checks.py").is_file():
             raise ValueError(f"Expected a Dorbit checkout with quick checks at {root}")
+        if role == "python":
+            suite = root / "tests" / (args[1] + ".py")
+            if not suite.is_file():
+                raise ValueError(f"Missing test suite: {suite}")
         jobs.append([str(root), *args])
     if not jobs:
         raise ValueError("Empty plan")
@@ -144,35 +148,50 @@ def launch(job, workers):
     role = classify(args)
     if role == "python":
         command = ["-m", "unittest", "discover", "-s", "tests", "-p", args[1] + ".py"]
-        if not (Path(root) / "tests" / (args[1] + ".py")).is_file():
-            raise ValueError("Missing test suite")
     else:
         script = "tools/scene_cache.py" if args[0] == "prepare" else "Unreal/trial.py"
         command = [script, *args]
     print(f"[{root}] {args} workers={workers}", flush=True)
     env = dict(os.environ, DORBIT_WORKERS=str(workers))
-    return subprocess.run([sys.executable, *command], cwd=root, env=env).returncode
+    try:
+        return subprocess.run([sys.executable, *command], cwd=root, env=env).returncode
+    except OSError as error:
+        print(f"[{root}] {args} failed to start: {error}", file=sys.stderr)
+        return 1
 
 
-def admit(jobs):
-    cores, memory = capacity()
-    indices, workers = select(jobs, cores, memory)
-    if not indices:
-        role = classify(jobs[0][1:])
-        cpu, mib = COST[role]
-        print(f"Cannot start {role}. Need {cpu} idle CPUs and {mib} MiB, "
-              f"have {cores} CPUs and {max(0, memory)} MiB after desktop reserves.", file=sys.stderr)
-    return indices, workers
+def admit(jobs, retries=0):
+    for attempt in range(retries + 1):
+        if attempt:
+            time.sleep(1)
+        cores, memory = capacity()
+        indices, workers = select(jobs, cores, memory)
+        if indices:
+            return indices, workers
+    role = classify(jobs[0][1:])
+    cpu, mib = COST[role]
+    print(f"Cannot start {role}. Need {cpu} idle CPUs and {mib} MiB, "
+          f"have {cores} CPUs and {max(0, memory)} MiB after desktop reserves.", file=sys.stderr)
+    return [], workers
 
 
 def wave(path):
     plan = json.loads(path.read_text(encoding="utf-8"))
     jobs = resolve(plan)
-    indices, workers = admit(jobs)
+    indices, workers = admit(jobs, retries=2)
     if not indices:
+        print("Save this remaining plan as JSON to resume.", file=sys.stderr)
+        print(json.dumps(plan, indent=2), file=sys.stderr)
         return 75
+
+    def run_job(index):
+        job = jobs[index]
+        code = launch(job, workers)
+        print(f"[{job[0]}] {job[1:]} exit={code}", flush=True)
+        return code
+
     with ThreadPoolExecutor(max_workers=len(indices)) as executor:
-        results = list(executor.map(lambda i: launch(jobs[i], workers), indices))
+        results = list(executor.map(run_job, indices))
     if any(results):
         return next(code for code in results if code)
     plan["jobs"] = [job for i, job in enumerate(plan["jobs"]) if i not in indices]
@@ -186,8 +205,11 @@ def main(argv=None):
     parser.add_argument("--lane", type=Path, default=os.environ.get("DORBIT_LANE"))
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
-    plan = json.loads(args.plan.read_text(encoding="utf-8-sig"))
-    jobs = resolve(plan)
+    try:
+        plan = json.loads(args.plan.read_text(encoding="utf-8-sig"))
+        jobs = resolve(plan)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
     if args.dry_run:
         indices, workers = admit(jobs)
         print(json.dumps({"next": [jobs[i] for i in indices], "workers": workers}, indent=2))
