@@ -33,6 +33,14 @@ struct FStationPage
     }
     void industry(bool WithStation);
     void hold();
+    void radio(int N,bool Primary=false)
+    {
+        const auto R=order(N);
+        K.Text(TEXT("Voice    ")+K.Number(P.Radio.Level)+TEXT("%"),R.x,R.y+88,K.Muted,22);
+        action(N,P.Radio.Level ? TEXT("Listen / stop") : TEXT("Voice muted"),TEXT("Home"),Primary,P.Radio.Level>0);
+        action(N+1,TEXT("-"),{},false,P.Radio.Level>0);
+        action(N+2,TEXT("+"),{},false,P.Radio.Level<100);
+    }
     void footer(const FString& Caption)
     {
         K.Text(Caption,312,1050,K.Muted,20,0,0,980);

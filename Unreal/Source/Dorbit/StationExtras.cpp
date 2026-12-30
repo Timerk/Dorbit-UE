@@ -26,7 +26,7 @@ void extrasControls(LayoutMap M)
     else
     {
         for (int I=0;I<3;++I) Store(7+I,I);
-        M.order(10,Next);
+        if (J==2) M.order(10,Next);
     }
     M.order(Utility ? 2 : 4+J,{1012,916,280,79});
     M.order(Utility ? 1 : 1+J,{1304,916,544,79});
@@ -60,8 +60,8 @@ void AFlightHUD::DrawExtras(AFlightPilot& P,FStationKit& K)
     K.Glass({312,284,660,736});
     K.Glass({988,284,884,736});
     DrawConsoleShip(P,K);
-    K.Section(TEXT("EXTRA SLOTS"),335,695,878);
-    K.Text(K.Number(Used)+TEXT(" / ")+K.Number(Slots),949,695,K.Ink,21,1,1,0,true);
+    K.Section(TEXT("EXTRA SLOTS"),335,709,878);
+    K.Text(K.Number(Used)+TEXT(" / ")+K.Number(Slots),949,709,K.Ink,21,1,1,0,true);
     int Models[5]={-1,-1,-1,-1,-1};
     int Base=0,Added=Hull.extras;
     for (int I=0;I<7;++I) if (Fitted(I))
@@ -73,15 +73,15 @@ void AFlightHUD::DrawExtras(AFlightPilot& P,FStationKit& K)
     for (int I=0;I<Slots;++I)
     {
         const int Model=Models[I];
-        Station::Rect R{335+I*Pitch,722,Pitch-10,153};
+        Station::Rect R{335+I*Pitch,733,Pitch-10,146};
         const double X=R.x+R.w*.5;
         K.Tile(R,Model==Selected);
         if (Model>=0)
         {
-            K.Picture(Art[Model],{X-42,731,84,84});
-            K.Text(Name(Model),X,826,K.Ink,20,.5,0,R.w-8,true);
+            K.Picture(Art[Model],{X-40,740,80,80});
+            K.Text(Name(Model),X,833,K.Ink,20,.5,0,R.w-8,true);
             K.Text(Model==2 || Model>=5 ? Enabled(Model) ? TEXT("ON") : TEXT("OFF") :
-                I>=int(Hull.extras) ? TEXT("Junction slot") : TEXT("Fitted"),X,854,K.Muted,19,.5,0,R.w-8);
+                I>=int(Hull.extras) ? TEXT("Junction slot") : TEXT("Fitted"),X,860,K.Muted,19,.5,0,R.w-8);
         }
         else K.Text(I>=int(Hull.extras) ? TEXT("Junction slot") : TEXT("Empty"),X,799,K.Muted,20,.5,0,R.w-8);
     }
@@ -135,7 +135,7 @@ void AFlightHUD::DrawExtras(AFlightPilot& P,FStationKit& K)
     const uint32 Stored=Stock.extras[Selected],Owned=Utility ? V.utilities.owned[J] : Kit.owned[J];
     K.Stat(TEXT("Owned   ")+K.Number(Owned),K.Number(Stored)+TEXT(" stored"),1306,753,1848);
     const unsigned Copy=Stock.selectController(Utility ? Selected : 2,P.StoredController);
-    if (!Utility || J>=2)
+    if (J>=2)
     {
         int N=Utility ? 4 : 10;
         while (D.index(N)>=0 && D.L.buttons[D.index(N)].key!=Station::UI::Key::Home) ++N;

@@ -31,16 +31,25 @@ void AFlightHUD::DrawForecast(AFlightPilot& P,FStationKit& K)
     const auto Plot=[&](int I,double X,double Y,double W,double H,bool Detail)
     {
         const auto& Values=Forecast.rows[I].hourly;
-        const double Peak=FMath::Max(1u,*std::max_element(Values.begin(),Values.end()));
+        const uint32 Peak=FMath::Max(1u,*std::max_element(Values.begin(),Values.end()));
+        const uint32 Limit=Forecast.finalCapacity[I];
+        uint32 Unit=1;
+        while (Peak>40*Unit) Unit*=10;
+        const uint32 Step=Peak<=4*Unit ? Unit : Peak<=8*Unit ? 2*Unit :
+            Peak<=10*Unit && Unit>=10 ? 5*Unit/2 : Peak<=20*Unit ? 5*Unit : 10*Unit;
+        const double Axis=Peak==Limit ? double(Limit) : 4.*Step;
         const auto Tint=K.OreColor(I);
-        const auto Height=[&](int T){ return Y+H-H*Values[T]/Peak; };
+        const auto Height=[&](int T){ return Y+H-H*Values[T]/Axis; };
         if (Detail)
         {
-            for (int J=0;J<5;++J)
+            // Violetite starts at 25 units. Divide such capacities into
+            // fifths so the scale never suggests fractional ore.
+            const int Intervals=Peak==Limit && Limit%4 ? 5 : 4;
+            for (int J=0;J<=Intervals;++J)
             {
-                const double Top=Y+H*J/4.;
+                const double Top=Y+H*J/Intervals;
                 K.Line(X,Top,X+W,Top,K.LineColor);
-                K.Text(K.Number(FMath::RoundToDouble(Peak*(4-J)/4)),X-17,Top,K.Muted,19,1,0,85);
+                K.Text(K.Number(Axis*(Intervals-J)/Intervals),X-17,Top,K.Muted,19,1,0,85);
             }
             for (int J=0;J<=24;J+=4)
             {
@@ -77,7 +86,7 @@ void AFlightHUD::DrawForecast(AFlightPilot& P,FStationKit& K)
     D.action(1,TEXT("Next ore"));
     D.action(2,TEXT("Previous hour"));
     D.action(3,TEXT("Next hour"));
-    D.action(4,TEXT("Station"),TEXT("6"),true);
+    D.action(4,TEXT("Station"),TEXT("6"));
     const auto& Row=Forecast.rows[Ore];
     K.Ore(Ore,{786,303,95,95});
     K.Text(K.OreName(Ore),894,328,K.Ink,38,0,0,414,true);

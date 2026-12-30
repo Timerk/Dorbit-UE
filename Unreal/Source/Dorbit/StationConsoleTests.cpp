@@ -188,6 +188,19 @@ bool FStationConsoleTest::RunTest(const FString& Parameters)
     for (auto Page : {Panel::Armory,Panel::Extras,Panel::Research,Panel::Engineering,
         Panel::Shipping,Panel::Cargo,Panel::Boosts})
         CheckPage(Page,int(Page),Details,Page==Panel::Armory ? 12 : Page==Panel::Extras ? 3 : 1);
+    for (auto Page : {Panel::Hunts,Panel::Galaxy,Panel::Services,Panel::Journal,Panel::RollCall})
+        CheckPage(Page,int(Page),Details,1);
+    for (int Flags=0;Flags<8;++Flags)
+    {
+        Station::UI::Details Options;
+        Options.delivery=(Flags&1)!=0;
+        Options.canSkip=(Flags&2)!=0;
+        Options.recordings=(Flags&4)!=0;
+        CheckPage(Panel::Journal,int(Panel::Journal),Options,10);
+    }
+    Details.docked=Details.openGate=true;
+    CheckPage(Panel::Services,int(Panel::Services),Details,1);
+    CheckPage(Panel::Galaxy,int(Panel::Galaxy),Details,1);
     Details.collectors=true;
     CheckPage(Panel::Foundry,Robots,Details,3);
     Details.collectors=false;

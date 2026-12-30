@@ -64,7 +64,8 @@ Station::Controls AFlightPilot::ConsoleControls() const
         if (FlightReports::Pending() != FlightReports::Notice::None) C.add(Report,{310,110,740,84});
     }
     else services(C,Panel,ServiceLayout(),{Id,Console.details,bUtilities,
-        Combat.View.foundry.finish[ModuleIndex]!=0,Panel==EServicePanel::Extras ? (bUtilities ? int(UtilityIndex) : Console.repair) : Console.ammo});
+        Combat.View.foundry.finish[ModuleIndex]!=0,Panel==EServicePanel::Extras ? (bUtilities ? int(UtilityIndex) : Console.repair) :
+        Panel==EServicePanel::Journal ? DorbitFlight::Campaign::chapter(Combat.View.campaign.state.step) : Console.ammo});
     return C;
 }
 
@@ -170,6 +171,12 @@ int AFlightPilot::ConsoleInput(APlayerController& PC)
             else if (I>=10) Rook=I-6;
         }
         if (Id==int(EServicePanel::Extras)) S.repair=I;
+        if (Id==int(EServicePanel::Journal) && I<DorbitFlight::Campaign::ChapterCount &&
+            I<=DorbitFlight::Campaign::chapter(Combat.View.campaign.state.step))
+        {
+            JournalPage=DorbitFlight::Campaign::Chapters[I].start;
+            ConfirmChapter=INDEX_NONE;
+        }
         if (Id==Robots) CollectorIndex=I;
         if (Id==Forecast) ForecastOre=I;
         ServicePointer={};

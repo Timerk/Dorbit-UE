@@ -52,6 +52,47 @@ FLinearColor FStationKit::Rank(int Tier)
 
 namespace StationArt
 {
+// The equipment and research sheets use a near-uniform blue studio
+// background. Only remove matching pixels connected to the outside edge.
+// Keep enclosed dark metal and bleed colour out one texel for linear sampling.
+void RemoveMatte(FImage& Image)
+{
+    auto Pixels=Image.AsBGRA8();
+    const int W=Image.SizeX,H=Image.SizeY;
+    const auto Key=Pixels[2*W+2];
+    TArray<int> Fringe;
+    Fringe.Reserve(W*H);
+    const auto Visit=[&](int N)
+    {
+        auto& C=Pixels[N];
+        if (!C.A || FMath::Abs(C.R-Key.R)>7 || FMath::Abs(C.G-Key.G)>7 ||
+            FMath::Abs(C.B-Key.B)>8 || C.B-C.R<7) return;
+        C.A=0;
+        Fringe.Add(N);
+    };
+    for (int I=0;I<W;++I) { Visit(I); Visit((H-1)*W+I); }
+    for (int I=0;I<H;++I) { Visit(I*W); Visit((I+1)*W-1); }
+    for (int I=0;I<Fringe.Num();++I)
+    {
+        const int N=Fringe[I];
+        if (N%W) Visit(N-1);
+        if (N%W!=W-1) Visit(N+1);
+        if (N>=W) Visit(N-W);
+        if (N<W*(H-1)) Visit(N+W);
+    }
+    for (const int N : Fringe)
+    {
+        if (N<W || N>=W*(H-1)) continue;
+        for (const int Delta : {-W,-1,1,W})
+            if (Pixels[N+Delta].A)
+            {
+                Pixels[N]=Pixels[N+Delta];
+                Pixels[N].A=0;
+                break;
+            }
+    }
+}
+
 bool Decode(const FString& Path,FImage& Image)
 {
     TArray64<uint8> Bytes;
@@ -156,7 +197,8 @@ void FStationKit::Gear(int Model,bool Laser,Rect Area,float Alpha)
 void FStationKit::Box(Rect R,Color Fill) const
 {
     Fill.A *= Opacity;
-    Hud.DrawRect(Fill,(R.x+Shift)*Scale,R.y*Scale,R.w*Scale,R.h*Scale);
+    if (R.w<=0 || R.h<=0) return;
+    Hud.DrawRect(Fill,(R.x+Shift)*Scale,R.y*Scale,FMath::Max(1.,R.w*Scale),FMath::Max(1.,R.h*Scale));
 }
 
 void FStationKit::Line(double X,double Y,double X2,double Y2,Color Tint,double Width) const
@@ -263,9 +305,44 @@ double FStationKit::Text(const FString& Value,double X,double Y,Color Tint,doubl
         Item.Position = {FMath::RoundToDouble(X),Y};
         if (!Track || Value[I]!=' ') Canvas.DrawItem(Item);
         if (!Track) break;
-        X += (Item.GetTextSize(1.f).X+Track*Scale)*Fit;
+        // Canvas measures the glyph with Item.Scale already applied.
+        X += Item.GetTextSize(1.f).X+Track*Scale*Fit;
     }
     return Width*Fit;
+}
+
+double FStationKit::Paragraph(const FString& Value,double X,double Y,double Width,Color Tint,double Size) const
+{
+    struct Run : FCanvasTextStringViewItem
+    {
+        using FCanvasTextStringViewItem::FCanvasTextStringViewItem;
+        using FCanvasTextStringViewItem::GetTextSize;
+    };
+    auto Info=Regular->GetLegacySlateFontInfo();
+    Info.Size=FMath::Max(1.,FMath::RoundToDouble(Size*Scale)*.75);
+    TArray<FString> Paragraphs;
+    Value.ParseIntoArrayLines(Paragraphs);
+    for (const auto& Block : Paragraphs)
+    {
+        TArray<FString> Words;
+        Block.ParseIntoArrayWS(Words);
+        FString Row;
+        for (const auto& Word : Words)
+        {
+            const FString Next=Row.IsEmpty() ? Word : Row+TEXT(" ")+Word;
+            Run Candidate(FVector2D::ZeroVector,FStringView(Next),Info,Tint);
+            if (!Row.IsEmpty() && Candidate.GetTextSize(1.f).X>Width*Scale)
+            {
+                Text(Row,X,Y,Tint,Size,0,0,Width);
+                Y+=Size+5;
+                Row=Word;
+            }
+            else Row=Next;
+        }
+        Text(Row,X,Y,Tint,Size,0,0,Width);
+        Y+=Size+5;
+    }
+    return Y;
 }
 
 void FStationKit::Section(const FString& Value,double X,double Y,double Right) const
@@ -289,6 +366,11 @@ void FStationKit::Chip(const FString& Value,double X,double Y,Color Tint) const
 
 void FStationKit::Hint(Rect R,const FString& Key,const FString& Description) const
 {
+    if (Description.IsEmpty() && R.h>=36.)
+    {
+        Button(R,Key);
+        return;
+    }
     const double W = Description.IsEmpty() ? R.w-3. : 17.+Key.Len()*9.;
     Plate({R.x,R.y+4,W,25},Field,Hex(0x4a5a64),1.);
     Text(Key,R.x+W*.5,R.y+17,Muted,19,.5,0,W-6);
@@ -417,6 +499,9 @@ void FStationKit::Picture(const FString& Name,Rect Area,Color Tint) const
                     }
             }
             else FImageCore::ResizeImageAllocDest(Source,Raster,384,384,ERawImageFormat::BGRA8,EGammaSpace::sRGB);
+            if (Name.Contains(TEXT("_")) || Name.StartsWith(TEXT("rep-")) || Name.EndsWith(TEXT("-cpu")) ||
+                Name==TEXT("repair-auto") || Name==TEXT("slot-cpu-1") || Name==TEXT("cargo-expander"))
+                StationArt::RemoveMatte(Raster);
             Texture=UTexture2D::CreateTransient(Raster.SizeX,Raster.SizeY,PF_B8G8R8A8,NAME_None,Raster.RawData);
             Texture->UpdateResource();
         }

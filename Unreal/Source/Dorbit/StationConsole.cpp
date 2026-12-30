@@ -91,6 +91,7 @@ void AFlightHUD::DrawConsole(AFlightPilot& P,float Scale)
             }
         }
         else Fx.focus = Group;
+        if (Id==int(EServicePanel::Journal)) Fx.focus=S::Pick+DorbitFlight::Campaign::chapter(P.JournalPage);
         if (Id==S::Forecast) Fx.focus=Fx.slotFocus ? S::Hour+P.ForecastHour : S::Pick+P.ForecastOre;
         if (Id==int(EServicePanel::Armory)) Fx.focus=S::Pick+Fx.ammo;
         if (Id==int(EServicePanel::Extras) && !P.bUtilities) Fx.focus=S::Pick+Fx.repair;
@@ -186,24 +187,12 @@ void AFlightHUD::DrawConsole(AFlightPilot& P,float Scale)
         else if (Id==int(EServicePanel::Extras)) DrawExtras(P,K);
         else if (Id==int(EServicePanel::Engineering)) DrawEngineering(P,K);
         else if (Id==int(EServicePanel::Research)) DrawResearch(P,K);
+        else if (Id==int(EServicePanel::Hunts)) DrawHunts(P,K);
+        else if (Id==int(EServicePanel::Galaxy)) DrawGalaxy(P,K);
+        else if (Id==int(EServicePanel::Services)) DrawServices(P,K);
+        else if (Id==int(EServicePanel::RollCall)) DrawRollCall(P,K);
+        else if (Id==int(EServicePanel::Journal)) DrawCampaign(P,K);
         else if (Id==int(EServicePanel::Shipping)) DrawShipping(P,K);
-        else
-        {
-            DrawStationTables(&P,K);
-            const auto Layout=P.ServiceLayout();
-            const auto Offer=P.ServiceOffer();
-            K.Section(TEXT("ACTIONS"),1658,176,1882);
-            for (int I=0;I<Layout.count;++I)
-            {
-                const auto& B=Layout.buttons[I];
-                if (B.kind!=S::UI::Kind::Command) continue;
-                FString Label=UTF8_TO_TCHAR(B.text);
-                if (P.ServicePointer.confirmed(I,Offer,Real)) Label=TEXT("Confirm  /  ")+Label;
-                K.Button(C.find(S::ServiceBase+I),Label,false,B.key!=S::UI::Key::None && !P.Action && !P.Weapon);
-            }
-            K.Text(Pad.bActive ? FString::Printf(TEXT("A   Order %d      LT RT   Number      LB RB   Page      L3   Shift      View   Dock / launch      LB + RB   Focus"),Pad.Digit) :
-                FString(TEXT("Tab    Next service         Shift + Tab    Focus controls         Enter    Dock / launch")),312,1050,K.Muted,19);
-        }
         const auto Tab = [&](int TargetId,const TCHAR* Caption,bool Active)
         {
             const auto R=C.find(TargetId);

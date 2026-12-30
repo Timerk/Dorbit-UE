@@ -46,6 +46,7 @@ struct FStationKit
     void Tile(Rect R,bool Active) const;
     double Text(const FString& Value,double X,double Y,Color Tint,double Size=21.,double Align=0.,
                 double Track=0.,double Limit=0.,bool Heavy=false) const;
+    double Paragraph(const FString& Value,double X,double Y,double Width,Color Tint,double Size=22.) const;
     void Section(const FString& Value,double X,double Y,double Right) const;
     void Title(const FString& Group,const FString& Name) const;
     void Chip(const FString& Value,double X,double Y,Color Tint) const;

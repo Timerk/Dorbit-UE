@@ -357,7 +357,16 @@ private:
     TObjectPtr<class UMaterialInstanceDynamic> ConsoleReflection;
     TSharedPtr<struct FStationHullProbe,ESPMode::ThreadSafe> HullProbe;
     const TCHAR* StationReply(const AFlightPilot& P) const;
-    void DrawStationTables(AFlightPilot* Pilot,struct FStationKit& Kit);
+    TSharedPtr<struct FStationSubjects> Subjects;
+#if WITH_EDITOR
+    bool CheckSubjects() const;
+#endif
+    void Subject(struct FStationKit& Kit,int Index,double X,double Y,double Size);
+    void DrawHunts(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawGalaxy(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawServices(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawCampaign(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawRollCall(AFlightPilot& Pilot,FStationKit& Kit);
     void DrawDoors(AFlightPilot& Pilot);
     void DrawConsole(AFlightPilot& Pilot,float Scale);
     void DrawOverview(AFlightPilot& Pilot,FStationKit& Kit);

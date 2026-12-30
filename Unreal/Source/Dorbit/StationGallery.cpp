@@ -68,10 +68,12 @@ void AFlightSector::CheckMenuGallery(uint64 Run)
     constexpr int Stills=HintFirst+2;
     static const TCHAR* Services[]={TEXT("Foundry"),TEXT("Upgrade"),TEXT("Robots"),TEXT("Shipping"),
         TEXT("Forecast"),TEXT("Cargo"),TEXT("Boosts"),TEXT("Armory"),TEXT("Extras"),TEXT("Utilities"),
-        TEXT("Engineering"),TEXT("Research")};
+        TEXT("Engineering"),TEXT("Research"),TEXT("Hunts"),TEXT("Campaign"),TEXT("RollCall"),
+        TEXT("Galaxy"),TEXT("Services")};
     constexpr int ServiceIds[]={int(Panel::Foundry),int(Panel::Foundry),S::Robots,int(Panel::Shipping),S::Forecast,
         int(Panel::Cargo),int(Panel::Boosts),int(Panel::Armory),int(Panel::Extras),int(Panel::Extras),
-        int(Panel::Engineering),int(Panel::Research)};
+        int(Panel::Engineering),int(Panel::Research),int(Panel::Hunts),int(Panel::Journal),int(Panel::RollCall),
+        int(Panel::Galaxy),int(Panel::Services)};
     static const TCHAR* States[]={TEXT("Hover"),TEXT("Focus"),TEXT("Disabled"),TEXT("Empty"),TEXT("Full")};
     static_assert(UE_ARRAY_COUNT(Services)==UE_ARRAY_COUNT(ServiceIds));
     int Only=-1;
@@ -219,6 +221,86 @@ void AFlightSector::CheckMenuGallery(uint64 Run)
             V.shipment={};
             V.hold={};
             V.cargo=0;
+            if (Id==int(Panel::Journal))
+            {
+                namespace Story=DorbitFlight::Campaign;
+                V.campaign={};
+                auto& Book=V.campaign.state;
+                Book.step=Mode==0 ? 13 : Mode==3 ? 0 : Mode==4 ? 25 : 7;
+                P.JournalPage=Book.step;
+                if (Mode==1) V.hold[0]=V.cargo=5;
+                P.Radio.Level=Mode==3 ? 0 : 90;
+                V.expedition={};
+                V.expedition.stages=Story::construction(Book);
+                auto& Log=V.expedition.state;
+                Log.archive=Log.signals=Mode==4 ? 15 : Mode==0 ? 3 : 0;
+                Log.memories=Mode==4 ? 1 : 0;
+                if (!V.expedition.valid(Book)) return FailProbe(TEXT("Staged journal"));
+            }
+            if (Id==int(Panel::RollCall))
+            {
+                namespace R=DorbitFlight::RollCall;
+                auto& Jobs=V.jobs.state;
+                Jobs={};
+                P.Radio.Level=Mode==3 ? 0 : 90;
+                P.JobBoard.select(Mode==0 ? R::Run : Mode==1 || Mode==4 ? R::Bells : R::Rescue);
+                if (Mode!=3)
+                {
+                    Jobs.tracked=P.JobBoard.selected;
+                    Jobs.steps[Jobs.tracked]=Mode==4 ? R::Length[Jobs.tracked] : Mode==0 ? 3 : 1;
+                }
+                if (Mode==4) P.JobBoard.armed=2;
+                if (!Jobs.valid()) return FailProbe(TEXT("Staged jobs"));
+            }
+            if (Id==int(Panel::Services))
+            {
+                V.gate={};
+                V.hunt={};
+                V.hunts={};
+                P.Drive.Ship.docked=Mode==1 || Mode==3 ? 0 : 1;
+                V.stored=Mode==3 ? 0 : 1;
+                if (Mode!=3) V.hold[0]=Mode==4 ? DorbitFlight::shipHold(V) : 14;
+                V.cargo=DorbitFlight::cargoUnits(V.hold);
+                V.sale=uint32(DorbitFlight::cargoValue(V.hold));
+                if (Mode==4) V.hunt={1,1,2,4500,2};
+            }
+            if (Id==int(Panel::Galaxy))
+            {
+                namespace G=DorbitFlight::GalaxyGates;
+                V.gate={};
+                P.GateIndex=Mode==1 || Mode==3 ? 1 : Mode==2 || Mode==4 ? 2 : 0;
+                auto& Stock=V.gate.progress.gates[P.GateIndex];
+                if (Mode==0) Stock={14,G::SignalState::Available,0};
+                if (Mode==1) Stock={24,G::SignalState::Done,0};
+                if (Mode==2) Stock={4,G::SignalState::Active,3};
+                if (Mode==4)
+                {
+                    Stock.parts=G::MaxParts;
+                    V.gate.map=G::Sylith;
+                    V.gate.phase=G::Phase::Fighting;
+                    V.gate.builder=V.gate.pilots=1;
+                    V.gate.wave=4;
+                    V.gate.lives=G::Lives;
+                }
+                if (!V.gate.valid(0,false)) return FailProbe(TEXT("Staged gate"));
+            }
+            if (Id==int(Panel::Hunts))
+            {
+                namespace H=DorbitFlight::Hunts;
+                V.hunt={};
+                V.hunts={};
+                P.HuntBoard.selected=Mode==1 ? 1 : Mode==2 ? 7 : Mode==3 ? 3 : Mode==4 ? 11 : 6;
+                const int N=Mode==3 ? 0 : Mode==2 || Mode==4 ? 3 : 2;
+                for (int I=0;I<N;++I)
+                {
+                    const auto& O=H::Offers[I ? I*4 : Mode==4 ? 11 : 1];
+                    V.hunts.species[I]=O.species;
+                    H::at(V,I)={uint32(I+1),Mode==4 && !I ? O.required : 1u,O.required,O.reward,O.research};
+                }
+                if (Mode==4) V.credits=DorbitFlight::ProfileLimit;
+                Fx.wallet={double(V.credits),double(V.credits),0.};
+                if (!H::valid(V)) return FailProbe(TEXT("Staged contracts"));
+            }
             if (Id==int(Panel::Research))
             {
                 V.skills={};
@@ -335,6 +417,11 @@ void AFlightSector::CheckMenuGallery(uint64 Run)
     {
         const auto Targets=P.ConsoleControls();
         Fx.hover=Mode==0 ? Targets.targets[Targets.count-2].id : -1;
+        if (Mode==0 && Id==int(Panel::RollCall)) Fx.hover=Targets.hit(450,303);
+        if (Mode==0 && Id==int(Panel::Journal)) Fx.hover=S::Pick;
+        if (Mode==0 && Id==int(Panel::Services)) Fx.hover=Targets.hit(1180,412);
+        if (Mode==0 && Id==int(Panel::Galaxy)) Fx.hover=Targets.hit(450,435);
+        if (Mode==0 && Id==int(Panel::Hunts)) Fx.hover=Targets.hit(450,375);
         if (Mode==0 && Group==11) Fx.hover=Targets.hit(610,640);
         if (Mode==0 && Group==10) Fx.hover=Targets.hit(1530,426);
         if (Mode==0 && Group==8) Fx.hover=S::Pick+1;
@@ -363,6 +450,8 @@ void AFlightSector::CheckMenuGallery(uint64 Run)
             if (Layout.buttons[I].kind==S::UI::Kind::Select && Layout.buttons[I].index==int(Offer[6]))
                 Fx.focus=S::ServiceBase+I;
     }
+    if (Service && Fx.keyboard && Id==int(Panel::Journal)) Fx.focus=P.ConsoleControls().hit(930,788);
+    if (Service && Fx.keyboard && Id==int(Panel::Services)) Fx.focus=P.ConsoleControls().hit(600,930);
     if (Service && Fx.keyboard && Group==10) Fx.focus=P.ConsoleControls().hit(1130,421);
     if (Service && Fx.keyboard && Group==8) Fx.focus=S::Pick+Fx.repair;
     if (Service && Fx.keyboard && Group==7) Fx.focus=S::Pick+Fx.ammo;
@@ -388,6 +477,8 @@ void AFlightSector::CheckMenuGallery(uint64 Run)
     if (Tick<Settle) return;
     if (FScreenshotRequest::IsScreenshotRequested() || (S::viewport(Id).w && (!P.ViewerImage || P.ViewerPage!=Id)) ||
         (Fx.keyboard && !P.ConsoleControls().find(Fx.focus).w)) return FailProbe(TEXT("Console capture state"));
+    if (Service && Mode==0 && (Id==int(Panel::Hunts) || Id==int(Panel::Galaxy)) &&
+        !CastChecked<AFlightHUD>(PC->GetHUD())->CheckSubjects()) return FailProbe(TEXT("Empty station subject"));
     if (!Film && S::viewport(Id).w)
     {
         if (!P.ViewerPaint) return FailProbe(TEXT("Missing hull paint"));

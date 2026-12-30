@@ -4,7 +4,7 @@ namespace Station
 {
 void armoryControls(LayoutMap M)
 {
-    for (int I=0;I<12;++I) M.add(Pick+I,{337.+204*(I%4),269.+180*(I/4),194,169});
+    for (int I=0;I<12;++I) M.add(Pick+I,{337.+204*(I%4),284.+175*(I/4),194,164});
     for (int I=0;I<3;++I) M.order(6+I,{337.+272*I,813,262,48});
     for (int I=0;I<3;++I) M.order(14+I,{337.+272*I,938,262,56});
     const int I=M.state.item;
@@ -43,9 +43,9 @@ void AFlightHUD::DrawArmory(AFlightPilot& P,FStationKit& K)
     const int J=P.Console.ammo;
     const bool Rack=J==8 || J==9;
     K.Title(TEXT("SHIP"),TEXT("ARMORY"));
-    K.Glass({312,203,850,817});
-    K.Section(TEXT("AMMUNITION & LAUNCHERS"),337,238,835);
-    K.Text(TEXT("Ammunition priced per 100"),1140,238,K.Muted,20,1);
+    K.Glass({312,225,850,795});
+    K.Section(TEXT("AMMUNITION & LAUNCHERS"),337,254,835);
+    K.Text(TEXT("Ammunition priced per 100"),1140,254,K.Muted,20,1);
     for (int I=0;I<12;++I)
     {
         const auto B=D.C.find(Station::Pick+I);
@@ -66,10 +66,10 @@ void AFlightHUD::DrawArmory(AFlightPilot& P,FStationKit& K)
     for (int I=0;I<2;++I)
         D.action(14+I,FString(I ? TEXT("Fit II") : TEXT("Fit I"))+TEXT("   /   ")+K.Number(Stock.racks[I])+TEXT(" stored"),K.Number(I+6),false,!Fitted && Stock.racks[I]);
     D.action(16,Fitted ? TEXT("Store rack") : TEXT("No rack fitted"),TEXT("8"),false,Fitted);
-    K.Glass({1178,203,694,817});
+    K.Glass({1178,225,694,795});
     K.Section(J<4 ? TEXT("LASER AMMUNITION") : J<8 ? TEXT("ROCKET") :
-        Rack ? TEXT("LAUNCHER") : TEXT("LAUNCHER AMMUNITION"),1208,238,1836);
-    K.Picture(Art[J],{1331,255,382,382});
+        Rack ? TEXT("LAUNCHER") : TEXT("LAUNCHER AMMUNITION"),1208,254,1836);
+    K.Picture(Art[J],{1338,271,365,365});
     K.Text(Names[J],1523,659,K.Ink,39,.5,1,490,true);
     FString Stats;
     if (J<4) Stats=TEXT("Laser damage   x")+K.Number(J+1);

@@ -8,7 +8,7 @@ void researchControls(LayoutMap M)
     {
         const int Row=I<5 ? 0 : I<8 ? 1 : 2;
         const int Col=I-(Row==0 ? 0 : Row==1 ? 5 : 8);
-        M.select(I,{336.+197*Col,266.+258*Row,174,207});
+        M.select(I,{336.+197*Col,286.+248*Row,174,207});
     }
     M.order(0,{1354,819,492,72});
     M.order(1,{1354,945,492,50});
@@ -41,8 +41,8 @@ void AFlightHUD::DrawResearch(AFlightPilot& P,FStationKit& K)
     K.Title(TEXT("PILOT SKILLS"),TEXT("RESEARCH"));
     K.Text(K.Number(V.points)+TEXT(" RP available    /    ")+K.Number(Tree.spent())+TEXT(" of 30 levels spent"),
         1870,166,K.Ink,25,1,1,800,true);
-    K.Glass({312,203,998,817});
-    K.Glass({1328,203,544,817});
+    K.Glass({312,225,998,795});
+    K.Glass({1328,225,544,795});
     for (int I=0;I<11;++I)
     {
         const auto B=D.row(I);
@@ -52,8 +52,9 @@ void AFlightHUD::DrawResearch(AFlightPilot& P,FStationKit& K)
         const bool Locked=State==R::Locked;
         if (Research::first(I))
         {
-            K.Text(Branch[Row],336,B.y-31,Tint,20,0,3,200,true);
-            K.Box({491,B.y-31,795,1},K.LineColor);
+            const double LabelY=B.y-(Row ? 21 : 31);
+            K.Text(Branch[Row],336,LabelY,Tint,20,0,3,200,true);
+            K.Box({491,LabelY,795,1},K.LineColor);
         }
         else K.Box({B.x-23,B.y+102,23,3},Locked ? K.LineColor : Tint);
         K.Tile(B,I==J);
@@ -74,10 +75,10 @@ void AFlightHUD::DrawResearch(AFlightPilot& P,FStationKit& K)
     K.Text(TEXT("Refine upgrade materials"),965,926,K.Muted,21);
     K.Text(TEXT("in the Foundry."),965,959,K.Muted,21);
     const int Row=J<5 ? 0 : J<8 ? 1 : 2;
-    K.Section(Branch[Row],1354,238,1670);
-    K.Text(TEXT("Rank   ")+K.Number(Level)+TEXT(" / 5"),1846,238,K.Ink,21,1);
-    K.Text(UTF8_TO_TCHAR(SkillInfo.name),1354,287,K.Ink,36,0,0,492,true);
-    K.Picture(Art[J],{1495,316,212,212});
+    K.Section(Branch[Row],1354,257,1670);
+    K.Text(TEXT("Rank   ")+K.Number(Level)+TEXT(" / 5"),1846,257,K.Ink,21,1);
+    K.Text(UTF8_TO_TCHAR(SkillInfo.name),1354,302,K.Ink,36,0,0,492,true);
+    K.Picture(Art[J],{1502,328,198,198});
     FString Effect=UTF8_TO_TCHAR(SkillInfo.effect);
     const bool Percent=Effect.RemoveFromStart(TEXT("percent "));
     const auto Bonus=[&](int Rank)

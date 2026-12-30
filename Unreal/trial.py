@@ -952,7 +952,7 @@ def check_outpost_result(log, captures, started, output=None):
 
 
 STATION_PAGES = ("Foundry", "Upgrade", "Robots", "Shipping", "Forecast", "Cargo", "Boosts",
-                 "Armory", "Extras", "Utilities", "Engineering", "Research")
+                 "Armory", "Extras", "Utilities", "Engineering", "Research", "Hunts", "Campaign", "RollCall", "Galaxy", "Services")
 PAGE_STATES = ("Hover", "Focus", "Disabled", "Empty", "Full")
 
 
@@ -962,7 +962,7 @@ def check_menu_gallery(engine, page=None):
     run_id = time.time_ns()
     frames = SAVED / f"Console-{run_id}"
     main = ["Overview", "Shipyard", "Lasers", "Generators"]
-    sizes = [(1920, 1080)] if page else [(1920, 1080), (1280, 720), (2560, 1440)]
+    sizes = [(1920, 1080), (1280, 720)] if page else [(1920, 1080), (1280, 720), (2560, 1440)]
     index = STATION_PAGES.index(page) if page else -1
     pages = [page] if page else STATION_PAGES
     for width, height in sizes:
@@ -1385,7 +1385,7 @@ def main():
     checks.add_argument("--campaign-cockpit", action="store_true", help="Check campaign HUD, journal and saved endings")
     checks.add_argument("--campaign", action="store_true", help="Run both 64-mission campaign paths with check-package")
     checks.add_argument("--crew", action="store_true", help="Check hunts, campaign, Roll Call and escort in the editor")
-    checks.add_argument("--menu-page", choices=STATION_PAGES, help="Render one console page at 1080p")
+    checks.add_argument("--menu-page", choices=STATION_PAGES, help="Render one console page at 1080p and 720p")
     checks.add_argument("--menu-gallery", action="store_true", help="Capture the isolated station console at three sizes")
     checks.add_argument("--menu", action="store_true", help="Check launch, connection settings and guest resume")
     checks.add_argument("--issued", choices=("accepted", "rejected"),

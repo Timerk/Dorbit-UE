@@ -113,6 +113,12 @@ struct LayoutMap
         const int i=index(UI::Kind::Select,n);
         if (i>=0) add(ServiceBase+i,box);
     }
+    void radio(int first,double x,double y,double width) const
+    {
+        order(first,{x,y,width,58});
+        order(first+1,{x+width-104,y+68,48,42});
+        order(first+2,{x+width-48,y+68,48,42});
+    }
     void quantity(int first,double x,double y) const
     {
         constexpr int widths[]={42,42,58,58,79,71};
@@ -122,12 +128,6 @@ struct LayoutMap
 void foundryControls(LayoutMap map);
 void robotControls(LayoutMap map);
 bool pageControls(LayoutMap map);
-
-// Coordinates for transitional service tables are shared with their legacy labels.
-inline Rect table(double x,double y,double w = 0,double h = 0)
-{
-    return {269.+x*.859,165.+(y-142.)*1.04,w*.859,h*1.04};
-}
 
 inline void services(Controls& c,Panel page,const UI::Layout& layout,PageState state)
 {
@@ -159,7 +159,7 @@ inline void services(Controls& c,Panel page,const UI::Layout& layout,PageState s
         c.add(Back,{1752,1033,120,35});
         return;
     }
-    if (yard || equipment)
+    if (!yard && !equipment) return;
     {
         if (equipment)
         {
@@ -176,11 +176,11 @@ inline void services(Controls& c,Panel page,const UI::Layout& layout,PageState s
     {
         const auto& b = layout.buttons[i];
         if (b.kind == K::Page || b.kind == K::Close) continue;
-        Rect r = table(b.x,b.y,b.w,b.h);
+        Rect r{};
         if (b.kind == K::Command)
         {
-            constexpr Rect fitting[] = {{1109,817,37,35},{1150,817,37,35},{1191,817,46,35},
-                {1241,817,46,35},{1291,817,68,35},{1363,817,62,35},{1011,859,414,52},
+            constexpr Rect fitting[] = {{1109,817,37,36},{1150,817,37,36},{1191,817,46,36},
+                {1241,817,46,36},{1291,817,68,36},{1363,817,62,36},{1011,859,414,52},
                 {1011,921,838,76},{1435,859,414,52},{608,1033,184,35}};
             constexpr Rect ships[] = {{828,1033,162,35},{1339,711,510,76},{1339,711,510,76},
                 {515,1033,28,35},{543,1033,28,35},{675,1033,28,35},{703,1033,28,35},{1010,1033,170,35}};
@@ -191,7 +191,6 @@ inline void services(Controls& c,Panel page,const UI::Layout& layout,PageState s
                     (order == 2 && b.key == UI::Key::None)) { ++order; continue; }
                 r = ships[order];
             }
-            else r = {1658,202.+order*46,224,42};
             ++order;
         }
         else if (yard) r = {312.+b.index*130.6667,850,122.6667,168};

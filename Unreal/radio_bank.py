@@ -93,6 +93,7 @@ ICONS = ("overview hangar hull damage cargo skylab research hunter quests shield
          "settings connection quit wallet speed").split()
 ART = ["equipment-atlas.png", "menu/hangar-background.png", *(f"menu/{icon}.svg" for icon in ICONS)]
 for directory, names in {
+    "portraits": "brell sato vale vance",
     "ammo": "x1 x2 x3 x4",
     "rockets": "eco-10 hst-1 hst-2 hstrm-01 plt-2021 plt-2026 plt-3030 r-310",
     "extras": "ammo-cpu cargo-expander generator-cpu rep-1 rep-2 repair-auto slot-cpu-1",
@@ -102,7 +103,7 @@ for directory, names in {
                  "reinforced_plating salvage_drones shield_capacitors shield_harmonics warhead_tuning xeno_targeting"),
 }.items():
     ART.extend(f"{directory}/{name}.png" for name in names.split())
-ART_DIGEST = "020de3ad907ef978bfc819ae9ddd8fe80f7892485a175164b923a57d9e6c95eb"
+ART_DIGEST = "b5561b140bae11497a4d6c37a3a12b734c4d3836212af3b0f39ac4f45c9369bf"
 
 
 def console_ready(folder=CONSOLE):
