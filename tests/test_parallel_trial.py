@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import re
 from pathlib import Path
 import struct
 import tempfile
@@ -51,12 +52,17 @@ class QuickCheckTests(unittest.TestCase):
                 trial.check_headless("engine")
             self.assertIn("-nullrhi", run.call_args.args)
             run.assert_called_once()
-            names = ("Replay Waymark Sentinel MapOne Wingman Navigation Menu Gamepad LessonBindings FleetArt "
-                     "Cockpit ContactOverlay Exhaust EquipmentFX Radio GraphicsReset").split()
-            paths = ["Dorbit.Flight." + name for name in names] + ["Dorbit.Trial.MeshDecode"]
+            # Simulate the editor's complete report as new flight tests are registered.
+            registration = re.compile(r'IMPLEMENT_SIMPLE_AUTOMATION_TEST\(\w+,\s*"(Dorbit\.[^"]+)"')
+            paths = [name for source in (trial.PROJECT / "Source").rglob("*.cpp")
+                     for name in registration.findall(source.read_text(encoding="utf-8-sig"))]
             results = {"failed": 0, "tests": [{"state": "Success", "fullTestPath": name} for name in paths]}
             (report / "index.json").write_text(json.dumps(results))
             trial.check_headless("engine")
+            incomplete = [test for test in results["tests"] if test["fullTestPath"] != "Dorbit.Flight.Replay"]
+            (report / "index.json").write_text(json.dumps(dict(results, tests=incomplete)))
+            with self.assertRaisesRegex(SystemExit, "Dorbit.Flight.Replay"):
+                trial.check_headless("engine")
             results["failed"] = 1
             (report / "index.json").write_text(json.dumps(results))
             with self.assertRaisesRegex(SystemExit, "Missing or failed"):
@@ -109,6 +115,19 @@ class QuickCheckTests(unittest.TestCase):
 
 
 class WaveTests(unittest.TestCase):
+    def test_insufficient_capacity_explains_the_first_job_without_launching(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(wave, "capacity", return_value=(4, 1024)), \
+                patch.object(wave, "launch") as launch, patch("sys.stderr", io.StringIO()) as errors:
+            path = Path(work) / "plan.json"
+            original = json.dumps({"jobs": [[str(wave.ROOT), "check", "--headless"]]})
+            path.write_text(original)
+            self.assertEqual(wave.wave(path), 75)
+            launch.assert_not_called()
+            self.assertEqual(path.read_text(), original)
+            self.assertIn("headless", errors.getvalue())
+            self.assertIn("5120 MiB", errors.getvalue())
+            self.assertIn("1024 MiB", errors.getvalue())
+
     def test_schedule_reserves_and_exclusivity(self):
         jobs = [["a", "check", "--preview"], ["b", "check", "--menu-pages", "Lasers"],
                 ["b", "check", "--logic"], ["c", "check", "--headless"], ["d", "build"],
@@ -159,12 +178,16 @@ class WaveTests(unittest.TestCase):
             self.assertEqual(json.loads(state.read_text())["jobs"], jobs[2:])
 
     def test_pool_checks_import_before_reuse(self):
-        with tempfile.TemporaryDirectory() as work, patch.object(wave, "git", side_effect=["current", ""] * 2), \
+        with tempfile.TemporaryDirectory() as work, patch.object(wave, "git", side_effect=["current", ""] * 3), \
+                patch.object(wave.radio_bank, "ready", side_effect=[False, True, True]) as bank, \
                 patch.object(trial, "engine_dir"), patch.object(wave.import_cache, "inputs"), \
                 patch.object(wave.import_cache, "changes", side_effect=[["orbit"], []]):
             root = Path(work)
             (root / "Unreal/Saved").mkdir(parents=True)
             (root / "Unreal/Saved/TrialImport.json").touch()
+            self.assertFalse(wave.prepared(root, "current"))
+            bank.assert_called_once_with(root / "Unreal/Content/Trial/Data/Radio")
+            wave.import_cache.inputs.assert_not_called()
             self.assertFalse(wave.prepared(root, "current"))
             self.assertTrue(wave.prepared(root, "current"))
 

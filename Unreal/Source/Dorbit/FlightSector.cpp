@@ -299,13 +299,6 @@ UStaticMeshComponent* AFlightSector::Glow(const TCHAR* Shape, const FLinearColor
 void AFlightSector::BeginPlay()
 {
     Super::BeginPlay();
-    bTest = FParse::Param(FCommandLine::Get(), TEXT("DorbitSmoke"));
-    if (bTest && FApp::IsUnattended())
-        FParse::Value(FCommandLine::Get(), TEXT("DorbitMotion="), MotionRun);
-    bGallery = bTest || FParse::Param(FCommandLine::Get(), TEXT("DorbitTour"));
-    bMenuCheck = FParse::Param(FCommandLine::Get(), TEXT("DorbitMenu"));
-    FString Server;
-    const bool bOffline = !FParse::Value(FCommandLine::Get(), TEXT("FlightServer="), Server);
 #if WITH_EDITOR
     PreviewRun = MenuPreviewRun();
     if (PreviewRun)
@@ -315,6 +308,15 @@ void AFlightSector::BeginPlay()
         Pages.ParseIntoArray(PreviewPages, TEXT("+"), true);
         return;
     }
+#endif
+    bTest = FParse::Param(FCommandLine::Get(), TEXT("DorbitSmoke"));
+    if (bTest && FApp::IsUnattended())
+        FParse::Value(FCommandLine::Get(), TEXT("DorbitMotion="), MotionRun);
+    bGallery = bTest || FParse::Param(FCommandLine::Get(), TEXT("DorbitTour"));
+    bMenuCheck = FParse::Param(FCommandLine::Get(), TEXT("DorbitMenu"));
+    FString Server;
+    const bool bOffline = !FParse::Value(FCommandLine::Get(), TEXT("FlightServer="), Server);
+#if WITH_EDITOR
     bCatalog = bOffline && bTest && FApp::IsUnattended() &&
         FParse::Value(FCommandLine::Get(), TEXT("DorbitCatalog="), MotionRun) && MotionRun > 0;
     bFleetMotion = bOffline && bTest && FApp::IsUnattended() &&

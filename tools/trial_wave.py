@@ -13,7 +13,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import trial_queue
-from Unreal import import_cache, quick_checks, trial
+from Unreal import import_cache, quick_checks, radio_bank, trial
 
 # Minimum CPU and free MiB estimates, in addition to the desktop reserve.
 COST = {"python": (1, 512), "logic": (1, 1536), "build": (2, 4096),
@@ -37,7 +37,7 @@ def classify(args):
     if args in (["check", "--preview"], ["check", "--menu"], ["check", "--catalog"]):
         return "render"
     if args[:2] == ["check", "--menu-pages"]:
-        if not args[2:] or set(args[2:]) - set(trial.STATION_PAGES) or len(set(args[2:])) != len(args[2:]):
+        if not args[2:] or set(args[2:]) - set(trial.PREVIEW_PAGES) or len(set(args[2:])) != len(args[2:]):
             raise ValueError("Expected distinct station page names")
         return "render"
     return "exclusive"
@@ -100,10 +100,12 @@ def prepared(root, revision):
         return False
     project = root / "Unreal"
     cache = project / "Saved/TrialImport.json"
-    if not cache.is_file():
+    assets = project / "Content/Trial"
+    # Dialogue is staged separately and isn't covered by the import fingerprint.
+    if not cache.is_file() or not radio_bank.ready(assets / "Data/Radio"):
         return False
     current = import_cache.inputs(project, root / "build/ue59/scene", trial.engine_dir())
-    return import_cache.changes(cache, current, project / "Content/Trial") == []
+    return import_cache.changes(cache, current, assets) == []
 
 
 def resolve(plan):
@@ -152,12 +154,22 @@ def launch(job, workers):
     return subprocess.run([sys.executable, *command], cwd=root, env=env).returncode
 
 
+def admit(jobs):
+    cores, memory = capacity()
+    indices, workers = select(jobs, cores, memory)
+    if not indices:
+        role = classify(jobs[0][1:])
+        cpu, mib = COST[role]
+        print(f"Cannot start {role}. Need {cpu} idle CPUs and {mib} MiB, "
+              f"have {cores} CPUs and {max(0, memory)} MiB after desktop reserves.", file=sys.stderr)
+    return indices, workers
+
+
 def wave(path):
     plan = json.loads(path.read_text(encoding="utf-8"))
     jobs = resolve(plan)
-    indices, workers = select(jobs, *capacity())
+    indices, workers = admit(jobs)
     if not indices:
-        print("Insufficient idle CPU or free RAM. Retry later.", file=sys.stderr)
         return 75
     with ThreadPoolExecutor(max_workers=len(indices)) as executor:
         results = list(executor.map(lambda i: launch(jobs[i], workers), indices))
@@ -177,7 +189,7 @@ def main(argv=None):
     plan = json.loads(args.plan.read_text(encoding="utf-8-sig"))
     jobs = resolve(plan)
     if args.dry_run:
-        indices, workers = select(jobs, *capacity())
+        indices, workers = admit(jobs)
         print(json.dumps({"next": [jobs[i] for i in indices], "workers": workers}, indent=2))
         return 0 if indices else 75
     if not args.lane or not args.lane.is_file():

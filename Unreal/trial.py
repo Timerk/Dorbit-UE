@@ -177,6 +177,35 @@ def validate_assets(files):
         sys.exit("Run the prepare task first. The trial asset import is incomplete or out of date.")
 
 
+PREVIEW_PAGES = ("Services", "Shipyard", "Generators", "Lasers", "Armory", "Foundry", "Research",
+                 "Extras", "Shipping", "Cargo", "Boosts", "Journal", "RollCall", "Hunts", "Galaxy",
+                 "Engineering", "Forecast", "Collectors", "Utilities")
+
+
+def check_preview(engine, pages):
+    build(engine)
+    run_id = time.time_ns()
+    folder = SAVED / f"Preview-{run_id}"
+    folder.mkdir(parents=True)
+    started = time.time()
+    log = editor_job(engine, "Preview", "-game", "-DorbitMenu", f"-DorbitMenuPreview={run_id}",
+                     "-DorbitPages=" + "+".join(pages), "-windowed", "-ResX=1280", "-ResY=720",
+                     "-ForceRes", "-UseFixedTimeStep", "-FPS=60", PAIR_GRAPHICS, timeout=300)
+    expected = {folder / f"{page}.png" for page in pages}
+    if (f"DORBIT_PREVIEW_OK run={run_id} pages={len(pages)}" not in log or
+            "LogMapOne: Display: Map One:" in log or set(folder.iterdir()) != expected):
+        sys.exit(f"Incomplete or unexpected station preview in {folder}")
+    seen = set()
+    for path in sorted(expected):
+        check_capture(path, started, 1280, 720)
+        data = path.read_bytes()
+        digest = hashlib.sha256(data).digest()
+        if (not data.startswith(b"\x89PNG\r\n\x1a\n") or not data.endswith(b"IEND\xaeB\x60\x82")
+                or digest in seen):
+            sys.exit(f"Invalid or duplicate preview: {path}")
+        seen.add(digest)
+
+
 def check_headless(engine):
     require_assets()
     build(engine)
@@ -817,35 +846,6 @@ def check_outpost_result(log, captures, started, output=None):
         check_images(captures, ("AlphaSide.png", "BravoArrival.png", "BravoSide.png"), started, output)
 
 
-STATION_PAGES = ("Services", "Shipyard", "Generators", "Lasers", "Armory", "Foundry", "Research",
-                 "Extras", "Shipping", "Cargo", "Boosts", "Journal", "RollCall", "Hunts", "Galaxy",
-                 "Engineering", "Forecast", "Collectors", "Utilities")
-
-
-def check_preview(engine, pages):
-    build(engine)
-    run_id = time.time_ns()
-    folder = SAVED / f"Preview-{run_id}"
-    folder.mkdir(parents=True)
-    started = time.time()
-    log = editor_job(engine, "Preview", "-game", "-DorbitMenu", f"-DorbitMenuPreview={run_id}",
-                     "-DorbitPages=" + "+".join(pages), "-windowed", "-ResX=1280", "-ResY=720",
-                     "-ForceRes", "-UseFixedTimeStep", "-FPS=60", PAIR_GRAPHICS, timeout=300)
-    expected = {folder / f"{page}.png" for page in pages}
-    if (f"DORBIT_PREVIEW_OK run={run_id} pages={len(pages)}" not in log or
-            "LogMapOne: Display: Map One:" in log or set(folder.iterdir()) != expected):
-        sys.exit(f"Incomplete or unexpected station preview in {folder}")
-    seen = set()
-    for path in sorted(expected):
-        check_capture(path, started, 1280, 720)
-        data = path.read_bytes()
-        digest = hashlib.sha256(data).digest()
-        if (not data.startswith(b"\x89PNG\r\n\x1a\n") or not data.endswith(b"IEND\xaeB\x60\x82")
-                or digest in seen):
-            sys.exit(f"Invalid or duplicate preview: {path}")
-        seen.add(digest)
-
-
 def check_menu(engine):
     require_assets()
     build(engine)
@@ -1188,7 +1188,7 @@ def main():
     checks.add_argument("--logic", action="store_true", help="Run portable C++ rules without Unreal")
     checks.add_argument("--headless", action="store_true", help="Run only the NullRHI automation suite")
     checks.add_argument("--preview", action="store_true", help="Preview the main station pages at 720p")
-    checks.add_argument("--menu-pages", choices=STATION_PAGES, nargs="+", help="Preview selected pages together")
+    checks.add_argument("--menu-pages", choices=PREVIEW_PAGES, nargs="+", help="Preview selected pages together")
     checks.add_argument("--boss-motion", action="store_true", help="Record a staged Harbinger battle with check-package")
     checks.add_argument("--motion", action="store_true", help="Capture ten seconds of the 1080p hunt at 30 Hz")
     checks.add_argument("--salvo-motion", action="store_true", help="Capture two overlapping launches in the gallery")
@@ -1214,17 +1214,6 @@ def main():
     if args.full and args.task != "prepare":
         parser.error("--full is only available for prepare")
     task = args.task
-    if args.logic or args.headless or args.preview or args.menu_pages:
-        if task != "check" or args.network or args.pilots or args.installed:
-            parser.error("Use these modes with check alone")
-        if args.logic:
-            return quick_checks.logic()
-        if args.headless:
-            return check_headless(engine_dir())
-        pages = args.menu_pages or STATION_PAGES[:4]
-        if len(set(pages)) != len(pages):
-            parser.error("Select each menu page once")
-        return check_preview(engine_dir(), pages)
     if args.preferences:
         if task != "check-package" or args.installed is not None or args.pilots is not None or args.network:
             parser.error("Use check-package --preferences without --installed, --network or --pilots")
@@ -1262,6 +1251,17 @@ def main():
                      "are only available for check")
     if args.pilots is not None and task != "check-pair":
         parser.error("--pilots is only available for check-pair")
+    if args.logic or args.headless or args.preview or args.menu_pages:
+        if task != "check":
+            parser.error("Use these modes with check alone")
+        if args.logic:
+            return quick_checks.logic()
+        if args.headless:
+            return check_headless(engine_dir())
+        pages = args.menu_pages or PREVIEW_PAGES[:4]
+        if len(set(pages)) != len(pages):
+            parser.error("Select each menu page once")
+        return check_preview(engine_dir(), pages)
     if args.boss_motion:
         if task != "check-package" or args.installed is not None:
             parser.error("Use check-package without --installed for boss recordings")

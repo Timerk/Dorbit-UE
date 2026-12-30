@@ -2145,6 +2145,10 @@ are `test_import_cache`, `test_agent_workloads`, `test_service_probe` and
 `test_unreal_trial`. Unreal builds retain their normal build mutex.
 Preparation, full checks, packaging and unclassified trial options run
 alone. Exit 75 means the slot or requested resources were unavailable.
+If the first job cannot fit, both dry runs and queued runs print its
+requirements and the available resources after reserves. A headless
+editor and a renderer together require 18,288 MiB free including the
+reserve. On a 16 GiB workstation, run them in separate slots.
 If a job fails, its peers finish and later groups are cancelled.
 
 The scheduler sets `DORBIT_WORKERS` per child to limit build actions and
@@ -2158,7 +2162,8 @@ worktrees to a pool. Prepare each once with the normal queued `prepare`
 task. Add a top-level `"pool": ["C:/work/warm-a", "C:/work/warm-b"]`
 to the plan and use `["@pool", "check", "--headless"]` for a job.
 Only clean pool entries at the launcher's HEAD with current import
-fingerprints qualify. Use an explicit path to test uncommitted edits.
+fingerprints and a verified radio bank qualify. Use an explicit path
+to test uncommitted edits.
 The scheduler never resets branches, copies packages or changes checkouts.
 Keep pools private to one FIFO and refresh each entry after changing its
 revision. Each consumes a separate checkout's build and import space.
