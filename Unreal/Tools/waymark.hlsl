@@ -1,5 +1,5 @@
 // Waymark.mesh in UE centimetres. Fold port onto starboard and measure aft
-// from the mesh origin. Both thrust axes run through (y,z) = (+/-101.6,10.7).
+// from the mesh origin. Both thrust axes run through (y,z) = (+/-101.75,10.95).
 float aft = -PositionCM.x;
 float span = abs(PositionCM.y);
 float up = PositionCM.z;
@@ -72,15 +72,22 @@ if (Armor > .5)
 }
 else if (aft > 208. && span > 60. && span < 143. && up > -21.)
 {
-    // The eight faces of each drive collar split at the mitres. A second
-    // pair of captive screws holds the long faces of the titanium bezel.
-    float2 q = abs(float2(span-101.6,up-10.7));
-    float joint = abs(q.x-q.y-10.)*.707;
+    // Measure across the octagonal nozzle, including its clipped corners.
+    // The opening ends at 19 cm and the rolled lip at 22 cm. Stop the
+    // collar joints before they cut across the recessed ion strip mounts.
+    float2 q = abs(float2(span-101.75,up-10.95));
+    float radius = max(max(q.x-10.,q.y), (q.x+q.y-12.8)*.707);
+    float joint = max(abs(q.x-q.y-10.)*.707, 22.-radius);
     seam = min(joint,min(abs(aft-226.),abs(aft-260.)));
+    rough = .09 + .45*Packed.g;
     if (aft > 266.)
     {
         bolt = min(length(q-float2(16.,26.)), length(q-float2(36.,8.)));
-        tone = .90;
+        // The narrow polished return catches the sector light around the
+        // darker liner. Keep its finish off the surrounding cast housing.
+        float rim = saturate(1.-abs(radius-20.6)*.5) * saturate((aft-272.)*.25);
+        tone = .90 + .28*rim;
+        rough -= .12*rim;
     }
     else
     {
@@ -88,7 +95,10 @@ else if (aft > 208. && span > 60. && span < 143. && up > -21.)
         bolt = length(float2(aft-219.,along));
         tone = aft < 226. ? .77 : (aft < 251. ? .53 : 1.06);
     }
-    rough = .09 + .45*Packed.g;
+    // Fade down into the heat-stained throat behind the three bright bars.
+    float liner = saturate((21.-radius)/3.) * saturate((aft-260.)/6.);
+    tone *= 1.-liner*lerp(.54,.18,saturate((aft-268.)*.125));
+    rough += .20*liner;
 }
 
 // Filter in the direction across the cut so a grazing view of a long joint
