@@ -14,9 +14,10 @@ import time
 
 if __name__ == "__main__" and not __package__:
     import flight_wire
+    import import_cache
     import radio_bank
 else:
-    from Unreal import flight_wire, radio_bank
+    from Unreal import flight_wire, import_cache, radio_bank
 
 PROJECT = Path(__file__).resolve().parent
 REPO = PROJECT.parent
@@ -120,26 +121,46 @@ def sign_files(thumbprint, files):
         run(tool, "verify", "/pa", path)
 
 
-def prepare(engine):
+def prepare(engine, full=False):
     export("--reuse")
     radio_bank.prepare()
     build(engine)
-    import_assets(engine)
+    import_assets(engine, full)
 
 
-def import_assets(engine):
+def import_assets(engine, full=False):
     # MaterialEditingLibrary.recompile_material in 5.9 requires a real RHI.
+    cache = SAVED / "TrialImport.json"
+    current = import_cache.inputs(PROJECT, SCENE, engine)
+    changed = None if full else import_cache.changes(cache, current, TRIAL)
+    if changed == []:
+        require_assets()
+        print("Trial import unchanged. Skipping Unreal import.")
+        return
+    selected = ",".join(changed or [])
+    print("Updating trial materials: " + selected if selected else "Full trial import", flush=True)
+    options = [f"-DorbitRecipes={selected}"] if selected else []
+    cache.unlink(missing_ok=True)
     READY.unlink(missing_ok=True)
     script = PROJECT / "Tools/import_trial.py"
-    log = editor_job(engine, "Import", "-run=pythonscript", f"-script={script}", "-AllowCommandletRendering")
-    if "DORBIT_TRIAL_IMPORT_OK" not in log:
+    log = editor_job(engine, "Import", "-run=pythonscript", f"-script={script}", "-AllowCommandletRendering", *options)
+    receipt = "DORBIT_MATERIAL_IMPORT_OK " + selected if selected else "DORBIT_TRIAL_IMPORT_OK"
+    if not any(line.endswith(receipt) for line in log.splitlines()):
         sys.exit("Import did not finish")
+    if current != import_cache.inputs(PROJECT, SCENE, engine):
+        sys.exit("Trial inputs changed during import. Run prepare again.")
     files = sorted(asset.name for asset in TRIAL.glob("*.uasset"))
+    validate_assets(files)
     READY.write_text(json.dumps(files), encoding="utf-8")
+    cache.write_text(json.dumps(dict(current, outputs=import_cache.outputs(TRIAL))), encoding="utf-8")
 
 
 def require_assets():
     files = json.loads(READY.read_text(encoding="utf-8")) if READY.exists() else []
+    validate_assets(files)
+
+
+def validate_assets(files):
     # Earlier Map One imports have a valid file list but lack the effects
     # and opaque belt material referenced by the flight scene.
     required = {"M_Vent.uasset", "M_Solid_BasaltWedge.uasset", "M_ShieldCell.uasset", "M_AlienDrive.uasset",
@@ -1115,6 +1136,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("task", choices=["export", "build", "sign", "prepare", "check", "play", "sign-package",
                                           "package", "check-package", "server", "server-map", "check-pair", "play-pair"])
+    parser.add_argument("--full", action="store_true", help="Force a full Unreal import with prepare")
     parser.add_argument("--zig", help="Path to Zig for a static Linux x86-64 server build")
     parser.add_argument("--endpoint", default="127.0.0.1:7777", help="IPv4:port for pairs, --issued or --session")
     parser.add_argument("--installed", type=Path, metavar="DIRECTORY",
@@ -1146,6 +1168,8 @@ def main():
     checks.add_argument("--session", choices=("accepted", "rejected", "lost", "trade", "rejoin"),
                         help="Check guest resume through the native menu with a disposable loopback issued pilot")
     args = parser.parse_args()
+    if args.full and args.task != "prepare":
+        parser.error("--full is only available for prepare")
     task = args.task
     if args.preferences:
         if task != "check-package" or args.installed is not None or args.pilots is not None or args.network:
@@ -1211,6 +1235,9 @@ def main():
         export()
         return
     engine = engine_dir()
+    if task == "prepare":
+        prepare(engine, full=args.full)
+        return
     if args.catalog:
         check_catalog(engine)
         return
@@ -1240,7 +1267,7 @@ def main():
         display = ("-windowed", "-ResX=1152", "-ResY=648") if args.small else ("-fullscreen", *FULL_HD)
         run(engine / "Binaries/Win64/UnrealEditor.exe", GAME, "-game", *display, "-NoSplash", timeout=None)
     else:
-        {"build": build, "prepare": prepare, "check": check, "package": package}[task](engine)
+        {"build": build, "check": check, "package": package}[task](engine)
 
 
 if __name__ == "__main__":

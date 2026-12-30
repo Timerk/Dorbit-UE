@@ -2045,10 +2045,68 @@ data directory as the map. No raw recording belongs in this repository.
 For a checkout with current scene assets, run
 `py -3.12 Unreal/radio_bank.py` to prepare just the dialogue.
 
-Preparation then builds the C++ editor target and runs the Unreal Python
-importer. Allow time for shader compilation. The importer overwrites
-`Unreal/Content/Trial/`. Keep manual work elsewhere. Run `build` separately
-after C++ changes.
+Preparation then builds the C++ editor target. The first run imports the
+scene into `Unreal/Content/Trial/`. Allow time for shader compilation.
+Keep manual work elsewhere. Run `build` separately after C++ changes.
+
+### Sharing a workstation
+
+Give each agent its own worktree. If the team uses a shared Python FIFO
+launcher, point `DORBIT_LANE` at that same trusted script in every shell.
+It must accept `label -- command [args...]`, hold the machine slot until
+the command finishes and return its exit code. The launcher owns the lock,
+process checks, memory limits and queue. The helper requires this launcher
+and never starts a second queue.
+
+```powershell
+$env:DORBIT_LANE = 'C:\path\to\lane.py'
+py -3.12 tools/trial_queue.py --dry-run world prepare --then check --then check --catalog
+py -3.12 tools/trial_queue.py world prepare --then check --then check --catalog
+```
+
+Each `--then` releases the slot and takes a new place at the back of the
+queue. Other worktrees can run between stages. Keep this checkout unchanged
+until the batch finishes. A failure cancels the remaining submissions.
+Supported tasks are `prepare`, `build`, `check`, `package`, `check-package` and
+`check-pair`. The usual trial launcher still controls private desktop runs
+and timeouts. Submit the batch directly, outside any existing queue slot.
+
+To share the tested Map One export, run `py -3.12 tools/scene_cache.py seed`
+once in a prepared checkout. This uses about 655 MiB under
+`%LOCALAPPDATA%\Dorbit\Scenes`. Queued `prepare` tries to restore this scene
+before normal preparation. For a new checkout without a queue, run
+`py -3.12 tools/scene_cache.py restore` before the usual `trial.py prepare`.
+Each copy has independent files. Existing destinations are left alone.
+No Unreal packages or editor state enter the shared cache.
+
+Both operations check the exporter version, marker, inventory and a pinned
+SHA-256 digest of file paths and contents before publishing the copy.
+An unavailable or incompatible cache falls back to normal preparation
+inside the queue. Direct `trial.py export` still forces a fresh export.
+After changing the exporter, validate a clean export before updating
+`EXPORT_KEY` and `SCENE_HASH` in [scene_cache.py](../tools/scene_cache.py).
+
+### Iterating on materials
+
+Run `py -3.12 Unreal/trial.py prepare` after each batch of edits. It compares
+content hashes with the last successful import in this checkout. With no
+changes it skips the import commandlet. A material or HLSL edit rebuilds
+the affected groups while reusing textures and mesh slots. For example,
+editing `sky.hlsl` rebuilds only `M_Orbit`. A shared Python helper can
+invalidate several groups. Run the usual flight and visual checks afterward.
+
+Changes to the exported scene, mesh importer, project configuration or engine
+build trigger a full import, as do missing or modified outputs. The local
+record lives in `Unreal/Saved/TrialImport.json`. Keep each worktree's scene,
+packages and record together. Never share writable trial folders between
+agents. If an import fails, correct the error and rerun `prepare`. To force
+the full Unreal import, use `py -3.12 Unreal/trial.py prepare --full`.
+This still reuses the Godot export. Use `export` first to refresh that too.
+
+In `Tools/import_trial.py`, use `@effect` for standalone material builders
+and `run_recipe` with a named factory for mesh materials. Keep calls to
+helpers direct and shader filenames literal so the launcher can follow
+dependencies. Keep mesh creation and slot selection in the full import path.
 
 The packaged check also runs an automated guest hunt, sale, upgrade,
 relaunch and process restart in the temporary package copy. It uses a
