@@ -273,4 +273,74 @@ int32 BakeHull(FMeshDescription& Description)
     }
     return Channel;
 }
+
+void BakeExposure(FMeshDescription& Description)
+{
+    using namespace UE::Geometry;
+    constexpr int32 Count = 20;
+    constexpr double Near = 1100., Far = 9000.;
+    FStaticMeshAttributes Attributes(Description);
+    const auto Positions = Attributes.GetVertexPositions();
+    auto UVs = Attributes.GetVertexInstanceUVs();
+    FDynamicMesh3 Solid;
+    TArray<FTriangleID> Triangles;
+    TArray<FVector> Normals;
+    for (const FTriangleID Triangle : Description.Triangles().GetElementIDs())
+    {
+        const auto Corners = Description.GetTriangleVertices(Triangle);
+        const FVector A(Positions[Corners[0]]), B(Positions[Corners[1]]), C(Positions[Corners[2]]);
+        const FVector N = FVector::CrossProduct(C - A, B - A).GetSafeNormal(1e-10);
+        if (N.IsZero()) continue;
+        const int32 First = Solid.AppendVertex(A);
+        Solid.AppendVertex(B);
+        Solid.AppendVertex(C);
+        Solid.AppendTriangle(First, First + 1, First + 2);
+        Triangles.Add(Triangle);
+        Normals.Add(N);
+    }
+    const FDynamicMeshAABBTree3 Tree(&Solid);
+    FVector Fan[Count];
+    for (int32 I = 0; I < Count; ++I)
+    {
+        const double Z = FMath::Sqrt((I + .5) / Count), Turn = I * 2.399963, Flat = FMath::Sqrt(1. - Z * Z);
+        Fan[I] = FVector(FMath::Cos(Turn) * Flat, FMath::Sin(Turn) * Flat, Z);
+    }
+    TArray<float> Sky;
+    Sky.SetNum(Triangles.Num() * 3);
+    ParallelFor(Triangles.Num(), [&](int32 F)
+    {
+        FVector P[3], U, V;
+        for (int32 I = 0; I < 3; ++I) P[I] = Solid.GetVertex(F * 3 + I);
+        Normals[F].FindBestAxisVectors(U, V);
+        for (int32 I = 0; I < 3; ++I)
+        {
+            // Step off the corner so a flush neighbour does not swallow it.
+            const FVector Inward = (P[0] + P[1] + P[2]) / 3. - P[I];
+            const FVector From = P[I] + Normals[F] * 3. + Inward.GetClampedToMaxSize(12.) * .5;
+            double Blocked = 0.;
+            int32 Buried = 0;
+            for (const FVector& Ray : Fan)
+            {
+                const FVector Along = U * Ray.X + V * Ray.Y + Normals[F] * Ray.Z;
+                IMeshSpatial::FQueryOptions Options;
+                Options.MaxDistance = Far;
+                double Hit = MAX_dbl;
+                int32 Triangle = IndexConstants::InvalidID;
+                FVector3d Weights;
+                if (!Tree.FindNearestHitTriangle(FRay3d(From, Along), Hit, Triangle, Weights, Options)) continue;
+                Buried += FVector::DotProduct(Along, Normals[Triangle]) > 0.;
+                Blocked += .62 * FMath::Max(1. - Hit / Near, 0.) + .38 * FMath::Max(1. - Hit / Far, 0.);
+            }
+            // Corners sunk into another part are never seen. Leave them neutral, as
+            // their value still blends across the visible part of the face.
+            Sky[F * 3 + I] = Buried > Count / 2 ? .55f : 1.f - float(Blocked / Count);
+        }
+    });
+    for (int32 F = 0; F < Triangles.Num(); ++F)
+    {
+        const auto Corners = Description.GetTriangleVertexInstances(Triangles[F]);
+        for (int32 I = 0; I < 3; ++I)
+            UVs.Set(Corners[I], 1, FVector2f(Sky[F * 3 + I], UVs.Get(Corners[I], 1).Y));
+    }
+}
 }

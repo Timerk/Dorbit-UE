@@ -15,4 +15,7 @@ namespace DorbitMesh
  * Returns the UV channel holding the distances.
  */
 int32 BakeHull(FMeshDescription& Description);
+
+/** Writes how much open sky each corner sees to UV1.X, measured in station-sized distances. */
+void BakeExposure(FMeshDescription& Description);
 }

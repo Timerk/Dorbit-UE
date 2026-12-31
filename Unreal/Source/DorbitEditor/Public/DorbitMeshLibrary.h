@@ -18,4 +18,9 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Dorbit")
     static UStaticMesh* ImportTrialMesh(const FString& FilePath, const FString& AssetName,
         const TArray<UMaterialInterface*>& Materials, bool bNanite, bool bHull = false);
+
+    /** Import a station module written by facilities.py. Bakes its sky exposure into UV1 and keeps
+        enough of its structure in the fallback mesh for cards without Nanite. */
+    UFUNCTION(BlueprintCallable, Category = "Dorbit")
+    static UStaticMesh* ImportFacility(const FString& FilePath, const FString& AssetName, UMaterialInterface* Material);
 };
