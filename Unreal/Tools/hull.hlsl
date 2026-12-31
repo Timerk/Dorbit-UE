@@ -35,14 +35,14 @@ heat = saturate(heat + (grit.r-.5)*.28*heat);
 // Most seams stay sound. Wear collects where the broad mask and the plate's
 // own history agree, then breaks up along the chamfer.
 float edge = min(Edge.x,Edge.y);
-float history = smoothstep(.36,.86,.62*broad.r+.38*Part.g+.16*heat);
-float reach = Age.x*(.16+history*(.25+2.5*grit.r*grit.r)) * lerp(.55,1.,open);
+float history = smoothstep(.46,.92,.62*broad.r+.38*Part.g+.16*heat);
+float reach = Age.x*(.04+history*(.18+2.3*grit.r*grit.r)) * lerp(.55,1.,open);
 float soft = max(pixel*.75,.05);
 // Integrate a chip narrower than the pixel instead of letting it shimmer.
 float chip = saturate(.5+(reach-edge)/soft) * saturate(reach*1.7/soft);
-float ring = saturate(.5+(reach*Primer.w+.12*Age.x-edge)/soft) * saturate(reach*2.4/soft);
-float scuff = grit.a * history * saturate(1.-edge/(8.*Age.x+.01)) * (1.-smoothstep(.5,2.4,pixel));
-chip = saturate(chip+.72*scuff) * step(.001,Age.x);
+float ring = saturate(.5+(reach*Primer.w+.12*Age.x*history-edge)/soft) * saturate(reach*2.4/soft);
+float scuff = grit.a * history * saturate(1.-edge/(4.5*Age.x+.01)) * (1.-smoothstep(.5,2.4,pixel));
+chip = saturate(chip+.5*scuff) * step(.001,Age.x);
 ring = saturate(max(ring,scuff) * step(.001,Age.x));
 
 float3 tone = Paint*Coat;

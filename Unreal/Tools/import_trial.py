@@ -18,10 +18,10 @@ TEXTURES = {}
 # P paint, S plate, G gunmetal, T titanium, D structure, R recess, C copper,
 # M fittings, N armor composite or nacre, W glazing, V sensor, X crystal, L light.
 FLEET = {
-    "Pinhole": "DPWPGTRLLVMCRMLL", "Longwake": "DSGTRLCVPRMPLLL",
-    "Crosswind": "DNRTGLLSCRMLLPV", "Ballast": "DPGSRTLLNWCRMLL", "Farreach": "DSRTGLLMCVRMLL",
-    "Breakline": "DPRTGLLCVRMLL", "Parallax": "DGRTSPWLLCVNRMLLP", "Longspan": "DSTGRMLLNCVRMLL",
-    "Havenframe": "DPGRTMLVNCLRMLL", "Watchpost": "DPVTPGRLLCRMLL", "Driftward": "DPRTGLLCWVPPSRMLL",
+    "Pinhole": "DPWPGTRLLVMCRMLL", "Longwake": "DSGTRLCWPRMPLLL",
+    "Crosswind": "DNRTGLLSCRMLLPW", "Ballast": "DPGSRTLLNWCRMLL", "Farreach": "DSRTGLLMCWRMLL",
+    "Breakline": "DPRTGLLCWRMLL", "Parallax": "DGRTSPWLLCVNRMLLP", "Longspan": "DSTGRMLLNCWRMLL",
+    "Havenframe": "DPGRTMLWNCLRMLL", "Watchpost": "DPWTPGRLLCRMLL", "Driftward": "DPRTGLLCWVPPSRMLL",
     "Waymark": "TDPWCRGRMMLSLLL",
     "Sentinel": "DNPGRTL", "Scout": "DNPGRTL", "Heavy": "DNPGRTL", "Skirmisher": "DNPTRGL",
     "Raider": "DNPTRGL", "Marauder": "DNPTRGL", "Warden": "DNPTRGL", "Ravager": "DNPTRGL",
@@ -309,12 +309,13 @@ def hull_shell():
 @effect
 def hull_glass():
     mat = material("M_HullGlass")
+    tint = (knob(mat, "Tint", 420, (.05, .12, .16))[0], "")
     pane = outputs(custom(mat, -500, Path(__file__).with_name("canopy.hlsl").read_text(encoding="utf-8"),
                           P=local_position(mat, scaled=False), HullN=local_direction(mat, "VertexNormalWS", -200),
                           HullEye=local_direction(mat, "CameraVectorWS", -50), Paint=map_knob(mat, "Albedo", -560, SCENE / "Pinhole-albedo.png"),
                           Part=node(mat, "VertexColor", -1500, 100),
                           Edge=node(mat, "TextureCoordinate", -1500, 250, coordinate_index=1),
-                          Tint=(knob(mat, "Tint", 420, (.05, .12, .16))[0], ""), Depth=knob(mat, "Depth", 560, 18.),
+                          Tint=tint, Depth=knob(mat, "Depth", 560, 18.),
                           Seal=knob(mat, "Seal", 650, .8)), Seated=1, Inside=3)
     rough = custom(mat, 0, "return lerp(.055,.62,Seated);", 1, Seated=(pane, "Seated"))
     none = number(mat, 0., 120)
@@ -327,8 +328,11 @@ def hull_glass():
         float glint = exp2(-band*30.)+.16*exp2(-band*5.);
         float sky = smoothstep(-.32,.85,r.z);
         float3 shine = (lerp(float3(.018,.027,.046),float3(.06,.19,.30),sky)+float3(.36,.60,.78)*glint)*Sheen.rgb;
-        return Inside + (Mirror*1.6+(.10+.9*grazing)*shine)*(1.-.9*Seated);
-    """, Inside=(pane, "Inside"), Seated=(pane, "Seated"), Mirror=mirror, Sheen=sector_light(mat, "Sheen", 1980),
+        // A coated pane colours what it reflects, least at a grazing angle.
+        float3 film = Tint/max(.001,max(Tint.r,max(Tint.g,Tint.b)));
+        film = lerp(film,1.,.35+.65*grazing);
+        return Inside + (Mirror*1.6+(.05+.95*grazing)*shine)*film*(1.-.9*Seated);
+    """, Tint=tint, Inside=(pane, "Inside"), Seated=(pane, "Seated"), Mirror=mirror, Sheen=sector_light(mat, "Sheen", 1980),
         N=node(mat, "PixelNormalWS", -1500, 770), Eye=node(mat, "CameraVectorWS", -1500, 940))
     finish(mat, BASE_COLOR=pane, ROUGHNESS=rough, METALLIC=none, SPECULAR=number(mat, .75, 220), EMISSIVE_COLOR=light)
 
@@ -381,10 +385,10 @@ def finish_of(hull, code):
     values = {}
     # Wear reach, grime and paint roughness set how hard each hull has worked.
     crews = {
-        "Pinhole": (.75, .55, .21), "Longwake": (.55, .5, .24), "Crosswind": (1.15, .9, .44),
-        "Ballast": (1.75, 1.35, .36), "Farreach": (.7, .75, .30), "Breakline": (1.45, 1.2, .58),
-        "Parallax": (.6, .55, .22), "Longspan": (.8, .7, .34), "Havenframe": (1.35, 1.3, .39),
-        "Watchpost": (.9, .8, .27), "Driftward": (1.6, 1.25, .46),
+        "Pinhole": (.6, .55, .21), "Longwake": (.55, .5, .24), "Crosswind": (1.15, .9, .44),
+        "Ballast": (1.25, 1.35, .36), "Farreach": (.7, .75, .30), "Breakline": (1.3, 1.2, .58),
+        "Parallax": (.6, .55, .22), "Longspan": (.8, .7, .34), "Havenframe": (1.1, 1.3, .39),
+        "Watchpost": (.75, .8, .27), "Driftward": (1.35, 1.25, .46),
         "Sentinel": (2.1, 1.1, .50), "Scout": (1.5, .9, .33), "Heavy": (1.9, 1.1, .36), "Skirmisher": (1.4, .85, .31),
         "Raider": (1.6, .9, .29), "Marauder": (3., 1.6, .47), "Warden": (2.9, 1.7, .60), "Ravager": (1.7, .8, .25),
         "Overlord": (2.1, 1., .27), "Shardling": (.9, .5, .24), "Spireguard": (1., .6, .26), "Mothership": (1.2, .7, .28),
@@ -482,7 +486,8 @@ def contact_shell():
                    Eye=node(mat, "CameraPositionWS", -1650, -1820))
     paint = custom(mat, -1800, "return Paint*lerp(1.,.42+1.02*Baked.a,Plating);", Baked=(baked, "RGBA"),
                    Paint=map_knob(mat, "Albedo", -560, SCENE / "Scout-albedo.png"), Plating=knob(mat, "Plating", -1880, .6))
-    part = custom(mat, -1750, "return float4(min(Part.r,lerp(1.,Baked.r,.9)),Part.g,0.,0.);", 4,
+    # Corner exposure smears across the largest plates. The baked map holds the detail.
+    part = custom(mat, -1750, "return float4(min(lerp(1.,Part.r,.45),lerp(1.,Baked.r,.9)),Part.g,0.,0.);", 4,
                   Part=node(mat, "VertexColor", -1500, -1700), Baked=(baked, "RGBA"))
     skin = shell(mat, paint, node(mat, "Constant3Vector", -1500, -1600, constant=ue.LinearColor(1, .45, 0, 0)),
                  by_role("Coat", -1660, (1, 1, 1)), part, node(mat, "TextureCoordinate", -1500, -150, coordinate_index=2),
@@ -495,7 +500,9 @@ def contact_shell():
     relief = custom(mat, 330, """
         float3 p = Pos-Eye;
         float3 dx = ddx(p), dy = ddy(p), n = cross(dx,dy);
-        float height = Height + Baked.b*Depth*(1.-Far);
+        // Edge on, one pixel spans whole panels and their steps turn to noise.
+        float facing = abs(dot(n,p))/max(length(n)*length(p),1e-6);
+        float height = Height + Baked.b*Depth*(1.-Far)*smoothstep(.04,.38,facing);
         float3 slope = (cross(dy,n)*ddx(height)+cross(n,dx)*ddy(height))/max(dot(n,n),1e-6);
         float2 bump = TransformWorldVectorToTangent(Parameters.TangentToWorld,slope).xy;
         return normalize(float3(-clamp(bump,-.42,.42),1.));
@@ -546,7 +553,9 @@ def contact_crystal():
             float width = .018+.05*saturate(pixel*.06);
             float plane = exp2(-min(f.x,min(f.y,f.z))/width);
             float bay = frac(52.98*frac(dot(floor(cut),float3(.0671,.0584,.0937))));
-            light += lerp(Hue.rgb,float3(.262,.045,1.),i ? .65 : .25)*(plane*(i ? .15 : .24)+bay*bay*(i ? .045 : .02));
+            // Light a few broken cleavages. Whole planes would cross like a lattice.
+            plane *= smoothstep(.66,.94,bay);
+            light += lerp(Hue.rgb,float3(.262,.045,1.),i ? .8 : .5)*(plane*(i ? .12 : .20)+bay*bay*(i ? .045 : .02));
         }
         float vein = Baked.a*Baked.a;
         float edge = 1.-smoothstep(.2,2.6,min(Edge.x,Edge.y)+pixel*.5);
@@ -580,7 +589,8 @@ def contact_section(name, hull, code, data):
     if hull in {"Husk", "Bulwark", "Siegebreaker"} and code == "P":
         gain = .8
     coat = [gain*c for c in data["color"]]
-    values.update(Coat=coat, Hue=hue, Depth=100*data["relief"], Recall=.7*data["recall"] if code in "PCN" else .22,
+    # Polished metal sparkles at range under the full plate relief.
+    values.update(Coat=coat, Hue=hue, Depth=100*data["relief"]*(.4 if values["Body"][0] > .8 else 1.), Recall=.7*data["recall"] if code in "PCN" else .22,
                   Plating={"P": .55, "N": .75}.get(code, .45))
     for key in ("Body", "Age"):
         values["Assault" + key] = values[key]
@@ -1527,7 +1537,8 @@ def build():
             code = FLEET.get(name, "")[i:i+1].strip("LO")
             if name == "Waymark" and code != "W":
                 code = ""
-            key = json.dumps([data, name, code] if code else data, sort_keys=True)
+            # The orchard machines export alike, but each has its own drive outlet.
+            key = json.dumps([data, name, code] if code or style == "orchard" else data, sort_keys=True)
             if key not in cache:
                 asset = f"M_{name}_{i}"
                 if code and "finish" not in data:
