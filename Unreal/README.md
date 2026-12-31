@@ -2064,10 +2064,11 @@ Keep manual work elsewhere. Run `build` separately after C++ changes.
 
 ### Sharing a workstation
 
-Give each agent its own worktree. If the team uses a shared Python FIFO
-launcher, point `DORBIT_LANE` at that same trusted script in every shell.
-It must accept `label -- command [args...]`, hold the machine slot until
-the command finishes and return its exit code. The launcher owns the lock,
+Give each agent its own worktree. On Windows, install one copy of
+[lane.py](../tools/lane.py) in a folder outside all checkouts and point
+`DORBIT_LANE` at that same trusted script in every shell. It accepts
+`label -- command [args...]` and returns the command's exit code, or 75
+if the job could not start within three hours. The launcher owns the lock,
 process checks, memory limits and queue. The helper requires this launcher
 and never starts a second queue.
 
@@ -2098,6 +2099,56 @@ An unavailable or incompatible cache falls back to normal preparation
 inside the queue. Direct `trial.py export` still forces a fresh export.
 After changing the exporter, validate a clean export before updating
 `EXPORT_KEY` and `SCENE_HASH` in [scene_cache.py](../tools/scene_cache.py).
+
+#### What can overlap
+
+Jobs start in ticket order. A job joins those already running only if all
+of them are in this table, use different checkouts and stay within one job
+per row, four in total. Anything else waits its turn and then runs alone.
+Later jobs never pass a waiting one, even if they would fit.
+
+| Kind | Tasks |
+| --- | --- |
+| Build | `build` |
+| Headless | `check --headless` |
+| Logic | `check --logic` |
+| Renderer | `check` with one of `--menu-pages`, `--preview`, `--menu`, `--catalog`, `--motion` or `--route-motion` |
+
+Full `check` runs, `prepare`, packaging, packaged checks, pairs, `play`,
+other options, waves and custom scripts run alone. This includes any
+wrapper around a listed task, so benchmarks keep the machine to themselves.
+Call `trial.py` directly or through `trial_queue.py` to share. Labels have
+no effect. See how a command is classified without joining the queue:
+
+```powershell
+py -3.12 $env:DORBIT_LANE --explain -- py -3.12 C:/work/hud/Unreal/trial.py check --menu
+```
+
+The launcher reads the checkout's launch code as text and compares it with
+the versions listed in `REVIEWED`. It never imports code from a checkout.
+Older checkouts and those with other launch code run alone, as do checkouts
+with linked project folders or a custom `UE_59_ROOT`. After changing
+`trial.py`, `quick_checks.py` or `background.py`, check that the listed
+tasks still fit their row, add the digests printed by `--explain` and
+update the installed launcher.
+
+A joining job needs its estimated CPU and memory from both the current
+load and the budget measured before the first job of the group. Two logical
+processors and 6,000 MiB stay in reserve. If the first job cannot fit
+within these estimates, it runs alone under the previous 6,000 MiB rule.
+Shared jobs receive a `DORBIT_WORKERS` limit of up to eight. All listed
+tasks except `--logic` start with an Unreal build. The Unreal build mutex
+still runs these one at a time, so a check admitted during another build
+may wait there first. The estimates cannot guarantee peak memory use.
+
+Nothing starts while the game or an editor runs outside the queue. Jobs
+already running continue. If a launcher is stopped, its whole process tree
+stops with it. A shared task that fails also stops any leftover processes.
+
+Tickets from the previous launcher work in the same queue. They run alone
+and hold back everything behind them. Replace the installed file in one
+atomic step, at any time. Commands already waiting keep the version they
+started with.
 
 ### Short feedback cycles
 
@@ -2130,9 +2181,10 @@ normal background. A preview never changes player graphics settings.
 
 ### Running independent jobs together
 
-Use [trial_wave.py](../tools/trial_wave.py) for a planned batch across
-trusted, independent worktrees. It submits one group at a time through
-the same FIFO. Existing agents can continue using their current launcher.
+The shared launcher overlaps [compatible jobs](#what-can-overlap) as they
+arrive. Use [trial_wave.py](../tools/trial_wave.py) for a planned batch
+across trusted, independent worktrees. It submits one group at a time
+through the same FIFO, and each group runs alone. Existing agents can continue using their current launcher.
 Keep each named checkout idle and unchanged until the plan finishes.
 Use absolute paths and save the plan outside the checkouts.
 
