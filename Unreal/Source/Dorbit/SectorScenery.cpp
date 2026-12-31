@@ -712,6 +712,7 @@ void AFlightSector::SetBackdrop(uint32 MapId)
     SkySurface->SetVectorParameterValue(TEXT("SunDirection"), AsColor(Theme.SunAxis));
     Sun->SetWorldRotation((-Theme.SunAxis).Rotation());
     SetBounce(Theme.DustTint, MapId);
+    LightSector(MapId);
 }
 
 void AFlightSector::GateEffects(const FTransform& Gate)
@@ -1092,7 +1093,11 @@ void AFlightSector::CacheScenery(uint32 MapId)
         BuildStation();
         BuildField();
     }
-    else BuildDestination(MapId);
+    else
+    {
+        BuildDestination(MapId);
+        LightWorks(MapId);
+    }
 
     auto& Added = Scenery.Add(MapId);
     for (auto* Component : GetComponents())

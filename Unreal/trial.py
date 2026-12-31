@@ -15,9 +15,10 @@ import time
 if __name__ == "__main__" and not __package__:
     import flight_wire
     import import_cache
+    import quick_checks
     import radio_bank
 else:
-    from Unreal import flight_wire, import_cache, radio_bank
+    from Unreal import flight_wire, import_cache, quick_checks, radio_bank
 
 PROJECT = Path(__file__).resolve().parent
 REPO = PROJECT.parent
@@ -69,7 +70,7 @@ def editor_job(engine, name, *args, offline_audio=False, timeout=3600):
         run(sys.executable, REPO / "tools/background.py", editor, GAME,
             "-unattended", "-nosplash", "-DeterministicAudio" if offline_audio else "-nosound", "-nop4", "-NoLiveCoding",
             "-NoLoadStartupPackages", "-NoAutoLoadPackages", "-NoCrashDialog",
-            "-RenderOffscreen", f"-abslog={log}", *args, timeout=timeout)
+            "-RenderOffscreen", f"-abslog={log}", *quick_checks.shader_options(), *args, timeout=timeout)
     except subprocess.CalledProcessError:
         if log.is_file() and "GetLastError=4551" in log.read_text(encoding="utf-8-sig", errors="replace"):
             sys.exit("Windows Application Control blocked a module. Check Code Integrity events for the file.")
@@ -90,8 +91,10 @@ def checked_log(log):
 
 
 def build(engine):
+    limit = quick_checks.worker_limit()
+    options = [f"-MaxParallelActions={limit}"] if limit else []
     run(engine / "Build/BatchFiles/Build.bat", "DorbitEditor", "Win64", "Development",
-        f"-Project={GAME}", "-WaitMutex", "-NoHotReloadFromIDE", timeout=3600)
+        f"-Project={GAME}", "-WaitMutex", "-NoHotReloadFromIDE", *options, timeout=3600)
 
 
 def sign_modules(thumbprint):
@@ -176,7 +179,36 @@ def validate_assets(files):
         sys.exit("Run the prepare task first. The trial asset import is incomplete or out of date.")
 
 
-def check(engine):
+PREVIEW_PAGES = ("Services", "Shipyard", "Generators", "Lasers", "Armory", "Foundry", "Research",
+                 "Extras", "Shipping", "Cargo", "Boosts", "Journal", "RollCall", "Hunts", "Galaxy",
+                 "Engineering", "Forecast", "Collectors", "Utilities")
+
+
+def check_preview(engine, pages):
+    build(engine)
+    run_id = time.time_ns()
+    folder = SAVED / f"Preview-{run_id}"
+    folder.mkdir(parents=True)
+    started = time.time()
+    log = editor_job(engine, "Preview", "-game", "-DorbitMenu", f"-DorbitMenuPreview={run_id}",
+                     "-DorbitPages=" + "+".join(pages), "-windowed", "-ResX=1280", "-ResY=720",
+                     "-ForceRes", "-UseFixedTimeStep", "-FPS=60", PAIR_GRAPHICS, timeout=300)
+    expected = {folder / f"{page}.png" for page in pages}
+    if (f"DORBIT_PREVIEW_OK run={run_id} pages={len(pages)}" not in log or
+            "LogMapOne: Display: Map One:" in log or set(folder.iterdir()) != expected):
+        sys.exit(f"Incomplete or unexpected station preview in {folder}")
+    seen = set()
+    for path in sorted(expected):
+        check_capture(path, started, 1280, 720)
+        data = path.read_bytes()
+        digest = hashlib.sha256(data).digest()
+        if (not data.startswith(b"\x89PNG\r\n\x1a\n") or not data.endswith(b"IEND\xaeB\x60\x82")
+                or digest in seen):
+            sys.exit(f"Invalid or duplicate preview: {path}")
+        seen.add(digest)
+
+
+def check_headless(engine):
     require_assets()
     build(engine)
     report = SAVED / f"Tests-{time.time_ns()}"
@@ -192,6 +224,10 @@ def check(engine):
     passed = {test["fullTestPath"] for test in results["tests"] if test["state"] == "Success"}
     if results["failed"] or expected - passed:
         sys.exit(f"Missing or failed tests: {expected - passed}. See {report}")
+
+
+def check(engine):
+    check_headless(engine)
     started = time.time()
     log = editor_job(engine, "Flight", "-game", "-DorbitSmoke", "-windowed", *FULL_HD,
                      "-UseFixedTimeStep", "-FPS=60")
@@ -473,11 +509,14 @@ def check_capture(path, started, width=1920, height=1080):
 def package(engine):
     require_assets()
     build(engine)
+    limit = quick_checks.worker_limit()
+    options = [f"-ubtargs=-MaxParallelActions={limit}"] if limit else []
+    cooker = " ".join(["-NoSplash -Unattended -NoSound -NoCrashDialog -NullRHI", *quick_checks.shader_options()])
     run(engine / "Build/BatchFiles/RunUAT.bat", "BuildCookRun", f"-project={GAME}",
         "-noP4", "-unattended", "-utf8output", "-platform=Win64", "-clientconfig=Development",
         "-build", "-cook", "-stage", "-pak", "-iostore", "-package", "-archive",
         f"-archivedirectory={ARCHIVE}", "-NoCompileEditor", "-nocompile", "-nodebuginfo",
-        "-AdditionalCookerOptions=-NoSplash -Unattended -NoSound -NoCrashDialog -NullRHI", timeout=7200)
+        *options, f"-AdditionalCookerOptions={cooker}", timeout=7200)
     require_package()
     print("Launch", WINDOWS / "Dorbit.exe")
 
@@ -1363,6 +1402,10 @@ def main():
     parser.add_argument("--hud-variant", choices=HUD_VARIANTS, help="Extra flight HUD capture profile or motion at 30 Hz")
     parser.add_argument("--views", metavar="NUMBERS", help="Limit check --catalog to numbered views, such as 5,175-190")
     checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--logic", action="store_true", help="Run portable C++ rules without Unreal")
+    checks.add_argument("--headless", action="store_true", help="Run only the NullRHI automation suite")
+    checks.add_argument("--preview", action="store_true", help="Preview the main station pages at 720p")
+    checks.add_argument("--menu-pages", choices=PREVIEW_PAGES, nargs="+", help="Preview selected pages together")
     checks.add_argument("--boss-motion", action="store_true", help="Record a staged Harbinger battle with check-package")
     checks.add_argument("--motion", action="store_true", help="Capture ten seconds of the 1080p hunt at 30 Hz")
     checks.add_argument("--salvo-motion", action="store_true", help="Capture two overlapping launches in the gallery")
@@ -1440,6 +1483,17 @@ def main():
                      "are only available for check")
     if args.pilots is not None and task != "check-pair":
         parser.error("--pilots is only available for check-pair")
+    if args.logic or args.headless or args.preview or args.menu_pages:
+        if task != "check":
+            parser.error("Use these modes with check alone")
+        if args.logic:
+            return quick_checks.logic()
+        if args.headless:
+            return check_headless(engine_dir())
+        pages = args.menu_pages or PREVIEW_PAGES[:4]
+        if len(set(pages)) != len(pages):
+            parser.error("Select each menu page once")
+        return check_preview(engine_dir(), pages)
     if args.boss_motion:
         if task != "check-package" or args.installed is not None:
             parser.error("Use check-package without --installed for boss recordings")

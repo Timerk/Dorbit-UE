@@ -164,7 +164,12 @@ void AFlightPilot::BeginPlay()
     Radio.Load(!Menu.Path.IsEmpty(), Menu.bMuted);
     Deck.Load(Menu.Path);
     // The editor import commandlet creates this asset after module startup.
-    HullMesh->SetStaticMesh(LoadHull(VisibleHull));
+#if WITH_EDITOR
+    if (!AFlightSector::MenuPreviewRun())
+#endif
+    {
+        HullMesh->SetStaticMesh(LoadHull(VisibleHull));
+    }
     bTrial = FParse::Param(FCommandLine::Get(), TEXT("DorbitSmoke")) ||
         FParse::Param(FCommandLine::Get(), TEXT("DorbitTour"));
     const bool bJourney = FParse::Param(FCommandLine::Get(), TEXT("DorbitJourney")) ||
@@ -2397,6 +2402,9 @@ void AFlightHUD::BeginPlay()
 
     const auto Icon = [](const FString& Name)
     {
+#if WITH_EDITOR
+        if (AFlightSector::MenuPreviewRun()) return static_cast<UTexture2D*>(nullptr);
+#endif
         return LoadObject<UTexture2D>(nullptr, *FString::Printf(TEXT("/Game/Trial/Hud%s.Hud%s"), *Name, *Name));
     };
     for (const auto& Hull : DorbitFlight::ShipCatalog) HullIcons.Add(Icon(UTF8_TO_TCHAR(Hull.name)));

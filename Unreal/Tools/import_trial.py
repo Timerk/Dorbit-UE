@@ -471,6 +471,25 @@ def surface_relief(mat, detail):
         Eye=node(mat, "CameraPositionWS", -1670, 1130))
 
 
+def sector_light(mat, name, y):
+    """A colour SectorLighting.cpp sets for every material on arrival."""
+    path = f"{DEST}/SectorLight"
+    if LIB.does_asset_exist(path):
+        shared = LIB.load_asset(path)
+    else:
+        shared = TOOLS.create_asset("SectorLight", DEST, ue.MaterialParameterCollection,
+                                    ue.MaterialParameterCollectionFactoryNew())
+        colours = []
+        for key, value in (("Air", (.007, .021, .039)), ("Sheen", (1, 1, 1))):
+            colour = ue.CollectionVectorParameter()
+            colour.set_editor_property("parameter_name", key)
+            colour.set_editor_property("default_value", ue.LinearColor(*value, 1))
+            colours.append(colour)
+        shared.set_editor_property("vector_parameters", colours)
+        save(shared)
+    return node(mat, "CollectionParameter", -1250, y, collection=shared, parameter_name=name)
+
+
 def sky_reflection(mat, rough, metal, color, occlusion, keel=False):
     # The sky is an unlit camera-relative mesh. Sample the same panorama
     # along the reflected ray, letting UE handle direct lights and shadows.
@@ -488,7 +507,8 @@ def sky_reflection(mat, rough, metal, color, occlusion, keel=False):
         radiance += float3(.25,.39,.55)*streak*saturate(1.5-2.6*Rough);
         float grazing = .46*pow(1.-saturate(dot(N,Eye)),5.);
         float3 f0 = lerp(float3(.04,.04,.04),Coat,Metal);
-        float3 fresnel = lerp(f0,max(f0,1.-Rough),grazing);
+        // The panorama takes the sector's own cast.
+        float3 fresnel = lerp(f0,max(f0,1.-Rough),grazing) * Sheen.rgb;
         // A broad reflected limb on the polished hull and dock panels. Keep
         // the dark seams unlit and broaden the highlight on brushed metal.
         float horizon = abs(r.z + .18);
@@ -500,7 +520,7 @@ def sky_reflection(mat, rough, metal, color, occlusion, keel=False):
         return radiance * fresnel * (1.-.85*Rough) * Occlusion*Occlusion;
     """, Keel=number(mat, keel, 1550), Rough=rough, Metal=metal, Coat=color, Occlusion=occlusion,
         Eye=node(mat, "CameraVectorWS", -1450, 1280),
-        N=node(mat, "PixelNormalWS", -1440, 1440),
+        N=node(mat, "PixelNormalWS", -1440, 1440), Sheen=sector_light(mat, "Sheen", 1830),
         Sky=map_texture(mat, SECTOR / "nebula-panorama.png", 1670))
 
 
@@ -799,17 +819,13 @@ def basalt(name, data, solid=False):
     channels["EMISSIVE_COLOR"] = custom(mat, -160, """
         float d = distance(PositionCM,Eye) * .00001;
         int id = (int)round(Region);
-        float3 haze = id == 1 ? float3(.031,.016,.005) : id == 2 ? float3(.024,.006,.004)
-                    : id == 3 ? float3(.022,.031,.04) : id == 4 ? float3(.022,.004,.043)
-                    : id == 5 ? float3(.013,.004,.002) : id == 6 ? float3(.002,.03,.017)
-                    : id == 7 ? float3(.002,.014,.011) : float3(.002,.006,.012);
-        float3 scatter = haze * (1.-exp2(-max(d-.11,0.)*1.17));
+        float3 scatter = Air.rgb * (1.-exp2(-max(d-.11,0.)*1.17));
         float rim = pow(1.-saturate(dot(N,ViewDir)),4.)*(1.-Detail.w);
         if (id == 4) scatter += float3(.16,.008,.14)*rim;
         if (id == 5) scatter += float3(.12,.012,.001)*smoothstep(.59,.96,Detail.w)*Detail.y;
         if (id == 6) scatter += float3(.006,.081,.036)*rim*Detail.y;
         return scatter;
-    """, PositionCM=inputs["WorldCM"], Eye=inputs["Eye"], Detail=detail, Region=region,
+    """, PositionCM=inputs["WorldCM"], Eye=inputs["Eye"], Detail=detail, Region=region, Air=sector_light(mat, "Air", 1960),
         N=node(mat, "PixelNormalWS", -1550, 1520), ViewDir=node(mat, "CameraVectorWS", -1550, 1740))
     if not solid:
         clearance(mat, channels)

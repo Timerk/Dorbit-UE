@@ -79,7 +79,7 @@ void AFlightHUD::DrawCampaign(AFlightPilot& P,FStationKit& K)
     D.action(1,TEXT("Next"),TEXT("Down"),false,Entry<Latest);
     D.action(2,TEXT("Latest mission"),TEXT("End"),Entry!=Latest,Entry!=Latest);
     const int Radio=3+int(Delivery)+int(Skip);
-    D.radio(Radio,!Delivery && Entry==Latest);
+    D.radio(Radio,false);
     K.Glass({698,225,685,793});
     K.Text(FString::Printf(TEXT("%s    /    %s"),UTF8_TO_TCHAR(Chapter.label),UTF8_TO_TCHAR(Chapter.title)),
         722,266,K.Amber,22,0,1,515,true);

@@ -53,7 +53,7 @@ void AFlightHUD::DrawRollCall(AFlightPilot& P,FStationKit& K)
         K.Paragraph(TEXT("Return to Outpost 01 within 120 m at 8 m/s or less, 5 s after a hit. Select the same choice twice to make it permanent."),
             781,Row+16,620,K.Muted,21);
     const FString ChoiceLabel=Board.armed ? FString(UTF8_TO_TCHAR(Job.choices[Board.armed-1])).ToUpper() :
-        Ending ? TEXT("PAID") : Ready ? TEXT("DECISION") : TEXT("AT DEBRIEF");
+        Ending ? TEXT("PAID") : Ready ? TEXT("DECISION") : TEXT("UNLOCKS AFTER THE LAST STEP");
     K.Section(ChoiceLabel,781,758,1401);
     for (int I=1;I<=2;++I)
     {

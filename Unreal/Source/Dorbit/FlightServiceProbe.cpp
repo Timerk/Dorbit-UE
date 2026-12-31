@@ -268,6 +268,20 @@ void AFlightSector::CheckServices()
         return;
     }
     if (!Event.X) return;
+    // At 720p the enlarged HUD puts the live slots in two rows of five.
+    // Keep these landmarks independent of the hit tests, in 1080p units.
+    auto Target = Event;
+    if (H == 720 && Deck.HudFactor() > 1.f)
+    {
+        switch (Step)
+        {
+        case 32: Target = {725,917}; break;  // Quartermaster
+        case 33: Target = {811,917}; break;  // Regulator
+        case 34: case 37: case 40: Target = {1140,917}; break; // Add
+        case 35: case 38: Target = {1069,1017}; break; // Slot ten
+        case 45: Target = {1787,469,1724,424}; break; // Radar resize handle
+        }
+    }
     // The sector can tick before the controller processes the simulated
     // press. Leave the pointer at the source for a full input tick before
     // dragging and at the destination for a full tick before release.
@@ -276,8 +290,8 @@ void AFlightSector::CheckServices()
     if (Event.X > 0)
     {
         const bool bDrop = Event.DropX && Phase >= MoveFrame;
-        const int32 X = FMath::RoundToInt((bDrop ? Event.DropX : Event.X) * W / 1920.);
-        const int32 Y = FMath::RoundToInt((bDrop ? Event.DropY : Event.Y) * H / 1080.);
+        const int32 X = FMath::RoundToInt((bDrop ? Target.DropX : Target.X) * W / 1920.);
+        const int32 Y = FMath::RoundToInt((bDrop ? Target.DropY : Target.Y) * H / 1080.);
         if (Phase == 1 || (Phase == MoveFrame && bDrop)) PC->SetMouseLocation(X,Y);
         if (Phase == 2 || Phase == ReleaseFrame)
         {

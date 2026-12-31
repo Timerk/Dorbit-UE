@@ -83,6 +83,17 @@ void AFlightMode::StartPlay()
     AFlightSector* Sector = GetWorld()->SpawnActor<AFlightSector>();
     Super::StartPlay();
 #if WITH_EDITOR
+    if (Sector && Sector->PreviewRun)
+    {
+        // The preview drives the HUD directly. Never tick a flight against an empty sector.
+        if (auto* PC = GetWorld()->GetFirstPlayerController())
+            if (APawn* Pawn = PC->GetPawn())
+            {
+                Pawn->SetActorTickEnabled(false);
+                Pawn->SetActorHiddenInGame(true);
+            }
+        return;
+    }
     // On a fresh import the editor can defer shaders until first use. A
     // material can still be deferred after FinishAllCompilation. Include
     // the pilot and collect the parent of each dynamic material just once.
@@ -217,7 +228,7 @@ void AFlightSector::SetBounce(FLinearColor DustTint, uint32 MapId)
     // Keep a cool component even in the hot sectors so steel reads as steel.
     const FLinearColor Blue(.37f,.64f,1.f);
     const float Peak = FMath::Max3(DustTint.R, DustTint.G, DustTint.B);
-    const float Mix = MapId && Peak > 0.f ? .36f : 0.f;
+    const float Mix = MapId && Peak > 0.f ? .62f : 0.f;
     Bounce->SetLightColor(FMath::Lerp(Blue, DustTint / FMath::Max(.01f, Peak), Mix));
     // Light travels along the forward vector. Lift the reflected light
     // from below the flight plane, leaving solar shadows on the top deck.
@@ -238,22 +249,20 @@ void AFlightSector::BuildSky()
     Colony->SetMaterial(0, SkySurface);
     Sun = NewObject<UDirectionalLightComponent>(this);
     Bounce = NewObject<UDirectionalLightComponent>(this);
+    Fill = NewObject<USkyLightComponent>(this);
     SetBackdrop(0);
-    Sun->SetLightColor(FLinearColor(1.f,.828f,.658f));
-    Sun->SetIntensity(6.6f);
     Sun->SetForwardShadingPriority(1);
     Sun->SetLightSourceAngle(1.65f);
     Sun->RegisterComponent();
 
-    auto* Fill = NewObject<USkyLightComponent>(this);
-    Fill->SetIntensity(1.72f);
-    Fill->SetLowerHemisphereColor(FLinearColor(.035f,.055f,.092f));
+    // Capture the sky once. Each sector tints it on arrival. The lower half
+    // stands in for light off the belt, so only downward faces gain detail.
+    Fill->SetLowerHemisphereColor(FLinearColor(.082f,.112f,.155f));
     Fill->RegisterComponent();
     Fill->RecaptureSky();
 
     // Broad cool bounce picks out the fractured faces on the shadow side of
     // the basalt. Keep the primary shadow direction fixed to the solar disc.
-    Bounce->SetIntensity(1.74f);
     Bounce->SetLightSourceAngle(14.f);
     Bounce->SetCastShadows(false);
     Bounce->RegisterComponent();
@@ -292,6 +301,16 @@ UStaticMeshComponent* AFlightSector::Glow(const TCHAR* Shape, const FLinearColor
 void AFlightSector::BeginPlay()
 {
     Super::BeginPlay();
+#if WITH_EDITOR
+    PreviewRun = MenuPreviewRun();
+    if (PreviewRun)
+    {
+        FString Pages;
+        FParse::Value(FCommandLine::Get(), TEXT("DorbitPages="), Pages);
+        Pages.ParseIntoArray(PreviewPages, TEXT("+"), true);
+        return;
+    }
+#endif
     bTest = FParse::Param(FCommandLine::Get(), TEXT("DorbitSmoke"));
     if (bTest && FApp::IsUnattended())
         FParse::Value(FCommandLine::Get(), TEXT("DorbitMotion="), MotionRun);
@@ -668,6 +687,9 @@ void AFlightSector::RefreshContactModels()
 
 void AFlightSector::ResetTargets()
 {
+#if WITH_EDITOR
+    if (PreviewRun) return;
+#endif
     Motion.Reset();
     ContactJets->ClearInstances();
     ClearSites();
@@ -1095,6 +1117,9 @@ void AFlightSector::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
     TimeInFlight += DeltaSeconds;
+#if WITH_EDITOR
+    if (PreviewRun) return TickMenuPreview();
+#endif
     if (VisibleSector == 0)
     {
         UpdateField();
@@ -2027,7 +2052,7 @@ void AFlightSector::CheckUpgrade()
         (bReturning || (View.rounds == 10000 - 2 * int(View.shots) && View.hits + View.missed == 1)) &&
         Hunt && Hunt->run == 3 && Hunt->progress == 1 &&
         View.credits >= 135 && !Ship.docked && View.pilotHull == 104000 && !View.pilotShield &&
-        (bReturning || (SmokeStep == 51 && View.credits == BeforeCargoSale + 50));
+        (bReturning || (SmokeStep == 52 && View.credits == BeforeCargoSale + 50));
     if (bDone || Pilot->bSaveError || JourneyTick > 3600 || (bReturning && JourneyTick > 120))
     {
         if (bDone && !Pilot->bSaveError)
@@ -2385,22 +2410,30 @@ void AFlightSector::CheckUpgrade()
         if (Pilot->Panel == EServicePanel::Shipyard && Pilot->ShipIndex == 0) Next(EKeys::One);
         break;
     case 46:
-        if (View.revision == 17 && View.yard.owns(0) && View.yard.active == DorbitFlight::Waymark) Next(EKeys::Tab);
+        // Some Shipyard layouts arm the purchase on the first press. Confirm
+        // only the unchanged Pinhole offer, never a new quote after a timeout.
+        if (View.revision == 17) ++SmokeStep;
+        else if (View.revision == 16 && Pilot->Panel == EServicePanel::Shipyard && Pilot->ShipIndex == 0 &&
+            Pilot->ServicePointer.confirmed(Pilot->ServicePointer.armed, Pilot->ServiceOffer(), FPlatformTime::Seconds()))
+            Next(EKeys::One);
         break;
     case 47:
+        if (View.revision == 17 && View.yard.owns(0) && View.yard.active == DorbitFlight::Waymark) Next(EKeys::Tab);
+        break;
+    case 48:
         // Store the second laser on Waymark, then fit that unit to Pinhole.
         if (Pilot->Panel == EServicePanel::Lasers && Pilot->LaserSlot == 1) Next(EKeys::Three);
         else { Key(EKeys::Tab); Waiting = 14; }
         break;
-    case 48:
+    case 49:
         if (View.revision != 18 || View.stored != 1) break;
         if (Pilot->Panel == EServicePanel::Shipyard) Next(EKeys::Two);
         else { Key(EKeys::Tab); Waiting = 14; }
         break;
-    case 49:
+    case 50:
         if (View.revision == 19 && View.yard.active == 0 && !View.lasers) Next(EKeys::Tab);
         break;
-    case 50:
+    case 51:
         if (Pilot->Panel == EServicePanel::Services) Next(EKeys::Three);
         break;
     }

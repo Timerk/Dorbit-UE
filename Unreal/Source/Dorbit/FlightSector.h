@@ -11,6 +11,7 @@
 class UMaterialInstanceDynamic;
 class UPointLightComponent;
 class UDirectionalLightComponent;
+class USkyLightComponent;
 class UStaticMeshComponent;
 class AFlightPilot;
 enum class EFlightImpact;
@@ -36,6 +37,9 @@ class DORBIT_API AFlightSector : public AActor
 
 public:
     AFlightSector();
+#if WITH_EDITOR
+    static uint64 MenuPreviewRun();
+#endif
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaSeconds) override;
     FVector TargetPosition(uint32 Id) const;
@@ -70,6 +74,10 @@ public:
 private:
 #if WITH_EDITOR
     friend class FMenuSessionCheck;
+    friend class AFlightMode;
+    uint64 PreviewRun = 0;
+    TArray<FString> PreviewPages;
+    void TickMenuPreview();
 #endif
     UStaticMeshComponent* Model(const TCHAR* Name, const FVector& Position, double Scale);
     UStaticMeshComponent* Glow(const TCHAR* Shape, const FLinearColor& Color, const TCHAR* MaterialName = TEXT("M_Pulse"));
@@ -83,6 +91,8 @@ private:
     void GateEffects(const FTransform& Gate);
     void SetBackdrop(uint32 MapId);
     void SetBounce(FLinearColor DustTint, uint32 MapId);
+    void LightSector(uint32 MapId);
+    void LightWorks(uint32 MapId);
     void UpdateField();
     void CheckField();
     void BuildDust();
@@ -173,6 +183,8 @@ private:
     TObjectPtr<UDirectionalLightComponent> Sun;
     UPROPERTY()
     TObjectPtr<UDirectionalLightComponent> Bounce;
+    UPROPERTY()
+    TObjectPtr<USkyLightComponent> Fill;
     struct FFreightRun
     {
         UStaticMeshComponent* Sled;

@@ -318,6 +318,9 @@ class DORBIT_API AFlightHUD : public AHUD
     GENERATED_BODY()
 
 public:
+#if WITH_EDITOR
+    bool HasPreviewForecast(uint32 Ore) const { return bForecastReady && Forecast.rows[Ore].made > 0; }
+#endif
     virtual void BeginPlay() override;
     virtual void DrawHUD() override;
     bool CoversFlight(const AFlightPilot& Pilot) const;
