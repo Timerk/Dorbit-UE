@@ -1,6 +1,7 @@
 """Build the disposable /Game/Trial assets with Unreal Editor 5.9's Python commandlet."""
 from pathlib import Path
 import json
+import re
 import shutil
 
 import unreal as ue
@@ -13,6 +14,22 @@ TOOLS = ue.AssetToolsHelpers.get_asset_tools()
 LIB = ue.EditorAssetLibrary
 MAT = ue.MaterialEditingLibrary
 TEXTURES = {}
+# Section finishes in export order, checked against scene_cache.SCENE_HASH.
+# P paint, S plate, G gunmetal, T titanium, D structure, R recess, C copper,
+# M fittings, N armor composite or nacre, W glazing, V sensor, X crystal, L light.
+FLEET = {
+    "Pinhole": "DPWPGTRLLVMCRMLL", "Longwake": "DSGTRLCVPRMPLLL",
+    "Crosswind": "DNRTGLLSCRMLLPV", "Ballast": "DPGSRTLLNWCRMLL", "Farreach": "DSRTGLLMCVRMLL",
+    "Breakline": "DPRTGLLCVRMLL", "Parallax": "DGRTSPWLLCVNRMLLP", "Longspan": "DSTGRMLLNCVRMLL",
+    "Havenframe": "DPGRTMLVNCLRMLL", "Watchpost": "DPVTPGRLLCRMLL", "Driftward": "DPRTGLLCWVPPSRMLL",
+    "Waymark": "TDPWCRGRMMLSLLL",
+    "Sentinel": "DNPGRTL", "Scout": "DNPGRTL", "Heavy": "DNPGRTL", "Skirmisher": "DNPTRGL",
+    "Raider": "DNPTRGL", "Marauder": "DNPTRGL", "Warden": "DNPTRGL", "Ravager": "DNPTRGL",
+    "Overlord": "DNPTRGL", "Shardling": "XLPDRT", "Spireguard": "XLDTPLR", "Mothership": "DPLXRLT",
+    "Husk": "DPCTRL", "Bulwark": "DPRLTC", "Siegebreaker": "DPCRLT",
+    "Wisp": "NTL", "Veilcaster": "NTL", "Ascendant": "NTL",
+    "Needle": "O", "Grafter": "O", "Custodian": "O",
+}
 RECIPES = set()
 COMPLETED = set()
 
@@ -148,22 +165,6 @@ def surface(name, data):
     normal = sample("normal", 400, "NORMAL")
     glow = data["glow"]
     if data["albedo"] == "Waymark-albedo.png":
-        # The exporter preserves the glazing and ion strips as two different
-        # albedo emitters. Leave the 1.5 ion strips and all position lights alone.
-        if "emissive" in data and glow == [1.25] * 3:
-            glass = custom(mat, -400, """
-                float3 r = reflect(-Eye, N);
-                float grazing = pow(1.-saturate(dot(N, Eye)), 3.);
-                float sky = smoothstep(-.32, .85, r.z);
-                float band = abs(dot(r, float3(.28, -.16, .946)) - .48);
-                float glint = exp2(-band*23.) + .18*exp2(-band*4.);
-                float3 reflected = lerp(float3(.025,.038,.068), float3(.08,.31,.52), sky);
-                reflected += float3(.4,.72,.95) * glint;
-                return Tint * .45 + (.12 + .85*grazing) * reflected;
-            """, Tint=paint, N=node(mat, "PixelNormalWS", -1100, 770),
-                Eye=node(mat, "CameraVectorWS", -1100, 940))
-            return finish(mat, BASE_COLOR=paint, NORMAL=normal, ROUGHNESS=(orm, "G"),
-                          SPECULAR=number(mat, .69, 220), EMISSIVE_COLOR=glass)
         if not any(glow):
             # Only Blue grey armor has the exported coat tint. The other
             # non-emissive finishes share a cached graph and use the atlas ORM.
@@ -171,7 +172,8 @@ def surface(name, data):
             position = local_position(mat, scaled=False)
             code = Path(__file__).with_name("waymark.hlsl").read_text(encoding="utf-8")
             detail = custom(mat, -820, code, 4, PositionCM=position, Paint=paint, Packed=orm,
-                            Armor=armor, Patina=map_texture(mat, SECTOR / "surfaces/weather.png", 975, "MASKS"))
+                            Armor=armor, Edge=node(mat, "TextureCoordinate", -1500, -150, coordinate_index=1),
+                            Part=node(mat, "VertexColor", -1500, -300), Patina=map_texture(mat, SECTOR / "surfaces/weather.png", 975, "MASKS"))
             color = custom(mat, -505, """
                 return lerp(Coat * Detail.x, float3(.43,.48,.54), Detail.y);
             """, Coat=scale(paint, data["color"], -660), Detail=detail)
@@ -190,9 +192,11 @@ def surface(name, data):
                 float2 bump = TransformWorldVectorToTangent(Parameters.TangentToWorld, world).xy;
                 return normalize(float3(Base.xy - clamp(bump,-.3,.3), max(Base.z,.2)));
             """, Base=normal, Detail=detail, PositionCM=position)
-            return finish(mat, BASE_COLOR=color, AMBIENT_OCCLUSION=(orm, "R"),
+            open_ = custom(mat, 250, "return Packed.r*lerp(.3,1.,saturate(Part.r*1.12));", 1, Packed=orm,
+                           Part=node(mat, "VertexColor", -1500, -300))
+            return finish(mat, BASE_COLOR=color, AMBIENT_OCCLUSION=open_,
                           METALLIC=metal, ROUGHNESS=rough, NORMAL=relief,
-                          EMISSIVE_COLOR=sky_reflection(mat, rough, metal, color, (orm, "R")))
+                          EMISSIVE_COLOR=sky_reflection(mat, rough, metal, color, open_))
 
     channels = dict(BASE_COLOR=scale(paint, data["color"], -520),
                     AMBIENT_OCCLUSION=(orm, "R"), METALLIC=scale(orm, data["metal"], -210, "B"),
@@ -214,122 +218,463 @@ def surface(name, data):
     return finish(mat, **channels)
 
 
+def knob(mat, name, y, value=0.):
+    """Expose a scalar, colour or texture that each hull section can set."""
+    if isinstance(value, (tuple, list)):
+        value = (*value, 0., 0., 0.)[:4]
+        return (node(mat, "VectorParameter", -1750, y, parameter_name=name,
+                     default_value=ue.LinearColor(*value)), "RGBA")
+    return node(mat, "ScalarParameter", -1750, y, parameter_name=name, default_value=float(value))
+
+
+def map_knob(mat, name, y, file=None, sampler="COLOR", channel=0):
+    image = texture(file) if file else LIB.load_asset("/Engine/EngineResources/Black")
+    sample = node(mat, "TextureSampleParameter2D", -1300, y, parameter_name=name, texture=image,
+                  sampler_type=getattr(ue.MaterialSamplerType, "SAMPLERTYPE_" + sampler))
+    if channel:
+        connect(node(mat, "TextureCoordinate", -1550, y, coordinate_index=channel), sample, "UVs")
+    return sample
+
+
+def outputs(expression, **sizes):
+    """Name extra results of a custom node. Its return value is the colour."""
+    extra = []
+    for name, dims in sizes.items():
+        item = ue.CustomOutput()
+        item.set_editor_property("output_name", name)
+        item.set_editor_property("output_type", getattr(ue.CustomMaterialOutputType, f"CMOT_FLOAT{dims}"))
+        extra.append(item)
+    expression.set_editor_property("additional_outputs", extra)
+    return expression
+
+
+def local_direction(mat, kind, y):
+    turn = node(mat, "Transform", -1250, y, transform_source_type=ue.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
+                transform_type=ue.MaterialVectorCoordTransform.TRANSFORM_LOCAL)
+    connect(node(mat, kind, -1500, y), turn, "")
+    return turn
+
+
+def shell(mat, paint, packed, coat, part, edge, ports=None, **finish):
+    """Share hull.hlsl between every faction. A finish replaces its parameter."""
+    inputs = dict(Paint=paint, Packed=packed, Coat=coat, Part=part, Edge=edge,
+                  P=local_position(mat, scaled=False),
+                  Weather=map_texture(mat, SECTOR / "surfaces/weather.png", 1200, "MASKS"), **finish)
+    for key, y, value in (("Body", -1500, (0, .4, 0, 0)), ("Age", -1330, (1, .3, 0, .1)),
+                          ("Core", -1160, (.4, .4, .4, 1)), ("Primer", -990, (.2, .2, .2, 1))):
+        if key not in finish:
+            inputs[key] = knob(mat, key, y, value)
+    fixed = [*(ports or []), *[(0, 0, 0, 0)]*4]
+    for i, port in enumerate(("PortA", "PortB", "PortC", "PortD")):
+        inputs[port] = knob(mat, port, 1500 + i*170, fixed[i])
+    # MAT.add_custom_input rebuilds pins, so declare the extra outputs last.
+    return outputs(custom(mat, -620, Path(__file__).with_name("hull.hlsl").read_text(encoding="utf-8"), **inputs),
+                   Metal=1, Rough=1, Open=1, Worn=1, Relief=1)
+
+
+def coat_relief(mat, base, skin):
+    """Add the thickness of worn paint to a tangent-space normal."""
+    return custom(mat, 325, """
+        float3 dx = ddx(PositionCM), dy = ddy(PositionCM);
+        float3 n = cross(dx,dy);
+        float3 slope = (cross(dy,n)*ddx(Height) + cross(n,dx)*ddy(Height)) / max(dot(n,n),1e-6);
+        float3 world = TransformLocalVectorToWorld(Parameters, slope);
+        float2 bump = TransformWorldVectorToTangent(Parameters.TangentToWorld, world).xy;
+        return normalize(float3(Base.xy*Emboss - clamp(bump,-.3,.3), max(Base.z,.2)));
+    """, Base=base, Height=(skin, "Relief"), PositionCM=local_position(mat, scaled=False),
+        Emboss=knob(mat, "Emboss", 470, 1.))
+
+
+@effect
+def hull_shell():
+    mat = material("M_HullShell")
+    normal = map_knob(mat, "NormalMap", 400, SCENE / "Pinhole-normal.png", "NORMAL")
+    skin = shell(mat, map_knob(mat, "Albedo", -560, SCENE / "Pinhole-albedo.png"),
+                 map_knob(mat, "Packed", 0, SCENE / "Pinhole-orm.png", "MASKS"), knob(mat, "Coat", -1660, (1, 1, 1)),
+                 node(mat, "VertexColor", -1500, -300), node(mat, "TextureCoordinate", -1500, -150, coordinate_index=1))
+    light = sky_reflection(mat, (skin, "Rough"), (skin, "Metal"), skin, (skin, "Open"))
+    lit = custom(mat, 700, """
+        // Nacre shifts with the eye like stacked plates. Others leave Pearl at zero.
+        float slant = 1.-saturate(dot(N,Eye));
+        float3 film = .5+.5*cos(6.2831853*(slant*1.35+float3(0.,.33,.67))+.7);
+        return Light + Marks*Glow + Pearl*film*slant*slant*Open*(.35+Light);
+    """, Light=light, Marks=map_knob(mat, "Emission", 900),
+        Glow=knob(mat, "Glow", 1070, 0.), Pearl=knob(mat, "Pearl", 1120, 0.), Open=(skin, "Open"),
+        N=node(mat, "PixelNormalWS", -1500, 1240), Eye=node(mat, "CameraVectorWS", -1500, 1330))
+    finish(mat, BASE_COLOR=skin, METALLIC=(skin, "Metal"), ROUGHNESS=(skin, "Rough"),
+           AMBIENT_OCCLUSION=(skin, "Open"), SPECULAR=knob(mat, "Specular", 560, .5),
+           NORMAL=coat_relief(mat, normal, skin), EMISSIVE_COLOR=lit)
+
+
+@effect
+def hull_glass():
+    mat = material("M_HullGlass")
+    pane = outputs(custom(mat, -500, Path(__file__).with_name("canopy.hlsl").read_text(encoding="utf-8"),
+                          P=local_position(mat, scaled=False), HullN=local_direction(mat, "VertexNormalWS", -200),
+                          HullEye=local_direction(mat, "CameraVectorWS", -50), Paint=map_knob(mat, "Albedo", -560, SCENE / "Pinhole-albedo.png"),
+                          Part=node(mat, "VertexColor", -1500, 100),
+                          Edge=node(mat, "TextureCoordinate", -1500, 250, coordinate_index=1),
+                          Tint=(knob(mat, "Tint", 420, (.05, .12, .16))[0], ""), Depth=knob(mat, "Depth", 560, 18.),
+                          Seal=knob(mat, "Seal", 650, .8)), Seated=1, Inside=3)
+    rough = custom(mat, 0, "return lerp(.055,.62,Seated);", 1, Seated=(pane, "Seated"))
+    none = number(mat, 0., 120)
+    # Two softbox bands bend with the surface. They come from the sector's sky.
+    mirror = sky_reflection(mat, rough, none, pane, custom(mat, 260, "return 1.-.8*Seated;", 1, Seated=(pane, "Seated")))
+    light = custom(mat, 500, """
+        float3 r = reflect(-Eye,N);
+        float grazing = pow(1.-saturate(dot(N,Eye)),4.);
+        float band = abs(dot(r,float3(.28,-.16,.946))-.48);
+        float glint = exp2(-band*30.)+.16*exp2(-band*5.);
+        float sky = smoothstep(-.32,.85,r.z);
+        float3 shine = (lerp(float3(.018,.027,.046),float3(.06,.19,.30),sky)+float3(.36,.60,.78)*glint)*Sheen.rgb;
+        return Inside + (Mirror*1.6+(.10+.9*grazing)*shine)*(1.-.9*Seated);
+    """, Inside=(pane, "Inside"), Seated=(pane, "Seated"), Mirror=mirror, Sheen=sector_light(mat, "Sheen", 1980),
+        N=node(mat, "PixelNormalWS", -1500, 770), Eye=node(mat, "CameraVectorWS", -1500, 940))
+    finish(mat, BASE_COLOR=pane, ROUGHNESS=rough, METALLIC=none, SPECULAR=number(mat, .75, 220), EMISSIVE_COLOR=light)
+
+
+def instance(name, parent, textures, values):
+    """One section's settings on a shared shader. Avoid a compile per section."""
+    path = f"{DEST}/{name}"
+    result = LIB.load_asset(path) if LIB.does_asset_exist(path) else TOOLS.create_asset(
+        name, DEST, ue.MaterialInstanceConstant, ue.MaterialInstanceConstantFactoryNew())
+    MAT.set_material_instance_parent(result, LIB.load_asset(f"{DEST}/{parent}"))
+    MAT.clear_all_material_instance_parameters(result)
+    for key, file in textures.items():
+        MAT.set_material_instance_texture_parameter_value(result, key, texture(SCENE / file))
+    for key, value in values.items():
+        if isinstance(value, (tuple, list)):
+            MAT.set_material_instance_vector_parameter_value(result, key, ue.LinearColor(*(*value, 0., 0., 0.)[:4]))
+        else:
+            MAT.set_material_instance_scalar_parameter_value(result, key, float(value))
+    MAT.update_material_instance(result)
+    return save(result)
+
+
+def outlets(hull):
+    """Drive outlets in hull centimetres. Contacts share the flight table."""
+    ports = json.loads((SCENE / "map1.json").read_text(encoding="utf-8"))["exhausts"].get(hull)
+    if ports:
+        return [(-z*100, x*100, y*100, radius*100) for x, y, z, radius in ports]
+    source = (ROOT / "Unreal/Source/Dorbit/FlightAlienDrive.h").read_text(encoding="utf-8")
+    row = next((line for line in source.splitlines() if line.rstrip().endswith("// " + hull)), "")
+    block = re.search(r"\{(\{[^{}]+\}(?:, \{[^{}]+\})*)\}", row)
+    return [tuple(map(float, port.split(","))) for port in re.findall(r"\{([^{}]+)\}", block[1])] if block else []
+
+
+def finish_of(hull, code):
+    """Physical finish of one section kind, then how each builder treats it."""
+    steel, alloy = (.42, .43, .45, 1), (.62, .62, .63, 1)
+    #        metal rough brush weave   wear grime heat tone   layer under coat     undercoat, ring width
+    kinds = {
+        "P": ((0, .33, .10, 0),       (2.2, .42, .8, .13),   alloy,               (.30, .29, .27, 1.7)),
+        "S": ((.82, .36, .55, 0),     (1.3, .34, .9, .12),   (.70, .70, .70, 1),  (0, 0, 0, 0)),
+        "G": ((1, .43, .35, 0),       (1.2, .40, 1, .14),    (.52, .53, .56, 1),  (0, 0, 0, 0)),
+        "T": ((1, .29, .95, 0),       (.8, .32, 1, .10),     (.72, .71, .69, 1),  (0, 0, 0, 0)),
+        "D": ((0, .52, .05, 1),       (.9, .30, .5, .16),    (.075, .078, .082, 0), (0, 0, 0, 0)),
+        "R": ((0, .80, .10, 0),       (0, .55, .4, .08),     (.05, .05, .05, 0),  (0, 0, 0, 0)),
+        "C": ((1, .34, .50, 0),       (.7, .55, .7, .16),    (.93, .56, .35, 1),  (0, 0, 0, 0)),
+        "M": ((.9, .27, .60, 0),      (.6, .25, .8, .08),    (.75, .74, .72, 1),  (0, 0, 0, 0)),
+        "N": ((0, .47, .12, .55),     (1.7, .30, .7, .15),   (.17, .175, .18, .2), (0, 0, 0, 0)),
+    }
+    body, age, core, primer = map(list, kinds[code])
+    values = {}
+    # Wear reach, grime and paint roughness set how hard each hull has worked.
+    crews = {
+        "Pinhole": (.75, .55, .21), "Longwake": (.55, .5, .24), "Crosswind": (1.15, .9, .44),
+        "Ballast": (1.75, 1.35, .36), "Farreach": (.7, .75, .30), "Breakline": (1.45, 1.2, .58),
+        "Parallax": (.6, .55, .22), "Longspan": (.8, .7, .34), "Havenframe": (1.35, 1.3, .39),
+        "Watchpost": (.9, .8, .27), "Driftward": (1.6, 1.25, .46),
+        "Sentinel": (2.1, 1.1, .50), "Scout": (1.5, .9, .33), "Heavy": (1.9, 1.1, .36), "Skirmisher": (1.4, .85, .31),
+        "Raider": (1.6, .9, .29), "Marauder": (3., 1.6, .47), "Warden": (2.9, 1.7, .60), "Ravager": (1.7, .8, .25),
+        "Overlord": (2.1, 1., .27), "Shardling": (.9, .5, .24), "Spireguard": (1., .6, .26), "Mothership": (1.2, .7, .28),
+        "Husk": (2.8, 2., .66), "Bulwark": (3.1, 2., .70), "Siegebreaker": (3.4, 2.1, .72),
+        "Wisp": (.5, .5, .24), "Veilcaster": (.5, .5, .24), "Ascendant": (.6, .55, .24),
+    }
+    wear, grime, gloss = crews[hull]
+    age[0] *= wear
+    age[1] = min(1., age[1]*grime)
+    if code == "P":
+        body[1] = gloss
+    korrath = hull in {"Husk", "Bulwark", "Siegebreaker"}
+    sylith = hull in {"Wisp", "Veilcaster", "Ascendant"}
+    if hull in {"Breakline", "Watchpost", "Havenframe"} and code == "P":
+        primer = [.29, .30, .10, 1.9]  # Zinc chromate under the service greens.
+    if hull == "Driftward" and code == "P":
+        primer = [.42, .40, .36, 2.2]
+    if hull == "Farreach" and code == "S":
+        body[:3] = [.68, .28, .75]  # Blue anodised plate, bare where it rubs.
+    if hull == "Longwake" and code == "S":
+        body[:3] = [.96, .25, 1.]  # Racing titanium, polished along the wake.
+    if hull == "Longspan" and code == "S":
+        # Fired tile over a pale body. It chips dark and never shows metal.
+        body[:3], age[3] = [0, .29, 0], .17
+        core, primer = [.11, .10, .09, 0], [.62, .55, .45, 1.6]
+        values["Specular"] = .62
+    if hull == "Crosswind" and code in "NT":
+        body[1] = .40 if code == "N" else .34
+        core = [.46, .47, .49, 1] if code == "N" else core
+    if code == "P" and hull in {"Sentinel", "Scout", "Heavy", "Skirmisher", "Raider", "Marauder", "Warden", "Ravager", "Overlord"}:
+        primer = [.105, .036, .022, 1.7]  # Red oxide, sprayed on in a hurry.
+        core, age[3] = list(steel), .20
+    if korrath:
+        # Cast iron with a scale of rust. Copper keeps verdigris in its joints.
+        if code == "P":
+            body, core, primer, age[3] = [.55, gloss, .15, 0], [.40, .37, .34, 1], [.21, .064, .019, 2.6], .30
+        elif code == "C":
+            body, age[1:], primer = [.92, .44, .25, 0], [.95, 1, .24], [.10, .27, .20, 2.]
+        elif code in "TD":
+            body[1] += .14
+    if hull in {"Shardling", "Spireguard", "Mothership"} and code == "P":
+        body, core, primer = [.85, gloss, .30, 0], [.55, .48, .70, 1], [0, 0, 0, 0]
+    if sylith:
+        if code == "N":
+            # Grown nacre. It loses its lustre at the rim instead of chipping.
+            body, age, core = [0, .20, 0, 0], [.5, .22, 0, .05], [.40, .36, .33, 0]
+            values.update(Pearl=.22, Specular=.66)
+        else:
+            body, age = [.95, .27, .45, 0], [.8, .30, 1, .16]
+    values.update(Body=body, Age=age, Core=core, Primer=primer)
+    values.update(zip(("PortA", "PortB", "PortC", "PortD"), outlets(hull)))
+    return values
+
+
+def hull_section(name, hull, code, data):
+    maps = dict(Albedo=data["albedo"])
+    if code in "WV":
+        amber = hull in {"Longspan", "Driftward"}
+        tint = (.16, .10, .045) if amber else (.10, .13, .05) if hull == "Ballast" else (.05, .12, .16)
+        return instance(name, "M_HullGlass", maps, dict(
+            Tint=tint if code == "W" else (.035, .045, .075), Depth=19. if code == "W" else 6., Seal=.8 if code == "W" else .35))
+    values = finish_of(hull, code)
+    maps.update(Packed=data["orm"], NormalMap=data["normal"])
+    if "emissive" in data:
+        maps["Emission"] = data["emissive"]
+        values["Glow"] = max(data["glow"])
+    values.setdefault("Specular", data.get("specular", .5))
+    # Fine atlas embossing reads as fabric under gloss. Keep it on machinery.
+    values.update(Coat=data["color"], Emboss=.55 if code in "PSN" else 1.)
+    return instance(name, "M_HullShell", maps, values)
+
+
 def hull_damage(mat):
     return node(mat, "ScalarParameter", -1060, 1300, parameter_name="HullDamage",
                 use_custom_primitive_data=True, primitive_data_index=0, default_value=0.)
 
 
-def alien_hull(name, data):
-    mat = material(name)
-    paint = node(mat, "TextureSample", -1000, -560, texture=texture(SCENE / data["albedo"]),
-                 sampler_type=ue.MaterialSamplerType.SAMPLERTYPE_COLOR)
-    return alien_surface(mat, data, paint)
+@effect
+def contact_shell():
+    mat = material("M_ContactShell")
+    MAT.set_base_material_usage(mat, ue.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
+    # The second UV set unwraps each plate exactly once. R is occlusion, G the
+    # torn seams that glow under damage, B panel depth and A the plate tone.
+    baked = map_knob(mat, "Baked", 0, SCENE / "Scout-surface.png", "MASKS", 1)
+    # The same two meshes also fly as the Harbinger and Shield Drone.
+    role = node(mat, "ScalarParameter", -2100, -1170, parameter_name="AssaultRole",
+                use_custom_primitive_data=True, primitive_data_index=1, default_value=0.)
 
+    def by_role(name, y, value):
+        return custom(mat, y, "return lerp(Usual,Assault,Role);", 4, Usual=knob(mat, name, y, value),
+                      Assault=knob(mat, "Assault" + name, y + 80, value), Role=role)
 
-def alien_surface(mat, data, paint):
-    # The second UV set unwraps each plate exactly once. Keep all four
-    # channels linear, including the alpha used for light behind crystal.
-    baked = map_texture(mat, SCENE / data["finish"], 0, "MASKS", True)
-    connect(node(mat, "TextureCoordinate", -1550, 0, coordinate_index=1), baked, "UVs")
-    # The same two meshes also fly as the Harbinger and Shield Drone. Switch
-    # only the settings changed by AlienFinish, leaving the atlas and UVs intact.
-    role = data.get("assault")
-    if role:
-        selector = node(mat, "ScalarParameter", -1800, -1170, parameter_name="AssaultRole",
-                        use_custom_primitive_data=True, primitive_data_index=1, default_value=0.)
-
-    def setting(key, y):
-        def value(source, x):
-            if key == "diameter":
-                return node(mat, "Constant", x, y, r=float(source[key]))
-            return node(mat, "Constant3Vector", x, y, constant=ue.LinearColor(*source[key], 1))
-        normal = value(data, -1700)
-        if not role or role[key] == data[key]:
-            return normal
-        mix = node(mat, "LinearInterpolate", -980, y)
-        connect(normal, mix, "A")
-        connect(value(role, -1350), mix, "B")
-        connect(selector, mix, "Alpha")
-        return mix
-
-    hue = setting("hue", -1450)
-    coat = setting("color", -1700)
-    diameter = setting("diameter", -440)
-    detail = custom(mat, -640, """
-        float distanceM = length(Pos - Eye) * .01;
-        float startM = 4. + Size * 1.2;
-        float farMix = smoothstep(startM, startM + 50. + Size, distanceM);
-        float exposed = Mask.g * Wear * (1. - .65 * farMix);
-        float tone = lerp(Alpha, .62, Crystal);
-        return float4(exposed, tone, farMix, Mask.b * Depth * (1. - farMix));
-    """, 4, Mask=baked, Alpha=(baked, "A"), Wear=number(mat, data["wear"], -220),
-        Depth=number(mat, 100 * data["relief"], -110), Crystal=number(mat, data["crystal"], -340),
-        Size=diameter, Pos=node(mat, "WorldPosition", -1650, -690),
-        Eye=node(mat, "CameraPositionWS", -1650, -900))
-    color = custom(mat, -410, """
-        float3 plate = (Paint * Coat + float3(.262,.045,1.) * (.045 * Crystal)) * (.32 + 1.1 * D.y);
-        float3 base = lerp(plate, float3(.342,.330,.307) * (.55 + .5 * D.y), D.x);
-        float luma = dot(base, float3(.2126,.7152,.0722));
-        return lerp(base, Hue * (1.5 * luma + .02), Recall * D.z);
-    """, Paint=paint, Coat=coat, D=detail, Hue=hue, Crystal=number(mat, data["crystal"], 155),
-        Recall=number(mat, data["recall"], 265))
-    rough = custom(mat, -120, "return clamp(lerp(Rough + (.62-D.y)*.45,.36,D.x*.8),.06,1.);",
-                   1, D=detail, Rough=number(mat, data["rough"], 380))
-    metal = custom(mat, 15, "return lerp(Metal,.62,D.x);", 1, D=detail, Metal=number(mat, data["metal"], 480))
+    hue, far = by_role("Hue", -2400, (1, .5, .1, 10)), "smoothstep(4.+Hue.w*1.2,54.+Hue.w*2.2,length(Pos-Eye)*.01)"
+    reach = custom(mat, -2000, f"return {far};", 1, Hue=hue, Pos=node(mat, "WorldPosition", -1650, -1900),
+                   Eye=node(mat, "CameraPositionWS", -1650, -1820))
+    paint = custom(mat, -1800, "return Paint*lerp(1.,.42+1.02*Baked.a,Plating);", Baked=(baked, "RGBA"),
+                   Paint=map_knob(mat, "Albedo", -560, SCENE / "Scout-albedo.png"), Plating=knob(mat, "Plating", -1880, .6))
+    part = custom(mat, -1750, "return float4(min(Part.r,lerp(1.,Baked.r,.9)),Part.g,0.,0.);", 4,
+                  Part=node(mat, "VertexColor", -1500, -1700), Baked=(baked, "RGBA"))
+    skin = shell(mat, paint, node(mat, "Constant3Vector", -1500, -1600, constant=ue.LinearColor(1, .45, 0, 0)),
+                 by_role("Coat", -1660, (1, 1, 1)), part, node(mat, "TextureCoordinate", -1500, -150, coordinate_index=2),
+                 Body=by_role("Body", -1500, (0, .4, 0, 0)), Age=by_role("Age", -1330, (1, .3, 0, .1)))
+    color = custom(mat, -330, """
+        // Hold the species' colour once the plates are too small to resolve.
+        float luma = dot(Skin,float3(.2126,.7152,.0722));
+        return lerp(Skin,Hue.rgb*(1.5*luma+.015),Recall*Far);
+    """, Skin=skin, Hue=hue, Far=reach, Recall=knob(mat, "Recall", -260, .3))
+    relief = custom(mat, 330, """
+        float3 p = Pos-Eye;
+        float3 dx = ddx(p), dy = ddy(p), n = cross(dx,dy);
+        float height = Height + Baked.b*Depth*(1.-Far);
+        float3 slope = (cross(dy,n)*ddx(height)+cross(n,dx)*ddy(height))/max(dot(n,n),1e-6);
+        float2 bump = TransformWorldVectorToTangent(Parameters.TangentToWorld,slope).xy;
+        return normalize(float3(-clamp(bump,-.42,.42),1.));
+    """, Height=(skin, "Relief"), Baked=(baked, "RGBA"), Depth=knob(mat, "Depth", 430, 3.), Far=reach,
+        Pos=node(mat, "WorldPosition", -1670, 960), Eye=node(mat, "CameraPositionWS", -1670, 1130))
     light = custom(mat, 825, """
-        float edge = pow(1.-saturate(dot(N,ViewDir)),3.2) * (.55+.45*N.z);
-        // Godot view space looks down -Z, Unreal down +Z.
-        float3 keyDir = mul(float3(-.4851,.6929,-.5335), (float3x3)ResolvedView.ViewToTranslatedWorld);
-        float key = saturate(.38 + .62 * dot(N,keyDir));
-        float sheen = pow(saturate(dot(N,normalize(keyDir+ViewDir))),26.)*(1.-Rough*.8);
-        float lift = clamp(sqrt(14./Diameter),1.,1.4);
-        float3 lit = Base * (key*key + 1.5*sheen) * lerp(.16,.95*lift,D.z);
-        lit += Hue * edge * lerp(.12,1.1*lift,D.z) * (.25+.75*Shade);
-        float3 veins = float3(.262,.045,1.) * (Crystal * Alpha * Alpha * 1.6);
-        // Preserve the species' colour at distance. Show heat first along
-        // exposed seams, then through the plating as hull integrity falls.
+        float edge = pow(1.-saturate(dot(N,ViewDir)),3.2)*(.55+.45*N.z);
+        // A weak fill from over the pilot's shoulder keeps a distant hull off the
+        // sky. The sector's own lights and reflections carry it up close.
+        float3 keyDir = mul(float3(-.4851,.6929,-.5335),(float3x3)ResolvedView.ViewToTranslatedWorld);
+        float key = saturate(.30+.70*dot(N,keyDir));
+        float lift = clamp(sqrt(14./Hue.w),1.,1.4);
+        float3 lit = Skin*key*key*lerp(.07,.46*lift,Far);
+        lit += Hue.rgb*edge*lerp(.05,.85*lift,Far)*(.25+.75*Open);
+        // Show heat first along exposed seams, then through the plating as
+        // hull integrity falls.
         float hot = smoothstep(.3,.94,Damage);
-        float ember = hot * (D.x+.14*(1.-Shade)+.15*D.z);
-        return lit * (.3+.7*Shade) + veins * (1.+.5*D.z) +
-               float3(1.7,.21,.012)*ember;
+        float seam = saturate(Baked.g*(1.-.65*Far));
+        float ember = hot*(seam+.14*(1.-Baked.r)+.15*Far);
+        return lit*(.3+.7*Open)+Mirror+float3(1.7,.21,.012)*ember;
     """, N=node(mat, "PixelNormalWS", -1050, 740), ViewDir=node(mat, "CameraVectorWS", -1050, 930),
-        D=detail, Base=color, Hue=hue, Rough=rough, Diameter=diameter,
-        Shade=(baked, "R"), Alpha=(baked, "A"),
-        Crystal=number(mat, data["crystal"], 1100), Damage=hull_damage(mat))
-    return finish(mat, BASE_COLOR=color, METALLIC=metal, ROUGHNESS=rough,
-                  AMBIENT_OCCLUSION=(baked, "R"), NORMAL=surface_relief(mat, detail), EMISSIVE_COLOR=light)
+        Skin=color, Hue=hue, Far=reach, Open=(skin, "Open"), Baked=(baked, "RGBA"), Damage=hull_damage(mat),
+        Mirror=sky_reflection(mat, (skin, "Rough"), (skin, "Metal"), color, (skin, "Open")))
+    finish(mat, BASE_COLOR=color, METALLIC=(skin, "Metal"), ROUGHNESS=(skin, "Rough"),
+           AMBIENT_OCCLUSION=(skin, "Open"), NORMAL=relief, EMISSIVE_COLOR=light)
 
 
-def orchard(name, data):
+@effect
+def contact_crystal():
+    mat = material("M_ContactCrystal")
+    MAT.set_base_material_usage(mat, ue.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
+    baked = map_knob(mat, "Baked", 0, SCENE / "Shardling-surface.png", "MASKS", 1)
+    hue = knob(mat, "Hue", -700, (.48, .05, 1, 10))
+    stone = outputs(custom(mat, -500, """
+        // Obsidian is black until the eye finds a cleavage inside it. Refract
+        // into the shard and catch three fixed planes at two depths.
+        float3 n = normalize(HullN), v = -normalize(HullEye);
+        float facing = saturate(-dot(v,n));
+        float3 r = refract(v,n,.62);
+        float3 light = 0.;
+        float pixel = max(length(ddx(P)),length(ddy(P)));
+        [unroll] for (int i=0; i<2; i++)
+        {
+            float depth = i ? 26. : 9.;
+            float3 q = P+r*depth/max(.35,-dot(r,n));
+            float3 cut = float3(dot(q,float3(.81,.47,.35)),dot(q,float3(-.36,.88,.31)),dot(q,float3(.22,-.41,.89)))/(i ? 61. : 37.);
+            float3 f = abs(frac(cut)-.5);
+            float width = .018+.05*saturate(pixel*.06);
+            float plane = exp2(-min(f.x,min(f.y,f.z))/width);
+            float bay = frac(52.98*frac(dot(floor(cut),float3(.0671,.0584,.0937))));
+            light += lerp(Hue.rgb,float3(.262,.045,1.),i ? .65 : .25)*(plane*(i ? .15 : .24)+bay*bay*(i ? .045 : .02));
+        }
+        float vein = Baked.a*Baked.a;
+        float edge = 1.-smoothstep(.2,2.6,min(Edge.x,Edge.y)+pixel*.5);
+        float rim = pow(1.-facing,3.);
+        Inner = light*(.35+.65*facing)*(.4+.6*Baked.r)+float3(.262,.045,1.)*vein*1.15+Hue.rgb*(edge*.20+rim*.16);
+        Rough = lerp(.10,.30,saturate(vein*1.4))+.14*(1.-Baked.r);
+        return lerp(float3(.010,.006,.020),Paint*.35,.5)*(.4+.6*Baked.r)+edge*float3(.05,.03,.09);
+    """, HullN=local_direction(mat, "VertexNormalWS", -350), HullEye=local_direction(mat, "CameraVectorWS", -250),
+        P=local_position(mat, scaled=False), Hue=hue, Baked=(baked, "RGBA"),
+        Edge=node(mat, "TextureCoordinate", -1500, -150, coordinate_index=2),
+        Paint=map_knob(mat, "Albedo", -560, SCENE / "Shardling-albedo.png")), Inner=3, Rough=1)
+    none = number(mat, 0., 120)
+    light = custom(mat, 700, """
+        float burn = smoothstep(.3,.94,Damage);
+        return Inner+Mirror*1.7+float3(1.7,.21,.012)*burn*(.10+.5*Baked.g);
+    """, Inner=(stone, "Inner"), Baked=(baked, "RGBA"), Damage=hull_damage(mat),
+        Mirror=sky_reflection(mat, (stone, "Rough"), none, stone, (baked, "R")))
+    finish(mat, BASE_COLOR=stone, METALLIC=none, ROUGHNESS=(stone, "Rough"), SPECULAR=number(mat, .72, 220),
+           AMBIENT_OCCLUSION=(baked, "R"), EMISSIVE_COLOR=light)
+
+
+def contact_section(name, hull, code, data):
+    maps = dict(Albedo=data["albedo"], Baked=data["finish"])
+    hue = (*data["hue"], data["diameter"])
+    if code == "X":
+        return instance(name, "M_ContactCrystal", maps, dict(Hue=hue))
+    values = finish_of(hull, code)
+    # The exported gains lifted unlit paint. Real metal gets its light from
+    # reflections, and structure stays dark enough to separate the armor.
+    gain = {"P": 1., "N": .62, "G": .92, "T": 1.35, "C": 1.15, "D": .55, "R": .5}[code]
+    if hull in {"Husk", "Bulwark", "Siegebreaker"} and code == "P":
+        gain = .8
+    coat = [gain*c for c in data["color"]]
+    values.update(Coat=coat, Hue=hue, Depth=100*data["relief"], Recall=.7*data["recall"] if code in "PCN" else .22,
+                  Plating={"P": .55, "N": .75}.get(code, .45))
+    for key in ("Body", "Age"):
+        values["Assault" + key] = values[key]
+    role = data.get("assault")
+    values["AssaultHue"] = (*role["hue"], role["diameter"]) if role else hue
+    values["AssaultCoat"] = [gain*c for c in role["color"]] if role else coat
+    if role and code == "P":
+        body, age = list(values["Body"]), list(values["Age"])
+        if hull == "Overlord":  # Harbinger: fired crimson over a scorched frame.
+            body[1], age[0:3] = .42, [age[0]*1.35, min(1., age[1]*1.7), 1.]
+        else:  # Shield Drone: pale ceramic, kept clean for its field.
+            body[1], age[0:2] = .22, [age[0]*.45, age[1]*.6]
+        values.update(AssaultBody=body, AssaultAge=age)
+    if role and hull == "Overlord" and code == "N":
+        values["AssaultCoat"] = [.55*c for c in values["AssaultCoat"]]
+    return instance(name, "M_ContactShell", maps, values)
+
+
+def orchard(name, hull):
     mat = material(name)
-    paint = node(mat, "VertexColor", -1000, -350)
+    paint = node(mat, "VertexColor", -1500, -350)
     # The axle and cutters share one draw. Vertex alpha separates pigments,
     # permanent light and the Custodian's switchable firing lenses.
     armed = node(mat, "ScalarParameter", -940, -90, parameter_name="Armed", default_value=0.)
-    shell = custom(mat, -485, """
-        float t = UV.y, a = 6.2831853 * UV.x;
-        float facet = cos(5.*a + 1.6*t);
-        float seam = abs(frac(4.*t + .16*facet)-.5);
-        float fade = 1.-smoothstep(.012,.055,fwidth(t));
-        float ridge = (1.-smoothstep(.01,.065,seam))*fade;
-        float grain = sin(27.*a+12.*t+2.*facet)*(1.-smoothstep(.005,.025,fwidth(UV.x)));
-        float3 pigment = pow(saturate(Paint),2.2);
+    baked = node(mat, "TextureCoordinate", -1500, 60, coordinate_index=2)
+    # Each pigment was one growth habit of the machine. Give it one substance.
+    kind = custom(mat, -2300, """
+        float lit = step(.25,Mask);
+        float shell = step(.8,Paint.g)*(1.-lit);
+        float brass = step(.6,Paint.r)*(1.-shell)*(1.-lit);
+        float leaf = step(1.8*Paint.r,Paint.g)*(1.-lit);
+        return float4(shell,brass,leaf,step(.35,Paint.r)*(1.-shell)*(1.-brass)*(1.-lit));
+    """, 4, Paint=paint, Mask=(paint, "A"))
+    body = custom(mat, -2200, """
+        float4 body = float4(0.,.58,.12,.75);            // Dark woven composite.
+        body = lerp(body,float4(0.,.31,.05,0.),Kind.x);  // Ivory ceramic.
+        body = lerp(body,float4(.96,.27,.75,0.),Kind.y); // Turned brass.
+        body = lerp(body,float4(.12,.24,.10,0.),Kind.z); // Glazed leaf.
+        return lerp(body,float4(.92,.38,.45,0.),Kind.w); // Cast steel.
+    """, 4, Kind=kind)
+    age = custom(mat, -2100, """
+        return float4(.9+.7*Kind.x+.9*Kind.z,.52+.2*Kind.y,.8,.14+.08*Kind.z);
+    """, 4, Kind=kind)
+    core = custom(mat, -2000, """
+        float4 core = float4(.10,.105,.11,.2);
+        core = lerp(core,float4(.19,.15,.11,0.),Kind.x);
+        core = lerp(core,float4(.86,.60,.33,1.),Kind.y);
+        core = lerp(core,float4(.56,.50,.38,1.),Kind.z);
+        return lerp(core,float4(.66,.67,.68,1.),Kind.w);
+    """, 4, Kind=kind)
+    primer = custom(mat, -1900, """
+        return lerp(lerp(float4(0.,0.,0.,0.),float4(.44,.37,.25,1.7),Kind.x),float4(.030,.085,.062,1.8),Kind.z);
+    """, 4, Kind=kind)
+    pigment = custom(mat, -1800, """
+        float t = UV.y, a = 6.2831853*UV.x;
+        float facet = cos(5.*a+1.6*t);
+        float seam = abs(frac(4.*t+.16*facet)-.5);
+        float ridge = (1.-smoothstep(.01,.065,seam))*(1.-smoothstep(.012,.055,fwidth(t)));
+        float3 tone = pow(saturate(Paint),2.2);
+        // Leaves darken towards the root and carry one pale midrib each.
+        float rib = exp2(-abs(facet-1.)*46.)*(1.-smoothstep(.01,.04,fwidth(UV.x)));
+        tone = lerp(tone,tone*lerp(float3(.30,.62,.66),float3(1.05,1.,.80),smoothstep(.02,.9,t))+rib*float3(.07,.10,.05),Kind.z);
+        tone = lerp(tone,tone*lerp(1.,.80+.20*facet,.6),Kind.x);
+        tone = lerp(tone,float3(.80,.50,.22),Kind.y*.75);
+        tone = lerp(tone,float3(.40,.42,.44),Kind.w*.8);
+        return tone*(1.-.62*ridge);
+    """, UV=node(mat, "TextureCoordinate", -1500, -570), Paint=paint, Kind=kind)
+    white = node(mat, "Constant3Vector", -1500, -700, constant=ue.LinearColor(1, 1, 1, 1))
+    ports = outlets(hull)
+    skin = shell(mat, pigment, node(mat, "Constant3Vector", -1500, -1600, constant=ue.LinearColor(1, .45, 0, 0)), white,
+                 custom(mat, -1700, "return float4(Baked,0.,0.);", 4, Baked=baked),
+                 node(mat, "TextureCoordinate", -1500, -150, coordinate_index=1), ports,
+                 Body=body, Age=age, Core=core, Primer=primer)
+    lens = custom(mat, 100, """
+        float facet = cos(31.415927*UV.x+1.6*UV.y);
         float3 warning = lerp(float3(.035,.94,.31),float3(1.,.17,.004),Armed);
-        pigment = lerp(pigment,warning,step(.75,Mask));
-        float enamel = (.72+.21*facet+.06*grain)*(1.-.77*ridge);
-        float sap = .58+.29*facet+.13*grain;
-        return float4(pigment * lerp(enamel,sap,step(.25,Mask)), .34+.22*ridge-.06*facet);
-    """, 4, UV=node(mat, "TextureCoordinate", -1000, -570), Paint=paint, Mask=(paint, "A"), Armed=armed)
+        return lerp(pow(saturate(Paint),2.2),warning,step(.75,Mask))*(.62+.30*facet);
+    """, UV=node(mat, "TextureCoordinate", -1500, -570), Paint=paint, Mask=(paint, "A"), Armed=armed)
+    color = custom(mat, -280, "return lerp(Skin,Lens,step(.25,Mask));", Skin=skin, Lens=lens, Mask=(paint, "A"))
+    rough = custom(mat, -160, "return lerp(Rough,.22,step(.25,Mask));", 1, Rough=(skin, "Rough"), Mask=(paint, "A"))
+    metal = custom(mat, -20, "return Metal*(1.-step(.25,Mask));", 1, Metal=(skin, "Metal"), Mask=(paint, "A"))
     light = custom(mat, 215, """
-        float edge = pow(1.-saturate(dot(N,ViewDir)),2.);
-        float power = lerp(.16+.36*edge, 1.4+edge+1.5*Armed*step(.75,Mask), step(.25,Mask));
-        float heat = smoothstep(.3,.94,Damage)*smoothstep(.365,.55,Shell.a);
-        return Shell.rgb * power + float3(1.55,.16,.008)*heat*(1.-step(.25,Mask));
+        float edge = pow(1.-saturate(dot(N,ViewDir)),2.5);
+        float lit = step(.25,Mask);
+        float far = smoothstep(25.,140.,length(Pos-Eye)*.01);
+        float fill = lerp(.025,.17,far)+edge*lerp(.06,.24,far);
+        float heat = smoothstep(.3,.94,Damage)*(.12+.88*smoothstep(.12,.62,1.-Open));
+        float3 armor = Skin*fill*Open+Mirror+float3(1.55,.16,.008)*heat;
+        return lerp(armor,Lens*(1.4+edge+1.5*Armed*step(.75,Mask)),lit);
     """, N=node(mat, "PixelNormalWS", -960, 205), ViewDir=node(mat, "CameraVectorWS", -960, 400),
-        Shell=shell, Mask=(paint, "A"), Armed=armed, Damage=hull_damage(mat))
-    return finish(mat, BASE_COLOR=custom(mat, -280, "return Shell.rgb;", Shell=shell),
-                  ROUGHNESS=custom(mat, -160, "return Shell.w;", 1, Shell=shell),
-                  METALLIC=custom(mat, -20, "return lerp(.52,.1,step(.25,Mask));", 1, Mask=(paint, "A")),
+        Skin=skin, Lens=lens, Open=(skin, "Open"), Mask=(paint, "A"), Armed=armed, Damage=hull_damage(mat),
+        Mirror=sky_reflection(mat, rough, metal, color, (skin, "Open")),
+        Pos=node(mat, "WorldPosition", -1670, 960), Eye=node(mat, "CameraPositionWS", -1670, 1130))
+    return finish(mat, BASE_COLOR=color, ROUGHNESS=rough, METALLIC=metal, AMBIENT_OCCLUSION=(skin, "Open"),
                   EMISSIVE_COLOR=light)
 
 
@@ -1162,6 +1507,10 @@ def build():
     motes()
     cache = {}
     station = run_recipe(docks)
+    hull_shell()
+    hull_glass()
+    contact_shell()
+    contact_crystal()
     ejecta_materials()
     spall = run_recipe(fragment_material)
     for name, sections in catalog.items():
@@ -1174,17 +1523,23 @@ def build():
             if name == "Outpost" or style == "station":
                 slots.append(station)
                 continue
-            key = json.dumps(data, sort_keys=True)
+            # Lights, orchard hulls and most of Waymark share recipes by data alone.
+            code = FLEET.get(name, "")[i:i+1].strip("LO")
+            if name == "Waymark" and code != "W":
+                code = ""
+            key = json.dumps([data, name, code] if code else data, sort_keys=True)
             if key not in cache:
                 asset = f"M_{name}_{i}"
-                if style == "basalt":
+                if code and "finish" not in data:
+                    cache[key] = run_recipe(hull_section, "MI" + asset[1:], name, code, data)
+                elif style == "basalt":
                     cache[key] = run_recipe(basalt, asset, data)
                 elif style == "orchard":
-                    cache[key] = run_recipe(orchard, asset, data)
+                    cache[key] = run_recipe(orchard, asset, name)
                 elif style is not None:
                     cache[key] = run_recipe(dressing, asset, data)
                 elif "finish" in data:
-                    cache[key] = run_recipe(alien_hull, asset, data)
+                    cache[key] = run_recipe(contact_section, "MI" + asset[1:], name, code, data)
                 else:
                     cache[key] = run_recipe(surface, asset, data)
             if name in opaque_rocks and i == 0:
@@ -1193,9 +1548,17 @@ def build():
         if RECIPES:
             continue  # Unchanged meshes reference the same material package paths.
         mesh = ue.DorbitMeshLibrary.import_trial_mesh(
-            str(SCENE / f"{name}.mesh"), name, slots, name == "Outpost" or name.startswith("Basalt") or name in {"Gantry", "Derelict", "Frigate"})
+            str(SCENE / f"{name}.mesh"), name, slots, name == "Outpost" or name.startswith("Basalt") or name in {"Gantry", "Derelict", "Frigate"},
+            name in FLEET)
         if not mesh:
             raise RuntimeError(f"Failed to build {name}")
+    if not RECIPES:
+        # Everything under Trial is cooked, so drop sections an earlier importer built.
+        kept = {asset.get_name() for asset in cache.values()}
+        for path in LIB.list_assets(DEST, recursive=False):
+            stem = path.rsplit(".", 1)[-1]
+            if re.fullmatch(rf"MI?_({'|'.join(catalog)})_\d+", stem) and stem not in kept:
+                LIB.delete_asset(path)
     light_material("M_Pulse")
     light_material("M_Shield", shield=True)
     exhaust()
