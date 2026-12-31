@@ -5,6 +5,7 @@ import os
 import re
 from pathlib import Path
 import struct
+import sys
 import tempfile
 import threading
 import unittest
@@ -112,6 +113,85 @@ class QuickCheckTests(unittest.TestCase):
                 trial.package(Path("engine"))
             self.assertIn("-ubtargs=-MaxParallelActions=6", run.call_args.args)
             self.assertIn("NumUnusedShaderCompilingThreads=6", run.call_args.args[-1])
+
+
+class StageTests(unittest.TestCase):
+    def setUp(self):
+        self.events = []
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.saved = Path(work.name)
+        (self.saved / ".ready").touch()
+        (self.saved / "TrialImport.json").touch()
+
+        def run(*args, **options):
+            log = next((arg[8:] for arg in map(str, args) if arg.startswith("-abslog=")), None)
+            self.events.append("editor" if log else Path(args[0]).name if "Build.bat" in str(args[0]) else Path(args[1]).name)
+            if log:
+                Path(log).write_text("DORBIT_TRIAL_IMPORT_OK")
+
+        for change in (patch.object(trial, "SAVED", self.saved), patch.object(trial, "TRIAL", self.saved),
+                       patch.object(trial, "READY", self.saved / ".ready"), patch.object(trial, "run", run),
+                       patch.object(quick_checks, "stage", self.events.append), patch.object(trial, "validate_assets"),
+                       patch.object(trial, "require_assets"), patch.object(trial.radio_bank, "prepare"),
+                       patch.object(trial.import_cache, "inputs", return_value={}),
+                       patch.object(trial.import_cache, "outputs", return_value={}), patch("builtins.print")):
+            change.start()
+            self.addCleanup(change.stop)
+
+    def test_import_takes_the_renderer_only_when_needed(self):
+        prepared = ["export_scene.py", "build", "Build.bat"]
+        with patch.object(trial.import_cache, "changes", return_value=[]) as changes:
+            trial.prepare(Path("engine"))
+            self.assertEqual(self.events, prepared)
+            changes.return_value = None
+            self.events.clear()
+            trial.prepare(Path("engine"))
+            self.assertEqual(self.events, prepared + ["render", "render", "editor"])
+            changes.return_value = []
+            self.events.clear()
+            trial.prepare(Path("engine"), full=True)
+            self.assertEqual(self.events[-1], "editor")
+
+    def test_cancelled_wait_keeps_the_last_import(self):
+        def stage(name):
+            if name == "render":
+                sys.exit("cancelled")
+
+        with patch.object(trial.import_cache, "changes", return_value=None), patch.object(quick_checks, "stage", stage), \
+                self.assertRaisesRegex(SystemExit, "cancelled"):
+            trial.prepare(Path("engine"))
+        self.assertTrue((self.saved / ".ready").exists() and (self.saved / "TrialImport.json").exists())
+        self.assertNotIn("editor", self.events)
+
+    def test_every_build_and_editor_asks_for_its_stage(self):
+        for task in (trial.check_headless, trial.check_catalog, trial.check_motion, trial.check_menu, trial.check_editor_journey,
+                     lambda engine: trial.check_preview(engine, ["Cargo"])):
+            self.events.clear()
+            with self.assertRaises((SystemExit, OSError)):  # The stand-in editor writes no report.
+                task(Path("engine"))
+            self.assertEqual(self.events, ["build", "Build.bat", "headless" if task is trial.check_headless else "render", "editor"])
+        with patch.object(trial, "check_headless"), patch.object(trial, "check_flight"):
+            self.events.clear()
+            trial.check(Path("engine"))
+            self.assertEqual(self.events, ["render", "editor"])
+
+    def test_direct_runs_never_contact_a_launcher(self):
+        patch.stopall()
+        with patch.dict(os.environ, {"DORBIT_WORKERS": "3"}), patch.object(quick_checks, "Client") as client:
+            os.environ.pop("DORBIT_STAGES", None)
+            quick_checks.stage("render")
+            client.assert_not_called()
+            self.assertEqual(os.environ["DORBIT_WORKERS"], "3")
+            os.environ["DORBIT_STAGES"] = "pipe"
+            receive = client.return_value.__enter__.return_value.recv_bytes
+            for reply, workers in ((b'{"workers": "5"}', "5"), (b'{"workers": null}', None)):
+                receive.return_value = reply
+                quick_checks.stage("render")
+                self.assertEqual(os.environ.get("DORBIT_WORKERS"), workers)
+            receive.return_value = b'{"error": "too late"}'
+            with self.assertRaisesRegex(SystemExit, "too late"):
+                quick_checks.stage("render")
 
 
 class WaveTests(unittest.TestCase):

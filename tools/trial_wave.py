@@ -27,7 +27,8 @@ def classify(args):
         if not args[2:] or set(args[2:]) - set(trial.PREVIEW_PAGES) or len(set(args[2:])) != len(args[2:]):
             raise ValueError("Expected distinct station page names")
     # Fail closed for new and ambiguous options, including argparse abbreviations.
-    task = lane.trial_role(args)
+    # A wave holds one exclusive slot, so each child counts as one whole job.
+    task = lane.trial_task(args)
     return task[0] if task else "exclusive"
 
 

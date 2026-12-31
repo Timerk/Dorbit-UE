@@ -2102,53 +2102,78 @@ After changing the exporter, validate a clean export before updating
 
 #### What can overlap
 
-Jobs start in ticket order. A job joins those already running only if all
-of them are in this table, use different checkouts and stay within one job
-per row, four in total. Anything else waits its turn and then runs alone.
-Later jobs never pass a waiting one, even if they would fit.
+Jobs start in ticket order. The tasks below run in stages. A job holds one
+stage at a time and asks for the next when it gets there, so one checkout
+can build while another renders. At most one job uses each kind of stage.
 
-| Kind | Tasks |
+| Tasks | Stages |
 | --- | --- |
-| Build | `build` |
-| Headless | `check --headless` |
-| Logic | `check --logic` |
-| Renderer | `check` with one of `--menu-pages`, `--preview`, `--menu`, `--catalog`, `--motion` or `--route-motion` |
+| `prepare`, `prepare --full` | Prepare, build, renderer if the import is out of date |
+| `build` | Build |
+| `check` | Build, headless, renderer |
+| `check --headless` | Build, headless |
+| `check --logic` | Logic |
+| `check` with one of `--menu-pages`, `--preview`, `--menu`, `--catalog`, `--motion` or `--route-motion` | Build, renderer |
 
-Full `check` runs, `prepare`, packaging, packaged checks, pairs, `play`,
-other options, waves and custom scripts run alone. This includes any
-wrapper around a listed task, so benchmarks keep the machine to themselves.
-Call `trial.py` directly or through `trial_queue.py` to share. Labels have
-no effect. See how a command is classified without joining the queue:
+The prepare stage restores or exports the scene in headless Godot and
+stages the voice bank. The material import needs the renderer. For example,
+of two checks that render, the second builds while the first renders, then
+waits for the renderer. A job keeps its checkout until it exits, so other
+jobs for that checkout wait even between stages. Up to four jobs can be
+under way, including those waiting for a stage.
+
+Packaging, packaged checks, pairs, `play`, other options, waves and custom
+scripts run alone from start to finish. This includes any wrapper around a
+listed task, so benchmarks keep the machine to themselves. Call `trial.py`
+or `scene_cache.py prepare` directly or through `trial_queue.py` to share.
+Labels have no effect. See how a command is classified without joining the
+queue:
 
 ```powershell
 py -3.12 $env:DORBIT_LANE --explain -- py -3.12 C:/work/hud/Unreal/trial.py check --menu
 ```
 
+Later jobs never pass one that has not started. Jobs that have started
+finish their remaining stages first, so a waiting benchmark starts once
+they are done. Among them, the earliest ticket gets a free stage first.
+A later job can pass only while another job holds the stage the earlier one
+needs. Once that stage is free, nothing later starts until the earlier job
+has enough CPU and memory.
+
 The launcher reads the checkout's launch code as text and compares it with
 the versions listed in `REVIEWED`. It never imports code from a checkout.
-Older checkouts and those with other launch code run alone, as do checkouts
-with linked project folders or a custom `UE_59_ROOT`. After changing
-`trial.py`, `quick_checks.py` or `background.py`, check that the listed
-tasks still fit their row, add the digests printed by `--explain` and
-update the installed launcher.
+Checkouts from before stages were added match `WHOLE`. Their builds and
+single checks hold one role throughout and still overlap by role, but
+`prepare` and full checks run alone. Update `trial.py` and
+`quick_checks.py` together to use stages. A changed `trial.py` triggers one
+full import in that checkout, as usual.
 
-A joining job needs its estimated CPU and memory from both the current
-load and the budget measured before the first job of the group. Two logical
-processors and 6,000 MiB stay in reserve. If the first job cannot fit
-within these estimates, it runs alone under the previous 6,000 MiB rule.
-Shared jobs receive a `DORBIT_WORKERS` limit of up to eight. All listed
-tasks except `--logic` start with an Unreal build. The Unreal build mutex
-still runs these one at a time, so a check admitted during another build
-may wait there first. The estimates cannot guarantee peak memory use.
+Checkouts with other launch code run alone, as do those with linked project
+folders or a custom `UE_59_ROOT`. New code that starts a build or an editor
+must call `quick_checks.stage` first. After changing the launch code, check
+that the listed tasks still fit their stages, add the digests printed by
+`--explain` and update the installed launcher. `prepare` also depends on
+`radio_bank.py`, `export_scene.py` and `scene_cache.py`.
 
-Nothing starts while the game or an editor runs outside the queue. Jobs
-already running continue. If a launcher is stopped, its whole process tree
-stops with it. A shared task that fails also stops any leftover processes.
+A joining stage needs its estimated CPU and memory from both the current
+load and the budget measured before the first stage of the group. Two
+logical processors and 6,000 MiB stay in reserve. If nothing else is running
+and a stage cannot fit within these estimates, it runs alone under the
+previous 6,000 MiB rule. Each stage receives its own `DORBIT_WORKERS` limit
+of up to eight, or less if you set a lower one. Builds keep the Unreal build
+mutex. The estimates cannot guarantee peak memory use.
 
-Tickets from the previous launcher work in the same queue. They run alone
-and hold back everything behind them. Replace the installed file in one
-atomic step, at any time. Commands already waiting keep the version they
-started with.
+No job or stage starts while the game or an editor runs outside the queue.
+Stages already running continue. A job waiting more than three hours for its
+next stage fails with exit code 1. Unreal's own timeouts begin after the
+wait. If a launcher is stopped, its whole process tree stops with it. A
+shared task that fails also stops any leftover processes.
+
+Tickets from both previous launchers work in the same queue. Their jobs
+never overlap with those of this launcher, and hold back everything behind
+them. Replace the installed file in one atomic step, at any time. Commands
+already waiting keep the version they started with. Update the launcher
+before the checkouts. An earlier launcher runs staged checkouts alone.
 
 ### Short feedback cycles
 
