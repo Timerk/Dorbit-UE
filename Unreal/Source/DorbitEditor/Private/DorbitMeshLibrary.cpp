@@ -1,6 +1,7 @@
 #include "DorbitMeshLibrary.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "DorbitHullBake.h"
 #include "DorbitMeshDecoder.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
@@ -14,7 +15,7 @@
 DEFINE_LOG_CATEGORY_STATIC(LogDorbitMesh, Log, All);
 
 UStaticMesh* UDorbitMeshLibrary::ImportTrialMesh(const FString& FilePath, const FString& AssetName,
-    const TArray<UMaterialInterface*>& Materials, bool bNanite)
+    const TArray<UMaterialInterface*>& Materials, bool bNanite, bool bHull)
 {
     const FString PackageName = TEXT("/Game/Trial/") + AssetName;
     if (AssetName.IsEmpty() || AssetName.Contains(TEXT("/")) || PackageName.Len() >= NAME_SIZE ||
@@ -48,6 +49,7 @@ UStaticMesh* UDorbitMeshLibrary::ImportTrialMesh(const FString& FilePath, const 
             UE_LOG(LogDorbitMesh, Error, TEXT("%s: %s"), *FilePath, *Error);
             return nullptr;
         }
+        if (bHull) DorbitMesh::BakeHull(Description);
     }
 
     const bool bOnDisk = FPackageName::DoesPackageExist(PackageName);

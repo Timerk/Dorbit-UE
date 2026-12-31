@@ -105,8 +105,9 @@ class ImportCacheTest(unittest.TestCase):
         source = self.script.read_text(encoding="utf-8")
         for helper, expected in [
                 ("particle_heat", {"rocket_wake", "fragment_material", "ejecta_materials"}),
-                ("alien_surface", {"alien_hull"}),
-                ("hull_damage", {"orchard", "alien_hull"})]:
+                ("finish_of", {"hull_section", "contact_section"}),
+                ("shell", {"hull_shell", "contact_shell", "orchard"}),
+                ("hull_damage", {"orchard", "contact_shell", "contact_crystal"})]:
             with self.subTest(helper=helper):
                 lines = source.splitlines()
                 index = next(i for i, line in enumerate(lines) if line.startswith(f"def {helper}("))

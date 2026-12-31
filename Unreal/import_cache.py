@@ -102,6 +102,7 @@ def inputs(project, scene, engine):
               *project.glob("Tools/**/*.hlsli"), *project.glob("Tools/**/*.ush"),
               *(p for p in project.glob("Config/**/*.ini") if p != generated_input),
               *project.glob("Source/DorbitEditor/**/*"),
+              project / "Source/Dorbit/FlightAlienDrive.h",  # Drive outlets for the heat stains.
               *project.glob("Source/*.cs")]
     version = (engine / "Build/Build.version").read_text(encoding="utf-8-sig")
     return {"base": digest([core, str(engine.resolve()), version, files_key(project.parent, source),
