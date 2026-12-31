@@ -89,8 +89,7 @@ private:
     void PlaceKit(TMap<FString, TArray<FTransform>>& Batches, TArray<UInstancedStaticMeshComponent*>* Parts = nullptr);
     void GateEffects(const FTransform& Gate);
     void SetBackdrop(uint32 MapId);
-    void SetBounce(FLinearColor DustTint, uint32 MapId);
-    void LightSector(uint32 MapId);
+    void LightSector(uint32 MapId, const FVector& SunAxis, const FVector& World, double WorldRadius);
     void LightWorks(uint32 MapId);
     void UpdateField();
     void CheckField();
