@@ -105,6 +105,21 @@ class ScenePreparationTest(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "did not complete"):
                 trial.check_motion(Path("Engine"), salvo=True)
 
+    def test_blast_motion_requires_hud_receipt_and_thirteen_seconds(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(trial, "SAVED", Path(work)), \
+                patch.object(trial, "require_assets"), patch.object(trial, "build"), \
+                patch.object(trial, "editor_job", return_value="DORBIT_BLAST_OK frames=390 hud=1") as editor, \
+                patch.object(trial, "check_catalog_images") as images, patch.object(trial.time, "time_ns", return_value=42):
+            trial.check_motion(Path("Engine"), blast=True)
+            for flag in ("-DorbitBlastMotion=42", "-DorbitSmoke", "-UseFixedTimeStep", "-FPS=60"):
+                self.assertIn(flag, editor.call_args.args)
+            self.assertEqual(images.call_args.args[0], Path(work) / "Blast-42")
+            self.assertEqual(images.call_args.args[1], [f"Frame-{i:03d}.png" for i in range(390)])
+            trial.time.time_ns.return_value = 43
+            editor.return_value = "DORBIT_BLAST_OK frames=390 hud=0"
+            with self.assertRaisesRegex(SystemExit, "did not complete"):
+                trial.check_motion(Path("Engine"), blast=True)
+
     def test_fleet_motion_requires_named_clips_and_fresh_full_hd_frames(self):
         names = ("Pinhole", "Waymark", "Longwake", "Crosswind", "Ballast", "Farreach",
                  "Breakline", "Parallax", "Longspan", "Havenframe", "Watchpost", "Driftward")
@@ -759,13 +774,15 @@ class TrialLauncherTest(unittest.TestCase):
             assets = Path(folder)
             marker = assets / ".ready"
             with patch.multiple(trial, TRIAL=assets, READY=marker), \
+                    patch.object(trial.radio_bank, "console_ready", return_value=True) as console_ready, \
+                    patch.object(trial.radio_bank, "fonts_ready", return_value=True) as fonts_ready, \
                     patch.object(trial.radio_bank, "ready", return_value=True) as radio_ready:
                 (assets / "Outpost.uasset").touch()
                 with self.assertRaises(SystemExit):
                     trial.require_assets()
-                files = ["Outpost.uasset", "Waymark.uasset", "M_Vent.uasset", "M_Solid_BasaltWedge.uasset",
-                         "M_ShieldCell.uasset", "M_Strike.uasset", "M_Tracer.uasset", "M_Spall.uasset",
-                         "HullFin.uasset", "HullWedge.uasset", "HullKeel.uasset",
+                files = ["Outpost.uasset", "Waymark.uasset", "M_ConsoleShip.uasset", "M_ConsoleReflection.uasset", "M_Vent.uasset", "M_Solid_BasaltWedge.uasset",
+                         "M_ShieldCell.uasset", "M_Strike.uasset", "M_Tracer.uasset", "M_BlastSpark.uasset", "M_Spall.uasset",
+                         "HullFin.uasset", "HullWedge.uasset", "HullKeel.uasset", "M_Hangar.uasset", "LiftSector.uasset",
                          "Pinhole.uasset", "Custodian.uasset", "Wisp.uasset", "M_AlienDrive.uasset",
                          "M_RocketWake.uasset", "ChartM1.uasset", "ChartM2.uasset", "ChartM3.uasset",
                          "ChartM4.uasset", "ChartM5.uasset", "ChartVG.uasset", "ChartKG.uasset", "ChartSG.uasset", "HudWaymark.uasset",
@@ -782,6 +799,14 @@ class TrialLauncherTest(unittest.TestCase):
                     trial.require_assets()
                 (assets / "Data/map1.json").touch()
                 trial.require_assets()
+                console_ready.return_value = False
+                with self.assertRaisesRegex(SystemExit, "prepare"):
+                    trial.require_assets()
+                console_ready.return_value = True
+                fonts_ready.return_value = False
+                with self.assertRaisesRegex(SystemExit, "prepare"):
+                    trial.require_assets()
+                fonts_ready.return_value = True
                 radio_ready.return_value = False
                 with self.assertRaisesRegex(SystemExit, "prepare"):
                     trial.require_assets()
@@ -830,6 +855,14 @@ class TrialLauncherTest(unittest.TestCase):
                 finally:
                     if wrapper.poll() is None:
                         wrapper.kill()
+
+    def test_motion_rejects_input_errors_even_with_a_completion_receipt(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "BlastMotion.log"
+            log.write_text("LogEnhancedInput: Error: [AppendTagsToInputMode] Null player input\n"
+                           "DORBIT_BLAST_OK frames=390 hud=1\n", encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "Errors in"):
+                trial.checked_log(log)
 
     def test_pair_reports_link_errors(self):
         with tempfile.TemporaryDirectory() as folder:

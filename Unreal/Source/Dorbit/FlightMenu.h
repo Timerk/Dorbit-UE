@@ -12,9 +12,17 @@ struct FFlightMenuLayout
 {
     float Scale;
     FVector2D Offset;
-    FFlightMenuLayout(int32 Width, int32 Height)
+    FFlightMenuLayout(int32 Width, int32 Height,bool Console=false)
         : Scale(FMath::Min(Width / 960.f, Height / 540.f)),
-          Offset((Width - Scale * 960.f) * .5f, (Height - Scale * 540.f) * .5f) {}
+          Offset((Width - Scale * 960.f) * .5f, (Height - Scale * 540.f) * .5f)
+    {
+        if (Console)
+        {
+            const float Unit = Scale*.5f;
+            Scale = Unit*1.72f;
+            Offset = FVector2D(267,110)*Unit;
+        }
+    }
 };
 
 struct FFlightMenu

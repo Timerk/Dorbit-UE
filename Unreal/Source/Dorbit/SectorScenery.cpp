@@ -1,4 +1,5 @@
 #include "FlightSector.h"
+#include "ArenaScenery.h"
 #include "Expedition.h"
 #include "SectorGeometry.h"
 #include "GateNavigation.h"
@@ -8,8 +9,12 @@
 #include "Components/SphereComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#if WITH_EDITOR
+#include "Materials/Material.h"
+#endif
 
-namespace
+// Named so that combined compilation keeps these short names in this file.
+namespace SectorDressing
 {
 constexpr double SkyScale = 4000. / 1200.;
 
@@ -31,7 +36,7 @@ FSectorSky SectorSky(uint32 Id)
     case 2: return {{-1830,570,-4290}, 865, Axis(-43,-4), {.12f,.032f,.012f}};
     case 3: return {{-4450,935,-920}, 1350, Axis(-13,144), {.058f,.059f,.073f}};
     case 4: return {{-1250,830,-3600}, 840, Axis(-15,35), {.094f,.018f,.16f}};
-    case 5: return {{1750,640,-3900}, 1550, Axis(-30,-25), {.16f,.046f,.008f}};
+    case 5: return {{1750,640,-3900}, 1550, Axis(-30,-25), {.088f,.0253f,.0044f}};
     case 6: return {{-950,640,-3950}, 740, Axis(-18,20), {.015f,.13f,.12f}};
     case 7: return {{-2327.5,855,-3610}, 1615, Axis(-29,103), {.012f,.092f,.065f}};
     default: return {{-1900,1050,-3400}, 1300, FVector(-.414,-.792,.45).GetSafeNormal(), {}};
@@ -143,11 +148,470 @@ struct FSectorAssembly
         }
     }
 
-    void Dress(const DorbitFlight::SectorGeometry::Piece& Piece, FVector P, int32 Index)
+    // Four chords carry the Orchard's service walk and the transverse
+    // hoists. The shorter bays contain the pressure locks.
+    void Gallery(FVector P, FVector S, bool bCrane)
+    {
+        const FQuat Axis = bCrane ? FQuat(FVector::UpVector, UE_DOUBLE_HALF_PI) : FQuat::Identity;
+        const double L = bCrane ? S.Y : S.X, W = bCrane ? S.X : S.Y, H = S.Z;
+        const double Web = FMath::Min(H,W)*.115;
+        const double Y = W*.42, Z = H*.4;
+        auto Deck = [&](const TCHAR* Mesh, FVector At, FVector Size)
+        {
+            Add(Mesh,P+Axis.RotateVector(At*100.),Size,Axis);
+        };
+        auto Beam = [&](const TCHAR* Mesh, FVector A, FVector B, double D)
+        {
+            Stay(Mesh,P,Axis.RotateVector(A),Axis.RotateVector(B),D);
+        };
+        Deck(Frame,{0,0,-Z},{L,W*.39,H*.15});
+        Deck(Steel,{0,0,Z},{L,W*.26,H*.1});
+        for (double Side : {-1.,1.})
+        {
+            Deck(Steel,{0,Side*Y,Z},{L,W*.14,H*.18});
+            Deck(Frame,{0,Side*Y,-Z},{L,W*.15,H*.2});
+            Deck(Copper,{0,Side*W*.16,-H*.47},{L*.974,W*.031,H*.056});
+            Deck(Copper,{0,Side*W*.14,H*.46},{L*.99,W*.027,H*.058});
+            Deck(Frame,{Side*(L-Web)*.5,0,Z},{Web,W*.9,H*.15});
+            Beam(Steel,{Side*(L-Web)*.5,-Y,-Z},{Side*(L-Web)*.5,Y,Z},Web);
+        }
+        const int32 Bays = FMath::Max(3,FMath::RoundToInt32(L / (bCrane ? 88. : 122.)));
+        double A = -L*.5 + Web*.5;
+        for (int32 I=0; I<Bays; ++I)
+        {
+            const double T = (I+1.+(I+1==Bays ? 0. : I%2 ? -.135 : .105))/Bays;
+            const double B = (T-.5)*(L-Web);
+            const double X = (A+B)*.5, Span = B-A;
+            const bool bLock = I%4==1;
+            if (bLock)
+            {
+                Deck(Frame,{X,0,0},{Span*.94,W*.77,H*.88});
+                Deck(Steel,{X,0,H*.39},{Span*.86,W*.7,H*.134});
+            }
+            Deck(Steel,{B,0,Z},{Web,W*.86,Web});
+            Deck(Steel,{B,0,-Z},{Web,W*.86,Web});
+            if (bLock || I==0)
+                Deck(Amber,{X,0,-H*.48},{Span*.35,W*.045,H*.032});
+            for (double Side : {-1.,1.})
+            {
+                const double Start = I%2 ? Z : -Z;
+                Beam(bLock ? Copper : Steel,{A,Side*Y,Start},{B,Side*Y,-Start},Web);
+                Deck(Frame,{A,Side*Y,0},{Web,Web,H*.84});
+                Deck(Amber,{X,Side*W*.15,H*.472},{Span*(bLock ? .17 : .37),W*.029,H*.048});
+                if (bLock)
+                    Deck(Amber,{X,Side*W*.386,H*.19},{Span*.54,W*.018,H*.049});
+            }
+            A = B;
+        }
+    }
+
+    void Lifeboat(FVector P, double Gap)
+    {
+        const double Top = 87.+Gap;
+        // The carriage spans both lower chords. Two rods and a split
+        // yoke support the drum above the lit germination bands.
+        Add(Frame,P+FVector(0,0,(Top+4.)*100.),{92,24,10});
+        Add(Steel,P+FVector(0,0,8340),{53,14,7});
+        Add(Collar,P,{48,48,162});
+        Add(TEXT("Kit18495a7ff"),P+FVector(0,0,-800),{55,55,96});
+        Add(Cone,P+FVector(0,0,6400),{54,54,30});
+        Add(TEXT("Kit1ffe7a480"),P+FVector(0,0,4460),{50,50,6});
+        for (double Side : {-1.,1.})
+        {
+            Add(Rim,P+FVector(0,0,Side*5630),{58,58,7});
+            Add(Collar,P+FVector(0,0,Side*8000),{44,44,14});
+            Add(Pearl,P+FVector(Side*2200,0,(174.+Gap)*50.),{5.5,5.5,Gap});
+            Stay(Copper,P,{Side*22,0,Top-13},{Side*39,0,Top+2},5.);
+        }
+        for (int32 I=0; I<6; ++I)
+        {
+            const FQuat Q(FVector::UpVector,I*UE_DOUBLE_TWO_PI/6.);
+            Add(Frame,P+Q.RotateVector({2700,0,-680}),{4,9,92},Q);
+            if (!(I%2)) Add(Amber,P+Q.RotateVector({2870,0,260}),{1,4,43},Q);
+        }
+    }
+
+    // Coordinates in metres relative to one collision box. Connect the
+    // endpoints of each stay, even when the box or its taper changes size.
+    void Stay(const TCHAR* Mesh, FVector P, FVector A, FVector B, double Width)
+    {
+        Add(Mesh, P + (A+B)*50., {(B-A).Size(),Width,Width}, (B-A).ToOrientationQuat());
+    }
+
+    void DriveBank(FVector P, FVector S, int32 Index)
+    {
+        // Ashfall's stripped engines point their exhaust along -X. The raised
+        // nacelle skins stop short of the exposed plumbing and the bell.
+        const FVector X = FVector::ForwardVector;
+        const FQuat Axis = FRotationMatrix::MakeFromZ(X).ToQuat();
+        const double D = S.Y, L = S.X;
+        auto Sleeve = [&](const TCHAR* Mesh, double At, double Diameter, double Length)
+        {
+            Add(Mesh,P+X*(At*L*100.),{D*Diameter,D*Diameter,L*Length},Axis);
+        };
+        Sleeve(Collar,.034,.66,.82);
+        Sleeve(Cone,-.348,.99,.204);
+        Sleeve(Rim,-.438,.985,.034);
+        Sleeve(Collar,-.464,.92,.061);
+        Sleeve(Rim,-.489,.78,.019);
+        Sleeve(Collar,-.493,.71,.014);
+        Sleeve(Rim,-.245,.89,.031);
+        Sleeve(Rim,.196,.86,.036);
+        Sleeve(Cone,.346,.94,.18);
+        Sleeve(Collar,.424,.74,.109);
+        Sleeve(Rim,.467,.76,.024);
+        Sleeve(Collar,.483,.52,.034);
+        for (int32 I=0; I<8; ++I)
+        {
+            const FQuat Q(X,I*UE_DOUBLE_TWO_PI/8.);
+            auto Panel = [&](const TCHAR* Mesh, FVector At, FVector Size)
+            {
+                Add(Mesh,P+Q.RotateVector(At*100.),Size,Q);
+            };
+            const bool bBare = (I+Index)%4 == 0;
+            Panel(Frame,{-6,35,0},{139,10,19});
+            Panel(bBare ? Copper : Steel,{-25,40,0},{80,9,bBare ? 7. : 23.});
+            if (!bBare) Panel(I%3 ? Frame : Pearl,{-34,45,0},{42,5,14});
+            Panel(Copper,{41,40,0},{72,7,6});
+            Panel(Pearl,{67,42,0},{26,9,16});
+            Panel(Frame,{-101,43,0},{39,10,9});
+        }
+    }
+
+    void YardCrane(FVector P, FVector S, double Out)
+    {
+        const bool bSheared = (P.Y>200000. && Out<0.) || (FMath::Abs(P.Y-162000.)<100. && Out>0.);
+        auto Block = [&](const TCHAR* Mesh, FVector At, FVector Size)
+        {
+            Add(Mesh,P+At*100.,Size);
+        };
+        if (S.Z > S.X)
+        {
+            // Telescoping foot, twin uprights and alternating open webs.
+            Block(Frame,{0,0,-66},{38,34,136});
+            Block(Cone,{0,0,-98},{44,39,75});
+            Block(Copper,{0,0,-12},{43,38,19});
+            if (bSheared)
+            {
+                for (double Side : {-1.,1.})
+                {
+                    Stay(Steel,P,{0,Side*12,-8},{-Out*9,Side*12,68},14.);
+                    Stay(Copper,P,{-Out*9,Side*12,65},{Out*11,Side*12,96+Side*22},9.);
+                    Stay(Frame,P,{Out*11,Side*12,-8},{Out*14,Side*12,38-Side*11},9.);
+                    Block(Steel,{Out*16,Side*11,-73},{7,10,109});
+                }
+                Block(Frame,{0,0,-104},{42,36,13});
+                Block(Copper,{Out*18,0,-104},{6,26,6});
+                Stay(Steel,P,{-Out*9,-12,56},{-Out*8,12,31},6.);
+                return;
+            }
+            for (double Side : {-1.,1.})
+            {
+                Block(Steel,{0,Side*13,57},{28,9,141});
+                Block(Pearl,{Out*14,Side*13,64},{5,7,130});
+                for (int32 I=0; I<5; ++I)
+                {
+                    const double Y = I%2 ? 11. : -11.;
+                    const double Z = I*25.;
+                    Stay(I%2 ? Copper : Steel,P,{Side*10,Y,Z},{Side*10,-Y,Z+25},I%2 ? 4.6 : 4.);
+                }
+            }
+            for (int32 I=0; I<4; ++I)
+                Block(Steel,{Out*19,0,-105.+23*I},{5,31,11});
+            Block(Frame,{0,0,119},{39,37,18});
+            Block(Amber,{Out*19.5,0,119},{3,21,4});
+        }
+        else
+        {
+            if (bSheared)
+            {
+                Stay(Frame,P,{Out*34,0,-10},{-Out*26,0,9},13.);
+                Block(Copper,{Out*27,0,-7},{15,39,11});
+                return;
+            }
+            // The hoist carriage sits at the inboard end of the boom.
+            Block(Frame,{0,0,0},{68,34,20});
+            Block(Copper,{Out*8,0,8},{53,36,9});
+            Block(Pearl,{-Out*26,0,0},{17,43.5,26.2});
+            Block(Frame,{-Out*34,0,1},{3,32,14});
+            Block(Amber,{-Out*35.5,0,2},{1,24,4});
+            for (double Side : {-1.,1.})
+            {
+                Block(Steel,{Out*5,Side*18,0},{55,6,15});
+                Block(Copper,{Out*16,Side*21.5,0},{9,2,12});
+                Block(Frame,{Out*12,Side*8,12},{42,7,4});
+            }
+        }
+    }
+
+    void Yard(FVector P, FVector S, double Out)
+    {
+        auto Plate = [&](const TCHAR* Mesh, FVector At, FVector Size)
+        {
+            Add(Mesh,P+At*100.,Size);
+        };
+        const FQuat Across(FVector::ForwardVector,-UE_DOUBLE_HALF_PI);
+        if (S.Y < 50.)
+        {
+            YardCrane(P,S,Out);
+            return;
+        }
+        if (S.Y < 200.)
+        {
+            // Offset bridge, dark wraparound glazing and roof aerials.
+            Plate(Frame,{0,0,-10},{89,130,58});
+            Plate(Steel,{0,0,16},{76,110,29});
+            Plate(Pearl,{0,0,29},{89,118,8});
+            for (double Side : {-1.,1.})
+            {
+                Plate(Copper,{Side*41,0,-1},{11,137,19});
+                Plate(Frame,{Side*38,0,20},{7,106,13});
+                for (int32 I=0; I<5; ++I)
+                    Plate(I==3 ? Guide : Amber,{Side*42,20.*I-40.,19},{2,14,4});
+                Plate(Frame,{Side*22,0,35},{17,88,9});
+            }
+            return;
+        }
+        if (S.Z < 60.)
+        {
+            // Twin maintenance rails under the keel. Boxed machinery only
+            // occupies alternate truss bays, leaving a visible shadow line.
+            Plate(Frame,{0,0,0},{98,812,28});
+            const double Pitch = S.Y / 14.;
+            for (double Side : {-1.,1.})
+            {
+                for (double Face : {-1.,1.})
+                    Plate(Steel,{Side*95,0,Face*16},{25,814,9});
+                Add(Collar,P+FVector(Side*3800,0,-1000),{23,23,808},Across);
+                Plate(Copper,{Side*18,0,-15},{4,795,6});
+                for (int32 I=0; I<14; ++I)
+                {
+                    const double Y = (I-6.5)*Pitch;
+                    const double Z = I%2 ? 15. : -15.;
+                    Plate(I%3 ? Frame : Copper,{Side*69,Y,-4},{39,Pitch-3,29});
+                    if (I%3==0) Plate(Steel,{Side*49,Y,-17},{83,11,8});
+                    Stay(I%2 ? Pearl : Copper,P,{Side*99,Y-26,Z},{Side*99,Y+26,-Z},6.);
+                    if (I%2) Plate(Steel,{Side*89,Y,0},{19,39,31});
+                    if (I%3 == 1) Plate(Amber,{Side*107, Y,16},{2,26,3});
+                }
+            }
+            return;
+        }
+
+        // Wide flight deck at the stern. Remove alternate sections of the
+        // bow armour to expose radial bulkheads, pipes and diagonal stays.
+        Plate(Frame,{0,-7,-2},{111,625,61});
+        for (double Side : {-1.,1.})
+        {
+            Add(Collar,P+FVector(Side*4100,-450,-3400),{26,26,706},Across);
+            Plate(Steel,{Side*32,0,34},{11,758,16});
+            Plate(Copper,{Side*32,0,42},{6,742,4});
+        }
+        for (int32 I=0; I<12; ++I)
+        {
+            const double Y = (I-5.5)*62.;
+            const bool bOpen = I == 0 || I == 6 || I == 8 || I >= 10;
+            if (I && I<11) Add(Collar,P+FVector(0,100.*(Y-27),0),{157,103,10},Across);
+            Plate(bOpen ? Frame : Steel,{0,Y,-37},{62,56,19});
+            if (!bOpen) Plate(I%3 ? Steel : Copper,{0,Y,35},{51,55,26});
+            for (double Side : {-1.,1.})
+            {
+                if (bOpen)
+                {
+                    Stay(Copper,P,{Side*67,Y-27,-27},{Side*67,Y+35,27},8.);
+                    Plate(Steel,{Side*68,Y,29},{9,61,9});
+                    Plate(Frame,{Side*68,Y,-29},{11,59,11});
+                    continue;
+                }
+                Plate(I%4 == 2 ? Pearl : Steel,{Side*56,Y,0},{34,54,76});
+                Plate(Frame,{Side*72,Y,4},{11,44,32});
+                Plate(I==3 || I==7 ? Amber : Copper,{Side*77,Y,12},{4,32,4});
+                Plate(I%4 ? Steel : Copper,{Side*50,Y,37},{30,49,19});
+                Plate(Frame,{Side*50,Y,46},{17,35,6});
+            }
+        }
+        // A torn bay with the deck below the missing pressure wall.
+        for (double End : {-1.,1.})
+        {
+            Plate(TEXT("Kit00d1421ff"),{0,End*325,0},{124,9,83});
+            Plate(Frame,{0,End*352,-38},{125,65,13});
+            Plate(Steel,{-15,End*365,-43},{79,45,7});
+            Plate(Copper,{24,End*371,-41},{7,34,8});
+            for (double Side : {-1.,1.})
+            {
+                Plate(Frame,{Side*58,End*352,0},{14,65,80});
+                for (double At : {337.,361.,379.})
+                {
+                    Plate(Steel,{Side*49,End*At,-1},{8,6,69});
+                    Stay(Copper,P,{Side*49,End*At,11},{Side*30,End*At,36},6.);
+                }
+                Stay(Steel,P,{Side*57,End*379,36},{Side*14,End*382,25+Side*13},9.);
+                Plate(Frame,{Side*26,End*353,37},{43,63,12});
+                if (Side>0.) Plate(Amber,{Side*34,End*380,28},{23,5,4});
+            }
+            Stay(Copper,P,{-25,End*374,35},{-8,End*384,4},4.);
+            Stay(Steel,P,{-49,End*361,-26},{-22,End*382,-12},7.);
+        }
+    }
+
+    void Resonator(FVector P, FVector S)
+    {
+        // Both ranks of the relay use the same split ceramic shell. The
+        // smaller field reeds keep the exposed conductor and fewer stays.
+        const bool bRelay = S.X > 60.;
+        const bool bLead = S.Z > 600.;
+        const double D = FMath::Min(S.X,S.Y);
+        const double H = S.Z;
+        const double W = FMath::Min(D*.078,H*.025);
+        const FVector Z = FVector::UpVector;
+        Add(Collar,P,S*FVector(.79,.79,.139));
+        Add(Collar,P,S*FVector(.211,.211,.883));
+        for (double End : {-1.,1.})
+        {
+            const FQuat Tip = End > 0 ? FQuat::Identity : FQuat(FVector::ForwardVector,UE_DOUBLE_PI);
+            auto Band = [&](const TCHAR* Mesh, double Height, double Span, double Depth)
+            {
+                Add(Mesh,P+Z*(End*Height*H*100.),S*FVector(Span,Span,Depth),Tip);
+            };
+            Band(Ice,.045,.84,.009);
+            Band(Cone,.192,.675,.25);
+            Band(Collar,.295,.526,.036);
+            Band(Ice,.318,.44,.011);
+            Band(Cone,.411,.305,.123);
+            Band(Collar,.462,.268,.044);
+            Band(Ice,.483,.213,.012);
+            Band(Collar,.493,.148,.014);
+            if (bRelay)
+            {
+                Band(Rim,.062,.826,.009);
+                Band(Collar,.138,.683,.029);
+                Band(Cone,.36,.33,.041);
+            }
+            // The outer rails diverge from the core, then converge on its
+            // socket. Preserve the openings on oblique and axial views.
+            for (int32 I=0; I<4; ++I)
+            {
+                const FVector Axis = I%2 ? FVector::RightVector : FVector::ForwardVector;
+                const double Width = I%2 ? S.Y : S.X;
+                auto Node = [&](double At, double R)
+                {
+                    return Axis*((I<2 ? 1. : -1.)*R*Width) + Z*(End*At*H);
+                };
+                const auto Foot = Node(.052,.37), Elbow = Node(.196,.423);
+                const auto Fork = Node(.32,.33), TipBase = Node(.465,.091);
+                Stay(I%2 ? Enamel : Pearl,P,Foot,Elbow,W*1.22);
+                Stay(I%2 ? Pearl : Enamel,P,Elbow,Fork,W);
+                Stay(bRelay ? Pearl : Steel,P,Fork,TipBase,W*.74);
+                if (bRelay)
+                {
+                    Add(Frame,P+Elbow*100.,{W*1.6,W*1.6,W*3.});
+                    Add(I%2 ? Guide : Enamel,P+(Elbow+Axis*(I<2 ? W*.82 : -W*.82))*100.,
+                        I%2 ? FVector(W*.62,W*.24,W*1.9) : FVector(W*.24,W*.62,W*1.9));
+                    Stay(Enamel,P,Node(.128,.25),Node(.196,.422),W*.65);
+                }
+            }
+        }
+        if (!bLead) return;
+        // A stepped iris under each stage beacon on the two tallest pipes.
+        const FQuat Lens = FRotationMatrix::MakeFromZ(FVector::ForwardVector).ToQuat();
+        for (double Side : {-1.,1.})
+        {
+            auto Socket = [&](const TCHAR* Mesh, double Depth, double Diameter, double Length)
+            {
+                Add(Mesh,P+FVector(Side*Depth*100.,0,0),{Diameter,Diameter,Length},Lens);
+            };
+            Socket(Collar,26,52,15);
+            Socket(Rim,33,45,5);
+            Socket(Collar,35,39,4);
+            Socket(Ice,36.5,26,2);
+            for (int32 I=0; I<8; ++I)
+            {
+                const FQuat Q(FVector::ForwardVector,I*UE_DOUBLE_TWO_PI/8.);
+                Add(I%2 ? Pearl : Enamel,P+Q.RotateVector({Side*3070,2450,0}),{8,8,7},Q);
+            }
+        }
+    }
+
+    void SurveySite(FVector P, FVector S, bool bSplice)
+    {
+        // Survey hulls are much smaller than the main yards. Fit details
+        // to fractions of each box so even a tug's thruster stays inside.
+        auto Fit = [&](const TCHAR* Mesh, FVector At, FVector Size)
+        {
+            Add(Mesh,P+At*S*100.,Size*S);
+        };
+        if (bSplice)
+        {
+            // Human cable, enamel ferrule and armoured end connectors.
+            const FQuat Across(FVector::ForwardVector,-UE_DOUBLE_HALF_PI);
+            Add(Collar,P,{S.X*.78,S.Z*.78,S.Y},Across);
+            const bool bCable = S.Y > S.X;
+            for (int32 I=-2; I<=2; ++I)
+                Add(I%2 ? Rim : bCable ? Ice : Collar,P+FVector(0,I*S.Y*18.,0),
+                    {S.X*.92,S.Z*.92,S.Y*(bCable ? .035 : .123)},Across);
+            if (!bCable)
+                for (double Side : {-1.,1.})
+                {
+                    Fit(Enamel,{Side*.4,0,0},{.15,.88,.53});
+                    Fit(Frame,{Side*.46,0,0},{.06,.53,.27});
+                    Fit(Guide,{Side*.492,0,0},{.016,.34,.075});
+                }
+            return;
+        }
+        if (S.X > S.Y*2.)
+        {
+            // Towline's paired pressure tanks have a recessed rear coupler.
+            const FQuat Axis = FRotationMatrix::MakeFromZ(FVector::ForwardVector).ToQuat();
+            Add(Collar,P,{S.Y*.82,S.Z*.82,S.X},Axis);
+            for (int32 I=-2; I<=2; ++I)
+                Add(I%2 ? Rim : Cone,P+FVector(I*18.*S.X,0,0),{S.Y,S.Z,S.X*.15},Axis);
+            Fit(Copper,{0,0,.4},{.85,.19,.16});
+            return;
+        }
+        if (S.Z > S.X*3. || S.Y > S.X*6.)
+        {
+            // Cradle 14's lattice mast and crossbeam.
+            const bool bTall = S.Z > S.Y;
+            auto Point = [&](double T, double Cross, double Side)
+            {
+                return FVector(Side*.34,bTall ? Cross : T,bTall ? T : Cross)*S;
+            };
+            for (double Side : {-1.,1.})
+            {
+                for (double Edge : {-1.,1.})
+                    Add(Frame,P+Point(0,Edge*.34,Side)*100.,
+                        bTall ? FVector(.23,.23,1)*S : FVector(.23,1,.23)*S);
+                for (int32 I=0; I<6; ++I)
+                {
+                    const double K = I%2 ? .34 : -.34;
+                    Stay(Copper,P,Point(-.48+I*.16,K,Side),Point(-.32+I*.16,-K,Side),S.X*(I%2 ? .14 : .17));
+                }
+            }
+            Fit(Steel,{0,0,0},bTall ? FVector(.84,.9,.13) : FVector(.94,.13,.86));
+            return;
+        }
+        // Glazed bridge on Iris, segmented decoy wings and the tug cabin.
+        const bool bWing = S.Y > S.X*3.;
+        const int32 Bays = S.Y > 65. ? 7 : 3;
+        Fit(Frame,{0,0,0},{.78,.99,.82});
+        for (int32 I=0; I<Bays; ++I)
+        {
+            const double Y = (I+.5)/Bays-.5;
+            Fit(I%3 ? Steel : Copper,{0,Y,.36},{.91,.91/Bays,.28});
+            Fit(bWing ? Pearl : Steel,{0,Y,-.37},{.87,.85/Bays,.23});
+            Fit(I%3 == 2 ? Amber : Guide,{-.393,Y,.07},{.035,.68/Bays,.18});
+            Fit(Frame,{.411,Y,0},{.116,.87/Bays,.59});
+            Fit(Steel,{.476,Y,0},{.048,.61/Bays,.17});
+        }
+        for (double Side : {-1.,1.})
+            Fit(Pearl,{-.398,Side*.456,0},{.2,.087,.76});
+    }
+
+    void Dress(const DorbitFlight::SectorGeometry::Piece& Piece, FVector P, int32 Index, uint32 MapId)
     {
         using DorbitFlight::SectorGeometry::Part;
         const FVector S(Piece.size.z, Piece.size.x, Piece.size.y);
-        const FVector X = FVector::ForwardVector, Z = FVector::UpVector;
+        const FVector X = FVector::ForwardVector;
         switch (Piece.part)
         {
         case Part::Rock:
@@ -163,65 +627,64 @@ struct FSectorAssembly
             Trestle(P, S);
             break;
         case Part::Engine:
-        {
-            const FQuat Along = FRotationMatrix::MakeFromZ(X).ToQuat();
-            Add(Collar, P, FVector(S.Y * .9, S.Z * .9, S.X), Along);
-            for (double End : {-1., 1.})
-            {
-                Add(Rim, P + X * (End * 11000.), FVector(102, 102, 19), Along);
-                Add(Cone, P + X * (End * 13200.), FVector(96, 96, 24), Along);
-            }
+            DriveBank(P,S,Index);
             break;
-        }
-        case Part::Dock:
-        case Part::Survey:
         case Part::Keel:
         case Part::Gantry:
+            Gallery(P,S,Piece.part == Part::Gantry);
+            break;
+        case Part::Dock:
+            Yard(P,S,Piece.center.z < 1910. ? 1. : -1.);
+            break;
+        case Part::Survey:
         {
-            const bool bArk = Piece.part == Part::Keel || Piece.part == Part::Gantry;
-            Add(bArk ? Pearl : Steel, P, S);
+            if (MapId == 2 || MapId == 3)
+            {
+                SurveySite(P,S,MapId == 3);
+                break;
+            }
+            Add(Steel, P, S);
             // Reinforcing ribs and navigation strips on both working faces.
             const int32 Bays = FMath::Max(1, FMath::RoundToInt32(S.Y / 46.));
             for (int32 I = 0; I < Bays; ++I)
             {
                 const FVector Beam = P + FVector(0, ((I + .5) / Bays - .5) * S.Y * 100., 0);
-                Add(bArk ? Copper : Frame, Beam, FVector(S.X + 1, FMath::Min(6., S.Y * .2), S.Z + 1));
+                Add(Frame, Beam, FVector(S.X + 1, FMath::Min(6., S.Y * .2), S.Z + 1));
             }
             for (double Side : {-1., 1.})
-                Add(bArk ? Guide : Amber, P + FVector(Side * S.X * 50., 0, S.Z * 33.), FVector(1.5, S.Y * .85, 1));
+                Add(Amber, P + FVector(Side * S.X * 50., 0, S.Z * 33.), FVector(1.5, S.Y * .85, 1));
             break;
         }
         case Part::Spindle:
-            Add(Enamel, P, S * FVector(.65,.65,1.));
-            for (double Side : {-1., 1.})
-            {
-                const FQuat Tip = Side > 0 ? FQuat::Identity : FQuat(X, UE_DOUBLE_PI);
-                Add(Cone, P + Z * (Side * S.Z * 25.), S * FVector(1.,1.,.5), Tip);
-                Add(Ice, P + Z * (Side * S.Z * 4.), FVector(S.X, S.Y, S.Z * .012));
-            }
-            Add(Collar, P, FVector(S.X, S.Y, S.Z * .06));
+            Resonator(P,S);
             break;
         case Part::Boat:
         {
-            Add(TEXT("Kit1c4cbd0ff"), P, S);
-            for (double Side : {-1., 1.})
-                Add(Rim, P + Z * (Side * 5400.), FVector(60, 60, 9));
-            Add(Ice, P + Z * 3200., FVector(59, 59, 4));
-            // Slender suspension cables between each lifeboat and its gantry.
             const double Gap = (Piece.center.z > -1750 ? 147. : 243.) - 28. - Piece.center.y - S.Z * .5;
-            for (double Side : {-1., 1.})
-                Add(Copper, P + FVector(Side * 1500., 0, (S.Z + Gap) * 50.), FVector(2, 2, Gap));
+            Lifeboat(P,Gap);
             break;
         }
         case Part::Ring:
         {
-            // Radial plates with a continuous guide on the inside of each bore.
+            // The ring is a pair of rolling tracks with a diagonal web.
             const FVector Radial = FVector(0, P.Y, P.Z).GetSafeNormal();
             const FQuat Q = FRotationMatrix::MakeFromZX(Radial, X).ToQuat();
             const double Width = FVector(0, P.Y, P.Z).Size() * .004;
-            Add(Frame, P, FVector(S.X, Width, 50), Q);
-            Add(Pearl, P, FVector(S.X + 2, Width * .82, 61), Q);
-            Add(Guide, P - Radial * 3120., FVector(12, Width, 3), Q);
+            Add(Frame, P-Radial*1890., FVector(62,Width*.946,20), Q);
+            Add(Amber, P-Radial*2920., FVector(8,Width*.855,1.3), Q);
+            for (double Side : {-1.,1.})
+            {
+                const auto Face = P+X*(Side*2600.);
+                Add(Steel,Face+Radial*2100.,{16,Width*1.12,16},Q);
+                Add(Copper,Face+Radial*2820.,{7,Width*1.12,4},Q);
+                const double Y = (Index%2 ? .5 : -.5)*Width;
+                Stay(Steel,Face,Q.RotateVector({0,-Y,-19}),Q.RotateVector({0,Y,21}),10.);
+                if (Index%4==0)
+                {
+                    Add(Frame,Face,{21,Width*.48,59},Q);
+                    Add(Amber,Face+X*(Side*1050),{1.5,Width*.27,5},Q);
+                }
+            }
             break;
         }
         }
@@ -231,7 +694,13 @@ struct FSectorAssembly
 
 void AFlightSector::SetBackdrop(uint32 MapId)
 {
+    using namespace SectorDressing;
     const FSectorSky Theme = SectorSky(MapId);
+    // Keep the eye-centred sky behind the arena structures even during
+    // a drive out past the radiation boundary.
+    Sky->SetWorldScale3D(FVector(DorbitFlight::GalaxyGates::find(MapId) ? 110000. : 60000.));
+    Dust->SetCustomPrimitiveDataFloat(0, float(MapId));
+    Grit->SetCustomPrimitiveDataFloat(0, float(MapId));
     const FVector Moon = MapId == 7 ? FVector(3020,1570,-4320) : FVector(-Theme.Planet.X * .45,1250,-4600);
     // M_Orbit solves a fixed 1300 m sphere. Scale the whole eye-to-centre
     // vector to keep the limb aligned with the actual opaque mesh in flight.
@@ -248,6 +717,7 @@ void AFlightSector::SetBackdrop(uint32 MapId)
 
 void AFlightSector::GateEffects(const FTransform& Gate)
 {
+    using namespace SectorDressing;
     const FVector P = Gate.GetLocation();
     const FVector Axis = Gate.GetUnitAxis(EAxis::X);
     auto* Aperture = Model(TEXT("/Engine/BasicShapes/Plane.Plane"), P, 25.2);
@@ -264,6 +734,7 @@ void AFlightSector::GateEffects(const FTransform& Gate)
 // Only the authority can open it. Arena exits belong to their own scenery.
 void AFlightSector::ShowRift(uint32 MapId)
 {
+    using namespace SectorDressing;
     if (VisibleRift == MapId) return;
     if (VisibleRift)
         for (auto* Component : Rifts.FindChecked(VisibleRift)) Component->UnregisterComponent();
@@ -286,6 +757,7 @@ void AFlightSector::ShowRift(uint32 MapId)
 
 void AFlightSector::BuildDestination(uint32 MapId)
 {
+    using namespace SectorDressing;
     const auto& Data = *DorbitFlight::SectorGeometry::layout(MapId);
     FSectorAssembly Kit;
     for (int32 I = 0; I < int32(Data.pieces.size()); ++I)
@@ -310,7 +782,7 @@ void AFlightSector::BuildDestination(uint32 MapId)
         Shape->SetCollisionProfileName(TEXT("BlockAll"));
         Shape->SetGenerateOverlapEvents(false);
         Shape->RegisterComponent();
-        Kit.Dress(Piece, P, I);
+        Kit.Dress(Piece, P, I, MapId);
     }
 
     const FVector Origin = MapPoint(FVector::ZeroVector);
@@ -328,6 +800,7 @@ void AFlightSector::BuildDestination(uint32 MapId)
     {
         const auto P = ToScene(ExitGate->position);
         auto* Portal = Model(TEXT("TransitGate"), P, 1.);
+        Portal->SetCustomPrimitiveDataFloat(0, float(MapId));
         Portal->SetWorldRotation(FRotationMatrix::MakeFromXZ(Origin - P, FVector::UpVector).Rotator());
         GateEffects(Portal->GetComponentTransform());
     }
@@ -358,12 +831,15 @@ void AFlightSector::BuildDestination(uint32 MapId)
         Distant(TEXT("OrbitalDebris"), Theme.Planet, 1.1, FRotator(63,90,25));
         Distant(TEXT("Gantry"), {-1500,-160,-2150}, 1., FRotator(0,90,0));
     }
-    else
+    else if (!ExitGate)
     {
         Distant(TEXT("Debris0"), {-1800,-300,-2100}, 1., FRotator::ZeroRotator);
         Distant(TEXT("Debris1"), {1800,-300,-2100}, 1., FRotator::ZeroRotator);
     }
 
+    PlaceKit(Kit.Batches);
+    FSectorAssembly Horizon;
+    if (ExitGate) ArenaScenery::Build(MapId, Horizon.Batches);
     FRandomStream Stream(4671 + MapId * 41);
     for (int32 I = 0; I < 480; ++I)
     {
@@ -372,9 +848,21 @@ void AFlightSector::BuildDestination(uint32 MapId)
         const double Height = Stream.FRandRange(-640.f, -220.f) + FMath::Sin(2. * Angle) * 140.;
         const FVector Location(Range * FMath::Cos(Angle), Height, Range * FMath::Sin(Angle));
         const double Radius = I % 23 ? 5.5 + 59.5 * FMath::Square(Stream.FRand()) : Stream.FRandRange(90.f, 138.f);
-        Kit.Add(Basalt[I % 3], MapPoint(Location * SkyScale), FVector(2. * Radius * SkyScale), Stream.VRand().Rotation().Quaternion());
+        const double Scale = ExitGate ? 10. : SkyScale;
+        const FVector Cut = MapId == DorbitFlight::GalaxyGates::Vashar ? FVector(.59,.62,1.43) : FVector::OneVector;
+        const FQuat Turn = Stream.VRand().Rotation().Quaternion();
+        // Korrath's belt lies beyond its planet. The sky material keeps the
+        // lighting of rocks behind it, so leave out the ones it should hide.
+        if (MapId == DorbitFlight::GalaxyGates::Korrath)
+        {
+            const double Apart = FMath::Acos(FVector::DotProduct(Location.GetSafeNormal(), Theme.Planet.GetSafeNormal()));
+            if (Apart < FMath::Asin(Theme.Radius / Theme.Planet.Size()) + Radius / Range + .09) continue;
+        }
+        Horizon.Add(Basalt[I % 3], MapPoint(Location * Scale), Cut*(2. * Radius * Scale), Turn);
     }
-    PlaceKit(Kit.Batches);
+    // No solar shadow passes for the distant belt or arena backdrop.
+    TArray<UInstancedStaticMeshComponent*> DistantParts;
+    PlaceKit(Horizon.Batches, &DistantParts);
 
     auto* CloudMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Trial/M_Dust.M_Dust"));
     bAssetsReady &= CloudMaterial != nullptr;
@@ -390,12 +878,14 @@ void AFlightSector::BuildDestination(uint32 MapId)
         auto* Cloud = Shell->CreateDynamicMaterialInstance(0, CloudMaterial);
         Cloud->SetVectorParameterValue(TEXT("Centre"), AsColor(Centre));
         Cloud->SetVectorParameterValue(TEXT("Radii"), AsColor(Radii));
-        Cloud->SetVectorParameterValue(TEXT("Tint"), Theme.DustTint);
+        // Frontier's banks belong to the violet gas. Its bounce light stays icy.
+        Cloud->SetVectorParameterValue(TEXT("Tint"), MapId == 3 ? FLinearColor(.021f,.014f,.052f) : Theme.DustTint);
     }
 }
 
 void AFlightSector::PlaceKit(TMap<FString, TArray<FTransform>>& Batches, TArray<UInstancedStaticMeshComponent*>* Parts)
 {
+    using namespace SectorDressing;
     for (auto& Entry : Batches)
     {
         const FString& Name = Entry.Key;
@@ -415,6 +905,11 @@ void AFlightSector::PlaceKit(TMap<FString, TArray<FTransform>>& Batches, TArray<
             Parts->Add(Batch);
         }
         Batch->SetStaticMesh(Mesh);
+#if WITH_EDITOR
+        // This surface first loads on arrival, after the startup shader wait.
+        if (Name == TEXT("SylithArch"))
+            if (auto* Material = Mesh->GetMaterial(0)) Material->GetBaseMaterial()->EnsureIsComplete();
+#endif
         Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Batch->SetGenerateOverlapEvents(false);
         Batch->SetCanEverAffectNavigation(false);
@@ -440,6 +935,7 @@ void AFlightSector::PlaceKit(TMap<FString, TArray<FTransform>>& Batches, TArray<
 
 void AFlightSector::UpdateConstruction(const DorbitFlight::Expedition::View& Log, bool bLit)
 {
+    using namespace SectorDressing;
     namespace Field = DorbitFlight::Expedition;
     uint32 Key = (VisibleSector << 1) | uint32(bLit);
     for (const auto Stage : Log.stages) Key = (Key << 2) | Stage;
@@ -526,7 +1022,9 @@ void AFlightSector::UpdateConstruction(const DorbitFlight::Expedition::View& Log
             case 0: At = FVector(1800,350,-1718) + (Face > 0 ? FVector(290*Side,0,0) : FVector(0,290*Side,0)); break;
             case 1: At = FVector(-2100 + Side * 223, -496, -1480 + Face * 109); break;
             case 2: At = FVector(Side > 0 ? 1708 : 1646, -580, 1910 + Face * 81); break;
-            case 3: At = FVector(-1750 + Side * 157, 638, 1850 + Face * 82); break;
+            // The lead resonators have 75 m of depth. Place each active
+            // beacon half a metre in front of its iris on that same face.
+            case 3: At = FVector(-1750 + Side * 157, 638, 1850 + Face * 38); break;
             default: At = FVector(Side * 170, 0, -1750 + Face * 405); break;
             }
             Lamp(MapPoint(At), Hue, 10800, Stage == 3 ? 121600 : 380000);
@@ -588,6 +1086,7 @@ void AFlightSector::UpdateConstruction(const DorbitFlight::Expedition::View& Log
 
 void AFlightSector::CacheScenery(uint32 MapId)
 {
+    using namespace SectorDressing;
     const auto Before = GetComponents();
     if (MapId == 0)
     {
@@ -602,11 +1101,18 @@ void AFlightSector::CacheScenery(uint32 MapId)
 
     auto& Added = Scenery.Add(MapId);
     for (auto* Component : GetComponents())
-        if (!Before.Contains(Component) && Component->IsRegistered()) Added.Add(Component);
+    {
+        if (Before.Contains(Component) || !Component->IsRegistered()) continue;
+        if (MapId)
+            if (auto* Batch = Cast<UInstancedStaticMeshComponent>(Component))
+                Batch->SetCustomPrimitiveDataFloat(0, float(MapId));
+        Added.Add(Component);
+    }
 }
 
 void AFlightSector::ShowSector(uint32 MapId)
 {
+    using namespace SectorDressing;
     if (VisibleSector == MapId || (MapId != 0 && !DorbitFlight::SectorGeometry::layout(MapId))) return;
 
     // Unregister removes lights, render proxies and physics together. The

@@ -35,11 +35,11 @@ inline std::string instructions(const Mission& m, int map, const FlightKeys& key
     switch (m.type)
     {
     case Type::Contract: return "Press B, then 8 for hunts. Choose with Up or Down and accept with 5.";
-    case Type::LabUpgrade: return std::string("B, then Tab twice for Foundry. Select ") +
+    case Type::LabUpgrade: return std::string("Press B and open Foundry. Select ") +
         (std::string_view(m.kind) == "basic" ? "Basic" : "a raw ore collector after Basic reaches level 2") +
         ". Press 1 to build or 2 for instant construction.";
-    case Type::LabShip: return "B, then Tab to Shipping. Select ore with Up/Down, add with Right and dispatch with 1.";
-    case Type::Research: return "B, then Tab to Research. Choose an unlocked skill and press 1 to learn it.";
+    case Type::LabShip: return "Press B, open Foundry, then Shipping. Select ore with Up/Down, add with Right and dispatch with 1.";
+    case Type::Research: return "Press B and open Research. Choose an unlocked skill and press 1 to learn it.";
     case Type::Deliver: return "Bring 5 Cinderite within 120 m of Outpost 01. Slow to 8 m/s, wait 5 s after a hit and press L then 1.";
     case Type::Kill:
         if (std::string_view(m.kind) == "Scout")

@@ -10,6 +10,37 @@ from tools import export_scene
 
 
 class DialogueTest(unittest.TestCase):
+    def test_console_digest_and_unexpected_files(self):
+        assets = {Path(name).name: name.encode() for name in bank.ART}
+        with tempfile.TemporaryDirectory() as work, patch.object(bank, "from_source", return_value=assets) as load:
+            folder = Path(work) / "Console"
+            with self.assertRaisesRegex(ValueError, "pinned"):
+                bank.prepare_console(folder)
+            with patch.object(bank, "ART_DIGEST", bank.digest(assets)):
+                bank.prepare_console(folder)
+                self.assertTrue(bank.console_ready(folder))
+                bank.prepare_console(folder)
+                self.assertEqual(load.call_count, 2)
+                (folder / "equipment-atlas.png").write_bytes(b"edited")
+                self.assertFalse(bank.console_ready(folder))
+                (folder / "unexpected").touch()
+                with self.assertRaisesRegex(ValueError, "Unexpected files"):
+                    bank.prepare_console(folder)
+
+    def test_hud_fonts_include_the_license(self):
+        faces = {name: name.encode() for name in bank.FACES}
+        with tempfile.TemporaryDirectory() as work, patch.dict(bank.os.environ, DORBIT_SOURCE=work), \
+                patch.object(bank, "FONT_DIGEST", bank.digest(faces)), \
+                patch.object(bank.subprocess, "check_output", side_effect=faces.values()) as git:
+            folder = Path(work) / "Fonts"
+            bank.prepare_fonts(folder)
+            bank.prepare_fonts(folder)
+            self.assertEqual(git.call_count, 3)
+            self.assertEqual({p.name for p in folder.iterdir()}, {"Rajdhani-SemiBold.ttf", "Rajdhani-Bold.ttf", "OFL.txt"})
+            self.assertTrue(bank.fonts_ready(folder))
+            (folder / "OFL.txt").unlink()
+            self.assertFalse(bank.fonts_ready(folder))
+
     def test_selects_only_versioned_voice_lines(self):
         self.assertEqual(bank.REVISION, export_scene.REVISION)
         self.assertEqual(bank.SOURCE, export_scene.SOURCE)

@@ -2,6 +2,7 @@
 
 #include "FlightLink.h"
 #include "FlightPilot.h"
+#include "StationKit.h"
 #include "CanvasItem.h"
 #include "Engine/Canvas.h"
 #include "Engine/Font.h"
@@ -166,7 +167,7 @@ bool FFlightMenu::RequestsMainMenu(APlayerController& PC) const
     if (!bOpen || bReleasing || !PC.WasInputKeyJustPressed(EKeys::LeftMouseButton)) return false;
     int32 W = 0, H = 0;
     PC.GetViewportSize(W, H);
-    const FFlightMenuLayout Layout(W, H);
+    const FFlightMenuLayout Layout(W, H,true);
     FVector2D Mouse;
     if (Layout.Scale <= 0 || !PC.GetMousePosition(Mouse.X, Mouse.Y)) return false;
     const auto P = (Mouse - Layout.Offset) / Layout.Scale;
@@ -230,7 +231,7 @@ bool FFlightMenu::Poll(APlayerController& PC, bool bEscapeOpens)
         {
             int32 W = 0, H = 0;
             PC.GetViewportSize(W, H);
-            const FFlightMenuLayout Layout(W, H);
+            const FFlightMenuLayout Layout(W, H,true);
             FVector2D Mouse;
             if (Layout.Scale > 0 && PC.GetMousePosition(Mouse.X, Mouse.Y))
             {
@@ -267,43 +268,58 @@ bool FFlightMenu::Poll(APlayerController& PC, bool bEscapeOpens)
 
 void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
 {
-    const auto& Menu = Pilot.Menu;
-    const FFlightMenuLayout Layout(Canvas->SizeX, Canvas->SizeY);
-    const float S = Layout.Scale;
-    const FLinearColor White(.89f, .96f, 1.f), Soft(.54f, .72f, .82f), Ice(.18f, .85f, 1.f);
-    const FLinearColor Amber(1.f, .61f, .19f), Navy(.006f, .019f, .038f), Tile(.015f, .045f, .076f);
-    const auto Box = [&](float X, float Y, float Width, float Height, FLinearColor Color)
-    {
-        DrawRect(Color, Layout.Offset.X + X * S, Layout.Offset.Y + Y * S, Width * S, Height * S);
-    };
-    const auto Text = [&](const FString& Run, float X, float Y, float Room, FLinearColor Color,
-                          float Align = 0.f, float Size = .56f)
-    {
-        float Width = 0.f, Height = 0.f;
-        Canvas->TextSize(MenuFont, Run, Width, Height);
-        Size = FMath::Min(Size, Room / FMath::Max(Width, 1.f));
-        const auto Point = Layout.Offset + FVector2D(X - Width * Size * Align, Y - Height * Size * .5f) * S;
-        FCanvasTextItem Item(FVector2D(FMath::RoundToFloat(Point.X), FMath::RoundToFloat(Point.Y)),
-            FText::FromString(Run), MenuFont, Color);
-        Item.Scale = FVector2D(Size * S);
-        Canvas->DrawItem(Item);
-    };
-    DrawRect(FLinearColor(0, .003f, .008f, .68f), 0, 0, Canvas->SizeX, Canvas->SizeY);
-    Box(28, 17, 904, 506, Navy);
-    Box(28, 17, 904, 3, Ice);
-    const auto& Pad = Menu.Pad;
     using G = DorbitFlight::Gamepad;
+    const auto& Menu=Pilot.Menu;
+    const auto& Pad=Menu.Pad;
+    const auto& State=Pilot.Console;
+    const auto Controls=Pilot.ConsoleControls();
+    const float Scale=FMath::Min(Canvas->SizeX/1920.f,Canvas->SizeY/1080.f);
+    // Controller settings share the rail's page ID but have their own entrance.
+    auto& Fx=Pilot.Deck.Panels;
+    Fx.now=State.now;
+    Fx.change(Pad.bSettings ? FFlightDeck::ControllerPanel : FFlightDeck::OptionsPanel,Fx.now);
+    Fx.changed=Fx.shot>=0 || State.shot>=0 ? State.changed : FMath::Max(Fx.changed,State.changed);
+    FStationKit K{*this,*Canvas,InstrumentMask,LabelFont,KeyFont,ConsoleArt,Fx,Scale,Menu.bReducedMotion};
+    const Station::Entrance Entry{Fx.now-Fx.changed,K.Reduced};
+    if (Fx.changed>State.changed && Entry.sweep()<1.)
+        K.Box({264,94+986*Entry.sweep(),1656,1},K.Amber.CopyWithNewOpacity(.45*(1.-Entry.sweep())));
+    K.Opacity=Entry.fade();
+    K.Shift=Entry.slide();
+    K.Title(TEXT("SYSTEM"), Pad.bSettings ? TEXT("Controller") :
+        Pilot.bStation || Pilot.MainMenu.Visible() || Pilot.FirstFlight.InConsole() ? TEXT("Settings") : TEXT("Flight menu"));
+    // The station rail owns the shared focus frame. Keep the rows on its
+    // exact hit rectangles, including during the title entrance.
+    K.Shift=0.;
+    const bool Flying=!Pilot.MainMenu.Visible() && !Pilot.bStation && !Pilot.FirstFlight.InConsole();
+    if (Flying)
+    {
+        const auto& View=Pilot.Combat.View;
+        K.Text(Pilot.Link ? TEXT("ONLINE   /   FLIGHT CONTINUES") : TEXT("SOLO   /   FLIGHT CONTINUES"),
+            1872,141,K.Amber,19,1,3);
+        K.Text(TEXT("Hull   ")+K.Number(View.pilotHull)+TEXT("      Shield   ")+K.Number(View.pilotShield),
+            1872,179,View.pilotHull<=0 ? K.Loss : K.Ink,25,1);
+    }
+    const auto RowBox=[&](int I){ return Controls.find(Station::SettingBase+I); };
+    const auto Scroll=[&](int First,int Visible,int Count)
+    {
+        const auto R=RowBox(0);
+        const double H=RowBox(Visible-1).y+R.h-R.y, X=R.x+R.w+12;
+        K.Box({X,R.y,3,H},K.LineColor);
+        K.Box({X,R.y+H*First/Count,3,H*Visible/Count},K.Amber);
+    };
     if (Pad.bSettings)
     {
-        Text(TEXT("Controller"), 52, 50, 250, White, 0, .96f);
-        Text(TEXT("LB / RB    Page      D-pad    Select or adjust      A    Bind"), 906, 50, 570, Ice, 1);
+        K.Shift=Entry.slide();
+        K.Glass({312,227,1560,775});
+        K.Shift=0.;
         const int32 Count = G::Actions + 4;
         const int32 First = FMath::Clamp(Pad.Row - 5, 0, Count - 12);
+        Scroll(First,12,Count);
         for (int32 I = First; I < First + 12; ++I)
         {
             const bool Focus = I == Pad.Row;
-            const float Y = 102 + (I - First) * 31;
-            Box(52, Y - 14, 854, 28, Focus ? Ice : Tile);
+            const auto R=RowBox(I-First);
+            K.Tile(R,Focus);
             const TCHAR* Name = I == 0 ? TEXT("Steering sensitivity") : I == 1 ? TEXT("Stick dead zone") :
                 I == 2 ? TEXT("Invert vertical steering") : I == Count - 1 ? TEXT("Reset controller defaults") :
                 FFlightGamepad::Name(I - 3);
@@ -311,29 +327,39 @@ void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
             if (I <= 1) Value = FString::Printf(TEXT("%d%%"), I == 0 ? Pad.Settings.sensitivity : Pad.Settings.deadZone);
             else if (I == 2) Value = Pad.Settings.invert ? TEXT("On") : TEXT("Off");
             else if (I < Count - 1) Value = Focus && Pad.bCapture ? TEXT("Press a button") : Pad.Label(I - 3);
-            Text(Name, 68, Y, 460, Focus ? Navy : White);
-            Text(Value, 890, Y, 300, Focus ? Navy : Ice, 1);
+            else Value=Pad.bActive ? TEXT("A") : TEXT("Enter");
+            K.Text(Name,R.x+24,R.y+24,Focus ? K.Amber : K.Ink,23);
+            if (I<=1) K.Meter({1050,R.y+22,420,4},I ? Pad.Settings.deadZone : Pad.Settings.sensitivity,I ? 40 : 300,K.Amber);
+            K.Plate({1525,R.y+6,280,36},K.Field,K.LineColor,6);
+            K.Text(Value,1665,R.y+24,K.Ink,22,.5,1,252,true);
         }
-        Text(Pad.bSaveFailed ? TEXT("Save failed. Controller changes apply for this session.") :
+        K.Text(Pad.bSaveFailed ? TEXT("Save failed. Controller changes apply for this session.") :
             Pad.bCapture ? TEXT("Press a button or hold the modifier and press a button. Start or Esc cancels.") :
-            TEXT("Occupied buttons swap. Start, B or Esc returns to settings."), 52, 491, 854, Amber);
+            TEXT("Occupied buttons swap. Start, B or Esc returns to settings."),356,948,Pad.bSaveFailed ? K.Loss : K.Muted,22);
+        K.Text(Pad.bCapture ? TEXT("Waiting for controller input") :
+            Pad.bActive ? TEXT("LB / RB    Page      D-pad    Select or adjust      A    Bind") :
+            TEXT("Up / Down    Select       Left / Right    Change       Enter    Bind"),312,1042,K.Ink,21);
+        K.Hint({1660,1020,212,44},Pad.bActive ? (Pad.bCapture ? TEXT("START") : TEXT("B")) : TEXT("ESC"),TEXT("BACK"));
         return;
     }
-    Text(TEXT("Flight menu"), 52, 50, 250, White, 0, .96f);
-    Text(Pilot.Link ? TEXT("Online   /   Flight continues") :
-        Pilot.MainMenu.Visible() ? TEXT("Main menu   /   Settings and controls") : TEXT("Solo   /   Flight continues"),
-        906, 42, 380, Amber, 1);
     if (Pilot.MainMenu.bEnabled && !Pilot.MainMenu.Visible())
     {
-        Box(MainX, MainY, MainWidth, MainHeight, Tile);
-        Text(Pad.bActive ? TEXT("View    Main menu") : TEXT("F7    Main menu"), MainX + MainWidth * .5f, MainY + MainHeight * .5f, MainWidth - 16.f, Ice, .5f);
+        const FFlightMenuLayout L(1920,1080,true);
+        const Station::Rect Hit{L.Offset.X+MainX*L.Scale,L.Offset.Y+MainY*L.Scale,MainWidth*L.Scale,MainHeight*L.Scale};
+        const Station::Rect Home{Hit.x,Hit.y,Hit.w,Hit.h-14.};
+        Fx.glow.point(!State.keyboard && Hit.contains(State.mouseX,State.mouseY) ? Home : Station::Rect{},Fx.now,K.Reduced);
+        K.Button(Home,TEXT("Main menu"),false,true,Pad.bActive ? TEXT("View") : TEXT("F7"));
+        K.Focus();
     }
-    if (Pilot.Link || Pilot.Solo)
-        Text(FString::Printf(TEXT("Hull %.0f     Shield %.0f"), Pilot.Combat.View.pilotHull, Pilot.Combat.View.pilotShield),
-            906, 65, 380, White, 1);
-    Box(52, 81, 854, 1, Tile);
-    Text(FString::Printf(TEXT("SETTINGS    %d / %d"), Menu.VisibleIndex() + 1, Menu.Rows()), 52, 96, 220, Ice);
-    Text(Pad.bActive ? TEXT("X    CONTROLLER SETTINGS") : TEXT("Tab    CONTROLLER SETTINGS"), 472, 96, 430, Ice);
+    K.Shift=Entry.slide();
+    K.Glass({312,227,759,774});
+    K.Glass({1087,227,785,774});
+    K.Shift=0.;
+    K.Section(TEXT("PREFERENCES"),356,264,872);
+    K.Text(FString::Printf(TEXT("%02d / %02d"),Menu.VisibleIndex()+1,Menu.Rows()),1026,264,K.Muted,20,1,2);
+    K.Section(TEXT("FLIGHT CONTROLS"),1120,264,1510);
+    K.Hint({1528,243,310,42},Pad.bActive ? TEXT("X") : TEXT("TAB"),TEXT("CONTROLLER SETTINGS"));
+    Scroll(Menu.FirstRow(),FFlightMenu::VisibleRows,Menu.Rows());
     const TCHAR* Names[] = {TEXT("Mouse sensitivity"), TEXT("Invert vertical look"), TEXT("Effects volume"),
         TEXT("Ambience volume"), TEXT("Master volume"), TEXT("Engine volume"), TEXT("Music volume"), TEXT("Mute all"), TEXT("Night mode"), TEXT("Reduce motion"),
         TEXT("HUD contrast"), TEXT("Show FPS"),
@@ -354,16 +380,25 @@ void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
     for (int32 Offset = 0; Offset < FFlightMenu::VisibleRows; ++Offset)
     {
         const int32 I = Menu.Item(Menu.FirstRow() + Offset);
-        const float Y = RowY + Offset * Menu.Pitch();
-        const bool bFocus = I == Menu.Row;
-        Box(RowX, Y - 14, RowWidth, 28, bFocus ? Ice : Tile);
-        Text(Names[I], RowX + 16, Y, 211, bFocus ? Navy : White, 0, .62f);
-        Text(Values[I], ValueX, Y, 72, bFocus ? Navy : Ice, .5f, .62f);
-        if (I < FFlightMenu::ReturnToStation)
+        const auto R=RowBox(Offset);
+        const double Y=R.y+R.h*.5, X=R.x+310.*1.72;
+        const bool Focus=I==Menu.Row;
+        const bool Overridden=I==FFlightMenu::Shake && Menu.bReducedMotion;
+        const auto Tint=Overridden ? K.Disabled : Focus ? K.Amber : K.Ink;
+        K.Tile(R,Focus);
+        K.Text(Names[I],R.x+21,Y,Tint,23,0,0,288,Focus);
+        if (I<FFlightMenu::ReturnToStation)
         {
-            Text(TEXT("<"), ValueX - 54, Y, 20, bFocus ? Navy : Soft, .5f);
-            Text(TEXT(">"), ValueX + 54, Y, 20, bFocus ? Navy : Soft, .5f);
+            if (Values[I].EndsWith(TEXT("%")))
+            {
+                const int Max=I==FFlightMenu::Sensitivity ? 300 : I==FFlightMenu::MessageSize ? 160 : 100;
+                K.Meter({R.x+283,Y-2,130,4},FCString::Atoi(*Values[I]),Max,Overridden ? K.Muted : K.Amber);
+            }
+            K.Text(TEXT("<"),X-91,Y,K.Muted,25,.5);
+            K.Text(TEXT(">"),X+91,Y,K.Muted,25,.5);
         }
+        K.Plate({X-67,Y-17,134,34},K.Field,K.LineColor,6);
+        K.Text(Values[I],X,Y,Tint,21,.5,0,122,true);
     }
     const TCHAR* Hints[] = {TEXT("Mouse steering defaults to 100%."),
         TEXT("Reverses up and down while steering."), TEXT("Menu clicks, laser fire and damage."),
@@ -380,18 +415,20 @@ void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
             TEXT("Dock at Outpost 01 with current supplies. Confirm within 5 seconds."),
         TEXT("Flight input resumes after release.")};
     static_assert(UE_ARRAY_COUNT(Hints) == FFlightMenu::Count);
-    Text(Menu.Row == FFlightMenu::Resume && Pilot.MainMenu.Visible() ? TEXT("Back to the main menu.") : Hints[Menu.Row], 52, 432, 392, Soft);
-    Text(Menu.bSaveFailed ? TEXT("Save failed. Changes apply for this session.") :
+    K.Text(Menu.Row==FFlightMenu::Resume && Pilot.MainMenu.Visible() ? TEXT("Back to the main menu.") :
+        Hints[Menu.Row],356,862,K.Ink,21,0,0,668);
+    K.Box({356,904,667,1},K.LineColor);
+    K.Text(Menu.bSaveFailed ? TEXT("Save failed. Changes apply for this session.") :
         Menu.Path.IsEmpty() ? TEXT("Temporary settings for this session") : TEXT("Changes save automatically on this device"),
-        52, 456, 392, Menu.bSaveFailed ? Amber : Soft);
-
-    float Y = 125;
+        356,947,Menu.bSaveFailed ? K.Loss : K.Muted,21,0,0,666);
+    double Y = 325;
     const auto Key = [&](FKey Default) { return Pilot.Deck.Caption(Default); };
     const auto Help = [&](const FString& Keys, const TCHAR* Action)
     {
-        Text(Keys, 472, Y, 153, Ice);
-        Text(Action, 636, Y, 270, White);
-        Y += 20.f;
+        K.Plate({1120,Y-15,240,30},K.Field,K.LineColor,5);
+        K.Text(Keys,1240,Y,K.Ink,19,.5,0,222,true);
+        K.Text(Action,1384,Y,K.Ink,21,0,0,460);
+        Y += 37.;
     };
     if (Pad.bActive)
     {
@@ -450,15 +487,11 @@ void AFlightHUD::DrawFlightMenu(const AFlightPilot& Pilot)
         }
         Help(TEXT("Esc"), TEXT("Close panel or cancel route"));
     }
-    Box(52, 475, 854, 1, Tile);
-    if (Pad.bActive)
-        Text(Menu.bReleasing ? TEXT("Release buttons and centre sticks to return") :
-            TEXT("D-pad    Select or change      A    Activate      B or Start    Return"), 480, 498, 845, Ice, .5f);
-    else if (Menu.bReleasing)
-        Text(TEXT("Release movement, Shift, fire, Enter and mouse buttons to return"), 480, 498, 845, Amber, .5f);
-    else
-    {
-        Text(TEXT("Up / Down    Select       Left / Right    Change       Enter    Activate"), 52, 498, 610, White);
-        Text(TEXT("Esc or F6    Return"), 906, 498, 220, Ice, 1);
-    }
+    const TCHAR* ReturnHint=Pad.bActive ? TEXT("B / START") : TEXT("ESC / F6");
+    K.Text(Menu.bReleasing ? (Pad.bActive ? TEXT("Release buttons and centre sticks to return") :
+        TEXT("Release movement, Shift, fire, Enter and mouse buttons to return")) :
+        Pad.bActive ? TEXT("D-pad    Select or change      A    Activate") :
+        TEXT("Up / Down    Select       Left / Right    Change       Enter    Activate"),
+        312,1042,Menu.bReleasing ? K.Amber : K.Ink,21);
+    K.Hint({1572,1020,300,44},ReturnHint,TEXT("RETURN"));
 }

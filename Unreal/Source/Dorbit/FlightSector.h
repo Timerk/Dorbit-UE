@@ -5,6 +5,7 @@
 #include "InputCoreTypes.h"
 #include "GameFramework/GameModeBase.h"
 #include "FlightJetBatch.h"
+#include "FlightBreakup.h"
 #include "FlightSector.generated.h"
 
 class UMaterialInstanceDynamic;
@@ -101,13 +102,34 @@ private:
     void UpdateCombatFX(float Age);
     void ScatterShield(float Age);
     void ClearCombatFX();
+    void ClearPulse();
+    void StartBreakup(uint32 Id);
+    void UpdateBreakup(float DeltaSeconds);
     void RunSmokeTest();
 #if WITH_EDITOR
     void CheckCatalog();
+    void CheckHUDGallery();
+    void CheckMenuGallery(uint64 Run);
+    bool CheckConsoleViewport(AFlightPilot& Pilot,APlayerController& PC,uint64 Run,int Tick);
+    double ConsoleFrameStart = 0.;
+    bool bHUDGallery = false;
+    void CheckSectorMotion();
+    bool bSectorMotion = false;
+    FVector SectorMotionEye = FVector::ZeroVector;
     bool bCatalog = false;
     TWeakObjectPtr<class ACameraActor> CatalogCamera;
+    void StageGalleryHull(AFlightPilot& Pilot, uint32 Index);
     void CheckFleetMotion();
+    enum class EProbe { None, Haven, Banking, Contact };
+    EProbe Probe = EProbe::None;
+    void CheckGalleryProbe();
+    void CheckHavenMotion(AFlightPilot* Pilot, APlayerController* PC, class AFlightHUD* HUD);
+    void CheckBanking(AFlightPilot* Pilot, APlayerController* PC, AFlightHUD* HUD);
+    void CheckContactMotion(AFlightPilot* Pilot, APlayerController* PC, AFlightHUD* HUD);
+    void FailProbe(const TCHAR* Reason);
     void CheckSalvoMotion();
+    void CheckBlastMotion();
+    bool bBlastMotion = false;
     bool CheckRollCallShot(AFlightPilot& Pilot, APlayerController& PC, int32 Shot);
     bool bFleetMotion = false;
     bool bSalvoMotion = false;
@@ -207,6 +229,10 @@ private:
         void Pose(const FTransform& Transform);
     };
     FMount Pylons[3], Mission;
+    TArray<FMount> ContactFittings;
+#if WITH_EDITOR || !UE_BUILD_SHIPPING
+    bool FittingsMatch(int32 Bosses, int32 Drones) const;
+#endif
     UPROPERTY()
     TObjectPtr<UStaticMeshComponent> Barrier;
     UPROPERTY()
@@ -241,7 +267,23 @@ private:
     UPROPERTY()
     TObjectPtr<UStaticMeshComponent> Strike;
     UPROPERTY()
-    TArray<TObjectPtr<UStaticMeshComponent>> Plumes;
+    TArray<TObjectPtr<UStaticMeshComponent>> Wrecks;
+    UPROPERTY()
+    TArray<TObjectPtr<UStaticMeshComponent>> Flares;
+    UPROPERTY()
+    TArray<TObjectPtr<UStaticMeshComponent>> Muzzles;
+    UPROPERTY()
+    TObjectPtr<UPointLightComponent> BlastLight;
+    UPROPERTY()
+    TObjectPtr<UInstancedStaticMeshComponent> Clouds;
+    UPROPERTY()
+    TObjectPtr<UInstancedStaticMeshComponent> Embers;
+    FlightBreakup::FPool Blasts;
+    FlightBreakup::FBatch SmokeBatch, SparkBatch, PlateBatch[3];
+    TArray<FlightBreakup::FLeak> Leaks;
+    float PilotVent = 0.f;
+    int32 BlastIndex = 0, LeakIndex = 0;
+    bool bBarrierHit = false;
     UPROPERTY()
     TObjectPtr<UPointLightComponent> Flash;
     UPROPERTY()
@@ -257,6 +299,8 @@ private:
         uint32 Life = 0;
         double Speed = 0., Throttle = .12, Bank = 0., Slip = 0.;
         bool bActive = false, bReturning = false;
+        double Health = 1.;
+        float NextVent = 0.f;
         uint32 Incoming = 0;
         TArray<FVector> Bolts;
     };
@@ -265,6 +309,7 @@ private:
     TObjectPtr<UInstancedStaticMeshComponent> ContactJets;
     FFlightJetBatch ContactDrives;
     uint32 LastContactId = 0;
+    double CommandDurability = 1.;
     bool bReduceMotion = false, bGallery = false;
     UPROPERTY()
     TObjectPtr<UInstancedStaticMeshComponent> Tracers;

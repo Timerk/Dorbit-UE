@@ -42,6 +42,8 @@ void AFlightSector::CheckBossMotion(AFlightPilot& Pilot, APlayerController& PC)
         Pilot.bStation || Pilot.Drive.Navigator.enabled() || Pilot.Menu.bOpen || Pilot.Chart.bOpen ||
         Pilot.Deck.bOpen || !View.assault.visible(View.campaign.state.step) || !B::matches(View, Tick, BossShots))
         return Fail(TEXT("authority or HUD"));
+    if (!FittingsMatch(Cue.hull ? 1 : 0, int32(Cue.drones)))
+        return Fail(TEXT("contact fitting pose or retirement"));
     if (Tick == B::Ticks)
     {
         const auto& Saved = Pilot.Guest->profile;

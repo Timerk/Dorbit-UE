@@ -21,7 +21,7 @@ struct FFlightLaunch
     void EditAddress(const struct FFlightGamepad& Pad, TCHAR Add = 0, bool bClear = false, bool bErase = false);
     void Load(const FString& File);
     void Joined();
-    EAction Poll(APlayerController& PC, const struct FFlightGamepad& Pad, bool bOnline, bool bCanResume, bool bCanReset);
+    EAction Poll(APlayerController& PC, const struct FFlightGamepad& Pad, bool bOnline, bool bCanResume, bool bCanReset, int Hit = -1);
 
 private:
     FString Path;

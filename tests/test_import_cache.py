@@ -47,6 +47,8 @@ class ImportCacheTest(unittest.TestCase):
 
     def test_prepare_unchanged_and_forced(self):
         with patch.object(trial, "export") as export, patch.object(trial.radio_bank, "prepare") as bank, \
+                patch.object(trial.radio_bank, "prepare_console") as console, \
+                patch.object(trial.radio_bank, "prepare_fonts") as fonts, \
                 patch.object(trial, "build") as build, patch.object(trial, "engine_dir", return_value=self.engine):
             trial.prepare(self.engine)
             trial.prepare(self.engine)
@@ -54,7 +56,7 @@ class ImportCacheTest(unittest.TestCase):
             with patch.object(sys, "argv", ["trial.py", "prepare", "--full"]):
                 trial.main()
             self.assertEqual(self.editor.call_count, 2)
-            for step in (export, bank, build):
+            for step in (export, bank, fonts, console, build):
                 self.assertEqual(step.call_count, 3)
             self.assertNotIn("-DorbitRecipes", str(self.editor.call_args))
 
@@ -115,6 +117,30 @@ class ImportCacheTest(unittest.TestCase):
                 base, after = import_cache.importer_keys(self.tools)
                 self.assertEqual(base, old)
                 self.assertEqual({name for name in before if before[name] != after[name]}, expected)
+
+    def test_arch_edit_rebuilds_only_its_mesh_and_material(self):
+        trial.import_assets(self.engine)
+        source = self.script.read_text(encoding="utf-8")
+        self.assertIn("steps, sides = 80, 36", source)
+        self.script.write_text(source.replace("steps, sides = 80, 36", "steps, sides = 81, 36"), encoding="utf-8")
+        ue = Mock()
+        ue.SystemLibrary.get_engine_version.return_value = "5.9.0"
+        ue.Texture2D = Mock
+        ue.EditorAssetLibrary.does_asset_exist.return_value = True
+        ue.MaterialEditingLibrary.recompile_material.return_value = []
+
+        def editor(*args):
+            self.assertEqual(args[-1], "-DorbitRecipes=sylith_arch")
+            ue.SystemLibrary.get_command_line.return_value = " ".join(map(str, args))
+            with patch.dict(sys.modules, unreal=ue):
+                runpy.run_path(str(self.script), run_name="__main__")
+            return ue.log.call_args.args[0]
+
+        self.editor.side_effect = editor
+        trial.import_assets(self.engine)
+        ue.DorbitMeshLibrary.import_trial_mesh.assert_called_once()
+        self.assertEqual(ue.DorbitMeshLibrary.import_trial_mesh.call_args.args[1], "SylithArch")
+        ue.EditorAssetLibrary.save_loaded_asset.assert_called_once()
 
     def test_shader_groups_and_unknown_dispatch(self):
         base, before = import_cache.importer_keys(self.tools)

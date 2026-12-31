@@ -21,43 +21,46 @@ struct Event
     int32 X, Y;
     int32 DropX = 0, DropY = 0;
     const TCHAR* Capture = nullptr;
+    int32 ThenX = 0, ThenY = 0;
 };
 
 // Inspect the temporary hull, a generator replacement and the survey gate
 // without spending or changing the active Waymark. Then return to Services.
 constexpr Event Inspection[] = {
-    {330,950}, {412,258}, {320,575,400,613}, {1750,461},
-    {914,950,0,0,TEXT("Hull")}, {72,230}, {950,206},
-    {1306,950,0,0,TEXT("Swap")},
-    {1750,377}, {1750,377}, {1750,377}, {1750,377}, {1750,377}, {1750,377},
-    {130,950,0,0,TEXT("Plan")}
+    {132,281}, {1410,944}, {650,480,730,518}, {718,1050},
+    {1035,1050,0,0,TEXT("Hull")}, {528,1050}, {354,1050}, {326,1050}, {851,1050},
+    {130,224,0,0,nullptr,625,247}, {1180,380}, {411,752},
+    {354,1050}, {326,1050}, {508,1050}, {481,1050},
+    {1020,246,0,0,TEXT("Swap")},
+    {1710,600}, {1710,600}, {1710,600}, {1710,600}, {1710,600}, {1710,600},
+    {132,165,0,0,TEXT("Plan"),500,920}
 };
 
 constexpr Event Steps[] = {
-    {400,388},                         // 0 Guest
-    {338,436},                         // 1 Berth services
-    {720,950},                         // 2 Lasers
-    {130,232},                         // 3 Tern II
-    {1750,251},                        // 4 Quantity +1
-    {1750,461,0,0,TEXT("Quote")},      // 5 Buy two
-    {130,232,700,232},                 // 6 Drag to laser slot two
-    {916,996,0,0,TEXT("Fitted")},      // 7 Hunts
-    {170,309},                         // 8 Sentinel
-    {1750,251},                        // 9 Accept
-    {1110,950,0,0,TEXT("Contract")},   // 10 Extras
-    {1750,209},                        // 11 Utilities
-    {210,266},                         // 12 Quartermaster
-    {1750,251}, {1750,251},            // 13-14 Buy and confirm
-    {1750,293},                        // 15 Fit
-    {1750,377}, {1750,377},            // 16-17 Enable and confirm
-    {210,296,0,0,TEXT("Automation")},  // 18 Regulator
-    {1750,251}, {1750,251},            // 19-20 Buy and confirm
-    {1750,293},                        // 21 Fit
-    {720,996},                         // 22 Boosts
-    {1750,251},                        // 23 Quantity +1
-    {1750,461,0,0,TEXT("Preview")},    // 24 Apply Emberglass to lasers
-    {1750,970},                        // 25 Back
-    {338,342,0,0,TEXT("Berth")},       // 26 Launch
+    {132,164},                         // 0 Guest
+    {500,920},                         // 1 Berth services
+    {132,224},                         // 2 Lasers
+    {1250,414},                         // 3 Tern II
+    {1169,835},                        // 4 Quantity +1
+    {1200,882,0,0,TEXT("Quote")},      // 5 Buy two
+    {1250,414,560,783},                 // 6 Drag to laser slot two
+    {120,642,0,0,TEXT("Fitted")},      // 7 Hunts
+    {450,339},                         // 8 Sentinel
+    {1750,269},                        // 9 Accept
+    {132,224,0,0,TEXT("Contract"),822,244},   // 10 Extras
+    {1715,323},                        // 11 Utilities
+    {1534,457},                         // 12 Quartermaster
+    {1576,955}, {1576,955},            // 13-14 Buy and confirm
+    {1152,955},                        // 15 Fit
+    {641,968}, {641,968},            // 16-17 Enable and confirm
+    {1747,457,0,0,TEXT("Automation")},  // 18 Regulator
+    {1576,955}, {1576,955},            // 19-20 Buy and confirm
+    {1152,955},                        // 21 Fit
+    {121,433,0,0,nullptr,625,245},     // 22 Boosts
+    {1525,522},                        // 23 Quantity +1
+    {1694,639,0,0,TEXT("Preview")},    // 24 Apply Emberglass to lasers
+    {1810,1051},                        // 25 Back
+    {1560,941,0,0,TEXT("Berth")},       // 26 Launch
     {-1,0},                            // 27 F5 opens editor
     {864,271},                         // 28 Quickslots
     {659,605,634,890},                 // 29 Quartermaster to slot one
@@ -98,7 +101,7 @@ void AFlightSector::CheckServices()
     // Leave frames for the native capture, cursor movement, press, drag,
     // release, authority response and the preflight release latch.
     if (++JourneyTick < 60) return;
-    const int32 Index = (JourneyTick-60)/10, Frame = (JourneyTick-60)%10;
+    const int32 Index = MenuStep, Frame = MotionTick++;
     constexpr int32 Extra = int32(UE_ARRAY_COUNT(ServiceProbe::Inspection));
     const bool bInspect = Index >= 2 && Index < 2+Extra;
     const int32 Step = Index < 2 ? Index : bInspect ? 2 : Index-Extra;
@@ -146,7 +149,11 @@ void AFlightSector::CheckServices()
         FPlatformMisc::RequestExit(false);
         return;
     }
-    const auto& Event = bInspect ? ServiceProbe::Inspection[Index-2] : ServiceProbe::Steps[Step];
+    const auto& Main = bInspect ? ServiceProbe::Inspection[Index-2] : ServiceProbe::Steps[Step];
+    // Rail first, then the tab on the newly opened page.
+    const ServiceProbe::Event Event = Frame<10 ? Main : ServiceProbe::Event{Main.ThenX,Main.ThenY};
+    if (MotionTick==(Main.ThenX ? 20 : 10)) { MotionTick=0; ++MenuStep; }
+    const int32 Phase=Frame%10;
     if (Frame == 0)
     {
         if (Step && (!Pilot->CanResetGuest() || Pilot->MainMenu.Visible() || Pilot->MainMenu.bReleasing ||
@@ -171,14 +178,21 @@ void AFlightSector::CheckServices()
             case 0: bPass = Pilot->Panel == Page::Services; break;
             case 1: bPass = Pilot->Panel == Page::Shipyard && Pilot->ViewerImage && !Pilot->ViewerModel; break;
             case 2: bPass = Pilot->ViewerModel == 8 && Pilot->ShipIndex == 8; break;
-            case 3: bPass = Pilot->ViewerYaw != 36. && Pilot->ViewerPitch != -19.; break;
+            case 3: bPass = FMath::Abs(Pilot->ViewerYaw-143.)>30. && FMath::Abs(Pilot->ViewerPitch+31.)>10.; break;
             case 4: bPass = Pilot->ViewerZoom > 1.; break;
-            case 5: bPass = Pilot->Panel == Page::Generators && !Pilot->ViewerImage; break;
-            case 6: bPass = Pilot->GeneratorIndex == Generators::WardII; break;
-            case 7: bPass = !Pilot->SlotIndex && V.generators.slots[0] == Generators::WardI; break;
+            case 5: bPass = Pilot->ViewerZoom == 1. && FMath::Abs(Pilot->ViewerYaw-143.)<3.; break;
+            case 6: bPass = FMath::Abs(Pilot->ViewerYaw-128.)<4.; break;
+            case 7: bPass = Pilot->ViewerModel == 9; break;
+            case 8: bPass = Pilot->ViewerModel == 8; break;
+            case 9: bPass = Pilot->ViewerModel == Waymark && Pilot->ShipIndex == Waymark; break;
+            case 10: bPass = Pilot->Panel == Page::Generators && Pilot->ViewerImage && Pilot->ViewerModel == Waymark; break;
+            case 11: case 14: bPass = Pilot->GeneratorIndex == Generators::WardII; break;
+            case 12: case 16: bPass = !Pilot->SlotIndex && V.generators.slots[0] == Generators::WardI; break;
+            case 13: bPass = Pilot->GeneratorIndex == Generators::WardII+1; break;
+            case 15: bPass = Pilot->SlotIndex == 1; break;
             default:
                 bPass = Pilot->Panel == Page::Engineering && !Engineering::sites(V.expedition.state.archive) &&
-                    Pilot->Workshop.preview == (Index == 10 ? Engineering::MaxLevel : uint32(Index-10));
+                    Pilot->Workshop.preview == (Index == 19 ? Engineering::MaxLevel : uint32(Index-19));
                 break;
             }
         }
@@ -275,19 +289,19 @@ void AFlightSector::CheckServices()
     const int32 ReleaseFrame = Event.DropX ? 6 : 4;
     if (Event.X > 0)
     {
-        const bool bDrop = Event.DropX && Frame >= MoveFrame;
+        const bool bDrop = Event.DropX && Phase >= MoveFrame;
         const int32 X = FMath::RoundToInt((bDrop ? Target.DropX : Target.X) * W / 1920.);
         const int32 Y = FMath::RoundToInt((bDrop ? Target.DropY : Target.Y) * H / 1080.);
-        if (Frame == 1 || (Frame == MoveFrame && bDrop)) PC->SetMouseLocation(X,Y);
-        if (Frame == 2 || Frame == ReleaseFrame)
+        if (Phase == 1 || (Phase == MoveFrame && bDrop)) PC->SetMouseLocation(X,Y);
+        if (Phase == 2 || Phase == ReleaseFrame)
         {
             FVector2D Cursor;
             if (!PC->GetMousePosition(Cursor.X,Cursor.Y) || FMath::Abs(Cursor.X-X) > 3. || FMath::Abs(Cursor.Y-Y) > 3.)
                 return Fail(TEXT("cursor"));
         }
     }
-    if (Frame == 2 || Frame == ReleaseFrame)
+    if (Phase == 2 || Phase == ReleaseFrame)
         PC->InputKey(FInputKeyEventArgs::CreateSimulated(Event.X < 0 ? EKeys::F5 : EKeys::LeftMouseButton,
-            Frame == 2 ? IE_Pressed : IE_Released, Frame == 2 ? 1.f : 0.f));
+            Phase == 2 ? IE_Pressed : IE_Released, Phase == 2 ? 1.f : 0.f));
 }
 #endif

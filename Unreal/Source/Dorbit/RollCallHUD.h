@@ -12,64 +12,6 @@ inline const FLinearColor Tint(.17f, 1.f, .73f);
 inline const FLinearColor Paper(.87f, .95f, 1.f);
 inline const FLinearColor Dim(.56f, .72f, .81f);
 
-template<class Text, class Paragraph>
-void DrawBoard(const State& Data, const Board& Menu, float X, UFont* Regular, UFont* Bold,
-    const Text& Label, const Paragraph& Lines)
-{
-    const int32 Id = Menu.selected;
-    const auto& Entry = Jobs[Id];
-    const int32 Ending = Data.endings[Id];
-    const bool bReady = Data.ready(Id), bTracked = Data.tracked == Id;
-    Label(TEXT("ROLL CALL    /    Up and Down to select    /    PgUp to close"), X, 166, Tint, Bold);
-    for (int32 I = 0; I < Count; ++I)
-    {
-        const float Row = 211.f + I * 36.f;
-        const auto Color = I == Id ? Tint : Dim;
-        Label(FString::Printf(TEXT("%s   %s"), I == Id ? TEXT(">") : TEXT(" "), UTF8_TO_TCHAR(Jobs[I].title)),
-            X, Row, Color, Bold);
-        Label(UTF8_TO_TCHAR(SectorRoutes::find(I)->name), X + 260, Row, Color, Regular);
-        Label(FString::Printf(TEXT("%d / %d    %s%s"), int32(Data.steps[I]), Length[I], UTF8_TO_TCHAR(status(Data, I)),
-            Data.ready(I) && Data.tracked == I ? TEXT("  /  tracking") : TEXT("")), X + 480, Row, Color, Regular);
-    }
-    Label(FString::Printf(TEXT("%s    /    %s"), UTF8_TO_TCHAR(Entry.type), UTF8_TO_TCHAR(Entry.contact)),
-        X, 342, Tint, Bold);
-    const char* Message = Ending ? Entry.after[Ending - 1] : bReady ? Entry.decision : Entry.brief;
-    float Row = Lines(UTF8_TO_TCHAR(Message), X, 382, 730, Paper);
-    if (!bReady)
-    {
-        Row = Lines(UTF8_TO_TCHAR(Entry.task), X, Row + 12, 730, Tint);
-        Row = Lines(UTF8_TO_TCHAR(Entry.tip), X, Row + 6, 730, Dim);
-    }
-    for (int32 Choice = 1; Choice <= 2; ++Choice)
-    {
-        if (Ending && Ending != Choice) continue;
-        const auto Pay = reward(Id, Choice);
-        const FString Prefix = Ending ? FString(TEXT("Paid")) : !bReady ? FString(TEXT("At debrief")) :
-            FString::Printf(TEXT("%d%s"), Choice, Menu.armed == Choice ? TEXT("  CONFIRM") : TEXT(""));
-        Label(FString::Printf(TEXT("%s    %s    /    %u CR and %u RP"), *Prefix,
-            UTF8_TO_TCHAR(Entry.choices[Choice - 1]), Pay.credits, Pay.points), X, Row += 32, bReady ? Tint : Dim, Bold);
-    }
-    if (!Ending)
-    {
-        Label(bTracked ? TEXT("3    Pause and keep progress") : Data.tracked < 0 ?
-            TEXT("3    Track job") : TEXT("3    Switch jobs and keep progress"), X, Row += 46, Paper, Bold);
-        if (bReady) Lines(TEXT("Return to Outpost 01 within 120 m at 8 m/s or less, 5 s after a hit. Press the same choice twice to make it permanent."),
-            X, Row + 38, 730, Dim);
-    }
-    const float LogX = X + 800;
-    Label(TEXT("RECOVERED TRANSMISSIONS"), LogX, 166, Tint, Bold);
-    Row = 211;
-    for (int32 I = 0; I < Data.steps[Id]; ++I)
-        Row = Lines(UTF8_TO_TCHAR(Entry.log[I]), LogX, Row, 538, Paper) + 14;
-    if (!Data.steps[Id]) Lines(TEXT("No recordings yet. Complete a flight step to recover the first message."), LogX, Row, 538, Dim);
-    if (Ending)
-    {
-        const auto End = epilogue(Data);
-        Lines(End.empty() ? TEXT("Resolve all three cases to read the last entry.") : UTF8_TO_TCHAR(End.c_str()),
-            LogX, Row + 26, 538, Tint);
-    }
-}
-
 template<class Text, class Paragraph, class Bar>
 void DrawGuide(const View& Owner, const Guide& Info, const Ship& Pilot, float X, bool bPlotting,
     double& LastPulse, UFont* Bold, const Text& Label, const Paragraph& Lines, const Bar& Meter)

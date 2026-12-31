@@ -8,7 +8,8 @@
 #include "FlightMenu.h"
 #include "FlightRadio.h"
 #include "FlightDeck.h"
-#include "ServiceControls.h"
+#include "OrbitalFeedback.h"
+#include "StationConsole.h"
 #include "FlightChart.h"
 #include "FlightLaunch.h"
 #include "FirstFlight.h"
@@ -136,7 +137,10 @@ public:
 
 private:
     friend class AFlightHUD;
+    friend struct FStationPage;
     friend class AFlightSector;
+    friend struct FHangarBay;
+    TSharedPtr<struct FHangarBay> Hangar;
 #if !UE_BUILD_SHIPPING
     friend class FIssuedFlightCheck;
     friend class FCampaignCockpitCheck;
@@ -146,6 +150,8 @@ private:
 #if WITH_EDITOR
     friend class FMenuSessionCheck;
     TSharedPtr<class FMenuSessionCheck> SessionCheck;
+    bool bGalleryProbe = false;
+    bool bGalleryBareHull = false;
 #endif
     TSharedPtr<FFlightLink> Link;
     TSharedPtr<class FFlightEquipmentFX> EquipmentFX;
@@ -161,6 +167,13 @@ private:
     FFlightDeck::FSlots FlightSlots() const { return Deck.VisibleSlots(Combat.View, Pulse, Kite, bCampaign); }
     bool bBarClick = false;
     FFlightLaunch MainMenu;
+    Station::State Console;
+    int ConsoleHit = -1;
+    int ConsolePage() const;
+    Station::Controls ConsoleControls() const;
+    int ConsoleInput(APlayerController& PC);
+    void OpenConsolePanel(int Id);
+    void PreviewGuest();
     FFirstFlight FirstFlight, ParkedFirstFlight;
     void PreflightOrder(uint32 Order);
     void PollPreflight(APlayerController& PC);
@@ -220,6 +233,14 @@ private:
     TObjectPtr<USceneCaptureComponent2D> ViewerCamera;
     UPROPERTY(Transient)
     TObjectPtr<UTextureRenderTarget2D> ViewerImage;
+    UPROPERTY(Transient)
+    TArray<TObjectPtr<class UPointLightComponent>> ViewerLights;
+    UPROPERTY(Transient)
+    TObjectPtr<UTexture2D> ViewerPaint;
+    int32 ViewerPaintMips = 0;
+    double ViewerWarmUntil = 0.;
+    double ViewerRefreshPaint = 0.;
+    int ViewerPage = -1;
     uint32 ViewerModel = 0;
     bool bTurningHull = false;
     FVector2D ViewerPointer = FVector2D::ZeroVector;
@@ -302,8 +323,17 @@ public:
 #endif
     virtual void BeginPlay() override;
     virtual void DrawHUD() override;
+    bool CoversFlight(const AFlightPilot& Pilot) const;
+#if WITH_EDITOR
+    bool bProbeBarDrawn = false;
+    friend class AFlightSector;
+    int32 GalleryShot = INDEX_NONE, GalleryFrame = 0;
+#endif
 
 private:
+    bool ShowsConsole(const AFlightPilot& Pilot) const;
+    UPROPERTY(Transient)
+    TObjectPtr<UTexture2D> InstrumentMask;
     UPROPERTY(Transient)
     TObjectPtr<UFont> LabelFont;
     UPROPERTY(Transient)
@@ -318,18 +348,55 @@ private:
     TArray<TObjectPtr<UTexture2D>> HullIcons;
     UPROPERTY(Transient)
     TArray<TObjectPtr<UTexture2D>> AmmoIcons;
-    void DrawServicePointer(const AFlightPilot& Pilot, float Scale);
+    void DrawGauge(const AFlightPilot& Pilot, const FBox2D& Area, float Scale, FLinearColor ShieldTint,
+        FLinearColor IntegrityTint, const DorbitFlight::GeneratorStats& GeneratorStats);
+    void DrawWingman(const AFlightPilot& Pilot, const struct FOrbitalHUD& Art, FVector2D At, double Width,
+        const FString& Heading, FLinearColor Violet, FLinearColor ShieldTint, bool bNotice);
+    UPROPERTY(Transient)
+    TMap<FString,TObjectPtr<UTexture2D>> ConsoleArt;
+    UPROPERTY(Transient)
+    TObjectPtr<class UMaterialInstanceDynamic> ConsoleShip;
+    UPROPERTY(Transient)
+    TObjectPtr<class UMaterialInstanceDynamic> ConsoleReflection;
+    TSharedPtr<struct FStationHullProbe,ESPMode::ThreadSafe> HullProbe;
+    const TCHAR* StationReply(const AFlightPilot& P) const;
+    TSharedPtr<struct FStationSubjects> Subjects;
+#if WITH_EDITOR
+    bool CheckSubjects() const;
+#endif
+    void Subject(struct FStationKit& Kit,int Index,double X,double Y,double Size);
+    void DrawHunts(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawGalaxy(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawServices(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawCampaign(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawRollCall(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawDoors(AFlightPilot& Pilot);
+    void DrawConsole(AFlightPilot& Pilot,float Scale);
+    void DrawOverview(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawFoundry(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawRobots(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawShipping(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawForecast(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawCargo(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawBoosts(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawArmory(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawExtras(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawEngineering(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawResearch(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawFitting(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawShipyard(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawConsoleShip(AFlightPilot& Pilot,FStationKit& Kit);
+    void DrawConnection(AFlightPilot& Pilot,FStationKit& Kit);
     void DrawDeck(const AFlightPilot& Pilot, float Scale);
     void DrawFlightMenu(const AFlightPilot& Pilot);
-    void DrawLaunch(const AFlightPilot& Pilot);
     void DrawChart(AFlightPilot& Pilot, float Scale);
-    void DrawPreflight(const AFlightPilot& Pilot);
     void DrawLesson(const AFlightPilot& Pilot, float Scale, float W, float H);
     static const TCHAR* TradeMessage(DorbitFlight::TradeResult Result);
     void DrawTrade(AFlightPilot& Pilot, float Scale);
 
     // Cache measured line breaks for the current briefing, hints and radio.
     TMap<FString, TArray<FString>> CampaignLines;
+    FFlightFeedback Feedback;
     double LastRescuePulse = 0.;
     DorbitFlight::Foundry ForecastSource;
     DorbitFlight::FoundryForecast Forecast;

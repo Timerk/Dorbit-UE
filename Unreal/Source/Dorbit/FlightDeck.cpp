@@ -1,4 +1,6 @@
 #include "FlightDeck.h"
+#include "OrbitalHUD.h"
+#include "FlightPanels.h"
 #include "FlightLayout.h"
 #include "InstrumentRules.h"
 
@@ -146,15 +148,24 @@ FBox2D Rotate(FVector2D Origin)
     return {Origin + FVector2D(556, 488), Origin + FVector2D(780, 530)};
 }
 
+FVector2D TileOffset(int32 I, bool bVertical, bool bEditor, bool bWrap)
+{
+    const double Step = bEditor ? Pitch : FlightPitch(bVertical);
+    if (bVertical) return {0., I * Step};
+    return bWrap ? FVector2D((I % 5) * Step, (I / 5) * FlightPitch(true)) : FVector2D(I * Step, 0.);
+}
+
 int32 TileAt(const FBox2D& Bounds, FVector2D Mouse, bool bVertical, bool bEditor)
 {
     if (!Bounds.IsInsideOrOn(Mouse)) return INDEX_NONE;
-    const auto P = Mouse - Bounds.Min;
-    const double Along = bVertical ? P.Y : P.X;
-    const double Span = bVertical ? Bounds.GetSize().Y : Bounds.GetSize().X;
-    const double Step = bEditor ? Pitch : FlightPitch(bVertical);
-    if (Along >= Span || FMath::Fmod(Along, Step) >= (bEditor ? Tile : Step - Gap)) return INDEX_NONE;
-    return int32(Along / Step);
+    const bool bWrap = !bEditor && !bVertical && Bounds.GetSize().Y > FlightHeight + Gap;
+    const auto Size = bEditor ? FVector2D(Tile) : FVector2D(FlightWidth,FlightHeight);
+    for (int32 I = 0; I < 10; ++I)
+    {
+        const auto P = Mouse - Bounds.Min - TileOffset(I,bVertical,bEditor,bWrap);
+        if (P.X >= 0. && P.Y >= 0. && P.X < Size.X && P.Y < Size.Y) return I;
+    }
+    return INDEX_NONE;
 }
 
 FString ShortKey(FKey Key)
@@ -399,15 +410,51 @@ FVector2D Extent(D::EInstrument Id, bool bVertical)
 }
 }
 
-float FFlightDeck::BarFactor() const
+void FFlightDeck::SetViewport(float Width, float Height)
 {
-    // Keep room for ten slots and the opposite-edge picker at 16:9.
-    return FMath::Min(bVertical ? 1.f : 1.26f,DefaultBarFactor()*Percent[Bar]*.01f);
+    const float Stretch = FMath::Min(Width/1920.f,Height/1080.f);
+    if (Stretch <= 0.f) return;
+    // The Orbital base is 900 UI units high. Auto floors a unit at one
+    // physical pixel, capped at the available 960 x 600 UI area.
+    AutoScale = FMath::Max(1.f,Height/900.f)/(1.2f*Stretch);
+    if (FMath::IsNearlyEqual(AutoScale,1.f,.0001f)) AutoScale = 1.f;
+    ScaleLimit = FMath::Max(1.f,FMath::Min(Width/960.f,Height/600.f)/(1.2f*Stretch));
+}
+
+FBox2D FFlightDeck::GaugeBounds(double W, double H, double Inset) const
+{
+    if (H < 740.*1.2 && !Placed(Speed) && Percent[Speed] == 100)
+    {
+        const double Height = FMath::Clamp(FMath::FloorToDouble(H/2.4-188.),112.,170.);
+        const auto Size = FVector2D(Height+168.,Height+40.)*1.2;
+        const FVector2D At(26.4+Inset,H-Size.Y-9.6);
+        return {At,At+Size};
+    }
+    const auto At = Position(Speed,{32+Inset,H-304},{454,288},W,H);
+    return {At,At+FVector2D(454,288)};
+}
+
+bool FFlightDeck::WrapBar(int32 Count) const
+{
+    // At the narrowest flight aspect keep a gutter beside both instruments.
+    const float Zoom = HudFactor();
+    return !bVertical && Zoom > 1.f && Count > 5 &&
+        Count * DeckUI::FlightPitch(false) * FMath::Min(Zoom,1.26f) > 1920.f - 988.f * Zoom;
+}
+
+float FFlightDeck::DefaultBarFactor(int32 Count) const
+{
+    return bVertical || WrapBar(Count) ? FMath::Min(1.f,HudFactor()) : FMath::Min(1.26f,HudFactor());
+}
+
+float FFlightDeck::BarFactor(int32 Count) const
+{
+    return FMath::Min(bVertical ? 1.f : 1.26f,DefaultBarFactor(Count)*Percent[Bar]*.01f);
 }
 
 float FFlightDeck::Factor(EInstrument Id) const
 {
-    if (Id == Bar) return BarFactor()/HudFactor();
+    if (Id == Bar) return BarFactor(PreviewCount)/HudFactor();
     const auto Size = DeckUI::Extent(Id,bVertical);
     return float(DorbitFlight::Instruments::scale(Percent[Id],Size.X,Size.Y,1920./HudFactor(),1080./HudFactor()));
 }
@@ -417,7 +464,10 @@ bool FFlightDeck::ShouldShow(EInstrument Id, int32 Story, bool bLocked) const
     if (Hidden[Id]) return false;
     if (Explicit[Id]) return true;
     if (Id == Target) return bLocked || Story >= DorbitFlight::Campaign::index("first_contact");
-    if (Id == Radar || Id == Tips || Id == Destination)
+    if (Id == Tips)
+        return Story >= DorbitFlight::Campaign::index("survey_run") &&
+            Story <= DorbitFlight::Campaign::index("heavier_resistance");
+    if (Id == Radar || Id == Destination)
         return Story >= DorbitFlight::Campaign::index("survey_run");
     return true;
 }
@@ -432,13 +482,24 @@ FBox2D FFlightDeck::LayoutBounds(EInstrument Id, double W, double H) const
 {
     const float Multiple = Factor(Id);
     const double Unit = HudFactor()*Multiple;
+    if (Id == Bar)
+    {
+        const auto Area = BarBounds(W/Unit,H/Unit,PreviewCount,true);
+        return {Area.Min*Unit,Area.Max*Unit};
+    }
     const bool bVerticalBar = bVertical && !Hidden[Bar];
     const double Inset = bVerticalBar ? 92. : 0.;
-    const FFlightLayout Hud{float(W/HudFactor()), float(H/HudFactor()), float(54+Inset), HudFactor() > 1.f};
+    const FFlightLayout Hud{float(W/HudFactor()), float(H/HudFactor()), float(54+Inset), HudFactor() > 1.f,
+        !Hidden[Bar] && WrapBar(PreviewCount)};
     const bool bCompact = Id == Tips && Hud.CompactHints(bVerticalBar);
     const auto Size = bCompact ? Hud.HintSize() : DeckUI::Extent(Id,bVertical);
     W /= Unit;
     H /= Unit;
+    if (Id == Speed)
+    {
+        const auto Area = GaugeBounds(W,H,Inset);
+        return {Area.Min*Unit,Area.Max*Unit};
+    }
     const FFlightLayout Layout{float(W), float(H), Hud.Left, Hud.Enlarged};
     const FVector2D Anchors[] = {{32+Inset,H-304},{W-414,Layout.TargetBase()-125},{W-382,34},
         bVertical ? FVector2D(12,(H-Size.Y)*.5) : FVector2D((W-Size.X)*.5,H-188),
@@ -525,16 +586,17 @@ bool FFlightDeck::LayoutPointer(FVector2D Mouse, double W, double H, bool bPress
 }
 
 FFlightDeck::FSlots FFlightDeck::VisibleSlots(const DorbitFlight::EncounterView& View, uint32 Pulse,
-    uint32 Kite, bool bCampaign) const
+    uint32 Kite, bool bCampaign, bool bPreview) const
 {
     // Match the introductory bar. Editing, moving or rotating it exposes the full loadout.
-    const bool bIntro = bCampaign && !bOpen && !bPicker && !bCustom && !bVertical && !Explicit[Bar] && Offset[Bar].IsZero() &&
+    const bool bEditing = !bPreview && (bOpen || bPicker);
+    const bool bIntro = bCampaign && !bEditing && !bCustom && !bVertical && !Explicit[Bar] && Offset[Bar].IsZero() &&
         View.campaign.state.step < DorbitFlight::Campaign::index("dead_air");
     FSlots Shown;
     for (int32 I = 0; I < 10; ++I)
     {
         const int32 A = Slots[I];
-        if (!A && !bOpen && !bPicker) continue;
+        if (!A && !bEditing) continue;
         if (bIntro)
         {
             if (A >= Pulse1 && A <= Pulse4 && uint32(A - Pulse1) != Pulse &&
@@ -547,15 +609,34 @@ FFlightDeck::FSlots FFlightDeck::VisibleSlots(const DorbitFlight::EncounterView&
     return Shown;
 }
 
-FBox2D FFlightDeck::BarBounds(double W, double H, int32 Count) const
+FBox2D FFlightDeck::BarBounds(double W, double H, int32 Count, bool bPreview) const
 {
-    const double Span = Count * (bOpen ? DeckUI::Pitch : DeckUI::FlightPitch(bVertical));
-    const FVector2D Size = bVertical ? FVector2D(bOpen ? DeckUI::Tile : DeckUI::FlightWidth, Span) :
-        FVector2D(Span, bOpen ? DeckUI::Tile : DeckUI::FlightHeight);
-    const FVector2D Anchor = bVertical ? FVector2D(bOpen ? 32. : 12., (H - Span) * .5) :
-        FVector2D((W - Span) * .5, H - (bOpen ? 224. : 188.));
+    const bool bEditor = bOpen && !bPreview;
+    const bool bWrap = !bEditor && WrapBar(Count);
+    const double Span = (bWrap ? 5 : Count) * (bEditor ? DeckUI::Pitch : DeckUI::FlightPitch(bVertical));
+    const FVector2D Size = bVertical ? FVector2D(bEditor ? DeckUI::Tile : DeckUI::FlightWidth, Span) :
+        FVector2D(Span, bEditor ? DeckUI::Tile : DeckUI::FlightHeight + (bWrap ? DeckUI::FlightPitch(true) : 0.f));
+    FVector2D Anchor = bVertical ? FVector2D(bEditor ? 32. : 12., (H - Span) * .5) :
+        FVector2D((W - Span) * .5, H - (bEditor ? 224. : 188.));
+    // Centre the nine-key starter row together with its add button. Keep
+    // custom anchors and the input transform shared with the layout preview.
+    if (!bEditor && !bVertical && HudFactor() == 1.f && Count == 9 &&
+        Ratio[Bar] == FIntPoint(-1,-1) && Offset[Bar].IsZero()) Anchor.X -= 18.;
+    if (!bEditor && !bVertical && HudFactor() > 1.f)
+    {
+        const double HudToBar = HudFactor()/BarFactor(Count);
+        if (bWrap)
+        {
+            // Keep both rows below the chase hull. Leave the plus button and
+            // the hint column room before the right-hand target instrument.
+            const FFlightLayout Layout{float(W/HudToBar),float(H/HudToBar),54.f,true,true};
+            Anchor.X = FMath::Min(Anchor.X,Layout.HintOrigin().X*HudToBar-Span-58.);
+            Anchor.Y = H-Size.Y-16.;
+        }
+        else Anchor.Y = H-Size.Y-50.*HudToBar-10.;
+    }
     auto Corner = Position(Bar, Anchor, Size, W, H);
-    if (bOpen)
+    if (bEditor)
     {
         // A custom HUD position can run behind the editor. Keep the preview
         // on the nearer edge without changing the saved in-flight position.
@@ -568,6 +649,19 @@ FBox2D FFlightDeck::BarBounds(double W, double H, int32 Count) const
         }
     }
     return {Corner, Corner + Size};
+}
+
+FBox2D FFlightDeck::BarFootprint(double W, double H, int32 Count) const
+{
+    auto Bounds = BarBounds(W,H,Count);
+    if (!bVertical && HudFactor() > 1.f) Bounds += DeckUI::Plus(Bounds,false,W);
+    return Bounds;
+}
+
+FBox2D FFlightDeck::PickerBounds(double W, double H, int32 Count) const
+{
+    const auto Corner=DeckUI::Popup(BarBounds(W,H,Count),bVertical,W,H);
+    return {Corner,Corner+FVector2D(772,360)};
 }
 
 int32 FFlightDeck::HitSlot(const FSlots& Shown, FVector2D Mouse, double W, double H) const
@@ -616,7 +710,7 @@ FFlightDeck::EShortcut FFlightDeck::Pressed(APlayerController& PC, const FSlots&
         FVector2D Mouse;
         int32 W, H;
         PC.GetViewportSize(W,H);
-        const double Scale = FMath::Min(W / 1920., H / 1080.) * BarFactor();
+        const double Scale = FMath::Min(W / 1920., H / 1080.) * BarFactor(Shown.Num());
         if (Scale > 0 && PC.GetMousePosition(Mouse.X, Mouse.Y))
         {
             Mouse /= Scale;
@@ -870,59 +964,79 @@ void AFlightHUD::DrawDeck(const AFlightPilot& Pilot, float Scale)
 {
     using D = FFlightDeck;
     const auto& Deck = Pilot.Deck;
+    const FOrbitalHUD Art{*this,*Canvas,Scale,InstrumentMask,LabelFont,KeyFont,Pilot.Menu.bSolidText};
     const float W = Canvas->SizeX / Scale, H = Canvas->SizeY / Scale;
-    const FLinearColor Ink(.003f,.012f,.026f,.95f), Edge(.045f,.17f,.22f,.95f), Blue(.21f,.87f,.98f);
-    const FLinearColor White(.89f,.96f,1.f), Faint(.52f,.68f,.78f), Amber(1.f,.56f,.16f);
-    const auto Box = [&](float X,float Y,float Width,float Height,FLinearColor Color)
+    const auto* PC=GetOwningPlayerController();
+    const bool Editing=Deck.bOpen || Deck.bPicker;
+    auto& Fx=Deck.Panels;
+    FStationKit K{*this,*Canvas,InstrumentMask,LabelFont,KeyFont,ConsoleArt,Fx,Scale,Pilot.Menu.bReducedMotion};
+    TOptional<FFlightPanels> Motion;
+    if (Editing)
     {
-        DrawRect(Color,X*Scale,Y*Scale,Width*Scale,Height*Scale);
+        Motion.Emplace(Fx,K,*GetOwningPlayerController(),Deck.bOpen ? Deck.Page : D::PickerPanel,Pilot.Menu.Pad.bActive);
+        if (Deck.bOpen) K.Box({-16,0,W+32,H},K.Black.CopyWithNewOpacity(.48f));
+    }
+    const auto Ink=K.Header, Edge=K.Selected, Blue=Editing ? K.Amber : Art.Cyan;
+    const auto White=Editing ? K.Ink : FLinearColor(.89f,.96f,1.f), Faint=K.Muted, Amber=K.Amber;
+    const auto Box = [&](double X,double Y,double Width,double Height,FLinearColor Color)
+    {
+        K.Box({X,Y,Width,Height},Color);
     };
     const auto Label = [&](const FString& Text, float X, float Y, FLinearColor Color, float Align = 0.f, float Size = 1.f)
     {
-        float Width, Height;
-        Canvas->TextSize(KeyFont,Text,Width,Height);
-        FCanvasTextItem Item(FVector2D((X-Align*Size*Width)*Scale,(Y-.5f*Size*Height)*Scale),
-            FText::FromString(Text), KeyFont, Color);
-        Item.Scale = FVector2D(Scale*Size);
-        Canvas->DrawItem(Item);
+        if (!Editing) return Art.Type(Text,{X,Y},Color,16.*Size,Align,0.,0.,false);
+        K.Text(Text,X,Y,Color,21.*Size,Align);
+    };
+    const auto Bounds=[](const FBox2D& B) { return Station::Rect{B.Min.X,B.Min.Y,B.GetSize().X,B.GetSize().Y}; };
+    const auto Header=[&](Station::Rect R)
+    {
+        K.Glass(R);
+        K.Text(TEXT("COCKPIT"),R.x+36,R.y+45,K.Ink,39,0,4,0,true);
+        K.Hint({R.x+R.w-224,R.y+27,201,40},Pilot.Menu.Pad.bActive ? TEXT("B") : TEXT("F5"),TEXT("SAVE AND CLOSE"));
+        for (int I=0;I<D::Pages;++I)
+        {
+            const auto Tab=Bounds(DeckUI::Tab({R.x,R.y},I));
+            const bool Active=I==Deck.Page;
+            Motion->Track(Tab);
+            K.Box(Tab,Active ? K.Selected : K.Field);
+            K.Box({Tab.x,Tab.y+Tab.h-3,Tab.w,3},Active ? K.Amber : K.LineColor);
+            K.Text(FString(DeckUI::Titles[I]).ToUpper(),Tab.x+Tab.w*.5,Tab.y+20,Active ? K.Amber : K.Ink,19,.5,2,Tab.w-14,true);
+        }
     };
     if (Deck.bOpen && Deck.Page == D::Instruments)
     {
         const auto Corner = DeckUI::LayoutOrigin(W,H);
         const auto Stage = DeckUI::PreviewOrigin(W,H);
         const double Unit = DeckUI::PreviewScale(W,H);
-        Box(Corner.X,Corner.Y,1776,958,Ink);
-        Box(Corner.X,Corner.Y,1776,3,Blue);
-        Label(TEXT("COCKPIT"),Corner.X+36,Corner.Y+46,White,0,1.7f);
-        Label(Pilot.Menu.Pad.bActive ? TEXT("B    Save and close") : TEXT("F5   Save and close"),
-            Corner.X+1740,Corner.Y+46,Faint,1);
-        for (int32 I = 0; I < D::Pages; ++I)
-        {
-            const auto Tab = DeckUI::Tab(Corner,I);
-            Box(Tab.Min.X,Tab.Min.Y,Tab.GetSize().X,Tab.GetSize().Y,I==Deck.Page ? Edge : Ink);
-            Label(DeckUI::Titles[I],Tab.GetCenter().X,Tab.GetCenter().Y,I==Deck.Page ? Blue : Faint,.5f);
-        }
+        const Station::Rect PageBox{Corner.X,Corner.Y,1776,958};
+        Header(PageBox);
         Label(Pilot.Menu.Pad.bActive ? TEXT("D-pad    Select       LS    Move       RS    Size       A    Visibility       X    Snap       Y    Reset") :
             TEXT("Drag to move    /    Drag a corner to resize    /    Click visibility to show a panel early"),
             Corner.X+1740,Corner.Y+109,Blue,1);
-        Box(Stage.X,Stage.Y,W*Unit,H*Unit,FLinearColor(.008f,.026f,.042f));
+        K.Plate({Stage.X,Stage.Y,W*Unit,H*Unit},K.Hex(0x091015),K.LineColor);
+        for (double X=32; X<W*Unit; X+=32) Box(Stage.X+X,Stage.Y,1,H*Unit,K.Hex(0x172229,.5f));
+        for (double Y=32; Y<H*Unit; Y+=32) Box(Stage.X,Stage.Y+Y,W*Unit,1,K.Hex(0x172229,.5f));
         for (int32 I = 0; I < D::InstrumentCount; ++I)
         {
             const auto Id = D::EInstrument(I);
             const auto Cell = DeckUI::LayoutRow(Corner,I);
             const auto Color = I==Deck.Row ? Blue : Faint;
             const bool bOn = Deck.ShouldShow(Id,Deck.Introduction);
-            Box(Cell.Min.X,Cell.Min.Y,392,63,I==Deck.Row ? Edge : Ink);
+            K.Tile(Bounds(Cell),I==Deck.Row);
+            Motion->Track(Bounds(Cell),I==Deck.Row,I==2);
             Label(DeckUI::Instruments[I],Cell.Min.X+14,Cell.Min.Y+20,Color);
-            const float Ratio = Id == D::Bar ? Deck.BarFactor()/Deck.DefaultBarFactor() : Deck.Factor(Id);
+            const float Ratio = Id == D::Bar ? Deck.BarFactor(Deck.PreviewCount)/Deck.DefaultBarFactor(Deck.PreviewCount) : Deck.Factor(Id);
             Label(FString::Printf(TEXT("%.0f%%   /   %s"),Ratio*100,Id==D::Reticle ? TEXT("Centred") :
                 Deck.Explicit[I] ? TEXT("Custom") : TEXT("Default")),Cell.Min.X+14,Cell.Min.Y+44,Faint,0,.9f);
-            Box(Cell.Max.X-112,Cell.Min.Y+8,104,47,bOn ? Edge : Ink);
-            Label(bOn ? TEXT("On") : Deck.Hidden[I] ? TEXT("Off") : TEXT("Later"),Cell.Max.X-60,Cell.Min.Y+32,bOn ? Blue : Amber,.5f);
+            K.Plate({Cell.Max.X-112,Cell.Min.Y+8,104,47},bOn ? Edge : Ink,K.LineColor,6);
+            Label(bOn ? TEXT("On") : Deck.Hidden[I] || (Id == D::Tips && Deck.Introduction) ? TEXT("Off") : TEXT("Later"),Cell.Max.X-60,Cell.Min.Y+32,bOn ? Blue : Faint,.5f);
         }
         const auto Snap = DeckUI::LayoutRow(Corner,D::InstrumentCount);
-        Box(Snap.Min.X,Snap.Min.Y,392,63,Edge);
-        Label(Deck.bSnap ? TEXT("Snap to grid    /    On") : TEXT("Snap to grid    /    Off"),Snap.Min.X+14,Snap.Min.Y+32,White);
+        Motion->Track(Bounds(Snap));
+        K.Tile(Bounds(Snap),false);
+        Label(TEXT("Snap to grid"),Snap.Min.X+14,Snap.Min.Y+32,White);
+        K.Plate({Snap.Max.X-112,Snap.Min.Y+8,104,47},Deck.bSnap ? Edge : Ink,K.LineColor,6);
+        Label(Deck.bSnap ? TEXT("On") : TEXT("Off"),Snap.Max.X-60,Snap.Min.Y+32,Deck.bSnap ? Blue : Faint,.5f);
         for (int32 I = 0; I <= D::InstrumentCount; ++I)
         {
             if (I == Deck.Row) continue;
@@ -930,18 +1044,20 @@ void AFlightHUD::DrawDeck(const AFlightPilot& Pilot, float Scale)
             const auto Area = Deck.LayoutBounds(Id,W,H);
             const auto P = Stage+Area.Min*Unit;
             const auto Size = Area.GetSize()*Unit;
-            const auto Color = Id == Deck.Row ? Amber : Deck.ShouldShow(Id,Deck.Introduction) ? Blue : Faint;
+            const auto Color = Id == Deck.Row ? Amber : Deck.ShouldShow(Id,Deck.Introduction) ? K.Muted : K.LineColor;
             Box(P.X,P.Y,Size.X,Size.Y,Color.CopyWithNewOpacity(Id == Deck.Row ? .24f : .10f));
             Box(P.X,P.Y,Size.X,2,Color);
             Box(P.X,P.Y,2,Size.Y,Color);
             Box(P.X+Size.X-2,P.Y,2,Size.Y,Color);
             Box(P.X,P.Y+Size.Y-2,Size.X,2,Color);
             if (Size.X > 120.) Label(DeckUI::Instruments[Id],P.X+Size.X*.5,P.Y+Size.Y*.5,White,.5f,.9f);
+            Motion->Track({P.X,P.Y,Size.X,Size.Y});
             if (Id == Deck.Row) Box(P.X+Size.X-9,P.Y+Size.Y-9,14,14,Amber);
         }
         Label(Pilot.Menu.Pad.bActive ? TEXT("LB / RB    Page      /      Reticle stays on the nose") :
             TEXT("Tab   Page        Up / Down   Select        Shift + arrows   Move        Left / Right   Size        Enter   Visibility        Space   Snap        Home   Reset"),
             Corner.X+36,Corner.Y+921,Faint);
+        Motion->Finish(PageBox);
         return;
     }
     if (Deck.Hidden[D::Bar] && !Deck.bOpen) return;
@@ -953,7 +1069,6 @@ void AFlightHUD::DrawDeck(const AFlightPilot& Pilot, float Scale)
         if (Count >= 1000000) return FString::Printf(TEXT("%.1fM"), Count / 1000000.);
         return FText::AsNumber(Count).ToString();
     };
-    const auto* PC = GetOwningPlayerController();
     FVector2D Mouse(-1., -1.);
     if (!Pilot.Menu.Pad.bActive && PC && PC->GetMousePosition(Mouse.X, Mouse.Y)) Mouse /= Scale;
     else Mouse = FVector2D(-1., -1.);
@@ -1015,45 +1130,87 @@ void AFlightHUD::DrawDeck(const AFlightPilot& Pilot, float Scale)
         }
         if (I == INDEX_NONE)
         {
-            const FLinearColor Surface(.012f, .046f, .072f, .99f);
-            Box(X,Y,146,DeckUI::Tile,bFocus ? Edge : Surface);
-            Box(X,Y,146,3,bFocus ? Amber : bActive ? Blue : Edge);
-            Label(A == D::Empty ? TEXT("Clear slot") : DeckUI::Names[A], X+73, Y+24, bFocus ? Amber : White, .5f, .8f);
-            if (A == D::Empty) Detail = TEXT("Remove action");
-            Label(Detail, X+73, Y+47, bLow ? Amber : bActive ? Blue : Faint, .5f,.9f);
+            const Station::Rect Area{X,Y,146,DeckUI::Tile};
+            const bool Equipped=bActive && !bLow;
+            K.Tile(Area,Equipped);
+            Motion->Track(Area,false,A==D::Kite1);
+            const bool HasArt=bPulse || bKite || bRook;
+            if (HasArt)
+            {
+                const int Index=bPulse ? A-D::Pulse1 : bKite ? A-D::Kite1+4 : A-D::RookS+8;
+                if (AmmoIcons.IsValidIndex(Index) && AmmoIcons[Index])
+                    DrawTexture(AmmoIcons[Index],(X+6+K.Shift)*Scale,(Y+13)*Scale,42*Scale,42*Scale,0,0,1,1,
+                        FLinearColor::White.CopyWithNewOpacity(K.Opacity*(bLow ? .45f : 1.f)));
+            }
+            const double Centre=X+(HasArt ? 94 : 73), Room=HasArt ? 91 : 134;
+            K.Text(A==D::Empty ? TEXT("Clear slot") : DeckUI::Names[A],Centre,Y+22,bLow ? Faint : White,19,.5,0,Room,true);
+            if (A==D::Empty) Detail=TEXT("Remove action");
+            K.Text(Detail,Centre,Y+46,bLow ? K.Disabled : Equipped ? Amber : Faint,18,.5,0,Room);
             return;
         }
         if (!Deck.bOpen)
         {
-            const FLinearColor Highlight(1.f,.31f,.012f);
-            const auto Border = bFocus ? Blue : bActive ? Highlight : FLinearColor(.13f,.19f,.24f);
-            const auto Fill = bActive ? FLinearColor(.069f,.022f,.002f,.87f) : FLinearColor(.001f,.004f,.009f,.84f);
+            if (Deck.bPicker && Deck.Assign==I) Motion->Track({X,Y,DeckUI::FlightWidth,DeckUI::FlightHeight},true);
+            const bool bDry = (bPulse || bKite || bRook || A == D::Single) && bLow;
+            if (bDry) bActive = false;
+            const auto Highlight = Art.Amber;
+            const auto Border = bFocus && !bDry ? Blue : bActive ? Highlight : Art.Line;
+            const auto Fill = bActive ? FLinearColor(.032f,.012f,.002f,.90f) : Art.Shadow.CopyWithNewOpacity(.965f);
             constexpr float Width = DeckUI::FlightWidth, Height = DeckUI::FlightHeight;
             const auto Line = [&](float X1, float Y1, float X2, float Y2, FLinearColor Tint, float Weight)
             {
-                DrawLine((X+X1)*Scale, (Y+Y1)*Scale, (X+X2)*Scale, (Y+Y2)*Scale, Tint, FMath::Max(1.f,Weight*Scale));
+                Art.Stroke({X+X1,Y+Y1},{X+X2,Y+Y2},Tint,Weight);
             };
-            const float Weight = bFocus || bActive ? 2.5f : 1.f;
-            Box(X,Y+9,Width,Height-18,Fill);
-            Box(X+9,Y,Width-9,9,Fill);
-            Box(X,Y+Height-9,Width-9,9,Fill);
-            Line(0,9,9,0,Border,Weight);
-            Line(9,0,Width,0,Border,Weight);
-            Line(Width,0,Width,Height-9,Border,Weight);
-            Line(Width,Height-9,Width-9,Height,Border,Weight);
-            Line(Width-9,Height,0,Height,Border,Weight);
-            Line(0,Height,0,9,Border,Weight);
-            const FString Title = SlotLabel(I) + TEXT("  ") +
-                (A == D::Single ? TEXT("Rocket") : DeckUI::Names[A]);
-            float Run, FontHeight;
-            Canvas->TextSize(KeyFont,Title,Run,FontHeight);
-            Label(Title,X+40,Y+13,White,.5f,FMath::Min(.88f,72.f/Run));
+            const auto Action = A == D::Single ? TEXT("Rocket") : DeckUI::Names[A];
+            const bool bSplit = Pilot.Menu.Pad.bActive && !Deck.bVertical && Deck.HudFactor() > 1.f;
+            const bool bArc = !Deck.bVertical && !Deck.WrapBar(Shown.Num());
+            const double Offset = bArc ? (X-Origin.X)/DeckUI::FlightPitch(false)-(Shown.Num()-1)*.5 : 0.;
+            const double Rise = 8.-.5*Offset*Offset;
+            const double Inset = Deck.HudFactor() == 1.f && bArc ? 2. : 0.;
+            const FVector2D Corner(X+Inset,Y+(Inset ? Rise : 0.));
+            const FVector2D Size(Width-2*Inset,Height);
+            if (Inset)
+            {
+                Y += Rise-3.;
+                const double Next = Offset+1.;
+                const double Step = DeckUI::FlightPitch(false);
+                if (Offset < (Shown.Num()-1)*.5)
+                    Art.Stroke(Corner+FVector2D(38.,100.),Corner+FVector2D(38.+Step,100.+.5*(Offset*Offset-Next*Next)),Art.Line);
+            }
+            if (bActive)
+                Art.Mask(1,Corner+Size*.5,Size*.74,Highlight.CopyWithNewOpacity(.27f));
+            Art.Plate(Corner,Size,9.,Fill,Border,bActive || (bFocus && !bDry) ? 2.4 : 1.);
+            if (bActive && bPulse && bArc && !Deck.bPicker && Corner.Y>=34.)
+            {
+                const double Side = Corner.X+105. < W ? 1. : -1.;
+                const auto Start = Corner+FVector2D(Side>0. ? 10. : Size.X-10.,-3.);
+                const auto Join = Start+FVector2D(Side*12.,-14.);
+                Art.Shade(Join+FVector2D(Side>0. ? -6. : -82.,-25.),{88.,28.},.54f);
+                Art.Stroke(Start,Join,Highlight,1.8);
+                Art.Stroke(Join,Join+FVector2D(Side*77.,0.),Highlight,1.8);
+                Art.Type(FString(Action).ToUpper(),Join+FVector2D(Side*5.,-10.),Art.Ink,14.,Side>0. ? 0. : 1.,2.,76.);
+            }
+            const float DetailY = Corner.Y+Size.Y-12.;
+            if (bSplit)
+            {
+                Label(SlotLabel(I),X+40,Y+14,Blue,.5f,.9f);
+                Label(A == D::Quartermaster ? TEXT("Ammo") : Action,X+40,Y+31,bActive ? Amber : White,.5f,.9f);
+                Y += 10;
+            }
+            else
+            {
+                const FString Title = SlotLabel(I) + TEXT("  ") + Action;
+                Art.Type(Title,{X+40,Y+15},bDry ? Art.Muted : Art.Ink,15.,.5,0.,Width-2*Inset-6,false);
+            }
             const auto Tint = bLow ? FLinearColor(.53f,.55f,.57f,.44f) : White;
             if (A == D::Single || bPulse || bKite || bRook)
             {
                 const int32 Index = (A == D::Single ? D::Kite1 + int32(Pilot.Kite) : A) - D::Pulse1;
                 if (auto* Icon = AmmoIcons[Index].Get())
-                    DrawTexture(Icon, (X+15)*Scale, (Y+22)*Scale, 50*Scale, 50*Scale, 0,0,1,1,Tint);
+                {
+                    const float Side = bSplit ? 36.f : 50.f;
+                    DrawTexture(Icon, (X+(40-Side*.5f))*Scale, (Y+(47-Side*.5f))*Scale, Side*Scale, Side*Scale, 0,0,1,1,Tint);
+                }
             }
             else if (A == D::Quartermaster || A == D::Regulator)
             {
@@ -1067,6 +1224,12 @@ void AFlightHUD::DrawDeck(const AFlightPilot& Pilot, float Scale)
                 Line(25,47,55,47,Tint,7);
             }
             else if (A == D::Empty) Label(TEXT("+"), X + 40, Y + 47, Faint, .5f, 1.4f);
+            else if (A == D::Launcher && Fight.capacity && (Fight.loading || Fight.launcherCooldown))
+            {
+                Label(FString::Printf(TEXT("%u / %u"),Fight.loaded,Fight.capacity),X+40,Y+45,Amber,.5f,1.08f);
+                Line(12,62,68,62,Edge,3.f);
+                Line(12,62,12+56.f*Fight.loaded/Fight.capacity,62,Amber,3.f);
+            }
             else
             {
                 Line(20,49,20,63,Tint,2);
@@ -1080,39 +1243,48 @@ void AFlightHUD::DrawDeck(const AFlightPilot& Pilot, float Scale)
                     Line(Shaft,30,Shaft+5,38,Tint,2);
                 }
             }
-            Label(Detail,X+40,Y+82,bLow ? FLinearColor(.87f,.39f,.35f) : White,.5f,.88f);
+            const auto DetailTint = bDry ? FLinearColor(FColor(203,133,129)) : bLow ? Art.Muted : Art.Ink;
+            Art.Type(Detail,{X+40,DetailY},DetailTint,16.,.5,0.,Width-10.,false);
             return;
         }
-        Box(X,Y,DeckUI::Tile,DeckUI::Tile,bFocus || bActive ? Edge : Ink);
-        Box(X,Y,DeckUI::Tile,3,bFocus ? Amber : bActive ? Blue : Edge);
-        Label(SlotLabel(I), X+34, Y+14, bFocus ? Amber : Blue, .5f, .8f);
+        const Station::Rect Slot{X,Y,DeckUI::Tile,DeckUI::Tile};
+        Motion->Track(Slot,Deck.Page==D::Shortcuts && Deck.Row==I);
+        K.Tile(Slot,bFocus);
+        K.Text(SlotLabel(I),X+34,Y+14,bFocus ? Amber : Faint,17,.5,0,60,true);
         static constexpr const TCHAR* Short[] = {TEXT("-"),TEXT("Pulse I"),TEXT("Pulse II"),TEXT("Pulse III"),TEXT("Pulse IV"),
             TEXT("Kite I"),TEXT("Kite II"),TEXT("Kite III"),TEXT("Kite IV"),TEXT("Rook S"),TEXT("Rook H"),
             TEXT("Fire"),TEXT("Rack"),TEXT("Unload"),TEXT("Hull"),TEXT("Guard"),TEXT("Ammo"),TEXT("Boost")};
         static_assert(UE_ARRAY_COUNT(Short) == D::ShortcutCount);
-        Label(Short[A], X+34, Y+34, bActive ? Blue : White, .5f, .81f);
-        Label(Detail, X+34, Y+54, bLow ? Amber : Faint, .5f, .78f);
+        K.Text(Short[A],X+34,Y+34,bActive && !bLow ? Amber : White,17,.5,0,60,true);
+        K.Text(Detail,X+34,Y+54,bLow ? K.Disabled : Faint,16,.5,0,60);
     };
+    if (!Deck.bOpen && !Deck.bVertical && !Deck.WrapBar(Shown.Num()))
+    {
+        const double Span = Shown.Num()*DeckUI::FlightPitch(false);
+        const auto Guide = [&](double T) { return Origin+FVector2D(Span*T,DeckUI::FlightHeight+5.-11.*FMath::Square(T*2.-1.)); };
+        for (int32 I=0; I<24; ++I) Art.Stroke(Guide(I/24.),Guide((I+1)/24.),Art.Line.CopyWithNewOpacity(.7f));
+    }
     for (int32 Tile = 0; Tile < Shown.Num(); ++Tile)
     {
         const int32 I = Shown[Tile];
-        const float Pitch = Deck.bOpen ? DeckUI::Pitch : DeckUI::FlightPitch(Deck.bVertical);
-        const float AtX = Origin.X + (Deck.bVertical ? 0.f : Pitch * Tile);
-        const float AtY = Origin.Y + (Deck.bVertical ? Pitch * Tile : 0.f);
+        const auto At = Origin + DeckUI::TileOffset(Tile,Deck.bVertical,Deck.bOpen,
+            !Deck.bOpen && Deck.WrapBar(Shown.Num()));
         const bool bFocus = Deck.bOpen ? Deck.Page == D::Shortcuts &&
             (Hover == I || (!Deck.Drag.bMoving && Deck.Row == I)) : Hover == I || Deck.Assign == I;
-        DrawTile(I, Deck.Slots[I], AtX, AtY, bFocus);
+        DrawTile(I, Deck.Slots[I], At.X, At.Y, bFocus);
     }
     if (!Deck.bOpen)
     {
         const auto BarBox = Deck.BarBounds(W, H, Shown.Num());
         const auto Plus = DeckUI::Plus(BarBox, Deck.bVertical, W);
-        Box(Plus.Min.X,Plus.Min.Y,42,42,Plus.IsInside(Mouse) ? Edge : Ink);
+        Art.Plate(Plus.Min,Plus.GetSize(),4.,Plus.IsInside(Mouse) ? Edge : Ink,Art.Line);
         Label(Deck.bPicker ? TEXT("x") : TEXT("+"),Plus.GetCenter().X,Plus.GetCenter().Y,Blue,.5f,1.35f);
         if (!Deck.bPicker) return;
-        const auto Popup = DeckUI::Popup(BarBox, Deck.bVertical, W, H);
-        Box(Popup.X,Popup.Y,772,360,Ink);
-        Box(Popup.X,Popup.Y,772,3,Blue);
+        const auto Area=Deck.PickerBounds(W,H,Shown.Num());
+        const auto Popup=Area.Min;
+        const auto Picker=Bounds(Area);
+        K.Glass(Picker);
+        K.Box({Popup.X,Popup.Y,4,52},Amber);
         Label(Deck.Assign == INDEX_NONE ? FString(TEXT("Click an action to use it now, or select a slot to assign.")) :
             FString::Printf(TEXT("Assign to slot %02d    /    Click that slot again to cancel"),Deck.Assign + 1),
             Popup.X+16,Popup.Y+28,White);
@@ -1122,20 +1294,12 @@ void AFlightHUD::DrawDeck(const AFlightPilot& Pilot, float Scale)
             const auto Cell = DeckUI::LiveTile(Popup, A);
             DrawTile(INDEX_NONE, A, Cell.Min.X, Cell.Min.Y, Cell.IsInside(Mouse));
         }
+        Motion->Finish(Picker);
         return;
     }
     const auto Panel = DeckUI::Panel(W, H, Deck.bVertical);
     const float X = Panel.Min.X, Y = Panel.Min.Y;
-    Box(X,Y,Panel.GetSize().X,Panel.GetSize().Y,Ink);
-    Box(X,Y,Panel.GetSize().X,3,Blue);
-    Label(TEXT("COCKPIT"),X+36,Y+46,White,0,1.7f);
-    Label(Pilot.Menu.Pad.bActive ? TEXT("B    Save and close") : TEXT("F5   Save and close"),X+784,Y+46,Faint,1);
-    for (int32 I = 0; I < D::Pages; ++I)
-    {
-        const auto Tab = DeckUI::Tab(Panel.Min, I);
-        Box(Tab.Min.X,Tab.Min.Y,Tab.GetSize().X,Tab.GetSize().Y,I==Deck.Page ? Edge : FLinearColor(.01f,.038f,.058f));
-        Label(DeckUI::Titles[I],Tab.GetCenter().X,Tab.GetCenter().Y,I==Deck.Page ? Blue : Faint,.5f);
-    }
+    Header(Bounds(Panel));
     if (Deck.Page == D::Shortcuts)
     {
         Label(Pilot.Menu.Pad.bActive ? TEXT("Up / Down    Slot      Left / Right    Assign      X    Clear") : TEXT("Drag an action to a slot or drag between slots to swap."), X+36, Y+157, White);
@@ -1146,7 +1310,8 @@ void AFlightHUD::DrawDeck(const AFlightPilot& Pilot, float Scale)
         }
         const auto Rotate = DeckUI::Rotate(Panel.Min);
         const bool bRotate = Deck.Row == 10 || Rotate.IsInside(Mouse);
-        Box(Rotate.Min.X, Rotate.Min.Y, Rotate.GetSize().X, Rotate.GetSize().Y, bRotate ? Edge : Ink);
+        Motion->Track(Bounds(Rotate),Deck.Row==10);
+        K.Tile(Bounds(Rotate),bRotate);
         Label(Deck.bVertical ? TEXT("Vertical    /    Rotate") : TEXT("Horizontal    /    Rotate"),
             Rotate.GetCenter().X, Rotate.GetCenter().Y, bRotate ? Amber : Blue, .5f);
         if (Deck.Row < 10)
@@ -1168,9 +1333,12 @@ void AFlightHUD::DrawDeck(const AFlightPilot& Pilot, float Scale)
                 Value = Deck.bListening && Deck.Row == I ? TEXT("Press a key") : Deck.Keys[I].GetDisplayName().ToString();
             }
             if (Deck.Page == D::Video) Deck.DescribeVideo(I, Name, Value);
-            if (Deck.Row == I) { Box(X+36,Top,744,41,Edge); Box(X+36,Top,3,41,Blue); }
-            Label(Name,X+54,Top+20,Deck.Row == I ? White : Faint);
-            Label(Value,X+758,Top+20,Deck.Row == I ? Blue : White,1);
+            const Station::Rect Row{X+36,Top,744,41};
+            Motion->Track(Row,Deck.Row==I,I==Start+2);
+            K.Tile(Row,Deck.Row==I);
+            K.Text(Name,X+54,Top+20,Deck.Row==I ? Amber : White,21,0,0,366);
+            K.Plate({X+433,Top+5,335,31},K.Field,K.LineColor,5);
+            K.Text(Value,X+601,Top+20,Deck.Row==I ? Amber : White,20,.5,.5,316,true);
         }
     }
     const TCHAR* Help[] = {TEXT("Enter to bind a key or mouse button. Existing bindings swap."),
@@ -1200,13 +1368,15 @@ void AFlightHUD::DrawDeck(const AFlightPilot& Pilot, float Scale)
     if (Deck.bReadFailed) Guidance = TEXT("Invalid settings were reset. Review the keys and save with F5.");
     if (Deck.bSaveFailed) Guidance = TEXT("Last save failed. Check access to Cockpit.ini and press F5 to retry.");
     if (!Deck.Note.IsEmpty()) Guidance = Deck.Note;
-    Label(Guidance,X+36,Y+565,!Deck.Note.IsEmpty() || Deck.bSaveFailed || Deck.bReadFailed ? Amber : Blue);
+    K.Text(Guidance,X+36,Y+565,!Deck.Note.IsEmpty() || Deck.bSaveFailed || Deck.bReadFailed ? K.Loss : Amber,20,0,0,744);
     Box(X+36,Y+597,744,1,Edge);
-    Label(Deck.Page == D::Video ? (Pilot.Menu.Pad.bActive ?
+    K.Text(Deck.Page == D::Video ? (Pilot.Menu.Pad.bActive ?
         TEXT("Y   Reset graphics and HUD size, keep window mode and resolution") :
         TEXT("Home   Reset graphics and HUD size, keep window mode and resolution")) :
-        TEXT("Tab   Next page       Up / Down   Select       Home   Reset page"),X+36,Y+624,Faint);
+        Pilot.Menu.Pad.bActive ? TEXT("LB / RB   Page      D-pad   Select") :
+        Deck.bListening ? TEXT("Esc   Cancel binding") : TEXT("Tab   Next page       Up / Down   Select       Home   Reset page"),X+36,Y+624,Faint,19,0,0,629);
     Label(FString::Printf(TEXT("%d / %d"),Deck.Row+1,Count),X+780,Y+624,White,1);
+    Motion->Finish(Bounds(Panel));
     if (Deck.Drag.bMoving)
     {
         const double Width = Deck.Drag.Slot == INDEX_NONE ? 146. : DeckUI::Tile;
@@ -1394,6 +1564,16 @@ bool FDeckTest::RunTest(const FString& Parameters)
         Restored.Percent[D::Radar] == 100 && Restored.Ratio[D::Radar].X == -1 &&
         !Restored.ShouldShow(D::Radar,0) && !Restored.ShouldShow(D::Destination,0) && !Restored.ShouldShow(D::Tips,0) &&
         Restored.ShouldShow(D::Target,0,true) && Restored.ShouldShow(D::Radar,DorbitFlight::Campaign::index("survey_run")));
+    const int32 Survey = DorbitFlight::Campaign::index("survey_run");
+    const int32 Veteran = DorbitFlight::Campaign::index("black_box");
+    TestTrue(TEXT("Teach through the opening combat lessons"), Restored.ShouldShow(D::Tips,Survey) &&
+        Restored.ShouldShow(D::Tips,Veteran-1) && !Restored.ShouldShow(D::Tips,Veteran));
+    D Hints;
+    Hints.Introduction = Veteran;
+    Hints.Toggle(D::Tips);
+    TestTrue(TEXT("Explicit hints survive graduation"), Hints.ShouldShow(D::Tips,Veteran));
+    Hints.Toggle(D::Tips);
+    TestFalse(TEXT("Hidden hints stay hidden during lessons"), Hints.ShouldShow(D::Tips,Survey));
     Restored.Toggle(D::Radar);
     TestTrue(TEXT("Early show overrides introduction"), Restored.ShouldShow(D::Radar,0));
     Restored.Toggle(D::Radar);
@@ -1432,19 +1612,32 @@ bool FDeckTest::RunTest(const FString& Parameters)
         !Restored.bReadFailed && Restored.FrameLimit == 121 && Restored.WindowType == 0 &&
         Restored.WindowPreset == 0 && Restored.VSyncChoice == 1 && Restored.RenderIndex == 2 &&
         FMath::IsNearlyEqual(Restored.HudFactor(), 1.15f));
+    {
+        D Small;
+        Small.SetViewport(1280,720);
+        TestTrue(TEXT("At 720p Auto floors one UI unit at one screen pixel"),
+            FMath::IsNearlyEqual(Small.HudFactor(),1.25f,.001f));
+        Small.SetViewport(960,600);
+        const auto Short = Small.GaugeBounds(1152.,720.,0.);
+        TestTrue(TEXT("Short canvas reserves 112 units plus speed"),
+            FMath::IsNearlyEqual(Short.GetSize().Y,152.*1.2,.001));
+        Small.SetViewport(2560,1440);
+        TestTrue(TEXT("High resolution keeps the full 1080p design"),Small.HudFactor() == 1.f);
+    }
     for (int32 Index = 0; Index < 5; ++Index)
     {
         D LayoutDeck;
         LayoutDeck.HudIndex = Index;
         const float Zoom = LayoutDeck.HudFactor();
-        const FFlightLayout Layout{1920.f / Zoom, 1080.f / Zoom, 54.f, Zoom > 1.f};
+        const FFlightLayout Layout{1920.f / Zoom, 1080.f / Zoom, 54.f, Zoom > 1.f, LayoutDeck.WrapBar(10)};
         const float TextZoom = 1.6f / FMath::Max(1.f, Zoom);
         const float RadioEnd = Layout.CommsTop(TextZoom) + 56 + 96 * TextZoom;
-        const float Ratio = Zoom / LayoutDeck.BarFactor();
+        const float Ratio = Zoom / LayoutDeck.BarFactor(10);
         const auto Bar = LayoutDeck.BarBounds(Layout.W * Ratio, Layout.H * Ratio, 10);
         const auto Strip = Layout.HintOrigin(), End = Strip + Layout.HintSize();
-        TestTrue(TEXT("Two hint rows fit below ten slots, between dial and target"),
-            Strip.Y > Bar.Max.Y / Ratio && Strip.X > 486 && End.X < Layout.W - 414 && End.Y <= Layout.H - 11);
+        TestTrue(TEXT("Hints clear ten slots and fit between dial and target"),
+            (Layout.StackedHints ? Strip.X > (Bar.Max.X+46)/Ratio : Strip.Y > Bar.Max.Y/Ratio) &&
+            Strip.X > 486 && End.X < Layout.W - 414 && End.Y <= Layout.H - 11);
         TestTrue(TEXT("Full hints at Auto or smaller fit below the bar"), Layout.Enlarged ||
             (Layout.H - 82 > Bar.Max.Y / Ratio && Layout.W * .5 - 470 > 486));
         TestTrue(TEXT("Full bar and lesson clear the gauge"), Bar.Min.X / Ratio > 486 &&
@@ -1453,6 +1646,65 @@ bool FDeckTest::RunTest(const FString& Parameters)
             Layout.Left + Layout.CommsWidth(TextZoom) + 22 < Layout.W * .5f - 16 &&
             RadioEnd < Layout.H - 304);
         TestTrue(TEXT("Ammo and target do not overlap"), Layout.RightRow(635) < Layout.TargetBase() - 125);
+        for (int32 Count : {3,9,10})
+        {
+            D Loadout;
+            Loadout.HudIndex = Index;
+            Loadout.PreviewCount = Count;
+            const double Unit = Loadout.BarFactor(Count);
+            const auto Tiles = Loadout.BarBounds(1920/Unit,1080/Unit,Count);
+            const FBox2D Drawn(Tiles.Min*Unit,Tiles.Max*Unit);
+            const auto Reserved = Loadout.BarFootprint(1920/Unit,1080/Unit,Count);
+            const FBox2D Footprint(Reserved.Min*Unit,Reserved.Max*Unit);
+            const auto Dial = Loadout.LayoutBounds(D::Speed,1920,1080);
+            const auto Lock = Loadout.LayoutBounds(D::Target,1920,1080);
+            const auto Legend = Loadout.LayoutBounds(D::Tips,1920,1080);
+            const FBox2D Hull(FVector2D(880,685),FVector2D(1550,855));
+            const bool bWrap = Zoom > 1.f && Count > 5;
+            TestTrue(TEXT("Small loadouts grow, full loadouts keep full size in five columns"),
+                FMath::IsNearlyEqual(Unit,double(bWrap ? 1.f : FMath::Min(Zoom,1.26f)),.001) &&
+                Tiles.GetSize().Equals({86.*(bWrap ? 5 : Count),bWrap ? 194. : 94.},.001));
+            TestTrue(TEXT("Quickslots and plus clear the hull, dial, lock and legend"),
+                !Footprint.Intersect(Hull) && !Footprint.Intersect(Dial) &&
+                !Footprint.Intersect(Lock) && !Footprint.Intersect(Legend));
+            if (Zoom <= 1.f)
+                TestTrue(TEXT("Single row anchor includes add button on the starter row"),
+                    Tiles.Min.Equals({(1920/Unit-Count*86.)*.5-(Count==9 && Zoom==1.f ? 18. : 0.),1080/Unit-188.},.001));
+            D::FSlots Order;
+            for (int32 I = 0; I < Count; ++I) Order.Add(I);
+            for (int32 I = 0; I < Count; ++I)
+            {
+                const auto Centre = Tiles.Min + FVector2D(40+86*(bWrap ? I%5 : I),47+(bWrap ? 100*(I/5) : 0));
+                TestEqual(TEXT("Visible order is left to right then top to bottom"),
+                    Loadout.HitSlot(Order,Centre,1920/Unit,1080/Unit), I);
+            }
+            if (bWrap)
+            {
+                TestEqual(TEXT("Horizontal gutter between rows is empty"),
+                    Loadout.HitSlot(Order,Tiles.Min+FVector2D(40,97),1920/Unit,1080/Unit),INDEX_NONE);
+                TestEqual(TEXT("Partly filled last row"),
+                    Loadout.HitSlot(Order,Tiles.Min+FVector2D(384,147),1920/Unit,1080/Unit),Count == 10 ? 9 : INDEX_NONE);
+            }
+            Loadout.bOpen = true;
+            Loadout.Page = D::Instruments;
+            Loadout.Row = D::Bar;
+            const auto Preview = Loadout.LayoutBounds(D::Bar,1920,1080);
+            TestTrue(TEXT("Layout preview matches flight"), Preview.Min.Equals(Drawn.Min,.01) && Preview.Max.Equals(Drawn.Max,.01));
+            if (bWrap)
+            {
+                const auto Grab = DeckUI::PreviewOrigin(1920,1080) +
+                    (Drawn.Min+FVector2D(40,147))*DeckUI::PreviewScale(1920,1080);
+                Loadout.LayoutPointer(Grab,1920,1080,true,true,false);
+                Loadout.LayoutPointer(Grab-FVector2D(0,64),1920,1080,false,false,true);
+                const auto Moved = Loadout.LayoutBounds(D::Bar,1920,1080);
+                Loadout.bOpen = false;
+                TestTrue(TEXT("Drag from second row and keep the saved anchor in flight"),
+                    Moved.Min.Y < Drawn.Min.Y-80 && Loadout.BarBounds(1920,1080,Count).Min.Equals(Moved.Min,.01));
+                Loadout.Resize(D::Bar,80);
+                TestTrue(TEXT("A manual percentage still scales both rows"),
+                    FMath::IsNearlyEqual(Loadout.BarFactor(Count),.8f,.001f));
+            }
+        }
         TestTrue(TEXT("Room for three hunts"), Layout.Enlarged ?
             Layout.HuntRow() + 58 < Bar.Min.Y / Ratio :
             RadioEnd + 10 < Layout.HuntRow() && Layout.HuntRow() + 58 < Layout.H - 304);

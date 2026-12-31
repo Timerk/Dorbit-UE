@@ -17,3 +17,6 @@
   For asset changes report the new payload size, the game reference that needs
   the asset, redistribution rights and how you tested it. If a limit blocks
   the work, explain the cost before changing the policy.
+- For ships, places, effects or HUD art, follow the
+  [visual direction](Unreal/VISUAL_DIRECTION.md) and the
+  [visual development skill](.agents/skills/aaa-visual-development/SKILL.md).

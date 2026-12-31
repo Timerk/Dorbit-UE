@@ -8,9 +8,32 @@
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
 
+// Read only the saved snapshot for Overview. No writer, simulation or guest
+// session until the pilot actually chooses an offline action.
+void AFlightPilot::PreviewGuest()
+{
+    using namespace DorbitFlight;
+    PilotAccount Preview;
+    if (!IsMenuCheck() && !Menu.Path.IsEmpty())
+    {
+        const auto Path = FFlightLink::ProfileRoot(false)/TEXT("Offline/guest.profile");
+        StationProfile Saved;
+        if (ProfileFile{TCHAR_TO_UTF8(*Path),ProfileKind::Offline}.load(Saved) == StationResult::Ok)
+            Preview.profile = Saved;
+    }
+    Preview.describe(Combat.View);
+    const auto Stats = shipStats(Preview.profile);
+    Combat.View.credits = Preview.profile.credits;
+    Combat.View.pilotHull = Stats.hull;
+    Combat.View.pilotShield = Stats.generators.shield;
+    Combat.View.cargo = int32(cargoUnits(Preview.profile.cargo));
+    Combat.View.lasers = Stats.lasers;
+}
+
 // Commands, selection and receipts belong to one authority only.
 void AFlightPilot::ResetSessionControls()
 {
+    Console.pending = -1;
     Radio.Clear();
     Menu.bOpen = Menu.bReleasing = false;
     Menu.bCanReturn = Menu.bRequestReturn = false;
@@ -89,12 +112,70 @@ bool AFlightPilot::PollLaunch(APlayerController& PC, float Seconds)
         MainMenu.bReleasing = FlightControlsHeld(PC);
         return true;
     }
+    const int Hit = ConsoleHit;
+    const bool bPanel = Hit >= 0 && (Hit < int(Station::Overview) || Hit == Station::Modules ||
+        Hit == Station::Robots || Hit == Station::Forecast);
+    if (Hit == -2 && !Joining && !MainMenu.Visible()) return true;
+    if (Hit == Station::Settings && !Menu.bOpen)
+    {
+        Menu.bOpen = true;
+        Menu.Row = FFlightMenu::Sensitivity;
+        return true;
+    }
+    if (Hit >= 0 && Menu.bOpen)
+    {
+        if (Menu.Pad.bSettings) return true;
+        Menu.bOpen = false;
+        Menu.ReturnUntil = 0.;
+        if (Hit == Station::Settings) return true;
+    }
+    if (Hit == Station::Back && bStation && !MainMenu.Visible())
+    {
+        bStation = bForecast = bCollectors = false;
+        EquipmentQuantity = 1;
+        ConfirmChapter = INDEX_NONE;
+        ServicePointer = {};
+        return true;
+    }
+    if (Hit == Station::Overview && !MainMenu.Visible())
+    {
+        bStation = false;
+        if (!FirstFlight.InConsole() && MainMenu.bEnabled) MainMenu.Open(Page::Home);
+        return true;
+    }
+    if (Hit == Station::Connection || Hit == Station::Quit || Hit == Station::Reset)
+    {
+        if (!MainMenu.bEnabled || Joining) return true;
+        bStation = false;
+        MainMenu.Open(Page::Home);
+    }
+    if (bPanel && !MainMenu.Visible())
+    {
+        if (!FirstFlight.InConsole() || Drive.Ship.docked) OpenConsolePanel(Hit);
+        return true;
+    }
     if (!MainMenu.Visible())
     {
-        if (!Menu.RequestsMainMenu(PC))
+        if (!MainMenu.bEnabled || !Menu.RequestsMainMenu(PC))
         {
             if (!FirstFlight.InConsole() || bStation || Trade.open) return false;
-            PollPreflight(PC);
+            if (Console.pending >= 0 && !Action)
+            {
+                const int Target = Console.pending;
+                Console.pending = -1;
+                if (Target == Station::Partner && !Link) ToggleEscort();
+                else if (Drive.Ship.docked && !bSaveError && !Combat.View.rescue)
+                {
+                    if (Target == Station::Start)
+                    {
+                        FirstFlight.Stage = FFirstFlight::EStage::Departing;
+                        PreflightOrder(DorbitFlight::Launch);
+                    }
+                    else if (Target == Station::Partner) Menu.Pad.bTrade = true;
+                    else OpenConsolePanel(Target);
+                }
+            }
+            else PollPreflight(PC);
             // Give TradeInput exclusive control on the opening frame, including A or LT.
             return !Menu.Pad.bTrade;
         }
@@ -108,7 +189,12 @@ bool AFlightPilot::PollLaunch(APlayerController& PC, float Seconds)
         return true;
     }
 
-    const Choice Selected = MainMenu.Poll(PC, Menu.Pad, Link.IsValid(), Link.IsValid() || Solo.IsValid(), CanResetGuest());
+    const bool bVisit = bPanel || Hit == Station::Partner || Hit == Station::Overview ||
+        (MainMenu.Page == Page::Home && (PC.WasInputKeyJustPressed(EKeys::Right) || Menu.Pad.Horizontal>0));
+    const bool bStart = MainMenu.Page == Page::Home && !bVisit && (Hit == Station::Start ||
+        (!MainMenu.Row && (PC.WasInputKeyJustPressed(EKeys::Enter) || Menu.Pad.Navigate(EKeys::Enter))));
+    const Choice Selected = Hit == -2 ? Choice::None : bVisit ? Choice::Play : MainMenu.Poll(PC, Menu.Pad, Link.IsValid(),
+        Link.IsValid() || Solo.IsValid(), CanResetGuest(),Hit);
     if (Selected != Choice::None) Menu.Play(&PC, FFlightMenu::ECue::Click);
     switch (Selected)
     {
@@ -160,6 +246,13 @@ bool AFlightPilot::PollLaunch(APlayerController& PC, float Seconds)
             bStation = false;
             if (FirstFlight.Begin(Drive.Ship.docked != 0)) PreflightOrder(DorbitFlight::Dock);
         }
+        if (FirstFlight.InConsole())
+        {
+            if (bStart) Console.pending = Station::Start;
+            else if (bPanel || Hit == Station::Partner) Console.pending = Hit;
+        }
+        else if (bPanel) OpenConsolePanel(Hit);
+        else if (Hit == Station::Partner && !Link) ToggleEscort();
         MainMenu.Open(Page::Closed);
         break;
     case Choice::Settings:
