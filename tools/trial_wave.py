@@ -1,7 +1,6 @@
 """Share one existing FIFO slot among compatible jobs from independent worktrees."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-import ctypes
 import json
 import os
 from pathlib import Path
@@ -12,13 +11,10 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools import trial_queue
+from tools import lane, trial_queue
 from Unreal import import_cache, quick_checks, radio_bank, trial
 
-# Minimum CPU and free MiB estimates, in addition to the desktop reserve.
-COST = {"python": (1, 512), "logic": (1, 1536), "build": (2, 4096),
-        "headless": (2, 5120), "render": (3, 7168), "exclusive": (3, 7168)}
-LIMIT = {"python": 3, "logic": 1, "build": 1, "headless": 1, "render": 1, "exclusive": 1}
+COST, LIMIT = lane.COST, lane.LIMIT
 SMALL_TESTS = ("test_import_cache", "test_agent_workloads", "test_service_probe", "test_unreal_trial")
 
 
@@ -27,36 +23,16 @@ def classify(args):
         return "python"
     if "--then" in args or trial_queue.stages(args) != [args]:
         raise ValueError("Use one task per job")
-    if args == ["check", "--logic"]:
-        return "logic"
-    if args == ["check", "--headless"]:
-        return "headless"
-    if args == ["build"]:
-        return "build"
-    # Fail closed for new and ambiguous options, including argparse abbreviations.
-    if args in (["check", "--preview"], ["check", "--menu"], ["check", "--catalog"]):
-        return "render"
     if args[:2] == ["check", "--menu-pages"]:
         if not args[2:] or set(args[2:]) - set(trial.PREVIEW_PAGES) or len(set(args[2:])) != len(args[2:]):
             raise ValueError("Expected distinct station page names")
-        return "render"
-    return "exclusive"
+    # Fail closed for new and ambiguous options, including argparse abbreviations.
+    task = lane.trial_role(args)
+    return task[0] if task else "exclusive"
 
 
 def capacity():
-    cores = os.cpu_count() or 1
-    if os.name == "nt":
-        def sample():
-            idle, kernel, user = (ctypes.c_uint64() for _ in range(3))
-            if not ctypes.windll.kernel32.GetSystemTimes(
-                    ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
-                raise OSError("Cannot sample CPU usage")
-            return idle.value, kernel.value + user.value
-        idle, total = sample()
-        time.sleep(.4)
-        later, end = sample()
-        cores = min(cores, cores * (later - idle) // max(1, end - total))
-    return max(0, cores - 2), quick_checks.available_mib() - 6000
+    return max(0, lane.idle_cores() - lane.RESERVE_CORES), quick_checks.available_mib() - lane.RESERVE_MIB
 
 
 def select(jobs, cores, memory):
@@ -79,12 +55,12 @@ def select(jobs, cores, memory):
         roles.append(role)
         cores -= cpu
         memory -= mib
-        if role == "exclusive" or len(chosen) == 4:
+        if role == "exclusive" or len(chosen) == lane.MAX_JOBS:
             break
     heavy = sum(role not in ("logic", "python") for role in roles)
     # Share the remaining headroom across simultaneous editor and build processes.
     extra = min(cores, max(0, memory) // 1536)
-    workers = min(8, int(os.environ.get("DORBIT_WORKERS", "8")), 2 + extra // max(1, heavy))
+    workers = min(lane.MAX_WORKERS, int(os.environ.get("DORBIT_WORKERS", "8")), 2 + extra // max(1, heavy))
     if workers < 1:
         raise ValueError("DORBIT_WORKERS must be positive")
     return chosen, workers
