@@ -513,6 +513,23 @@ class SharedLaneTests(unittest.TestCase):
         self.finish("menu")
         self.finish("logic")
 
+    def test_import_needs_more_memory_than_other_rendering(self):
+        self.capacity(10, 11000)
+        for name, args, tree in (("menu", "check --menu", "a"), ("prepare", "prepare", "c")):
+            self.submit(name, tree, *args.split())
+            if name == "prepare":
+                self.end("prepare.prepare")
+            self.started(name + ".build")
+            self.submit(name + "-logic", tree + "-logic", "check", "--logic")
+            self.started(name + "-logic.logic")
+            self.end(name + ".build")
+            if name == "menu":
+                self.started("menu.render")
+            else:
+                self.waiting("prepare.render")
+            self.finish(name + "-logic")
+            self.finish(name)
+
     def test_resource_pressure(self):
         self.capacity(10, -1)
         self.submit("build", "a", "build")

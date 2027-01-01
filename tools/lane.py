@@ -36,13 +36,14 @@ RESERVE_CORES, RESERVE_MIB = 2, 6000
 
 # Minimum CPU and free MiB estimates, in addition to the desktop reserve. trial_wave.py shares these.
 COST = {"python": (1, 512), "logic": (1, 1536), "prepare": (2, 4096), "build": (2, 4096),
-        "headless": (2, 5120), "render": (3, 7168), "exclusive": (3, 7168)}
+        "headless": (2, 5120), "render": (3, 7168), "import": (3, 10240), "exclusive": (3, 7168)}
 LIMIT = {"python": 3, "logic": 1, "prepare": 1, "build": 1, "headless": 1, "render": 1, "exclusive": 1}
 MAX_JOBS, MAX_WORKERS = 4, 8
 
 # Tasks with a fixed time step or no rendering: the role if the whole task runs as one stage, its stages
 # in order, and the functions and files that decide what it starts beyond LAUNCHERS.
-# The scene export and voice bank use headless Godot and Git only. The import needs the renderer.
+# The scene export and voice bank use headless Godot and Git only. The import takes the renderer, but a full
+# one peaked at 9.1 GiB in the editor alone. Its larger estimate is COST["import"].
 PREPARE = ("exclusive", ("prepare", "build", "render"),
            ("prepare", "export", "import_assets",
             "Unreal/radio_bank.py", "tools/export_scene.py", "tools/scene_cache.py"))
@@ -312,7 +313,7 @@ def capacity():
     return max(0, idle_cores() - RESERVE_CORES), available_mib() - RESERVE_MIB
 
 
-def allot(stage, ticket, peers):
+def allot(stage, ticket, peers, cost):
     """Return a claim on one stage now, or None and what we are waiting for."""
     running = {peer: claim for peer, claim in peers.items() if claim["uses"]}
     used = [claim["uses"] for claim in running.values()]
@@ -335,7 +336,7 @@ def allot(stage, ticket, peers):
         return slot, None
     # New stages have not reached their peak yet. Keep the whole group within what was free
     # before its first stage, and check the current load as well.
-    cpu, mib = COST[stage]
+    cpu, mib = cost
     budget = [min(c["budget"][i] for c in running.values()) for i in (0, 1)] if running else [cores, memory]
     if (cpu > min(cores, budget[0] - sum(c["cpu"] for c in running.values())) or
             mib > min(memory, budget[1] - sum(c["mib"] for c in running.values()))):
@@ -364,7 +365,7 @@ def admit(ticket, command):
         for peer, claim in peers.items():
             if stages == ["exclusive"] or len(peers) >= MAX_JOBS or claim["checkout"] == checkout:
                 return None, f"behind {label(peer)}"
-        slot, why = allot(stages[0], ticket, peers)
+        slot, why = allot(stages[0], ticket, peers, COST[stages[0]])
         if not slot:
             return None, why
         # Clients of the previous launcher only read the role.
@@ -382,7 +383,8 @@ def advance(ticket, claim, stage):
     """Give up the finished stage and claim the next one. Unadmitted tickets never hold this back."""
     with deciding():
         peers = {other: read_claim(other) for other in tickets() if other != ticket}
-        slot, why = allot(stage, ticket, {peer: found for peer, found in peers.items() if found})
+        cost = COST["import" if stage == "render" and "prepare" in claim["stages"] else stage]
+        slot, why = allot(stage, ticket, {peer: found for peer, found in peers.items() if found}, cost)
         claim = dict(claim, **(slot or {"uses": None, "waits": stage, "alone": False}))
         publish(ticket, claim)
     return (claim if slot else None), why

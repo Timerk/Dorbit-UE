@@ -2159,7 +2159,8 @@ A joining stage needs its estimated CPU and memory from both the current
 load and the budget measured before the first stage of the group. Two
 logical processors and 6,000 MiB stay in reserve. If nothing else is running
 and a stage cannot fit within these estimates, it runs alone under the
-previous 6,000 MiB rule. Each stage receives its own `DORBIT_WORKERS` limit
+previous 6,000 MiB rule. An import is budgeted at 10,240 MiB, more than
+other rendering. Each stage receives its own `DORBIT_WORKERS` limit
 of up to eight, or less if you set a lower one. Builds keep the Unreal build
 mutex. The estimates cannot guarantee peak memory use.
 
