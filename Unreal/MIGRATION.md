@@ -990,6 +990,12 @@ The cockpit offers remappable shortcuts and instruments, a sector map,
 directional combat feedback and higher contrast readouts. The F5 picker
 supports mouse dragging, click assignment and keyboard controls.
 
+Every yard, ark and relay hull in M2 through M5 comes from the module
+generator in [the asset transfer notes](README.md#asset-transfer), as do
+the survey sites. Change a design there instead of scaling a kit part
+over its collider. The mills, transit gates and Outpost 01 keep their
+earlier art.
+
 The packaged RX 590 run previously attempted unsupported TSR compute
 permutations at startup. The D3D12 profile for that card disables
 global shader precaching while leaving material and component precaching

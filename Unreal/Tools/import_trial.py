@@ -3,6 +3,7 @@ from pathlib import Path
 import json
 import re
 import shutil
+import sys
 
 import unreal as ue
 
@@ -1059,6 +1060,44 @@ def docks():
 
 
 @effect
+def facility():
+    """One surface for every shipyard, ark and relay module. The paint carries its finish."""
+    mat = material("M_Facility")
+    # The modules are closed, so their hidden halves need no pixels.
+    mat.set_editor_property("two_sided", False)
+    usage(mat)
+    paint = node(mat, "VertexColor", -1300, -430)
+    skin = outputs(custom(mat, -550, Path(__file__).with_name("facility.hlsl").read_text(encoding="utf-8"),
+                          UV=node(mat, "TextureCoordinate", -1300, -250), Paint=paint, Tag=(paint, "A"),
+                          Baked=node(mat, "TextureCoordinate", -1300, -120, coordinate_index=1),
+                          Seed=node(mat, "PerInstanceRandom", -1300, 20),
+                          Atlas=map_texture(mat, SECTOR / "surfaces/plates_masks.png", 140, "MASKS"),
+                          Relief=map_texture(mat, SECTOR / "surfaces/plates_normal.png", 400, "MASKS"),
+                          Weather=map_texture(mat, SECTOR / "surfaces/weather.png", 660, "MASKS")),
+                   Metal=1, Rough=1, Open=1, Glow=3, Bump=3)
+    mirror = sky_reflection(mat, (skin, "Rough"), (skin, "Metal"), skin, (skin, "Open"))
+    lit = custom(mat, 500, """
+        // Distant works fade into the same air as the rock around them.
+        float reach = distance(WorldCM,Eye)*.00001;
+        return Glow + Mirror + Air.rgb*.7*(1.-exp2(-max(reach-.11,0.)*1.17));
+    """, Glow=(skin, "Glow"), Mirror=mirror, Air=sector_light(mat, "Air", 1960),
+        WorldCM=node(mat, "WorldPosition", -1540, 900), Eye=node(mat, "CameraPositionWS", -1540, 1110))
+    finish(mat, BASE_COLOR=skin, METALLIC=(skin, "Metal"), ROUGHNESS=(skin, "Rough"), NORMAL=(skin, "Bump"),
+           AMBIENT_OCCLUSION=(skin, "Open"), EMISSIVE_COLOR=lit)
+
+
+def facility_modules():
+    """Generate and import the station modules that SectorScenery.cpp assembles."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    import facilities
+    folder = ROOT / "build/ue59/facility"
+    skin = LIB.load_asset(f"{DEST}/M_Facility")
+    for name in facilities.build(folder):
+        if not ue.DorbitMeshLibrary.import_facility(str(folder / f"{name}.mesh"), name, skin):
+            raise RuntimeError(f"Failed to build {name}")
+
+
+@effect
 def orbit():
     mat = material("M_Orbit", unlit=True)
     mat.set_editor_property("is_sky", True)
@@ -1517,6 +1556,9 @@ def build():
     motes()
     cache = {}
     station = run_recipe(docks)
+    facility()
+    if not RECIPES:
+        facility_modules()
     hull_shell()
     hull_glass()
     contact_shell()
