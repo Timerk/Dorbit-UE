@@ -401,6 +401,9 @@ void AFlightSector::PlaceKit(TMap<FString, TArray<FTransform>>& Batches, TArray<
             Parts->Add(Batch);
         }
         Batch->SetStaticMesh(Mesh);
+        // Without Nanite, virtual shadow maps cull each module separately.
+        // Keep the station shadow intact as the pilot approaches.
+        if (Name.StartsWith(TEXT("Fac"))) Batch->SetCastFarShadow(true);
         Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Batch->SetGenerateOverlapEvents(false);
         Batch->SetCanEverAffectNavigation(false);
