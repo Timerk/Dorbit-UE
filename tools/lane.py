@@ -39,6 +39,9 @@ COST = {"python": (1, 512), "logic": (1, 1536), "prepare": (2, 4096), "build": (
         "headless": (2, 5120), "render": (3, 7168), "import": (3, 10240), "exclusive": (3, 7168)}
 LIMIT = {"python": 3, "logic": 1, "prepare": 1, "build": 1, "headless": 1, "render": 1, "exclusive": 1}
 MAX_JOBS, MAX_WORKERS = 4, 8
+# One editor at a time. Editors share a Zen cache server that runs in the job of whichever started it, so
+# background.py stops it with that editor, even while another one still uses it.
+EDITORS = ("headless", "render")
 
 # Tasks with a fixed time step or no rendering: the role if the whole task runs as one stage, its stages
 # in order, and the functions and files that decide what it starts beyond LAUNCHERS.
@@ -313,17 +316,23 @@ def capacity():
     return max(0, idle_cores() - RESERVE_CORES), available_mib() - RESERVE_MIB
 
 
+def taken(stage, used):
+    """Do the stages in use leave no room for this one?"""
+    rivals = EDITORS if stage in EDITORS else (stage,)
+    return sum(other in rivals for other in used) >= LIMIT[stage]
+
+
 def allot(stage, ticket, peers, cost):
     """Return a claim on one stage now, or None and what we are waiting for."""
     running = {peer: claim for peer, claim in peers.items() if claim["uses"]}
     used = [claim["uses"] for claim in running.values()]
     for peer, claim in running.items():
-        if claim["alone"] or stage == "exclusive" or claim["uses"] == stage and used.count(stage) >= LIMIT[stage]:
+        if claim["alone"] or stage == "exclusive" or taken(stage, [claim["uses"]]):
             return None, f"behind {label(peer)}"
     for peer, claim in peers.items():
         # Serve waiting stages in ticket order. Pass an earlier one only while another job holds its stage.
         # Once that is free, nothing later starts until the earlier job has enough CPU and memory.
-        if claim["waits"] and peer.name < ticket.name and used.count(claim["waits"]) < LIMIT[claim["waits"]]:
+        if claim["waits"] and peer.name < ticket.name and not taken(claim["waits"], used):
             return None, f"behind {label(peer)}"
     busy = foreign([ticket, *peers])
     if busy:

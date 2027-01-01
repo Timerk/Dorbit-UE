@@ -2105,6 +2105,9 @@ After changing the exporter, validate a clean export before updating
 Jobs start in ticket order. The tasks below run in stages. A job holds one
 stage at a time and asks for the next when it gets there, so one checkout
 can build while another renders. At most one job uses each kind of stage.
+Headless and renderer stages also exclude each other, as do old checkouts'
+headless and rendering checks. Editors share a Zen cache server that stops
+with the editor that started it, even if another one still uses it.
 
 | Tasks | Stages |
 | --- | --- |
@@ -2233,14 +2236,13 @@ py -3.12 tools/trial_wave.py C:/work/jobs.json
 The dry run estimates the next group. Admission uses a fresh CPU and RAM
 sample after acquiring the slot. The Windows scheduler reserves two logical
 processors and 6,000 MiB for other work. It admits up to four jobs, one per
-checkout, with at most one renderer, one headless editor, one explicit
+checkout, with at most one renderer or headless editor, one explicit
 build, one serial logic suite and three small Python suites. The latter
 are `test_import_cache`, `test_agent_workloads`, `test_service_probe` and
 `test_unreal_trial`. Unreal builds retain their normal build mutex.
 Preparation, full checks, packaging and unclassified trial options run
-alone. A headless editor and a renderer together require 18,288 MiB
-free including the reserve. On a 16 GiB workstation, run them in
-separate slots.
+alone. A build and a renderer together require 17,264 MiB free including
+the reserve. On a 16 GiB workstation, run them in separate slots.
 
 Both modes check that every requested Python suite exists before
 starting. A dry run samples capacity once. If the first job cannot fit

@@ -245,7 +245,8 @@ class WaveTests(unittest.TestCase):
         jobs = [["a", "check", "--preview"], ["b", "check", "--menu-pages", "Lasers"],
                 ["b", "check", "--logic"], ["c", "check", "--headless"], ["d", "build"],
                 ["e", "python", "test_import_cache"], ["f", "package"], ["g", "build"]]
-        self.assertEqual(wave.select(jobs, 10, 20000)[0], [0, 3, 4, 5])
+        self.assertEqual(wave.select(jobs, 10, 20000)[0], [0, 4, 5])  # One editor at a time.
+        self.assertEqual(wave.select(jobs[2:], 10, 20000)[0], [0, 1, 2, 3])
         self.assertEqual(wave.select(jobs, 3, 10000)[0], [0])
         self.assertEqual(wave.select(jobs, 10, 5000)[0], [])
         self.assertEqual(wave.select(jobs[6:], 10, 20000)[0], [0])
@@ -260,7 +261,7 @@ class WaveTests(unittest.TestCase):
         def run(job, workers):
             barrier.wait(timeout=5)
             return 7 if job[0] == "a" else 75
-        jobs = [["a", "check", "--preview"], ["b", "check", "--headless"], ["c", "package"]]
+        jobs = [["a", "check", "--preview"], ["b", "build"], ["c", "package"]]
         with tempfile.TemporaryDirectory() as work, patch.object(wave, "resolve", return_value=jobs), \
                 patch.object(wave, "capacity", return_value=(8, 17000)), patch.object(wave, "launch", side_effect=run):
             state = Path(work) / "state"
@@ -268,7 +269,7 @@ class WaveTests(unittest.TestCase):
             with patch("sys.stdout", io.StringIO()) as output:
                 self.assertEqual(wave.wave(state), 7)
             self.assertIn("[a] ['check', '--preview'] exit=7", output.getvalue())
-            self.assertIn("[b] ['check', '--headless'] exit=75", output.getvalue())
+            self.assertIn("[b] ['build'] exit=75", output.getvalue())
             self.assertEqual(json.loads(state.read_text())["jobs"], jobs)
 
     def test_worker_runs_real_children_in_distinct_directories_then_yields(self):
@@ -286,11 +287,11 @@ class WaveTests(unittest.TestCase):
                     "else: sys.exit(1)\n"
                     "Path('end').write_text(sys.argv[-1])\n")
             state = Path(work) / "state"
-            jobs = [[str(roots[0]), "check", "--preview"], [str(roots[1]), "check", "--headless"],
+            jobs = [[str(roots[0]), "check", "--preview"], [str(roots[1]), "build"],
                     [str(roots[0]), "package"]]
             state.write_text(json.dumps({"jobs": jobs}))
             self.assertEqual(wave.wave(state), 0)
-            self.assertEqual([p.joinpath("end").read_text() for p in roots], ["--preview", "--headless"])
+            self.assertEqual([p.joinpath("end").read_text() for p in roots], ["--preview", "build"])
             self.assertEqual(json.loads(state.read_text())["jobs"], jobs[2:])
 
     def test_pool_checks_import_before_reuse(self):

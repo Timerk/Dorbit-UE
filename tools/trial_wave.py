@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 from tools import lane, trial_queue
 from Unreal import import_cache, quick_checks, radio_bank, trial
 
-COST, LIMIT = lane.COST, lane.LIMIT
+COST = lane.COST
 SMALL_TESTS = ("test_import_cache", "test_agent_workloads", "test_service_probe", "test_unreal_trial")
 
 
@@ -48,7 +48,7 @@ def select(jobs, cores, memory):
             continue
         visited.add(key)
         cpu, mib = COST[role]
-        if mib > memory or cpu > cores or roles.count(role) >= LIMIT[role]:
+        if mib > memory or cpu > cores or lane.taken(role, roles):
             if not chosen:
                 break
             continue

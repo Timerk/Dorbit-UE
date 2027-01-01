@@ -408,16 +408,39 @@ class SharedLaneTests(unittest.TestCase):
         self.started("same.logic")
         self.finish("same")
 
+    def test_editors_never_overlap(self):
+        """An editor can stop the Zen server that another one uses. Builds still run beside either kind."""
+        self.submit("headless", "a", "check", "--headless")
+        self.end("headless.build")
+        self.started("headless.headless")
+        self.submit("catalog", "b", "check", "--catalog")
+        self.end("catalog.build")
+        self.submit("old", "c", "check", "--headless", split=False)
+        self.waiting("catalog.render", "old")
+        self.finish("headless")
+        self.started("catalog.render")
+        self.waiting("old")
+        self.finish("catalog")
+        self.started("old")
+        self.submit("full", "d", "check")
+        self.end("full.build")
+        self.waiting("full.headless")
+        self.finish("old")
+        self.started("full.headless")
+        self.finish("full")
+        self.assert_empty()
+
     def test_old_checkouts_overlap_as_whole_jobs(self):
         self.submit("build", "a", "build", split=False)
         self.submit("menu", "b", "check", "--menu", split=False)
-        self.submit("headless", "c", "check", "--headless", split=False)
         self.submit("logic", "d", "check", "--logic", split=False)
-        self.started("build", "menu", "headless", "logic")  # None has been released yet.
-        self.assertEqual([self.workers(name) for name in self.clients], ["8", "3", "2", "1"])
+        self.started("build", "menu", "logic")  # None has been released yet.
+        self.assertEqual([self.workers(name) for name in self.clients], ["8", "3", "1"])
+        self.submit("headless", "c", "check", "--headless", split=False)
         self.submit("second-build", "e", "build")
-        self.waiting("second-build.build")
+        self.waiting("headless", "second-build.build")
         self.finish("menu")
+        self.started("headless")
         self.waiting("second-build.build")  # Still behind the first explicit build.
         self.assertIn("beside build", self.finish("logic"))
         self.finish("build")
@@ -465,6 +488,7 @@ class SharedLaneTests(unittest.TestCase):
             for right in spans:
                 if left[3] < right[3] and left[0] < right[1] and right[0] < left[1]:
                     self.assertNotEqual(left[2], right[2])
+                    self.assertFalse(left[2] in lane.EDITORS and right[2] in lane.EDITORS)
                     self.assertNotIn("exclusive", (left[2], right[2]))
         self.assert_empty()
 
@@ -546,8 +570,8 @@ class SharedLaneTests(unittest.TestCase):
         self.waiting("menu.build")
         self.capacity(9, 20000)
         self.started("menu.build")
-        self.finish("menu")
         self.finish("headless")
+        self.finish("menu")
         # Too tight to share. The first in line still runs, alone and without imposed limits.
         self.capacity(0, 100)
         self.submit("tight", "a", "build")
@@ -561,19 +585,19 @@ class SharedLaneTests(unittest.TestCase):
         self.submit("menu", "a", "check", "--menu", JOB_CHILD=str(self.probe))
         self.end("menu.build")
         self.started("menu.render")
-        self.submit("check", "b", "check", "--headless")
-        self.started("check.build")  # The probe belongs to the admitted menu job.
+        self.submit("prepare", "b", "prepare")
+        self.started("prepare.prepare")  # The probe belongs to the admitted menu job.
         editor = subprocess.Popen([self.probe, "-n", "60", "127.0.0.1"], stdout=subprocess.DEVNULL)
         try:
             self.submit("logic", "c", "check", "--logic")
-            self.end("check.build")
-            self.waiting("logic.logic", "check.headless")  # Later stages leave the user's editor alone too.
+            self.end("prepare.prepare")
+            self.waiting("logic.logic", "prepare.build")  # Later stages leave the user's editor alone too.
         finally:
             editor.kill()
             editor.wait()
-        self.started("logic.logic", "check.headless")
+        self.started("logic.logic", "prepare.build")
         self.child("menu")
-        for name in ("menu", "check", "logic"):
+        for name in ("menu", "prepare", "logic"):
             self.finish(name)
 
     def test_failed_job_reports_its_code_and_stops_leftovers(self):
@@ -597,13 +621,14 @@ class SharedLaneTests(unittest.TestCase):
         self.submit("full", "a", "check", JOB_CHILD=str(self.probe), JOB_CODE="7", JOB_FAIL=".headless")
         self.submit("menu", "b", "check", "--menu")
         self.end("full.build", "menu.build")
-        self.started("full.headless", "menu.render")
+        self.started("full.headless")
+        self.waiting("menu.render")
         pid = self.child("full")
         self.assertIn("exit 7", self.finish("full", 7))
         self.assertFalse(self.running(pid))
         self.assertFalse((self.out / "full.render.start").exists())
         self.submit("next", "a", "build")
-        self.started("next.build")
+        self.started("menu.render", "next.build")
         self.finish("next")
         self.finish("menu")
         self.assert_empty()

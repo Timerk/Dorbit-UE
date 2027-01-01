@@ -77,7 +77,7 @@ def measure(launcher, tasks, work):
             shared = min(e, d) - max(b, c)
             if n != m and shared > 0:
                 overlap += shared
-                if s == t or "exclusive" in (s, t): bad.append([n, s, m, t])
+                if s == t or "exclusive" in (s, t) or {s, t} == {"headless", "render"}: bad.append([n, s, m, t])
     return {"makespan": max(r[3] for r in rows), "overlap": round(overlap, 2), "violations": bad, "stages": rows, "launcher_output": output}
 
 
