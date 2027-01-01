@@ -1559,12 +1559,25 @@ near Outpost 01.
 
 ### Light a sector
 
-`SectorLighting.cpp` holds one light profile for each sector and rift. Arrival
-sets the sun, sky fill, bounce, haze on the rock and tint of hull reflections
-together. Haze and reflections reach the materials through the generated
-`SectorLight` collection, so an older import needs `prepare` again.
+`SectorLighting.cpp` holds one light profile for each sector and rift. Its
+sun direction comes from `SectorSky` in `SectorScenery.cpp`, so the solar
+disc, the phase of the planet, the key light and its shadows always agree.
+Arrival sets four things together:
+
+- the sun, the only light that casts shadows
+- light returned from the planet, which dims as its visible phase wanes. In
+  Vashar and Sylith it fills the side facing away from the primary instead
+- the ambient light, captured again from the sector's own sky
+- haze on the rock and the planet, sun and sky mirrored in hull plating
+
+Haze and reflections reach the materials through the generated `SectorLight`
+collection, so an older import needs `prepare` again. A mirrored ray that
+passes close to a hull or deck loses the sky. Exposure is fixed in
+`BuildSky`. Set light levels for it instead of changing it per sector.
+
 M2 to M5 also have up to eight shadowless work lamps on their structures.
-The rifts have none.
+The rifts have none. Exhausts, muzzles and blasts light nearby decks and rock
+with one shadowless lamp each. Reduced motion dims the last two.
 
 After changing a profile, run `check --catalog` and compare the contact
 chase views and sector places with an earlier set. The stills show colour
@@ -2261,6 +2274,7 @@ Replace `<thumbprint>` with the certificate's 40 hexadecimal digits. The sign co
 
 - `Tools/export_scene.gd` reads the existing GLBs and packed docks and runs the map generators in headless Godot. DRB2 keeps positions in metres, split normals, material coordinates, vertex paint, lamp power and both workshop spill channels. The JSON layout groups repeated parts and records collision volumes, dust banks, orbital rates and sled routes.
 - `DorbitEditor` converts each mesh into Unreal centimetres, with forward along +X. The docks, basalt and large wrecks use Nanite. The debris banks and orbital belt use the detailed rocks at the original proxy transforms. The orbiting rocks have opaque materials and keep their individual brightness. Collision comes from the same shapes used in Godot.
+- `Tools/facilities.py` designs the shipyard, ark, relay and survey modules in plain Python, using the beams, plating, windows and tanks in `facility_kit.py`. `prepare` writes them to `build/ue59/facility` and imports them as `Fac*` Nanite meshes. Each fills the collision box that `SectorGeometry.h` gives its piece, in metres and Unreal axes. `facility.hlsl` shades them all with one material. The vertex paint selects a finish and the importer bakes sky exposure into UV1. The material draws front faces only, so close every shape or use `sheet` for loose plate. Cards without Nanite draw the whole mesh. `tests/test_facilities.py` checks sizes, names and triangle budgets.
 - `Tools/import_trial.py` builds materials and textures and duplicates two Niagara templates from the installed engine. Its shaders use the source colony, mineral moon, basalt relief, panel atlases and painted nebula. Lighting, atmosphere, moving dust and surface shading are Unreal interpretations of that art.
 - `MapOne.cpp` places the scene relative to Godot's departure point at (0, 0, 45). `FlightSector` controls lighting and combat effects. `FlightDust` adds camera-relative grit and streaks. `FlightPilot` handles local flight, targeting, navigation and HUD.
 

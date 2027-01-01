@@ -168,6 +168,7 @@ def validate_assets(files):
     # and opaque belt material referenced by the flight scene.
     required = {"M_Vent.uasset", "M_Solid_BasaltWedge.uasset", "M_ShieldCell.uasset", "M_AlienDrive.uasset",
                 "M_Strike.uasset", "M_Tracer.uasset", "M_Spall.uasset", "M_RocketWake.uasset",
+                "M_Facility.uasset", "FacHall.uasset", "FacKeel.uasset",
                 "ChartM1.uasset", "ChartM2.uasset", "ChartM3.uasset", "ChartM4.uasset", "ChartM5.uasset",
                 "ChartVG.uasset", "ChartKG.uasset", "ChartSG.uasset", "HudWaymark.uasset", "HudPulse4.uasset", "HudRocket6.uasset",
                 "HullFin.uasset", "HullWedge.uasset", "HullKeel.uasset",

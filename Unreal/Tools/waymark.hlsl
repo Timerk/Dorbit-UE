@@ -6,7 +6,8 @@ float up = PositionCM.z;
 float seam = 1000., bolt = 1000., tone = 1.;
 float rough = lerp(Packed.g,.105+.46*Packed.g,smoothstep(.35,.8,Packed.b));
 float yellow = smoothstep(.045,.19,Paint.r-Paint.b);
-float cavity = 1.-Packed.r;
+// The baked exposure adds the shadow of whole parts to the atlas joints.
+float cavity = max(1.-Packed.r, .75*(1.-saturate(Part.r*1.12)));
 
 if (Armor > .5)
 {
@@ -128,6 +129,13 @@ float4 grit = Texture2DSample(Patina,PatinaSampler,st/float2(62.,34.));
 float abrasion = smoothstep(.49,.81,grit.r*.46+dirt.g*.37+grit.a*.25);
 float weather = smoothstep(.27,.76,.53*dirt.g+.47*dirt.r);
 float wear = saturate((edge*metal + abrasion*(.17+.59*lip+.32*polished))*(1.-recess));
+// Paint chips off the exposed chamfers in short runs, not along every edge.
+float corner = min(Edge.x,Edge.y);
+float run = smoothstep(.40,.80,.6*dirt.r+.4*Part.g);
+float reach = (.10+run*(.12+1.5*grit.r*grit.r))*step(aft,208.);
+float blur = max(.05,.75*length(fwidth(PositionCM)));
+float chip = saturate(.5+(reach-corner)/blur)*saturate(reach*1.7/blur);
+wear = max(wear,.85*chip*max(Armor,metal)*Packed.r);
 tone *= (.93+.16*grit.r-.25*weather) * lerp(1.,.71,Armor*(1.-yellow));
 rough += .10*weather+.09*(grit.g-.5) - .08*polished;
 tone *= (1.-.53*cavity) * (1.-.56*recess);

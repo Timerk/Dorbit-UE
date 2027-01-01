@@ -1,6 +1,7 @@
 #include "DorbitMeshLibrary.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "DorbitHullBake.h"
 #include "DorbitMeshDecoder.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
@@ -13,8 +14,12 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogDorbitMesh, Log, All);
 
-UStaticMesh* UDorbitMeshLibrary::ImportTrialMesh(const FString& FilePath, const FString& AssetName,
-    const TArray<UMaterialInterface*>& Materials, bool bNanite)
+namespace
+{
+enum class EBake : uint8 { None, Hull, Facility };
+
+UStaticMesh* Import(const FString& FilePath, const FString& AssetName,
+    const TArray<UMaterialInterface*>& Materials, bool bNanite, EBake Bake)
 {
     const FString PackageName = TEXT("/Game/Trial/") + AssetName;
     if (AssetName.IsEmpty() || AssetName.Contains(TEXT("/")) || PackageName.Len() >= NAME_SIZE ||
@@ -48,6 +53,8 @@ UStaticMesh* UDorbitMeshLibrary::ImportTrialMesh(const FString& FilePath, const 
             UE_LOG(LogDorbitMesh, Error, TEXT("%s: %s"), *FilePath, *Error);
             return nullptr;
         }
+        if (Bake == EBake::Hull) DorbitMesh::BakeHull(Description);
+        if (Bake == EBake::Facility) DorbitMesh::BakeExposure(Description);
     }
 
     const bool bOnDisk = FPackageName::DoesPackageExist(PackageName);
@@ -108,6 +115,16 @@ UStaticMesh* UDorbitMeshLibrary::ImportTrialMesh(const FString& FilePath, const 
     // page. Keep their silhouette intact while the launch view streams in.
     if (bNanite)
         Nanite.TargetMinimumResidencyInKB = AssetName == TEXT("Outpost") ? 4096 : 1024;
+    if (Bake == EBake::Facility)
+    {
+        // The default error is relative to size, which would erase the bays of a
+        // kilometre-long hull. Cards without Nanite draw the whole module, since
+        // any reduction takes the windows and light rings first.
+        Nanite.FallbackTarget = ENaniteFallbackTarget::PercentTriangles;
+        Nanite.FallbackPercentTriangles = 1.f;
+        // Flat parts can derive their tangents.
+        Nanite.bExplicitTangents = false;
+    }
     Mesh->SetNaniteSettings(Nanite);
 
     Mesh->CreateMeshDescription(0, MoveTemp(Description));
@@ -137,4 +154,16 @@ UStaticMesh* UDorbitMeshLibrary::ImportTrialMesh(const FString& FilePath, const 
         return nullptr;
     }
     return Mesh;
+}
+}
+
+UStaticMesh* UDorbitMeshLibrary::ImportTrialMesh(const FString& FilePath, const FString& AssetName,
+    const TArray<UMaterialInterface*>& Materials, bool bNanite, bool bHull)
+{
+    return Import(FilePath, AssetName, Materials, bNanite, bHull ? EBake::Hull : EBake::None);
+}
+
+UStaticMesh* UDorbitMeshLibrary::ImportFacility(const FString& FilePath, const FString& AssetName, UMaterialInterface* Material)
+{
+    return Import(FilePath, AssetName, {Material}, true, EBake::Facility);
 }
