@@ -62,6 +62,7 @@ def engine_dir():
 
 
 def editor_job(engine, name, *args, offline_audio=False, timeout=3600):
+    quick_checks.stage("headless" if "-nullrhi" in args else "render")
     SAVED.mkdir(exist_ok=True)
     log = SAVED / f"{name}-{time.time_ns()}.log"
     editor = engine / "Binaries/Win64/UnrealEditor-Cmd.exe"
@@ -91,6 +92,7 @@ def checked_log(log):
 
 
 def build(engine):
+    quick_checks.stage("build")
     limit = quick_checks.worker_limit()
     options = [f"-MaxParallelActions={limit}"] if limit else []
     run(engine / "Build/BatchFiles/Build.bat", "DorbitEditor", "Win64", "Development",
@@ -143,6 +145,7 @@ def import_assets(engine, full=False):
     selected = ",".join(changed or [])
     print("Updating trial materials: " + selected if selected else "Full trial import", flush=True)
     options = [f"-DorbitRecipes={selected}"] if selected else []
+    quick_checks.stage("render")  # Keep the last import's receipt if this wait is cancelled.
     cache.unlink(missing_ok=True)
     READY.unlink(missing_ok=True)
     script = PROJECT / "Tools/import_trial.py"

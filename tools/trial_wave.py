@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 from tools import lane, trial_queue
 from Unreal import import_cache, quick_checks, radio_bank, trial
 
-COST, LIMIT = lane.COST, lane.LIMIT
+COST = lane.COST
 SMALL_TESTS = ("test_import_cache", "test_agent_workloads", "test_service_probe", "test_unreal_trial")
 
 
@@ -27,7 +27,8 @@ def classify(args):
         if not args[2:] or set(args[2:]) - set(trial.PREVIEW_PAGES) or len(set(args[2:])) != len(args[2:]):
             raise ValueError("Expected distinct station page names")
     # Fail closed for new and ambiguous options, including argparse abbreviations.
-    task = lane.trial_role(args)
+    # A wave holds one exclusive slot, so each child counts as one whole job.
+    task = lane.trial_task(args)
     return task[0] if task else "exclusive"
 
 
@@ -47,7 +48,7 @@ def select(jobs, cores, memory):
             continue
         visited.add(key)
         cpu, mib = COST[role]
-        if mib > memory or cpu > cores or roles.count(role) >= LIMIT[role]:
+        if mib > memory or cpu > cores or lane.taken(role, roles):
             if not chosen:
                 break
             continue

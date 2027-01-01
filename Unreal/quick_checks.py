@@ -1,5 +1,7 @@
 """Small, engine-independent checks and per-process workstation budgets."""
 import ctypes
+import json
+from multiprocessing.connection import Client
 import os
 from pathlib import Path
 import shutil
@@ -64,6 +66,22 @@ def available_mib():
         if line.startswith("MemAvailable:"):
             return int(line.split()[1]) // 1024
     raise OSError("Cannot measure free memory")
+
+
+def stage(name):
+    """Before a build or editor launch, wait for its turn in tools/lane.py. Direct runs continue at once."""
+    address = os.environ.get("DORBIT_STAGES")
+    if not address:
+        return
+    with Client(address, "AF_PIPE") as launcher:
+        launcher.send_bytes(name.encode())
+        reply = json.loads(launcher.recv_bytes())
+    if "error" in reply:
+        sys.exit(reply["error"])
+    # Each stage gets a fresh share. None restores the submitter's own setting.
+    os.environ.pop("DORBIT_WORKERS", None)
+    if reply["workers"]:
+        os.environ["DORBIT_WORKERS"] = reply["workers"]
 
 
 def worker_limit():
