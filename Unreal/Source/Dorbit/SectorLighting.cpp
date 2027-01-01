@@ -46,7 +46,7 @@ FProfile Profile(uint32 MapId)
     // Last Light, dim and teal below a tired gold sun.
     case 7: return {{1.f,.80f,.54f}, 7.2f, {.24f,.95f,.70f}, 1.7f, 1.6f, {.052f,.125f,.100f}, {.002f,.014f,.011f}, {.55f,.9f,.66f}};
     // Blue ocean light from the colony against a warm sun.
-    default: return {{1.f,.85f,.68f}, 8.6f, {.34f,.62f,1.f}, 2.3f, 2.f, {.120f,.165f,.228f}, {.005f,.015f,.028f}, FLinearColor(.85f,.87f,.9f)};
+    default: return {{1.f,.85f,.68f}, 8.6f, {.34f,.62f,1.f}, 2.3f, 2.6f, {.125f,.168f,.225f}, {.005f,.015f,.028f}, FLinearColor(.85f,.87f,.9f)};
     }
 }
 }
