@@ -32,21 +32,21 @@ FProfile Profile(uint32 MapId)
     switch (MapId)
     {
     // Low gold sun over ochre regolith.
-    case 1: return {{1.f,.77f,.47f}, 9.2f, {1.f,.66f,.36f}, 1.7f, 2.f, {.10f,.066f,.040f}, {.031f,.016f,.005f}, {1.1f,.78f,.48f}};
+    case 1: return {{1.f,.77f,.47f}, 9.2f, {1.f,.66f,.36f}, 2.f, 2.1f, {.165f,.112f,.070f}, {.031f,.016f,.005f}, {1.1f,.78f,.48f}};
     // Red-brown wreckage.
-    case 2: return {{1.f,.62f,.42f}, 9.2f, {1.f,.40f,.25f}, 2.1f, 2.2f, {.13f,.065f,.052f}, {.024f,.006f,.004f}, {1.05f,.62f,.48f}};
+    case 2: return {{1.f,.62f,.42f}, 9.2f, {1.f,.40f,.25f}, 2.9f, 2.3f, {.195f,.102f,.082f}, {.024f,.006f,.004f}, {1.05f,.62f,.48f}};
     // A cold white sun on ash and ice.
-    case 3: return {{.80f,.90f,1.f}, 8.6f, {.62f,.76f,1.f}, 1.7f, 2.f, {.070f,.082f,.105f}, {.022f,.031f,.04f}, {.9f,.92f,1.f}};
+    case 3: return {{.80f,.90f,1.f}, 8.6f, {.62f,.76f,1.f}, 1.9f, 2.1f, {.105f,.123f,.155f}, {.022f,.031f,.04f}, {.9f,.92f,1.f}};
     // Vashar has no sun disc. Its hot accretion ring lights the far side.
-    case 4: return {{.90f,.78f,1.f}, 9.2f, {.72f,.56f,1.f}, 3.6f, 2.1f, {.072f,.034f,.115f}, {.022f,.004f,.043f}, {.9f,.55f,1.05f}};
+    case 4: return {{.90f,.78f,1.f}, 9.2f, {.72f,.56f,1.f}, 3.8f, 2.2f, {.110f,.056f,.170f}, {.022f,.004f,.043f}, {.9f,.55f,1.05f}};
     // Korrath burns from below.
-    case 5: return {{1.f,.74f,.52f}, 8.6f, {1.f,.24f,.06f}, 3.3f, 1.8f, {.135f,.044f,.020f}, {.013f,.004f,.002f}, {1.05f,.58f,.42f}};
+    case 5: return {{1.f,.74f,.52f}, 8.6f, {1.f,.24f,.06f}, 3.4f, 2.f, {.185f,.068f,.034f}, {.013f,.004f,.002f}, {1.05f,.58f,.42f}};
     // Sylith's pulsar.
-    case 6: return {{.74f,1.f,.95f}, 8.6f, {.46f,.84f,.88f}, 3.6f, 2.1f, {.026f,.090f,.082f}, {.003f,.021f,.017f}, {.45f,.95f,.8f}};
+    case 6: return {{.74f,1.f,.95f}, 8.6f, {.46f,.84f,.88f}, 4.f, 2.2f, {.044f,.145f,.132f}, {.003f,.021f,.017f}, {.45f,.95f,.8f}};
     // Last Light, dim and teal below a tired gold sun.
-    case 7: return {{1.f,.80f,.54f}, 7.2f, {.24f,.95f,.70f}, 1.6f, 1.4f, {.034f,.084f,.066f}, {.002f,.014f,.011f}, {.55f,.9f,.66f}};
+    case 7: return {{1.f,.80f,.54f}, 7.2f, {.24f,.95f,.70f}, 1.7f, 1.6f, {.052f,.125f,.100f}, {.002f,.014f,.011f}, {.55f,.9f,.66f}};
     // Blue ocean light from the colony against a warm sun.
-    default: return {{1.f,.85f,.68f}, 8.6f, {.34f,.62f,1.f}, 2.f, 1.7f, {.066f,.090f,.125f}, {.005f,.015f,.028f}, FLinearColor(.85f,.87f,.9f)};
+    default: return {{1.f,.85f,.68f}, 8.6f, {.34f,.62f,1.f}, 2.3f, 2.6f, {.125f,.168f,.225f}, {.005f,.015f,.028f}, FLinearColor(.85f,.87f,.9f)};
     }
 }
 }
