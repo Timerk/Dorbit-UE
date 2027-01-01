@@ -397,11 +397,10 @@ class SharedLaneTests(unittest.TestCase):
         self.started("catalog.render")
         self.submit("full", "b", "check")
         self.end("full.build")
-        self.started("full.headless")
-        self.end("full.headless")
         self.submit("same", "b", "check", "--logic")
-        self.waiting("full.render", "same.logic")  # The full check holds no stage now, only its checkout.
+        self.waiting("full.headless", "same.logic")  # The full check holds no stage now, only its checkout.
         self.finish("catalog")
+        self.end("full.headless")
         self.started("full.render")
         self.waiting("same.logic")
         self.finish("full")
@@ -596,9 +595,14 @@ class SharedLaneTests(unittest.TestCase):
             editor.kill()
             editor.wait()
         self.started("logic.logic", "prepare.build")
-        self.child("menu")
-        for name in ("menu", "prepare", "logic"):
-            self.finish(name)
+        pid = self.child("menu")
+        self.finish("menu")
+        self.finish("logic")
+        self.end("prepare.build")
+        self.waiting("prepare.render")  # The menu's leftover no longer belongs to a job.
+        subprocess.run(["taskkill", "/f", "/pid", str(pid)], check=True, capture_output=True)
+        self.started("prepare.render")
+        self.finish("prepare")
 
     def test_failed_job_reports_its_code_and_stops_leftovers(self):
         self.submit("build", "a", "build", JOB_CHILD=str(self.probe), JOB_CODE="7")
