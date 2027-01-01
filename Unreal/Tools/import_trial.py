@@ -736,22 +736,38 @@ def surface_relief(mat, detail):
 
 
 def sector_light(mat, name, y):
-    """A colour SectorLighting.cpp sets for every material on arrival."""
+    """A colour or direction SectorLighting.cpp sets for every material on arrival."""
+    # The defaults only light thumbnails.
+    defaults = {"Air": (.007, .021, .039, 1.), "Sheen": (1., 1., 1., 1.),
+                "SunAxis": (-.35, -.823, .45, 0.), "SunGlow": (.10, .074, .047, 1.),
+                "World": (.843, -.471, .26, .322), "Worldshine": (.10, .20, .34, 0.)}
     path = f"{DEST}/SectorLight"
-    if LIB.does_asset_exist(path):
-        shared = LIB.load_asset(path)
-    else:
-        shared = TOOLS.create_asset("SectorLight", DEST, ue.MaterialParameterCollection,
-                                    ue.MaterialParameterCollectionFactoryNew())
-        colours = []
-        for key, value in (("Air", (.007, .021, .039)), ("Sheen", (1, 1, 1))):
-            colour = ue.CollectionVectorParameter()
-            colour.set_editor_property("parameter_name", key)
-            colour.set_editor_property("default_value", ue.LinearColor(*value, 1))
-            colours.append(colour)
-        shared.set_editor_property("vector_parameters", colours)
+    shared = LIB.load_asset(path) if LIB.does_asset_exist(path) else TOOLS.create_asset(
+        "SectorLight", DEST, ue.MaterialParameterCollection, ue.MaterialParameterCollectionFactoryNew())
+    # Keep the entries of an earlier import. Compiled materials refer to them by identifier.
+    entries = list(shared.get_editor_property("vector_parameters"))
+    known = {str(entry.get_editor_property("parameter_name")) for entry in entries}
+    if defaults.keys() - known:
+        for key in [key for key in defaults if key not in known]:
+            entry = ue.CollectionVectorParameter()
+            entry.set_editor_property("parameter_name", key)
+            entry.set_editor_property("default_value", ue.LinearColor(*defaults[key]))
+            entries.append(entry)
+        shared.set_editor_property("vector_parameters", entries)
         save(shared)
     return node(mat, "CollectionParameter", -1250, y, collection=shared, parameter_name=name)
+
+
+def clearance_along(mat, reach, y):
+    """Distance from a point on the mirrored ray to the closest surface, in centimetres.
+
+    Each lookup in the global distance field cost about .1 ms on the docks with an RTX 2050 laptop."""
+    probe = custom(mat, y, "return Pos + N*30. + reflect(-Eye,N)*Reach;", Reach=number(mat, reach, y),
+                   Pos=node(mat, "WorldPosition", -1720, y), N=node(mat, "PixelNormalWS", -1720, y + 130),
+                   Eye=node(mat, "CameraVectorWS", -1720, y + 260))
+    field = node(mat, "DistanceToNearestSurface", -200, y)
+    connect(probe, field, "")
+    return field
 
 
 def sky_reflection(mat, rough, metal, color, occlusion):
@@ -769,18 +785,39 @@ def sky_reflection(mat, rough, metal, color, occlusion):
         // Restrict the bright edge of the dust lane to clear, polished facets.
         float streak = exp2(-abs(band-.115)/(.011+.22*Rough*Rough));
         radiance += float3(.25,.39,.55)*streak*saturate(1.5-2.6*Rough);
-        float grazing = .46*pow(1.-saturate(dot(N,Eye)),5.);
-        float3 f0 = lerp(float3(.04,.04,.04),Coat,Metal);
-        // The panorama takes the sector's own cast.
-        float3 fresnel = lerp(f0,max(f0,1.-Rough),grazing) * Sheen.rgb;
         // A broad reflected limb on the polished hull and dock panels. Keep
         // the dark seams unlit and broaden the highlight on brushed metal.
         float horizon = abs(r.z + .18);
         float limb = exp2(-horizon / (.035 + spread)) * (1.-saturate(Rough));
         radiance += float3(.13,.25,.39) * limb;
+        // The panorama takes the sector's own cast.
+        radiance *= Sheen.rgb;
+        // The sector's world hangs in that sky with the phase the pilot sees.
+        float ahead = dot(r,World.xyz);
+        float3 q = (r-World.xyz*ahead)/World.w;
+        float d = length(q), soft = .03+1.1*Rough*Rough;
+        float3 face = q/max(1.,d);
+        face -= World.xyz*sqrt(saturate(1.-dot(face,face)));
+        float day = lerp(saturate(1.1*dot(face,SunAxis.xyz)+.05),1.,Worldshine.a);
+        float front = step(0.,ahead);
+        radiance = lerp(radiance,Worldshine.rgb*(.04+day),front*(1.-smoothstep(1.-soft,1.+soft,d)));
+        radiance += Worldshine.rgb*day*front*1.4*exp2(-abs(d-1.)/(.04+soft));
+        // The solar disc itself is a direct light with shadows. This is its corona.
+        radiance += SunGlow.rgb*pow(saturate(dot(r,SunAxis.xyz)),lerp(22.,3.,Rough));
+        // Structure close to the mirrored ray hides the sky. What it shows
+        // instead comes from screen-space or Lumen reflections.
+        float lean = max(.22,dot(N,r));
+        float open = saturate(Gap/(30.+400.*lean));
+        radiance *= lerp(.12,1.,open*open*(3.-2.*open));
+        float grazing = .46*pow(1.-saturate(dot(N,Eye)),5.);
+        float3 f0 = lerp(float3(.04,.04,.04),Coat,Metal);
+        float3 fresnel = lerp(f0,max(f0,1.-Rough),grazing);
         return radiance * fresnel * (1.-.85*Rough) * Occlusion*Occlusion;
     """, Rough=rough, Metal=metal, Coat=color, Occlusion=occlusion, Eye=node(mat, "CameraVectorWS", -1450, 1280),
         N=node(mat, "PixelNormalWS", -1440, 1440), Sheen=sector_light(mat, "Sheen", 1830),
+        SunAxis=sector_light(mat, "SunAxis", 1910), SunGlow=sector_light(mat, "SunGlow", 1990),
+        World=sector_light(mat, "World", 2070), Worldshine=sector_light(mat, "Worldshine", 2150),
+        Gap=clearance_along(mat, 900., 2300),
         Sky=map_texture(mat, SECTOR / "nebula-panorama.png", 1670))
 
 

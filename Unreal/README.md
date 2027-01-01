@@ -1559,12 +1559,25 @@ near Outpost 01.
 
 ### Light a sector
 
-`SectorLighting.cpp` holds one light profile for each sector and rift. Arrival
-sets the sun, sky fill, bounce, haze on the rock and tint of hull reflections
-together. Haze and reflections reach the materials through the generated
-`SectorLight` collection, so an older import needs `prepare` again.
+`SectorLighting.cpp` holds one light profile for each sector and rift. Its
+sun direction comes from `SectorSky` in `SectorScenery.cpp`, so the solar
+disc, the phase of the planet, the key light and its shadows always agree.
+Arrival sets four things together:
+
+- the sun, the only light that casts shadows
+- light returned from the planet, which dims as its visible phase wanes. In
+  Vashar and Sylith it fills the side facing away from the primary instead
+- the ambient light, captured again from the sector's own sky
+- haze on the rock and the planet, sun and sky mirrored in hull plating
+
+Haze and reflections reach the materials through the generated `SectorLight`
+collection, so an older import needs `prepare` again. A mirrored ray that
+passes close to a hull or deck loses the sky. Exposure is fixed in
+`BuildSky`. Set light levels for it instead of changing it per sector.
+
 M2 to M5 also have up to eight shadowless work lamps on their structures.
-The rifts have none.
+The rifts have none. Exhausts, muzzles and blasts light nearby decks and rock
+with one shadowless lamp each. Reduced motion dims the last two.
 
 After changing a profile, run `check --catalog` and compare the contact
 chase views and sector places with an earlier set. The stills show colour

@@ -198,7 +198,7 @@ void AFlightSector::BuildStation()
     for (int32 I = 0; I < 6; ++I)
     {
         const FLinearColor Color = I % 2 ? FLinearColor(1.f,.39f,.11f) : FLinearColor(.32f,.74f,1.f);
-        Lamp(Origin + FVector(650 + I * 4650, -1450, -130), Color, 2400.f, 9500.f);
+        Lamp(Origin + FVector(650 + I * 4650, -1450, -130), Color, 2400.f, 22000.f);
     }
     for (int32 Side : {-1, 1})
     {
@@ -211,28 +211,21 @@ void AFlightSector::BuildStation()
     auto Pad = [this, Origin](FVector At, FLinearColor Hue, float Watts, float Range)
     {
         const FVector P = Origin + FVector(28200.,0.,-600.) + FVector(-At.Z,At.X,At.Y) * 40.;
-        Lamp(P, Hue, Range * 100.f, Watts * 3100.f);
+        Lamp(P, Hue, Range * 100.f, Watts * 4600.f);
     };
     Pad({-28,9,701}, {.40f,.74f,1.f}, 2.8f, 11);
     Pad({-41,6,685}, {1.f,.41f,.12f}, 4.f, 14);
     Pad({-39,6,715}, {1.f,.34f,.06f}, 2.3f, 10);
     Pad({-8,10,641}, {1.f,.62f,.27f}, 8.f, 22);
     Pad({25,16,660}, {.39f,.66f,1.f}, 7.f, 20);
-}
-
-void AFlightSector::SetBounce(FLinearColor DustTint, uint32 MapId)
-{
-    // Let the belt colour the shadow side of the hull and silhouetted rock.
-    // Keep a cool component even in the hot sectors so steel reads as steel.
-    const FLinearColor Blue(.37f,.64f,1.f);
-    const float Peak = FMath::Max3(DustTint.R, DustTint.G, DustTint.B);
-    const float Mix = MapId && Peak > 0.f ? .62f : 0.f;
-    Bounce->SetLightColor(FMath::Lerp(Blue, DustTint / FMath::Max(.01f, Peak), Mix));
-    // Light travels along the forward vector. Lift the reflected light
-    // from below the flight plane, leaving solar shadows on the top deck.
-    const FVector Rim = MapId ? -Sun->GetForwardVector() + FVector(.15, .12, .02)
-                              : FVector(.71, -.67, .32);
-    Bounce->SetWorldRotation(Rim.Rotation());
+    // Floodlights along the wall of the near pad, which the sun never reaches.
+    for (double X : {-3900., -2400.})
+    {
+        const FVector P = Origin + FVector(X, 5600., 330.);
+        const FLinearColor Warm(1.f,.70f,.40f);
+        Lamp(P, Warm, 1500.f, 28000.f);
+        Beacon(P + FVector(0, 160, 0), Warm, 1.6f);
+    }
 }
 
 void AFlightSector::BuildSky()
@@ -248,25 +241,29 @@ void AFlightSector::BuildSky()
     Sun = NewObject<UDirectionalLightComponent>(this);
     Bounce = NewObject<UDirectionalLightComponent>(this);
     Fill = NewObject<USkyLightComponent>(this);
-    SetBackdrop(0);
     Sun->SetForwardShadingPriority(1);
-    Sun->SetLightSourceAngle(1.65f);
+    Sun->SetLightSourceAngle(.7f);
+    // The virtual shadow map already covers the sector. Skip the second,
+    // distance field pass that directional lights enable by default.
+    Sun->bUseRayTracedDistanceFieldShadows = false;
+    SetBackdrop(0);
     Sun->RegisterComponent();
-
-    // Capture the sky once. Each sector tints it on arrival. The lower half
-    // stands in for light off the belt, so only downward faces gain detail.
-    Fill->SetLowerHemisphereColor(FLinearColor(.082f,.112f,.155f));
     Fill->RegisterComponent();
     Fill->RecaptureSky();
-
-    // Broad cool bounce picks out the fractured faces on the shadow side of
-    // the basalt. Keep the primary shadow direction fixed to the solar disc.
+    // The world is a broad source. Keep the shadow pages for the sun, and
+    // leave its mirror image to the hull materials.
     Bounce->SetLightSourceAngle(14.f);
+    Bounce->SetSpecularScale(.1f);
     Bounce->SetCastShadows(false);
     Bounce->RegisterComponent();
+
     auto* Grade = GetWorld()->SpawnActor<APostProcessVolume>();
     Grade->bUnbound = true;
     auto& Look = Grade->Settings;
+    // Fixed, and .4 stops under the engine default. Space settles behind the
+    // lit hulls and stations, whose lights are set for this exposure.
+    Look.bOverride_AutoExposureBias = true;
+    Look.AutoExposureBias = .6f;
     Look.bOverride_BloomIntensity = true;
     Look.BloomIntensity = .54f;
     Look.bOverride_BloomThreshold = true;
@@ -358,7 +355,7 @@ void AFlightSector::BeginPlay()
     Contacts[0]->SetWorldRotation(FRotator(0, 180, 0));
     const TCHAR* Sphere = TEXT("/Engine/BasicShapes/Sphere.Sphere");
     BuildCombatFX();
-    ExhaustLight = Lamp(FVector::ZeroVector, FLinearColor(.05f,.52f,1.f), 430.f, 0);
+    ExhaustLight = Lamp(FVector::ZeroVector, FLinearColor(.05f,.52f,1.f), 1300.f, 0);
     for (int32 I = 0; I < 4; ++I)
     {
         Jets.Add(Glow(Sphere, FLinearColor::White, TEXT("M_Exhaust")));
@@ -740,9 +737,11 @@ void AFlightSector::SetDrive(const UStaticMeshComponent& Hull, uint32 HullIndex,
             Surface->SetScalarParameterValue(TEXT("Radius"), Port.Radius);
         }
     }
-    ExhaustLight->SetWorldLocation(HullTransform.TransformPosition(Centre / Ports.Num() - FVector(MaxRadius * 2., 0., 0.)));
+    ExhaustLight->SetWorldLocation(HullTransform.TransformPosition(Centre / Ports.Num() - FVector(MaxRadius * 4. + 260. * Thrust, 0., 0.)));
     ExhaustLight->SetLightColor(FMath::Lerp(Ion, Hot, .18f + .28f * Boost));
-    ExhaustLight->SetIntensity(32.f + 235.f * Throttle);
+    // Sit in the gas behind the nozzles, so the wash reaches a deck or a rock
+    // the ship passes without burning out its own housings.
+    ExhaustLight->SetIntensity(180.f + 6000.f * Throttle + 14000.f * Boost);
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -804,8 +803,10 @@ void AFlightSector::BuildCombatFX()
         const FLinearColor Seed(I * .376f, I * .729f, 0.f);
         Plumes.Add(Glow(Plane, Seed, TEXT("M_Detonation")));
     }
-    Flash = Lamp(FVector::ZeroVector, FLinearColor::White, 1900.f, 0);
-    MuzzleLight = Lamp(FVector::ZeroVector, FLinearColor(.07f,.54f,1.f), 520.f, 0);
+    // Far enough to pick out the docks and rock around a hit. Their cost grows
+    // with the part of the screen they reach.
+    Flash = Lamp(FVector::ZeroVector, FLinearColor::White, 5000.f, 0);
+    MuzzleLight = Lamp(FVector::ZeroVector, FLinearColor(.07f,.54f,1.f), 900.f, 0);
 
     auto Batch = [this](UStaticMesh* Mesh, const TCHAR* Name, int32 Channels = 1)
     {
@@ -890,8 +891,8 @@ void AFlightSector::FireLaser(uint32 Id, const FVector& Start, const FVector& En
     CastChecked<UMaterialInstanceDynamic>(Shield->GetMaterial(0))->SetVectorParameterValue(
         TEXT("Hit"), DirectionColor(ShieldHit));
     const FLinearColor Color = bShieldStrike ? FLinearColor(.07f,.52f,1.f) : HullFlashColor;
-    FlashPower = (bDetonating ? 39000.f : 4200.f) * float(ImpactScale);
-    if (bReduceMotion) FlashPower *= .45f;
+    FlashPower = (bDetonating ? 420000.f : 14000.f) * float(ImpactScale);
+    if (bReduceMotion) FlashPower *= bDetonating ? .16f : .3f;
     Flash->SetLightColor(Color);
     auto* Surface = CastChecked<UMaterialInstanceDynamic>(Strike->GetMaterial(0));
     Surface->SetVectorParameterValue(TEXT("Tint"), Color);
@@ -1017,7 +1018,7 @@ void AFlightSector::UpdateCombatFX(float Age)
         Frame.RotateVector(LocalImpact) * (bAtShield ? ShieldReach : HullReach);
     Flash->SetWorldLocation(Contact);
     Flash->SetIntensity(FlashPower * FMath::Exp(-FlashAge * (bDetonating ? 8.f : 17.f)));
-    MuzzleLight->SetIntensity(bShowBeams ? 930.f * FMath::Exp(-Age * 26.f) : 0.f);
+    MuzzleLight->SetIntensity(bShowBeams ? (bReduceMotion ? 1700.f : 5600.f) * FMath::Exp(-Age * 26.f) : 0.f);
     auto SetAge = [](UStaticMeshComponent* Effect, float T)
     {
         Effect->SetVisibility(T >= 0.f && T < 1.f);

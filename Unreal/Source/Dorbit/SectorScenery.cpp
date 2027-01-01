@@ -3,7 +3,6 @@
 #include "SectorGeometry.h"
 #include "GateNavigation.h"
 #include "Components/BoxComponent.h"
-#include "Components/DirectionalLightComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SphereComponent.h"
 #include "Engine/StaticMesh.h"
@@ -21,20 +20,22 @@ struct FSectorSky
     FLinearColor DustTint;
 };
 
-// SectorBackdrop's planet positions, sizes and sun rotations, in local space.
+// SectorBackdrop's planet positions and sizes, in local space. SunAxis points
+// at the sun in world space, set to light the main structures from the side
+// and to throw their shadows across the approach.
 FSectorSky SectorSky(uint32 Id)
 {
     auto Axis = [](double Pitch, double Yaw) { return FRotator(-Pitch, 180. - Yaw, 0).Vector(); };
     switch (Id)
     {
-    case 1: return {{2000,1020,-3550}, 1350, Axis(-30,-35), {.11f,.062f,.018f}};
-    case 2: return {{-1830,570,-4290}, 865, Axis(-43,-4), {.12f,.032f,.012f}};
+    case 1: return {{2000,1020,-3550}, 1350, FVector(-.50,-.68,.54).GetSafeNormal(), {.11f,.062f,.018f}};
+    case 2: return {{-1830,570,-4290}, 865, FVector(-.15,.82,.50).GetSafeNormal(), {.12f,.032f,.012f}};
     case 3: return {{-4450,935,-920}, 1350, Axis(-13,144), {.058f,.059f,.073f}};
-    case 4: return {{-1250,830,-3600}, 840, Axis(-15,35), {.094f,.018f,.16f}};
-    case 5: return {{1750,640,-3900}, 1550, Axis(-30,-25), {.16f,.046f,.008f}};
-    case 6: return {{-950,640,-3950}, 740, Axis(-18,20), {.015f,.13f,.12f}};
+    case 4: return {{-1250,830,-3600}, 840, FVector(.22,-.80,.56).GetSafeNormal(), {.094f,.018f,.16f}};
+    case 5: return {{1750,640,-3900}, 1550, FVector(-.66,-.45,.60).GetSafeNormal(), {.16f,.046f,.008f}};
+    case 6: return {{-950,640,-3950}, 740, FVector(.22,-.78,.58).GetSafeNormal(), {.015f,.13f,.12f}};
     case 7: return {{-2327.5,855,-3610}, 1615, Axis(-29,103), {.012f,.092f,.065f}};
-    default: return {{-1900,1050,-3400}, 1300, FVector(-.414,-.792,.45).GetSafeNormal(), {}};
+    default: return {{-1900,1050,-3400}, 1300, FVector(-.42,.55,.72).GetSafeNormal(), {}};
     }
 }
 
@@ -241,9 +242,7 @@ void AFlightSector::SetBackdrop(uint32 MapId)
     Colony->SetWorldLocation(MapPoint(Theme.Planet * SkyScale));
     Colony->SetWorldScale3D(FVector(2. * Theme.Radius * SkyScale));
     SkySurface->SetVectorParameterValue(TEXT("SunDirection"), AsColor(Theme.SunAxis));
-    Sun->SetWorldRotation((-Theme.SunAxis).Rotation());
-    SetBounce(Theme.DustTint, MapId);
-    LightSector(MapId);
+    LightSector(MapId, Theme.SunAxis, PlanetOffset, Theme.Radius);
 }
 
 void AFlightSector::GateEffects(const FTransform& Gate)
