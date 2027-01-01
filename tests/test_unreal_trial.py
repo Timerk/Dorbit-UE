@@ -766,6 +766,7 @@ class TrialLauncherTest(unittest.TestCase):
                 files = ["Outpost.uasset", "Waymark.uasset", "M_Vent.uasset", "M_Solid_BasaltWedge.uasset",
                          "M_ShieldCell.uasset", "M_Strike.uasset", "M_Tracer.uasset", "M_Spall.uasset",
                          "HullFin.uasset", "HullWedge.uasset", "HullKeel.uasset",
+                         "M_Facility.uasset", "FacHall.uasset", "FacKeel.uasset",
                          "Pinhole.uasset", "Custodian.uasset", "Wisp.uasset", "M_AlienDrive.uasset",
                          "M_RocketWake.uasset", "ChartM1.uasset", "ChartM2.uasset", "ChartM3.uasset",
                          "ChartM4.uasset", "ChartM5.uasset", "ChartVG.uasset", "ChartKG.uasset", "ChartSG.uasset", "HudWaymark.uasset",
